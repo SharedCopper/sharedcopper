@@ -11,6 +11,9 @@
 //   C1  Save a Copy: a symbol of the project's library into a new library of the project's, which opens at it
 //   C2  the same name again is refused with a free one; whoever has that library open sees the copy come in
 //   C3  a footprint of one of KiCad's libraries into a new library of one's own
+//   U1  In use: a footprint changed in its editor goes to the board from there, one or all, at once; one undo each on the board
+//   U2  the same for a symbol and the schematic, and a copy of it (Save and Open) used for the symbol it was opened from
+//   U3  whoever can only look at the board isn't offered it
 //   P1  phone width (390 px)
 //
 //   node library-loop.mjs <library-editor.mjs's arguments>
@@ -349,6 +352,142 @@ try {
     await alice.page.evaluate(() => document.activeElement?.blur());
     const byKey = await newTab(alice, () => alice.page.keyboard.press("Control+Shift+E"));
     step("E2 the selected symbol opens in the symbol editor, by the link and Ctrl+Shift+E", { byLink: byLink.name === symbol.name && byLink.url.includes("/-/symbols"), byKey: byKey.name === symbol.name }, { symbol, byLink, byKey });
+  }
+
+  // ---- Back to the design from the library
+  const DESIGNS = "#part-designs";
+  /** What "In use" says and offers, once @a like is in it. */
+  const inUse = async (p, like, ms = 30000) => {
+    await until(async () => like.test((await p.page.locator(DESIGNS).innerText()) ?? ""), ms);
+    return ev(p, (d) => {
+      const box = document.querySelector(d);
+      return { hidden: box.hidden, text: box.innerText.replace(/\s+/g, " "), buttons: [...box.querySelectorAll("button")].map((b) => b.textContent) };
+    }, DESIGNS);
+  };
+  const press = async (p, label) => {
+    await p.page.click(`${DESIGNS} button:text-is("${label}")`);
+    await p.page.waitForFunction(() => /^(Updated|Changed|Couldn't|All)/.test(document.querySelector("#status").textContent), null, { timeout: 60000 });
+    return p.page.textContent("#status");
+  };
+
+  if (runs("U1") || runs("U3")) {
+    const pads = (kiid) => ev(alice, async (k) => (await window.sharedcopper.client.request("sharedcopper.edit.v1.FootprintInfo", { kiid: k })).info.pads.map((p) => `${p.number} ${p.net}`), kiid);
+    const same = await ev(alice, async (id) => {
+      const { collab, client } = window.sharedcopper;
+      const out = [];
+      for (const f of await collab.list("FOOTPRINT")) {
+        const r = await client.request("sharedcopper.edit.v1.FootprintLibId", { kiid: f.kiid });
+        if (r.id && `${r.id.lib}:${r.id.name}` === id) out.push({ kiid: f.kiid, ref: f.ref });
+      }
+      return out;
+    }, placed.id);
+    const mine = same.find((f) => f.kiid === placed.kiid);
+    const url = `${site.projectUrl}/-/footprints/${OWN}.pretty?footprint=${encodeURIComponent(placed.name)}&for=${placed.kiid}`;
+    if (runs("U1")) {
+      const was = await pads(placed.kiid);
+      const lib = await openLibrary("Alice", { ctx: alice.page.context(), url });
+      const first = await inUse(lib, /on the board/);
+      await shot(lib, "u1-in-use");
+      // The first pad gets another number, and the board is updated at once: before the library is in the project's files
+      const number = await ev(lib, async () => {
+        const { client, session } = window.sharedcopperLibrary;
+        const { items } = await client.request("sharedcopper.board.v1.List", { class: "PAD", limit: 0 });
+        const r = await session.edit(() => client.request("sharedcopper.fplibdoc.v1.RenumberPads", { numbers: [[items[0].kiid, "Z9"]] }));
+        return r.ok ? "Z9" : r.error;
+      });
+      const changed = async (kiid) => (await pads(kiid)).some((x) => x.startsWith("Z9 "));
+      const said = await press(lib, `Update ${mine.ref}`);
+      const one = await changed(placed.kiid);
+      const rest = await Promise.all(same.filter((f) => f.kiid !== placed.kiid).map((f) => changed(f.kiid)));
+      await ev(alice, () => window.sharedcopper.collab.session.undo());
+      const undone = await until(async () => JSON.stringify(await pads(placed.kiid)) === JSON.stringify(was), 10000);
+      let all = same.length === 1;
+      let saidAll = "";
+      if (!all) {
+        saidAll = await press(lib, `Update All ${same.length}`);
+        all = (await Promise.all(same.map((f) => changed(f.kiid)))).every(Boolean);
+        await ev(alice, () => window.sharedcopper.collab.session.undo());
+        all &&= await until(async () => !(await Promise.all(same.map((f) => changed(f.kiid)))).some(Boolean), 10000);
+      }
+      await lib.page.close();
+      step("U1 a footprint changed in its editor goes to the board from there: the one it was opened from, or all; one undo each", {
+        count: first.text.includes(`${same.length} on the board`),
+        offered: first.buttons.join() === [`Update ${mine.ref}`, ...(same.length > 1 ? [`Update All ${same.length}`] : [])].join(),
+        number: number === "Z9",
+        said: said.startsWith(`Updated ${mine.ref} in `),
+        one,
+        onlyOne: !rest.some(Boolean),
+        undone,
+        all,
+      }, { first, same, said, saidAll, was });
+    }
+    if (runs("U3")) {
+      const { session } = await ev(alice, () => {
+        const s = window.sharedcopper.collab.session;
+        s.readOnly = true;
+        return { session: s.readOnly };
+      });
+      const lib = await openLibrary("Alice", { ctx: alice.page.context(), url });
+      const seen = await inUse(lib, /on the board/);
+      await ev(alice, () => void (window.sharedcopper.collab.session.readOnly = false));
+      await lib.page.close();
+      step("U3 a board that can only be looked at: what it has, and nothing to press", { session, count: seen.text.includes(`${same.length} on the board`), buttons: seen.buttons.length === 0 }, seen);
+    }
+  }
+
+  if (runs("U2")) {
+    const part = "LM358N";
+    const { matches } = await ev(alice, () => window.sharedcopper.client.request("sharedcopper.schchange.v1.Info", { mode: "update", match: "all" }));
+    const uses = matches.filter((m) => m.libId === `${OWN}:${part}`);
+    const target = uses[0];
+    const ref = target.references.join(", ");
+    // (LM358N has two units, on a sheet used twice: U201 and U301)
+    const many = new Set(uses.flatMap((m) => m.references)).size;
+    const units = uses.filter((m) => m.references.join(", ") === ref).map((m) => m.kiid);
+    const libId = async () => {
+      const { matches: m } = await ev(alice, () => window.sharedcopper.client.request("sharedcopper.schchange.v1.Info", { mode: "update", match: "all" }));
+      return [...new Set(m.filter((x) => units.includes(x.kiid)).map((x) => x.libId))].join();
+    };
+    const lib = await openLibrary("Alice", { ctx: alice.page.context(), url: `${site.projectUrl}/-/symbols/${OWN}.kicad_sym?symbol=${part}&for=${target.kiid}` });
+    const first = await inUse(lib, /in the schematic/);
+    const text = "Changed in the symbol editor";
+    const edited = await ev(lib, async (description) => {
+      const { client, session, editor } = window.sharedcopperLibrary;
+      const { kiid } = editor.current;
+      const { fields } = await client.request("sharedcopper.symlibdoc.v1.Properties", { op: "get", kiid });
+      const { kiid: field } = fields.find((f) => f.name === "Description");
+      const r = await session.edit(() => client.request("sharedcopper.symlibdoc.v1.Properties", { op: "set", kiid, changes: { fields: { set: [{ kiid: field, text: description }] } } }));
+      return (r.ok && r.ops.length > 0) || r.error;
+    }, text);
+    const said = await press(lib, first.buttons.at(-1));
+    const described = await fieldOf(alice, target.kiid, "Description");
+    // A copy of it, in a library of its own, for the one symbol
+    await askCopy(lib);
+    await copyInto(lib, "New library…");
+    await field(lib, "Library name").fill("Special");
+    await field(lib, "Name").first().fill("LM358N_Special");
+    await lib.page.click(`${COPY} button[type=submit]`);
+    await landed(lib, "LM358N_Special", "Special.kicad_sym");
+    const other = await inUse(lib, new RegExp(`${ref} use`));
+    await shot(lib, "u2-use-the-copy");
+    const saidCopy = await press(lib, `Use for ${ref}`);
+    const now = await libId();
+    const after = await inUse(lib, /\d in the schematic/);
+    await ev(alice, () => window.sharedcopper.project.session.undo());
+    const undone = await until(async () => (await libId()) === `${OWN}:${part}`, 10000);
+    await lib.page.close();
+    step("U2 a symbol changed in its editor goes to the schematic; a copy of it is used for the symbol it was opened from", {
+      count: first.text.includes(`${many} in the schematic`),
+      units: units.length === 2,
+      edited: edited === true,
+      said: said.startsWith("Updated "),
+      described: described === text,
+      other: other.text.includes(`${ref} ${target.references.length > 1 ? "use" : "uses"} ${OWN}:${part}`) && other.buttons.join() === `Use for ${ref}`,
+      saidCopy: saidCopy.startsWith(`Changed ${ref} to Special:LM358N_Special in `),
+      now: now === "Special:LM358N_Special",
+      after: after.buttons.join() === `Update ${ref}`,
+      undone,
+    }, { first, uses, edited, said, described, other, saidCopy, now, after });
   }
 
   if (runs("P1")) {

@@ -94,6 +94,7 @@
 // HTTP: GET /health; GET /source (302 to the exact commit served);
 // GET/POST /api/me/libraries (?contents: with each file's text; the user's own library tables and libraries:
 // user-libs.ts); POST /api/me/libraries/parts and /api/projects/<id>/library/parts (Save a Copy: library-parts.ts);
+// GET /api/projects/<id>/library/files?path=<library> (its files as text, up to the last edit made in its editor);
 // GET/PUT /api/viewstate/<key> (signed in: a page's view state, per user; JSON);
 // accounts (auth.ts, accounts-http.ts): /api/auth/* (better-auth), GET /join/<code> (an invite's link), GET /setup/<code>
 // (the first account's setup link),
@@ -1594,6 +1595,17 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
       )) !== null;
     if (!found) json(res, 404, { error: "no such library in this project" });
     return;
+  }
+
+  if (what === "library" && parts[4] === "files" && parts.length === 5) {
+    // One library's files with the last edits made in its editor (a design updates what it placed from it)
+    if (req.method !== "GET") return json(res, 405, { error: "method not allowed" });
+    const path = query.get("path") ?? "";
+    await projects.settleLibraries(id);
+    const files = db!.projectFiles(id).filter((f) => libraryOf(f.path)?.path === path);
+    if (!files.length) return json(res, 404, { error: "This project doesn't have that library anymore." });
+    const text = async (p: string) => new TextDecoder().decode((await projects!.file(id, p)) ?? undefined);
+    return json(res, 200, { files: await Promise.all(files.map(async (f) => ({ path: f.path, sha256: f.sha256, text: await text(f.path) }))) });
   }
 
   if (what === "library" && parts[4] === "parts" && parts.length === 5) {

@@ -7,6 +7,7 @@ import { Segmented } from "../collab/controls";
 import { DialogShell } from "../collab/dialog-shell";
 import { api, h } from "../pages/ui";
 import { userLibrariesChanged } from "../libraries";
+import { openedFrom } from "../placed";
 import { libraryUrl, userLibraryUrl, type LibraryPageKind, type RepoInfo } from "../repo-urls";
 
 /** Whose libraries a copy may go into. */
@@ -28,6 +29,8 @@ export interface SaveCopyDeps {
   project: string | null;
   /** Where the library shown is: it isn't offered (that's Duplicate). */
   here: { owner: string; path: string } | null;
+  /** The placed item this page was opened from (placed.ts): the copy's page offers to use it there. */
+  placedItem: string | null;
   /** The user's name, for a server without accounts. */
   user(): Promise<string>;
   status(text: string): void;
@@ -149,7 +152,8 @@ export async function saveCopy(d: SaveCopyDeps, part: { name: string; text: () =
     }
     if (!to.id) userLibrariesChanged();
     d.status(`Saved ${saved.name} in ${libraryName(saved.path)}`);
-    if (opens) location.href = to.url(saved.path, saved.name);
+    const url = to.url(saved.path, saved.name);
+    if (opens) location.href = d.placedItem ? openedFrom(url, d.placedItem) : url;
     return true;
   });
   shell.ok.addEventListener("click", () => (opens = true));

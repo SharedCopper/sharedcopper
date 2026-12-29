@@ -377,7 +377,27 @@
   gap: 6px;
 }
 
-/* (Away from what is safe to press) */
+.lib-designs > h3 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.lib-design + .lib-design {
+  margin-top: 12px;
+}
+
+.lib-design-title {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.lib-design-count {
+  margin-bottom: 6px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
 .save-copy-list {
   max-height: min(34vh, 260px);
 }
@@ -387,6 +407,7 @@
   gap: 10px;
 }
 
+/* (Away from what is safe to press) */
 .lib-actions > .danger-hover {
   margin-left: auto;
 }

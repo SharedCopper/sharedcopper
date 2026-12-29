@@ -27,7 +27,7 @@ export interface InspectorActions {
   /** A symbol's footprint, picked in the chooser. */
   chooseFootprint: ChooseFootprint;
   /** The page of a library's symbol in the symbol editor, or null: the library isn't here. */
-  symbolPage(lib: string, name: string): Promise<string | null>;
+  symbolPage(symbol: { lib: string; name: string }, kiid: string): Promise<string | null>;
   /** eeschema's "allow unconstrained pin swaps" preference (this browser's). */
   allowPinSwaps(on: boolean): Promise<unknown>;
 }
@@ -98,7 +98,7 @@ export class SchematicInspector {
 
   /** The link to the symbol @a p in its library's editor. */
   private async linkEditor(p: SchProperties | null) {
-    const href = p?.symbol && this.run ? await this.run.symbolPage(p.symbol.lib, p.symbol.name).catch(() => null) : null;
+    const href = p?.symbol && this.run ? await this.run.symbolPage(p.symbol, p.kiid).catch(() => null) : null;
     if (this.shown !== p) return;
     this.editorLink.hidden = !href;
     if (href) this.editorLink.href = href;

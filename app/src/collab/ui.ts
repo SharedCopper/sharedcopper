@@ -56,6 +56,7 @@ import { TuningSettingsDialog } from "./tuning-dialog";
 import { ChangeFootprintDialog } from "./exchange-dialog";
 import { FootprintChooser } from "./footprint-chooser";
 import { FootprintLibrary, PlaceTool } from "./footprints";
+import { footprintsPlaced } from "./footprints-placed";
 import { HistoryPanel } from "./history-panel";
 import { McadPanel } from "./mcad-panel";
 import { ProposalsPanel } from "./proposals-panel";
@@ -77,6 +78,7 @@ import { CollabSession } from "./session";
 import { followViewOnly } from "./view-only";
 import { paintSelectionBox, SelectMoveTool, setMoveGrid, platformName } from "./tools";
 import type { LibraryPages } from "../libraries";
+import { offerPlaced, openedFrom } from "../placed";
 import { ToolPointer } from "../pointers/pointer";
 import { boardPointer } from "../pointers/when";
 import type { ThemeController } from "../theme";
@@ -127,6 +129,8 @@ export interface CollabPage {
   coords: CursorReadout;
   /** Where the footprint editor opens the libraries in use here. */
   footprintLibraryPages(): LibraryPages;
+  /** The project the board is in. */
+  projectId(): string | undefined;
   /** Layer and object visibility by key (canonical layer name, or "object:<name>"). */
   layerVisibility(): Record<string, boolean>;
   applyLayerVisibility(saved: Record<string, boolean>): Promise<void>;
@@ -924,6 +928,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     pages: page.footprintLibraryPages,
     status: page.status,
   });
+  offerPlaced(footprintsPlaced({ client: page.client, session, fplib, project: page.projectId }));
   const decouplingDialog = new DecouplingDialog({ client: page.client, session, status: page.status });
 
   const updateFootprintById = async (kiid: string) => {
@@ -952,7 +957,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     highlightNetByName,
     openChangeFootprint: (target) => void exchangeDialog.open(target),
     updateFootprint: (kiid) => void updateFootprintById(kiid),
-    libraryPage: (lib, name) => fplib.pageOf(page.footprintLibraryPages(), lib, name).catch(() => null),
+    libraryPage: (id, kiid) => fplib.pageOf(page.footprintLibraryPages(), id.lib, id.name).then((href) => href && openedFrom(href, kiid), () => null),
     onZoneSelected: (kiid) => zoneSelectedHook(kiid),
     focusZoneField: () => {
       zoneFormWrap.open = true;

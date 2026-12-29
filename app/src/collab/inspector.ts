@@ -31,7 +31,7 @@ export interface InspectorDeps {
   openChangeFootprint(target: ItemInfo | ItemInfo[]): void;
   updateFootprint(kiid: string): void;
   /** Its page in the footprint editor, or null: its library isn't here. */
-  libraryPage(lib: string, name: string): Promise<string | null>;
+  libraryPage(id: { lib: string; name: string }, kiid: string): Promise<string | null>;
   onZoneSelected(kiid: string | null): Promise<void>;
   focusZoneField(): void;
   /** The Properties section's selection (item-properties.ts). */
@@ -192,7 +192,7 @@ export class PropertiesInspector {
       const libId = id ? `${id.lib}:${id.name}` : "";
       if (this.fpLibIdEl.textContent !== libId) this.fpOpenEl.hidden = true;
       this.fpLibIdEl.textContent = libId;
-      const href = id && (await this.deps.libraryPage(id.lib, id.name));
+      const href = id && (await this.deps.libraryPage(id, kiid));
       if (reqId !== this.fpReqSeq) return;
       this.fpOpenEl.hidden = !href;
       if (href) this.fpOpenEl.href = href;

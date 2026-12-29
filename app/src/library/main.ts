@@ -25,6 +25,7 @@ import { ShortcutsOverlay, typing } from "../shortcuts-overlay";
 import { ThemeController } from "../theme";
 import { tooltipsOf } from "../tooltip";
 import { BoardView } from "../view";
+import { DesignsPanel } from "./designs";
 import { LibraryEditor, type PartRow } from "./editor";
 import { footprintPage } from "./footprint-page";
 import { LibraryHistory } from "./history";
@@ -130,6 +131,22 @@ function announceEdits(session: CollabSession) {
   window.addEventListener("pagehide", tell);
 }
 
+/** Once the server has every edit made in @a session. */
+function allSaved(session: CollabSession): Promise<void> {
+  return new Promise((done, refuse) => {
+    const timer = setTimeout(() => check(true), 15_000);
+    const check = (last = false) => {
+      if (session.pendingCount && !last) return;
+      clearTimeout(timer);
+      off();
+      if (session.pendingCount) refuse(new Error("the last edits here aren't saved yet"));
+      else done();
+    };
+    const off = session.onChange(() => check());
+    check();
+  });
+}
+
 async function open() {
   const own = parseUserLibraryPage(location.pathname);
   const page = own ? null : parseLibraryPage(location.pathname);
@@ -199,6 +216,8 @@ async function openLibrary<Row extends PartRow>(lib: LibraryPage<Row>, own: stri
 
   const project = "project" in found ? found.project : null;
   const here = "kicad" in found ? null : { owner: project ?? "", path: found.path };
+  const placedItem = params.get("for");
+  const designs = new DesignsPanel({ host: $("part-designs"), item: placedItem, saved: () => (session ? allSaved(session) : Promise.resolve()), status });
   let tools: PageTools | null = null;
   const editor = new LibraryEditor<Row>({
     client,
@@ -224,11 +243,12 @@ async function openLibrary<Row extends PartRow>(lib: LibraryPage<Row>, own: stri
       else url.searchParams.delete(lib.param);
       history.replaceState(null, "", url);
       overlay?.draw();
+      designs.show(row && { kind: lib.pages === "symbols" ? "symbol" : "footprint", at: found, name: row.name });
     },
     onChange: () => void tools?.refresh().catch((e) => status(String(e))),
     toolKey: (e) => tools?.key(e) ?? false,
     toolPaste: async (text) => (await tools?.paste(text)) ?? false,
-    saveCopy: (part) => saveCopy({ kind: lib.pages, noun: lib.kind.noun, repo, project, here, user: () => resolveName(params), status }, part),
+    saveCopy: (part) => saveCopy({ kind: lib.pages, noun: lib.kind.noun, repo, project, here, placedItem, user: () => resolveName(params), status }, part),
   });
   if (project) PageLibraries.of(client).useProject(project, "footprint");
   const footprintPages = libraryPagesOf("footprints", repo, repo?.projects.find((p) => p.id === project)?.dirPath);

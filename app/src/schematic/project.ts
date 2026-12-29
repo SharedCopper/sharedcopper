@@ -38,7 +38,9 @@ import { footprintFieldChooser } from "../collab/footprint-chooser";
 import { FootprintLibrary } from "../collab/footprints";
 import { LibraryTablesDialog } from "../collab/library-tables-dialog";
 import { isLibraryFile, PageLibraries, type LibraryPages } from "../libraries";
+import { offerPlaced, openedFrom } from "../placed";
 import { SymbolChooser, SymbolLibrary } from "./symbol-chooser";
+import { symbolsPlaced } from "./symbols-placed";
 import { describeHit, SchematicPane, type Viewport } from "./pane";
 
 /** A project as the server lists it (server/src/projects.ts ProjectMeta). */
@@ -270,7 +272,10 @@ export async function openProject(opts: {
     toggleAttribute: (name) => tools.toggleAttribute(name),
     changeSymbols: (mode) => void changeSymbols?.show(mode),
     chooseFootprint: footprintFieldChooser(footprintLibrary, () => opts.libraryEditor.footprint),
-    symbolPage: (lib, name) => symbols.pageOf(opts.libraryEditor.symbol, lib, name),
+    symbolPage: async ({ lib, name }, kiid) => {
+      const href = await symbols.pageOf(opts.libraryEditor.symbol, lib, name);
+      return href && openedFrom(href, kiid);
+    },
     allowPinSwaps: async (on) => {
       try {
         localStorage.setItem(PIN_SWAPS_KEY, on ? "1" : "0");
@@ -393,6 +398,7 @@ export async function openProject(opts: {
     },
     panelHost("sch-change-symbols"),
   );
+  offerPlaced(symbolsPlaced({ core: client, session, symbols, project: project.id }));
   // KiCad's Manage Symbol Libraries and Manage Footprint Libraries
   const manage = new Map<LibraryKind, LibraryTablesDialog>();
   const manageLibraries = (kind: LibraryKind) => {

@@ -130,7 +130,13 @@ app/src/library/text-dialog.ts -> library-editor
 app/src/library/footprint*.ts -> footprint-editor
 app/src/library/pad-table.ts -> footprint-editor
 app/src/library/renumber-pads.ts -> footprint-editor
+app/src/library/save-copy.ts -> library-loop
+app/src/library/designs.ts -> library-loop
 app/src/library/** -> library-editor footprint-editor
+app/src/placed.ts -> library-loop
+app/src/collab/footprints-placed.ts -> library-loop
+app/src/schematic/symbols-placed.ts -> library-loop
+server/src/library-parts.ts -> library-loop
 app/test/library-harness.mjs -> library-editor footprint-editor library-loop
 app/src/loading.ts -> loading app
 app/src/libraries.ts -> library-tables cvpcb project-sync sch-symbols sch-collab exchange layout library-loop

@@ -806,6 +806,7 @@ const collabPage: CollabPage = {
   refreshLayers,
   coords,
   footprintLibraryPages: () => libraryPages("footprints", feedbackProject?.id),
+  projectId: () => feedbackProject?.id,
   layerVisibility,
   applyLayerVisibility,
   setLayersListener: (fn) => (onLayersChanged = fn),

@@ -74,6 +74,29 @@ You can also open a library from **Add Symbol** or **Add Footprint**: pick a sym
 Symbol Editor** or **Open in Footprint Editor** under its preview. For a part already on a sheet or a board, select it
 and press `Ctrl+Shift+E`.
 
+### Save a copy in another library
+
+**Save a Copy…**, in the symbol editor and the footprint editor, puts a copy of the symbol or footprint you're looking at
+into another library, or into a new one. It's how to start from one of KiCad's own parts and change it.
+
+1. Pick the symbol or footprint and click **Save a Copy…**.
+2. Give the copy a name, and choose a library. For a new one, choose **New library…**, enter its name, and choose who
+   it's for: **This project** or **All my projects**. It's added to that library table for you.
+3. Click **Save and Open** to go on with the copy, or **Save** to stay where you are.
+
+### Update a design from the library editor
+
+Parts already placed don't change when their library does. While a board or schematic that uses the part you're looking
+at is open in another tab, **In use** in the editor lists it, with how many it has. **Update All** updates them all from
+the library.
+
+If you opened the editor from a placed part (select it and press `Ctrl+Shift+E`), you can also update only that one, such
+as with **Update C104**. If you then look at a different part, or save a copy and open it, **Use for C104** switches C104
+to what you're looking at. All units of a symbol change together.
+
+Each update is one change in the board or schematic: undo it there. It uses the options that **Update Symbols from
+Library** and **Update Footprint** start with. If you can only view a design, you see what it uses, but can't update it.
+
 ### Edit a table together
 
 Saved changes reach everyone who has the project open right away, without a reload. If someone else saved the same table
@@ -110,9 +133,9 @@ and work with whole symbols:
 - **Derive Symbol…** makes a [derived symbol](#derived-symbols) from this one.
 - **Duplicate** copies a symbol with everything in it, under the same name with a number added.
 - **Copy** (`Ctrl+C` in the list) puts a symbol on the clipboard. **Paste Symbol** (`Ctrl+V` in the list) adds it to the
-  library that's open. It works between projects and with desktop KiCad, and it's how to get an editable copy of a
-  symbol from one of KiCad's own libraries. A derived symbol's copy has its parent's pins and graphics, and isn't
-  derived anymore.
+  library that's open. It works between projects and with desktop KiCad. A derived symbol's copy has its parent's pins
+  and graphics, and isn't derived anymore.
+- **Save a Copy…** puts a copy [in another library](#save-a-copy-in-another-library).
 - **Rename…** changes a symbol's name in the library. Symbols derived from it stay linked to it. Symbols already placed
   on schematics keep the old name.
 - **Delete…** removes a symbol and any symbols derived from it.
@@ -128,8 +151,9 @@ adds a new version of the library, or pushes one with Git, its changes appear in
 Your own libraries work the same way in all your open tabs, and have **History** too. Changes show in **Add Symbol** a
 few seconds later.
 
-Symbols already on a schematic don't change when their library does. As in desktop KiCad, use
-[Update Symbols from Library](schematic-editor.md#update-symbols-from-library-and-change-symbols) to update them.
+Symbols already on a schematic don't change when their library does. Update them
+[from here](#update-a-design-from-the-library-editor), or with
+[Update Symbols from Library](schematic-editor.md#update-symbols-from-library-and-change-symbols) in the schematic.
 
 People who can only view a project can open its libraries, but can't change them.
 
@@ -242,9 +266,9 @@ With whole footprints, you can do this:
 - **New Footprint…** makes an empty footprint with the name you enter.
 - **Duplicate** copies a footprint with everything in it, under the same name with `_copy` added.
 - **Copy** (`Ctrl+C` in the list) puts a footprint on the clipboard. **Paste Footprint** (`Ctrl+V`) adds it to the library that's
-  open, with `_copy` added to its name if the library already has one with that name. It works between projects, and
-  it's how to get your own copy of a footprint from one of KiCad's libraries. In desktop KiCad you can paste it on a
-  board, and a footprint you copy from a board there can be pasted here.
+  open, with `_copy` added to its name if the library already has one with that name. It works between projects. In
+  desktop KiCad you can paste it on a board, and a footprint you copy from a board there can be pasted here.
+- **Save a Copy…** puts a copy [in another library](#save-a-copy-in-another-library).
 - **Rename…** changes a footprint's name in the library. Footprints already placed on boards, and footprints assigned
   to symbols in schematics, keep the old name.
 - **Delete…** removes a footprint. A library needs at least one, so you can't delete the last one.
@@ -255,7 +279,8 @@ files.
 Each footprint is a `.kicad_mod` file in the library's `.pretty` folder. Only the files of footprints you change are
 written again.
 
-Footprints already on a board don't change when their library does. To refresh one, select it on the board and click
+Footprints already on a board don't change when their library does. Update them
+[from here](#update-a-design-from-the-library-editor), or select one on the board and click
 [**Update**](board-editor.md#updating-and-changing-footprints) in the **Inspector**.
 
 ### Edit pads

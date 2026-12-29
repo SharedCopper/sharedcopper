@@ -25,6 +25,9 @@ export function pathOf(side: keyof typeof ROOT, uri: string): string | null {
   return m && !m[1].split("/").includes("..") ? m[1] : null;
 }
 
+/** Where a library is: in a project's files, among the user's own, or one of KiCad's. */
+export type LibraryAt = { project: string; path: string } | { user: string; path: string } | { kicad: string };
+
 /** The pages of a kind of library's editor, each at @a part if there is one: a project's library by its path, the user's
  *  own by its path, and one of KiCad's. Null: this page is outside a repo. */
 export interface LibraryPages {
@@ -215,6 +218,16 @@ export class PageLibraries {
     return done;
   }
 
+  /** The library at @a path of the project whose schematic is open here, up to the last edit made in its editor. */
+  async refreshProject(project: string, path: string) {
+    const res = await fetch(`/api/projects/${encodeURIComponent(project)}/library/files?path=${encodeURIComponent(path)}`);
+    const body = (await res.json().catch(() => ({}))) as { files?: UserFile[]; error?: string };
+    if (!res.ok || !body.files) throw new Error(body.error ?? `${path}: HTTP ${res.status}`);
+    const files = Object.fromEntries(body.files.map((f) => [f.path, new TextEncoder().encode(f.text ?? "").buffer]));
+    await this.core.request("sharedcopper.libs.v1.Files", { scope: "project", files, remove: [] }, Object.values(files));
+    this.changed();
+  }
+
   private async takeProject(project: string, paths: string[]) {
     const files: Record<string, ArrayBuffer> = {};
     const remove: string[] = [];
@@ -254,6 +267,10 @@ export abstract class LibraryList<Row extends LibraryRow, Index extends FpIndex 
   private own = new Map<string, { scope: keyof typeof ROOT; uri: string }>();
   private ownRows: Row[] = [];
   private officialRows: Row[] = [];
+  /** The official libraries' nicknames here (officialNicknames()). */
+  private names = new Map<string, string[]>();
+  /** The libraries' version (PageLibraries) these are of. */
+  private read = -1;
   private problems: string[] = [];
   private readonly fetched = new Map<string, Promise<void>>();
 
@@ -283,12 +300,14 @@ export abstract class LibraryList<Row extends LibraryRow, Index extends FpIndex 
   /** The tables and the own libraries as they are now (a chooser calls it as it opens). What is wrong with them, in KiCad's words. */
   async refresh(): Promise<string[]> {
     await this.libraries.ready();
+    const { version } = this.libraries;
     const index = await this.load();
     const { catalog, rows, hidden } = await this.readOwn();
     if (!catalog.ok) throw new Error(`${this.kind} libraries: ${catalog.error}`);
     this.own = new Map(catalog.libs.map((l) => [l.nickname, l]));
     this.ownRows = rows.filter(([lib]) => !hidden.has(lib));
-    const names = officialNicknames(catalog.official, index.libs.map((l) => l.name));
+    const names = (this.names = officialNicknames(catalog.official, index.libs.map((l) => l.name)));
+    this.read = version;
     this.officialRows = this.rowsOf(index).flatMap((r) => (names.get(r[0]) ?? []).map((n) => (n === r[0] ? r : ([n, ...r.slice(1)] as Row))));
     this.problems = [...catalog.tableErrors, ...catalog.libs.filter((l) => l.error).map((l) => l.error!)];
     return this.problems;
@@ -316,6 +335,14 @@ export abstract class LibraryList<Row extends LibraryRow, Index extends FpIndex 
     const rank = { project: 0, user: 1, official: 2 };
     out.sort((a, b) => b.score - a.score || rank[a.scope] - rank[b.scope] || a.row[1].length - b.row[1].length || a.row[1].localeCompare(b.row[1]));
     return out.slice(0, limit);
+  }
+
+  /** What the tables call the library at @a at (none: it isn't in them). */
+  async nicknames(at: LibraryAt): Promise<string[]> {
+    if (this.read !== this.libraries.version || this.read < 0) await this.refresh();
+    if ("kicad" in at) return this.names.get(at.kicad) ?? [];
+    const scope = "project" in at ? "project" : "user";
+    return [...this.own].filter(([, l]) => l.scope === scope && pathOf(scope, l.uri) === at.path).map(([nickname]) => nickname);
   }
 
   /** The editor's page for the part @a name of the library @a nickname means here, or null. */
