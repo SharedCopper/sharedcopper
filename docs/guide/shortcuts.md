@@ -163,7 +163,7 @@ This reference lists the keyboard shortcuts supported in SharedCopper. On macOS,
 | `S` | Show or hide surface-mount parts |
 | `V` | Show or hide other parts |
 | `P` | Show or hide parts that aren't in position files |
-| `D` | Show or hide parts marked Do Not Populate |
+| `D` | Show or hide parts marked **Do not populate** |
 
 ## Schematic editor
 
@@ -171,6 +171,7 @@ This reference lists the keyboard shortcuts supported in SharedCopper. On macOS,
 
 | Keys | Action |
 |---|---|
+| `Alt+3` | Show the board in 3D, or go back to the previous view |
 | `Alt+Backspace` | Leave current hierarchical sheet |
 | `PageUp` | Previous sheet in page order |
 | `PageDown` | Next sheet in page order |

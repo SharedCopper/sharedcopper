@@ -73,7 +73,7 @@ async function findOwned({ org, library: path }: { org: string | null; library: 
   const server = org ? `/api/orgs/${encodeURIComponent(org)}/libraries` : "/api/me/libraries";
   const { id, name, files } = await api<{ id: string; name: string; files: { path: string }[] }>(server).catch((e: Error & { status?: number }) => {
     if (e.status === 401) throw new NoSuchLibrary(org ? "Sign in to open an organization's libraries." : "Sign in to open your own libraries.");
-    if (e.status === 404) throw new NoSuchLibrary("This library doesn't exist, or you aren't a member of the organization it belongs to.");
+    if (e.status === 404) throw new NoSuchLibrary("This library doesn't exist, or you aren't a member of the organization it belongs to. Check the link, or ask one of the organization's owners to add you.");
     throw e;
   });
   if (!files.some((f) => f.path === path || f.path.startsWith(`${path}/`))) {

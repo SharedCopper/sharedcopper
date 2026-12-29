@@ -74,7 +74,7 @@ While a drawing tool is active, a hint bar at the bottom of the sheet shows inst
 
 Press `A` (or click **Symbol**) to open **Add Symbol**, or press `P` (or click **Power Symbol**) to open **Add Power
 Symbol** over the project's own symbol libraries (marked **project** in the list), yours (marked **yours**), and KiCad's
-official ones (fetched one library at a time on demand). See [Symbol and footprint libraries](libraries.md) to add
+official ones (fetched one library at a time on demand). See [Libraries and design blocks](libraries.md) to add
 libraries.
 
 1. Search by library, name, description, or keywords, and use arrow keys or click to preview a symbol.
@@ -186,10 +186,11 @@ Select items on the canvas and use the controls in the **Selection** group of th
 - **Swap Unit Labels**: available when two or more units of the same multi-unit symbol are selected.
 - **Swap Pin Labels** and **Swap Pins**: available when pins are selected. **Swap Pins** requires enabling **Allow
   unconstrained pin swaps** (a per-browser preference, off by default).
-- **Group** (`Ctrl+G`): a click then selects, moves, and copies the items as one. **Ungroup** (`Ctrl+Shift+G`) takes the
-  group apart. To change one item, double-click the group (or click **Enter Group**), then click the item; `Esc` or
-  **Leave Group** goes back out. Items you draw or paste while inside a group join it. **Add to Group** (select the group
-  and the items) and **Remove from Group** change what it holds.
+- **Group** (`Ctrl+G`): clicking one of the items then selects the whole group, and it moves and copies as one.
+  **Ungroup** (`Ctrl+Shift+G`) takes the group apart. To change one item, double-click the group (or click **Enter Group**), then click the item; `Esc` or
+  **Leave Group** goes back out. Items you draw or paste while inside a group join it. To change what a group holds,
+  use **Add to Group** (select the group and the items) or **Remove from Group** (enter the group and select the items).
+  The selected group's name is in the right dock.
 - **Pin function**: when a single selected pin has alternate functions in its library symbol, pick the active one under
   **Pin 7** (that pin's number) → **Pin Function**.
 - **Attributes**: with several symbols selected, toggle **Exclude from Simulation**, **Exclude from Bill of

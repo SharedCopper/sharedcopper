@@ -812,7 +812,7 @@ try {
     const INSPECT = "Find…,Net Inspector,Zone Manager,Geometric Constraints,Board Statistics,Clearance Resolution,Constraints Resolution,Measure Tool";
     const EDITS = `Board Setup…,${INSPECT},Edit Track & Via Properties…,Edit Teardrops…,Cleanup Tracks & Vias…,Edit Text and Graphics Properties…,Generate Placement Rule Areas…,Fabrication Outputs…`;
     const MCAD = "Link MCAD tool…";
-    const LIBRARIES = "Manage Symbol Libraries…,Manage Footprint Libraries…,Symbol Library Browser,Footprint Library Browser";
+    const LIBRARIES = "Manage Symbol Libraries…,Manage Footprint Libraries…,Manage Design Block Libraries…,Symbol Library Browser,Footprint Library Browser";
     const SHARE = "Share & access…,Repository settings";
     const projectMenu = await menuLabels(p);
     await p.keyboard.press("Escape");

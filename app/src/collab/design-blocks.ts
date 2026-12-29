@@ -227,7 +227,7 @@ export class DesignBlockLibrary {
 
 /** The name asked for is another library's, or can't be a library's. */
 export class LibraryTaken extends Error {
-  constructor(name: string, why = `There is already a library named ${name}.`) {
+  constructor(name: string, why = `There is already a library named ${name}. Choose it in the list, or enter another name.`) {
     super(why);
   }
 }

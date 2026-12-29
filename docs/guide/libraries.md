@@ -1,14 +1,16 @@
-# Symbol and footprint libraries
+# Libraries and design blocks
 
 SharedCopper finds libraries the way KiCad does, through library tables that give each library a nickname. A symbol
-`Parts:LM358` is the symbol `LM358` in the library nicknamed `Parts`.
+`Parts:LM358` is the symbol `LM358` in the library nicknamed `Parts`. Besides symbols and footprints, libraries can hold
+[design blocks](#design-blocks): pieces of a schematic or a board to use again.
 
 Libraries come from four places:
 
-- **The project's own**, in its `sym-lib-table` and `fp-lib-table`. They are stored with the project, so everyone who
+- **The project's own**, in its `sym-lib-table`, `fp-lib-table`, and `design-block-lib-table`. They are stored with the project, so everyone who
   opens it has them. Lists mark them **project**.
 - **The organization's**, kept with the [organization](accounts.md#organizations-and-personal-organizations) and available in every project in it.
-  Everyone in the organization has them. A project in your personal space has none of these. Lists mark them
+  Everyone in the organization has them. Projects in your personal organization have none:
+  use your own libraries there. Lists mark them
   **organization**.
 - **Your own**, kept with your account and available in every project you open. Nobody else has them. They are desktop
   KiCad's Global Libraries. You need to be signed in to have any. Lists mark them **yours**.
@@ -21,7 +23,7 @@ hides the ones with that nickname that come after it.
 ## Manage libraries
 
 Open a project, click the `⋯` (**More actions**) button in the toolbar, and choose **Manage Symbol Libraries…** or
-**Manage Footprint Libraries…**. Each opens on the project's table (**This Project**). Choose the organization's name for
+**Manage Footprint Libraries…**. **Manage Design Block Libraries…** is there too. Each opens on the project's table (**This Project**). Choose the organization's name for
 the libraries of the organization, or **All My Projects** for your own.
 
 Each row is one library:
@@ -50,7 +52,7 @@ Nothing changes until you click **Save**, which saves all the tables.
 1. Choose **This Project** to share the library with everyone in the project, the organization's name to share it with
    everyone in the organization, or **All My Projects** to keep it for yourself.
 2. For symbols, click **Add Libraries…** and choose `.kicad_sym` files. For footprints, click **Add Library Folder…** and
-   choose a `.pretty` folder, or a folder with several in it. You can also drop them on the dialog.
+   choose a `.pretty` folder, or a folder with several in it. For design blocks, choose a `.kicad_blocks` folder. You can also drop them on the dialog.
 3. Click **Save**.
 
 SharedCopper checks that KiCad can read each library before adding it.
@@ -420,7 +422,8 @@ Click **Footprint Properties…** for everything about the footprint as a whole:
   footprint** makes a simple one from its outline.
 - **Files** embeds files in the footprint (such as a datasheet) and the fonts it uses.
 
-There's no 3D preview here yet, so check the model on a board in desktop KiCad.
+There's no 3D preview here yet. To check a model, look at the footprint on a board in the
+[3D view](board-editor.md#3d-view).
 
 **OK** saves everything as one change, so one undo takes it all back. If someone else changes the footprint while your
 dialog is open, their changes stay, except for values you changed too.
@@ -437,7 +440,7 @@ else's.
 - **Delete redundant graphics** deletes duplicate shapes and shapes with no size.
 - **Merge overlapping graphics into pads** makes copper shapes part of the pad they touch.
 
-## Share a project that uses your own libraries
+## Share a project that uses your own or an organization's libraries
 
 A symbol or footprint placed from your own library, or an organization's, is stored in the schematic or board, so others see it, edit it, and
 check it as usual. They can't place another one or update it from its library if they don't have the library.
@@ -456,12 +459,16 @@ Projects**), like symbols and footprints. KiCad comes with none.
 ### Save a design block
 
 1. Select the items on a sheet or a board, right-click, and choose **Save as Design Block…**. On a sheet, the button is
-   also in the **Selection** group of the right dock. To save a whole sheet or board, or if nothing is selected, use
-   **Save as Design Block…** in the **Place Design Block** dialog.
-2. Give it a name and choose a library, or **New library…**. The description and keywords help to find it later.
+   also in the **Selection** group of the right dock. To save a whole sheet or board, open
+   [**Place Design Block**](#place-a-design-block) with nothing selected and click **Save as Design Block…** there.
+2. Give it a name and choose a library, or **New library…**. The description and keywords help to find it later. **Sheet
+   fields** are the fields a sheet gets when you place the block as one.
 3. Click **Save**.
 
-To give a block both a schematic and a layout, save the one, then save the other under the same name (**Add to Block**).
+A block can't have sheets in it, so a sheet that contains other sheets can't be saved as one.
+
+To give a block both a schematic and a layout, save one, then save the other in the same library under the same name, with
+**Add to Block**.
 Saving the same half again replaces it (**Replace**); blocks you already placed don't change.
 
 ### Place a design block
@@ -471,10 +478,10 @@ Saving the same half again replaces it (**Replace**); blocks you already placed 
 2. Search, and pick a block to see it. A schematic places a block's schematic, and a board its layout.
 3. Under **Place as**, choose **Group** to keep its items together, or **Separate Items**. On a schematic, **Sheet**
    places it as a hierarchical sheet of its own.
-4. Click **Place**, then click where it goes. **Place more than one** gives you another after each, until you press
-   `Esc`.
+4. Click **Place**, then click where it goes. Press `R` to rotate it first, or `Esc` to cancel. Turn on **Place more than
+   one** to keep placing copies until you press `Esc`.
 
-Symbols get new reference designators, unless **Keep reference designators** is on.
+On a schematic, symbols get new reference designators unless **Keep reference designators** is on.
 
 ### Use a block's layout for parts already on the board
 
@@ -489,7 +496,8 @@ group** and **Apply design block layouts to new groups** in
 
 ### Change or delete a design block
 
-To change a block's name, description, keywords, or the fields its sheet gets, pick it and click **Edit Details…**.
+In **Place Design Block**, pick a block and click **Edit Details…** to change its name, description, keywords, or sheet
+fields.
 **Delete…** removes it from its library; what was placed from it stays.
 
 To add a library from desktop KiCad (a `.kicad_blocks` folder), use **Manage Design Block Libraries…** in the `⋯`
@@ -500,8 +508,8 @@ To add a library from desktop KiCad (a `.kicad_blocks` folder), use **Manage Des
 A path can name a library in the project (`${KIPRJMOD}/…`), in the organization's libraries
 (`${SHAREDCOPPER_ORG_LIBS}/…`), in your own (`${SHAREDCOPPER_USER_LIBS}/…`), or in KiCad's official ones (`${KICAD10_SYMBOL_DIR}/…`, `${KICAD10_FOOTPRINT_DIR}/…`, and the equivalent variables from
 earlier KiCad versions). Other paths, such as a folder on your computer or a web address, can't be opened here. Their
-rows stay in the table for desktop KiCad. To use such a library in SharedCopper, add its files under **This Project** or
-**All My Projects**. If the old row is in the project's table, remove it first: it would still hide yours, and a table
+rows stay in the table for desktop KiCad. To use such a library in SharedCopper, add its files under **This Project**,
+the organization's name, or **All My Projects**. If the old row is in the project's table, remove it first: it would still hide yours, and a table
 can't have the same nickname twice.
 
 Libraries must be in KiCad's own format. Open a library in another format in desktop KiCad and save it as a KiCad

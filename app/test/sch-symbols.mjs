@@ -422,11 +422,11 @@ try {
     await until(() => window.sharedcopper.project.tools.group);
     await ev(alice, (k) => window.sharedcopper.project.showAndSelect([k]), pair[0]);
     const alone = await isSelected([pair[0]]);
-    const note = await alice.page.locator(".group-hint").innerText();
+    const note = await alice.page.locator(".group-hint:visible").innerText();
     await alice.page.screenshot({ path: join(out, `g9-inside-${renderer}.png`) });
-    await alice.page.locator(".group-hint").getByRole("button", { name: "Leave Group" }).click();
+    await alice.page.locator(".group-hint:visible").getByRole("button", { name: "Leave Group" }).click();
     const left = await isSelected([g]);
-    const noteGone = await alice.page.locator(".group-hint").isHidden();
+    const noteGone = (await alice.page.locator(".group-hint:visible").count()) === 0;
     await action("ungroup").click();
     const apart = await isSelected(pair);
     const c2 = await converge([alice, bob]);

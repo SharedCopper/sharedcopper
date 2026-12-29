@@ -41,17 +41,23 @@ Click **3D** in the top toolbar, or press `Alt+3`, to see the board with its par
 The colors come from the board's stackup. The view updates as anyone edits the board.
 
 - **Move around**: drag to turn the board, right-drag to move it, and scroll to zoom toward the pointer. Drag the cube in
-  the corner to turn the board, or click one of its faces to look from that side. Double-click a part to zoom to it, or
+  the corner to turn the board, or click one of its faces to look from that side. The buttons under it bring back the default
+  view and turn the board over. Double-click a part to zoom to it, or
   double-click beside the board to see all of it. The [keys](shortcuts.md#3d-view) are the ones KiCad's 3D viewer uses.
-- **Select parts**: click a part to select it. Hold `Shift` or `Ctrl` to add parts or take them out. It's the same selection
-  as on the board, so the **Inspector** shows the part's properties, and in **Split** you can find a part from
+- **Select parts**: click a part to select it. Hold `Shift` or `Ctrl` to add parts to the selection or remove them from it.
+  It's the same selection as on the board, so the **Inspector** shows the part's properties, and in **Split** you can find a part from
   either side.
 - **Choose what's shown**: the **3D View** panel in the right dock switches between **Perspective** and **Orthographic**.
-  It also shows or hides parts by how they're mounted, parts marked Do Not Populate, the board body, solder mask,
-  silkscreen, and solder paste, and draws a grid under the board.
+  It also shows or hides parts by how they're mounted, parts marked **Do not populate**, the board body, solder mask,
+  silkscreen, and solder paste, and draws a grid under the board. **Clip silkscreen at mask openings** leaves out the
+  silkscreen that a board house would remove from pads.
 
-Parts use the models their footprints name in KiCad's 3D model library. If a model can't be shown, **Models not shown**
-in the panel gives the file, the reason, and the parts that use it. Your view and settings are saved for you alone.
+Parts use the models their footprints name: from KiCad's 3D model library, from the project's own files, or embedded in
+the footprint or the board. To add a model of your own to a project, upload it with the project or with
+**Update Files…**, in the folder where the footprint looks for it, such as `${KIPRJMOD}/3d/`. STEP, IGES, VRML, and X3D
+files up to 50 MB work.
+
+If a model can't be shown, **Models not shown** in the panel gives the file, the reason, and the parts that use it. Your view and settings are saved for you alone.
 
 ## Selection, clarification, and basic edits
 
@@ -90,11 +96,11 @@ KiCad's own pcbnew selection tool runs in your browser:
   format, compatible with desktop pcbnew. As in pcbnew, the pasted copy follows the pointer until you click (press
   `R` / `F` on the way to turn or flip it); `Esc` takes it away. Collaborators see it once it lands, as one undoable
   change.
-- **Groups**: select two or more items and press `Ctrl+G` to group them, so a click selects, moves, and copies them as
-  one. `Ctrl+Shift+G` ungroups. To change one item, double-click the group to enter it, then click the item; `Esc` or
+- **Groups**: select two or more items and press `Ctrl+G` to group them. Clicking one then selects the whole
+  group, and it moves and copies as one. `Ctrl+Shift+G` ungroups. To change one item, double-click the group to enter it, then click the item; `Esc` or
   **Leave Group** goes back out. Items you draw or paste while inside a group join it. **Grouping** in the right-click
-  menu also has **Add to Group** (select the group and the items) and **Remove from Group**. The Properties panel has
-  the group's name.
+  menu also has **Add to Group** (select the group and the items) and **Remove from Group** (enter the group and select
+  the items first). To name a group, select it and open **Properties** in the **Inspector**.
 - **Net highlight**: press `` ` `` (or right-click an item and choose **Highlight Net “…”**) to highlight the net under
   the pointer (press `` ` `` again to clear, or press `Esc` once to clear the selection and again to clear the net
   highlight).
@@ -359,7 +365,7 @@ To move a zone above or below only the zones it overlaps, right-click it and cho
 
 Click **Add part** in the toolbar or press `A` to open the **Add Footprint** dialog over the project's own footprint
 libraries (marked **project** in the list), yours (marked **yours**), and KiCad's official ones (bundled at a pinned
-release and fetched one library at a time on demand). See [Symbol and footprint libraries](libraries.md) to add
+release and fetched one library at a time on demand). See [Libraries and design blocks](libraries.md) to add
 libraries. Search by library, name, description, or keywords, preview the footprint, and click **Place** (or
 double-click a result). **Open in Footprint Editor** opens it in its library, in a new tab. Move the footprint with the pointer (`R` / `Shift+R` rotates, `F` flips to the back side), then click to place it.
 

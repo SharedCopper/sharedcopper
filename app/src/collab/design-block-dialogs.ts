@@ -41,9 +41,9 @@ export interface BlockDialogDeps {
   status(text: string): void;
 }
 
-const HALF: Record<BlockHalf, { noun: string; none: string }> = {
-  sheet: { noun: "schematic", none: "This block has no schematic. To add one, save part of a sheet under its name." },
-  layout: { noun: "layout", none: "This block has no layout. To add one, save part of a board under its name." },
+const HALF: Record<BlockHalf, { noun: string; none: string; whole: string }> = {
+  sheet: { noun: "schematic", none: "This block has no schematic. To add one, save part of a sheet under its name.", whole: "This saves the whole sheet. To save part of it, select that first." },
+  layout: { noun: "layout", none: "This block has no layout. To add one, save part of a board under its name.", whole: "This saves the whole board. To save part of it, select that first." },
 };
 
 const button = (text: string, onclick: () => void, className = "") => h("button", { type: "button", className, text, onclick });
@@ -110,7 +110,7 @@ export class DesignBlockChooser {
       onPick: (b) => this.show(b),
       onChoose: () => this.place(),
     });
-    this.list.search.placeholder = "Search design blocks: name, description, or keywords";
+    this.list.search.placeholder = "Search name, description, or keywords";
     this.list.empty = () => this.nothing();
     this.canvas = h("canvas", { role: "img" });
     this.image = h("img", { className: "sym-preview", alt: "" });
@@ -188,7 +188,7 @@ export class DesignBlockChooser {
     if (query && this.deps.library.blocks.length) return [document.createTextNode(`No design block matches “${query}”.`)];
     const { manage } = this.deps;
     return [
-      h("p", { text: "No design blocks yet. A design block is a piece of a design to use again: select it and save it as a block." }),
+      h("p", { text: "No design blocks yet. Save part of a design as a block to use it again, or add a library that has some." }),
       ...(manage
         ? [
             button("Add a Library…", () => {
@@ -248,7 +248,9 @@ export class DesignBlockChooser {
     if (this.deps.half === "sheet") {
       if (this.imageUrl) URL.revokeObjectURL(this.imageUrl);
       this.imageUrl = svg && URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
-      this.image.src = this.imageUrl || "data:,";
+      // (an image without a source, shown as an empty box, not as a broken picture)
+      if (this.imageUrl) this.image.src = this.imageUrl;
+      else this.image.removeAttribute("src");
       this.image.alt = svg ? label : "";
       return;
     }
@@ -283,10 +285,10 @@ export class DesignBlockChooser {
       }
       this.list.search.focus();
     };
-    const keep = button("Cancel", done);
+    const keep = button("Keep", done);
     this.confirm.replaceChildren(
       h("p", { className: "dlg-question", text: `Delete ${partId(b)}? What was placed from it stays.` }),
-      h("div", { className: "dlg-actions" }, keep, button("Delete", () => void run(), "danger")),
+      h("div", { className: "dlg-actions" }, keep, button("Delete", () => void run(), "danger-btn")),
     );
     this.confirm.hidden = false;
     keep.focus();
@@ -427,7 +429,7 @@ export async function saveDesignBlock({ library, half, sources, status }: BlockD
     const b = existing();
     const other = half === "sheet" ? "layout" : "schematic";
     const keeps = b?.[half === "sheet" ? "layout" : "sheet"] ? ` and keeps its ${other}` : "";
-    note.textContent = b ? `${partId(b)} is there already. Saving ${b[half] ? `replaces its ${noun}` : `adds this ${noun}`}${keeps}.` : "";
+    note.textContent = b ? `${partId(b)} already exists. Saving ${b[half] ? `replaces its ${noun}` : `adds this ${noun}`}${keeps}.` : "";
     note.hidden = !b;
     shell.ok.textContent = !b ? "Save" : b[half] ? "Replace" : "Add to Block";
     if ((fresh || b !== shown) && !details.touched) details.set(b ? { description: b.descr, keywords: b.keywords, fields: b.fields } : { description: "", keywords: "", fields: suggested });
@@ -489,7 +491,7 @@ export async function saveDesignBlock({ library, half, sources, status }: BlockD
     const what = new Segmented<string>("Save", all.map((s, i) => [String(i), s.label]), "0", (i) => void use(all[Number(i)]));
     what.el.classList.add("compact", "wrap");
     shell.body.append(what.el);
-  }
+  } else shell.body.append(h("p", { className: "dlg-note", text: HALF[half].whole }));
   shell.body.append(...details.el, ...picker.el, note);
   shell.open();
   picker.start();

@@ -143,7 +143,7 @@ try {
       }));
     const board = await read();
     await page.screenshot({ path: join(out, "g6-overlay.png") });
-    await page.click("#shortcuts-dialog [role=radio]:not([aria-checked=true])");
+    await page.click('#shortcuts-dialog [role=radio]:text-is("Schematic")');
     const sch = await read();
     await page.keyboard.press("Escape");
     const closed = await page.evaluate(() => !document.querySelector("#shortcuts-dialog").open);

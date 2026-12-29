@@ -736,6 +736,10 @@ body:not(.collab) .inspector {
   color: var(--text);
 }
 
+.layer-chip:empty {
+  display: none;
+}
+
 .layer-chip-dot {
   width: 8px;
   height: 8px;
@@ -1940,6 +1944,20 @@ body.only-3d #selection-panel {
 }
 
 /* (Beside the 3D view's settings the dock scrolls, so that some layers always show) */
+body.only-3d :is(.not-3d, #polar-toggle),
+body:not(.only-3d) .only-in-3d {
+  display: none;
+}
+
+/* Beside the board, its layers come first */
+body.showing-3d:not(.only-3d) .view3d-panel {
+  order: 1;
+}
+
+body.showing-3d:not(.only-3d) .view3d-panel ~ .dock-section:not(.layers-section) {
+  order: 2;
+}
+
 body.showing-3d .right-dock {
   overflow-y: auto;
 }
@@ -2443,6 +2461,7 @@ body.showing-3d .layers-section {
   display: flex;
   align-items: center;
   gap: 5px;
+  min-width: 0;
 }
 
 .entry-box input {
@@ -2504,7 +2523,7 @@ body.showing-3d .layers-section {
   height: 16px;
   flex: none;
   border-radius: 999px;
-  background: var(--border);
+  background: color-mix(in srgb, var(--muted) 45%, var(--panel));
   transition: background 0.15s;
 }
 

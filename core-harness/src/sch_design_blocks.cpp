@@ -40,7 +40,7 @@ using json = nlohmann::json;
 namespace
 {
 
-const char* const NESTED = "Design blocks with nested sheets are not supported.";
+const char* const NESTED = "A design block can't have sheets in it. Select items other than sheets, or save a sheet that has none.";
 
 
 std::string utf8( const wxString& aStr )

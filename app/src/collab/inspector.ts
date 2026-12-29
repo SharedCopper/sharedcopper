@@ -325,7 +325,7 @@ export class PropertiesInspector {
   }
 
   private renderOtherItem(info: ItemInfo) {
-    const title = info.class === "PAD" ? `Pad ${info.number ?? ""}`.trim() : info.type;
+    const title = info.class === "PAD" ? `Pad ${info.number ?? ""}`.trim() : info.class === "PCB_GROUP" && info.name ? `Group “${info.name}”` : info.type;
     $("item-props-type").textContent = title;
     this.setLayerChip($("item-layer-chip"), info.layer || []);
 

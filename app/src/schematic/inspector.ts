@@ -50,7 +50,7 @@ const ATTRIBUTES: [SchAttribute, string][] = [
   ["excludeFromBOM", "Exclude from Bill of Materials"],
   ["excludeFromBoard", "Exclude from Board"],
   ["excludeFromPosFiles", "Exclude from Position Files"],
-  ["dnp", "Do not Populate"],
+  ["dnp", "Do not populate"],
 ];
 
 export class SchematicInspector {
