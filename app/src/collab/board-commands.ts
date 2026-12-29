@@ -4,14 +4,13 @@
 // Swap, and a track's layer, for the board and the footprint editor. The core says which ones fit the selection
 // (edit.v1.CommandState, by KiCad's own conditions) and what each takes from it (select.v1.ForAction); the work is KiCad's
 // (core-harness/src/board_commands.h). The commands that need values ask first, and remember them for the session
-// (board-command-dialogs.ts). Each is one commit: one op group, one undo step.
+// (board-command-dialogs.ts). Each is one commit: one op group, one undo step. The ones that move or ask for points are
+// in move-commands.ts.
 
-import type { CoreClient } from "../client";
 import type { BoardCommandName, BoardCommandRequest, BoardCommandResult, ItemInfo, SelectionAction, SelectionCommand, ZonesFromItemsRequest } from "../protocol";
 import type { MenuEntry, MenuItem } from "./menu";
 import type { BoardCommandDialogs } from "./board-command-dialogs";
-import type { ToolSession } from "./session";
-import type { SelectMoveTool } from "./tools";
+import { isMoveCommand, MoveCommands, type MoveCommandDeps } from "./move-commands";
 
 type Point = { x: number; y: number };
 type Layer = { id: number; name: string };
@@ -19,12 +18,8 @@ type Layer = { id: number; name: string };
 /** What a request says besides the items, which the command takes from the selection. */
 export type CommandValues = BoardCommandRequest extends infer R ? (R extends unknown ? Omit<R, "items"> : never) : never;
 
-export interface BoardCommandDeps {
-  client: CoreClient;
-  session: ToolSession;
-  tool: SelectMoveTool;
+export interface BoardCommandDeps extends MoveCommandDeps {
   dialogs: BoardCommandDialogs;
-  status(text: string): void;
   /** The copper layers, front to back. */
   copperLayers(): Layer[];
   /** Where new graphics go. */
@@ -77,6 +72,10 @@ const entry = (name: string, label: string, more: Partial<MenuEntry> = {}): Menu
 
 /** The menu entries that fit the selection, by where a menu has them. */
 export interface CommandMenus {
+  /** Move, and the other ways to move. */
+  move: MenuItem[];
+  /** Copy with Reference: beside Copy. */
+  copy: MenuItem[];
   /** Mirror and Swap: beside Rotate and Flip. */
   transform: MenuItem[];
   /** Shape Modification and Create from Selection. */
@@ -87,8 +86,15 @@ export interface CommandMenus {
   remove: MenuItem[];
 }
 
+/** Copy with Reference…, for any menu that has Copy. */
+export const COPY_WITH_REFERENCE = entry("copyWithReference", "Copy with Reference…");
+
 export class BoardCommands {
-  constructor(private readonly d: BoardCommandDeps) {}
+  readonly moves: MoveCommands;
+
+  constructor(private readonly d: BoardCommandDeps) {
+    this.moves = new MoveCommands(d);
+  }
 
   /** What the selection's menu has of these commands. */
   async menus(): Promise<CommandMenus> {
@@ -108,10 +114,17 @@ export class BoardCommands {
       items.length ? [{ id: `${PREFIX}${name}-menu`, label, icon, submenu: items }] : [];
 
     const mirror: MenuItem[] = fits.has("mirror")
-      ? [entry("mirror:h", "Mirror Horizontally", { icon: "mirrorH" }), entry("mirror:v", "Mirror Vertically", { icon: "mirrorV" })]
+      ? [
+          entry("mirror:h", "Mirror Horizontally", { icon: "mirrorH" }),
+          entry("mirror:v", "Mirror Vertically", { icon: "mirrorV" }),
+          entry("mirrorLine", "Mirror About a Line…", { icon: "line" }),
+        ]
       : [];
+    const moves = this.moves.menu(this.d.tool.selectedItems, fits.has("selectUnconnected")).map((e) => ({ ...e, id: PREFIX + e.id }));
     const layers = this.trackLayers();
     return {
+      move: menu("move", "Move", "position", moves),
+      copy: this.d.tool.selection.length ? [COPY_WITH_REFERENCE] : [],
       transform: [...mirror, ...some([entry("swap", "Swap Positions", { key: "Alt+S", icon: "swap" })])],
       shape: [
         ...menu(
@@ -186,7 +199,8 @@ export class BoardCommands {
     const name = id.slice(PREFIX.length);
     const { tool } = this.d;
     if (at) tool.pointer = at;
-    if (name.startsWith(LAYER)) await this.apply({ command: "trackLayer", layer: Number(name.slice(LAYER.length)) });
+    if (isMoveCommand(name)) await this.moves.run(name);
+    else if (name.startsWith(LAYER)) await this.apply({ command: "trackLayer", layer: Number(name.slice(LAYER.length)) });
     else if (name === "mirror:h" || name === "mirror:v") await this.mirror(name === "mirror:v");
     else if (name === "routeSelected" || name === "routeOtherEnd") this.d.routeSelected?.(name === "routeOtherEnd");
     else if (name === "deleteFull") await tool.deleteFullTrack();

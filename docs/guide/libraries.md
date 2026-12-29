@@ -326,7 +326,8 @@ Click a pad to select it, or drag a box around several. `Shift` adds to the sele
 properties of what's selected. With several pads selected, a change there goes to all of them. Right-click for the
 commands. Most keys are KiCad's:
 
-- `M`, or drag: move the selection. Hold `Shift` (not `Ctrl`, as in KiCad) to ignore the grid.
+- `M`, or drag: move the selection. It snaps to the grid, and to pads and graphics. Hold `Shift` to snap only to the grid,
+  or `Ctrl` to leave the grid. **Move** in the right-click menu has more [ways to move](board-editor.md#move).
 - `R` and `Shift+R`: rotate. `F` (**Change Side / Flip**): flip to the other side. They also work while you move or
   place a pad.
 - `E`, or a double click: [**Pad Properties**](board-editor.md#pad-properties), as on a board, but without a net.

@@ -102,6 +102,9 @@
  *   collabFingerprint(h, kiid)
  *   editDragBegin(h, kiidsJson), editDragMove(h, dxNm, dyNm) -> "" or where constraints hold the items
  *     ("[dx, dy]"), editDragEnd(h) -> ops, editDragCancel(h)
+ *   editDragAim(h, json {x, y, origin?, pack?}), editDragTo(h, x, y, mods) -> [dx, dy]: the same, following a pointer
+ *     (move_aim.h: the grid, other items' points),
+ *   editPickPoint(h, json) -> {"ok","x","y"}, editPickEnd(h): a point picked on the board (move_aim.h),
  *   editDragRotate(h, degrees, xNm, yNm), editDragFlip(h, xNm, yNm) -> {"ok","bbox"} (R / F mid-drag)
  *   editDelete(h, kiidsJson) -> ops; editSetProps(h, kiid, valuesJson) -> ops
  *   editLock(h, kiidsJson, "toggle" | "lock" | "unlock") -> ops
@@ -165,6 +168,7 @@
  *
  * Basics (basics.h): editRotate(h, kiidsJson, degrees), editFlip(h, kiidsJson) -> ops,
  *   editMirror(h, kiidsJson, vertical) -> ops,
+ *   editMirrorLine(h, kiidsJson, x1, y1, x2, y2), editCopyFrom(h, kiidsJson, x, y) (relative to a picked point),
  *   editCopy(h, kiidsJson) -> {text}, editPaste(h, text, x, y, mode), editPasteDrag(h, text, x, y, mode) -> {kiids}
  *     (the copy follows the pointer: editDragMove, then editDragEnd -> paste and move as one group)
  *
@@ -193,6 +197,7 @@
 #include "mcad.h"
 #include "basics.h"
 #include "board_commands.h"
+#include "move_aim.h"
 #include "placement.h"
 #include "collab.h"
 #include "decoupling.h"
@@ -767,6 +772,10 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "collabFingerprint", &SHAREDCOPPER::CollabFingerprint );
     emscripten::function( "editDragBegin", &SHAREDCOPPER::EditDragBegin );
     emscripten::function( "editDragMove", &SHAREDCOPPER::EditDragMove );
+    emscripten::function( "editDragAim", &SHAREDCOPPER::EditDragAim );
+    emscripten::function( "editDragTo", &SHAREDCOPPER::EditDragTo );
+    emscripten::function( "editPickPoint", &SHAREDCOPPER::EditPickPoint );
+    emscripten::function( "editPickEnd", &SHAREDCOPPER::EditPickEnd );
     emscripten::function( "editDragRotate", &SHAREDCOPPER::EditDragRotate );
     emscripten::function( "editDragFlip", &SHAREDCOPPER::EditDragFlip );
     emscripten::function( "editDragEnd", &SHAREDCOPPER::EditDragEnd );
@@ -858,6 +867,8 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "editFlip", &SHAREDCOPPER::EditFlip );
     emscripten::function( "editGroup", &SHAREDCOPPER::EditGroup );
     emscripten::function( "editCopy", &SHAREDCOPPER::EditCopy );
+    emscripten::function( "editCopyFrom", &SHAREDCOPPER::EditCopyFrom );
+    emscripten::function( "editMirrorLine", &SHAREDCOPPER::EditMirrorLine );
     emscripten::function( "editPaste", &SHAREDCOPPER::EditPaste );
 
     emscripten::function( "editAlign", &SHAREDCOPPER::EditAlign );

@@ -10,12 +10,12 @@ expandConnection() only writes to the status bar if there is a frame.
 
 Assisted-by: Claude Code
 ---
- pcbnew/tools/pcb_selection_tool.cpp | 50 +++++++++++++++++++++++++----
- pcbnew/tools/pcb_selection_tool.h   | 20 ++++++++++++
- 2 files changed, 64 insertions(+), 6 deletions(-)
+ pcbnew/tools/pcb_selection_tool.cpp | 51 +++++++++++++++++++++++++----
+ pcbnew/tools/pcb_selection_tool.h   | 20 +++++++++++
+ 2 files changed, 65 insertions(+), 6 deletions(-)
 
 diff --git a/pcbnew/tools/pcb_selection_tool.cpp b/pcbnew/tools/pcb_selection_tool.cpp
-index 72b6550dcc37ebf8a5f864541aa706b1c4a0ecce..10cfaa05c34d3891f41484e78652f19ddae602af 100644
+index 72b6550dcc37ebf8a5f864541aa706b1c4a0ecce..67764e4c3b47ba92903b6d4bc38759ab00d4dccf 100644
 --- a/pcbnew/tools/pcb_selection_tool.cpp
 +++ b/pcbnew/tools/pcb_selection_tool.cpp
 @@ -2262,8 +2262,9 @@ int PCB_SELECTION_TOOL::unrouteSelected( const TOOL_EVENT& aEvent )
@@ -62,7 +62,7 @@ index 72b6550dcc37ebf8a5f864541aa706b1c4a0ecce..10cfaa05c34d3891f41484e78652f19d
  
      // Inform other potentially interested tools
      m_toolMgr->ProcessEvent( EVENTS::SelectedEvent );
-@@ -2526,6 +2530,40 @@ int PCB_SELECTION_TOOL::expandConnection( const TOOL_EVENT& aEvent )
+@@ -2526,6 +2530,41 @@ int PCB_SELECTION_TOOL::expandConnection( const TOOL_EVENT& aEvent )
  }
  
  
@@ -85,6 +85,7 @@ index 72b6550dcc37ebf8a5f864541aa706b1c4a0ecce..10cfaa05c34d3891f41484e78652f19d
 +        { &PCB_ACTIONS::selectSameSheet, &PCB_SELECTION_TOOL::selectSameSheet },
 +        { &PCB_ACTIONS::unrouteSelected, &PCB_SELECTION_TOOL::unrouteSelected },
 +        { &PCB_ACTIONS::unrouteSegment, &PCB_SELECTION_TOOL::unrouteSegment },
++        { &PCB_ACTIONS::grabUnconnected, &PCB_SELECTION_TOOL::grabUnconnected },
 +    };
 +
 +    for( const auto& [action, handler] : handlers )

@@ -13,6 +13,7 @@ import type { CoreClient } from "../client";
 import type {
   ActionItems,
   ConstraintRow,
+  DragAim,
   DesignBlockPlacement,
   DesignBlockRef,
   EnteredGroup,
@@ -37,27 +38,24 @@ import type { PointEditor } from "./point-edit";
 type Point = { x: number; y: number };
 type Box = [number, number, number, number];
 
-/** A drag-move in progress: offsets are totals from the press point; box is for the presence preview. */
+/** A drag-move in progress. The core has the items where KiCad's move would for the pointer: on the grid, at other items'
+ *  points, as far as geometric constraints let them (DragAt says where). */
 interface MoveDrag {
-  start: Point;
+  /** The pointer. */
+  at: Point;
   kiids: string[];
+  /** Where the items began, for the presence preview. */
   box: Box;
   began: Promise<boolean>;
-  dx: number;
-  dy: number;
   hover: boolean;
-  /** Geometric constraints may hold the items short of the pointer: the core says where they are (DragAt). */
-  led?: boolean;
 }
 
-/** Moves snap to the page's grid setting (nm). */
-let GRID = 50_000;
-const snap = (v: number) => Math.round(v / GRID) * GRID;
+/** What of the items jumps to the pointer when they are picked up (nothing: they keep their distance), and whether
+ *  footprints are put side by side first. */
+export type PickUp = Pick<DragAim, "origin" | "pack">;
 
-/** The grid moves snap to (the page's grid select). */
-export function setMoveGrid(nm: number) {
-  if (nm > 0) GRID = nm;
-}
+/** How a move that follow() began ended. */
+export type MoveEnd = "dropped" | "cancelled" | "skipped";
 
 /** pcbnew's long click (ADVANCED_CFG::m_DisambiguationMenuDelay, 500 ms by default). */
 export const DISAMBIGUATION_DELAY_MS = 500;
@@ -241,6 +239,10 @@ export class SelectMoveTool implements ToolHandler {
   private kbd: "move" | "drag" | null = null;
   /** The click that dropped a keyboard move is not a selection click. */
   private swallowClick = false;
+  /** When that click was: a second one right after it isn't a double click on the board. */
+  private droppedAt = -Infinity;
+  /** follow() waits for the end of its move. */
+  private ended: ((how: MoveEnd) => void) | null = null;
   private areaMoves: MoveQueue | null = null;
   private lastPresence = 0;
   /** The page's panels have the latest selection (setSelection() publishes asynchronously). */
@@ -258,13 +260,17 @@ export class SelectMoveTool implements ToolHandler {
     this.session = session;
     this.callbacks = callbacks;
     this.menu = new PopupMenu(host);
-    const track = (e: KeyboardEvent) => (this.heldMods = modsOf(e));
+    const track = (e: KeyboardEvent) => {
+      const mods = modsAfterKey(e);
+      if (mods === this.heldMods) return;
+      this.heldMods = mods;
+      // (Shift and Ctrl change what a move snaps to, wherever the pointer rests)
+      if (this.drag) this.dragTo(this.drag);
+    };
     window.addEventListener("keydown", track, true);
     window.addEventListener("keyup", track, true);
     core.on("sharedcopper.edit.v1.DragAt", ({ dx, dy }) => {
-      if (!this.drag) return;
-      this.drag.led = true;
-      this.showDrag(this.drag, dx, dy);
+      if (this.drag) this.showDrag(this.drag, dx, dy);
     });
   }
 
@@ -277,6 +283,7 @@ export class SelectMoveTool implements ToolHandler {
     if (this.kbd) {
       // pcbnew: the click that ends an interactive move drops the items there
       this.swallowClick = true;
+      this.droppedAt = e.timeStamp;
       void this.dropKeyboardDrag(world);
       return Promise.resolve(false);
     }
@@ -342,6 +349,7 @@ export class SelectMoveTool implements ToolHandler {
 
   doubleClick(world: Point, e: MouseEvent) {
     this.longPress.stop();
+    if (this.kbd || e.timeStamp - this.droppedAt < DISAMBIGUATION_DELAY_MS) return;
     const mods = modsOf(e);
     const css = this.cssOf(world);
     void this.step({ kind: "double", x: world.x, y: world.y, mods }, css, () =>
@@ -430,12 +438,13 @@ export class SelectMoveTool implements ToolHandler {
       this.rdrag.moves.push({ x: world.x, y: world.y });
       return;
     }
-    const d = this.drag;
-    if (!d) return;
-    d.dx = snap(world.x - d.start.x);
-    d.dy = snap(world.y - d.start.y);
-    this.core.notify("sharedcopper.edit.v1.DragMove", { dx: d.dx, dy: d.dy });
-    if (!d.led) this.showDrag(d, d.dx, d.dy);
+    if (!this.drag) return;
+    this.drag.at = world;
+    this.dragTo(this.drag);
+  }
+
+  private dragTo({ at }: MoveDrag) {
+    this.core.notify("sharedcopper.edit.v1.DragTo", { x: at.x, y: at.y, mods: this.heldMods });
   }
 
   /** A move's items at (dx, dy) from where they began, to the other clients. */
@@ -473,12 +482,14 @@ export class SelectMoveTool implements ToolHandler {
     }
     const d = this.drag;
     if (!d) return;
-    this.dragMove(world);
+    d.at = world;
+    // (the keys may be up by the time it lands)
+    const to = { x: world.x, y: world.y, mods: this.heldMods };
     this.drag = null;
     this.session.presence({ drag: null });
     if (await d.began) {
       await this.session.endDrag(() => {
-        this.core.notify("sharedcopper.edit.v1.DragMove", { dx: d.dx, dy: d.dy });
+        this.core.notify("sharedcopper.edit.v1.DragTo", to);
         return this.core.request("sharedcopper.edit.v1.DragEnd", {});
       });
     }
@@ -635,11 +646,35 @@ export class SelectMoveTool implements ToolHandler {
     return a;
   }
 
+  /**
+   * The items follow the pointer as with M, until a click drops them, Esc puts them back, or skip() does. @a how: what
+   * they are picked up by.
+   */
+  async follow(kiids: string[], hover: boolean, how: PickUp = {}): Promise<MoveEnd> {
+    if (this.drag || this.rdrag || this.kbd) return "cancelled";
+    this.kbd = "move";
+    const end = new Promise<MoveEnd>((resolve) => (this.ended = resolve));
+    this.startMove(this.pointer, kiids, hover, how);
+    return end;
+  }
+
+  /** The items that follow the pointer go back; how it ended is for the one who had them follow it. */
+  async skip() {
+    if (this.kbd && this.ended) await this.cancelKeyboardDrag("skipped");
+  }
+
+  private end(how: MoveEnd) {
+    const { ended } = this;
+    this.ended = null;
+    ended?.(how);
+  }
+
   private async dropKeyboardDrag(world: Point) {
     this.kbd = null;
     const { again } = this;
     this.again = null;
     await this.dragEnd(world);
+    this.end("dropped");
     if (again) await again(this.pointer);
     else this.placingOver((block) => `Placed ${block}`);
   }
@@ -650,7 +685,7 @@ export class SelectMoveTool implements ToolHandler {
     this.placed = null;
   }
 
-  private async cancelKeyboardDrag() {
+  private async cancelKeyboardDrag(how: MoveEnd = "cancelled") {
     this.kbd = null;
     this.again = null;
     this.placingOver(() => "");
@@ -681,6 +716,7 @@ export class SelectMoveTool implements ToolHandler {
       }
       await this.endAction(rd.hover);
     }
+    this.end(how);
   }
 
   /** What the core's EDIT_TOOL action takes (the selection, or the item under the pointer). */
@@ -762,14 +798,24 @@ export class SelectMoveTool implements ToolHandler {
   async copySelection(action: SelectionAction = "copy") {
     const a = await this.forAction(action);
     if (!a?.items?.length) return null;
-    const r = await this.core.request("sharedcopper.edit.v1.Copy", { kiids: a.items });
+    const r = await this.copyItems(a.items);
     if (a.hover) await this.endAction(true);
+    if (r.ok && action === "copy") this.sayCopied(r.count);
+    return r;
+  }
+
+  /** @a from: the point a paste puts at the pointer (else the middle of the items). */
+  async copyItems(kiids: string[], from?: Point) {
+    const r = await this.core.request("sharedcopper.edit.v1.Copy", { kiids, from: from && [from.x, from.y] });
     if (!r.ok) return r;
     this.clipboard = r.text;
     // The system clipboard too (pastes into pcbnew), without waiting: it may need a permission
     void navigator.clipboard?.writeText(r.text).catch(() => undefined);
-    if (action === "copy") this.callbacks.onMessage?.(`Copied ${r.count} item${r.count === 1 ? "" : "s"}`);
     return r;
+  }
+
+  sayCopied(count: number) {
+    this.callbacks.onMessage?.(`Copied ${count} item${count === 1 ? "" : "s"}`);
   }
 
   /** Ctrl+X: the copy, then Delete. */
@@ -811,16 +857,15 @@ export class SelectMoveTool implements ToolHandler {
 
   /** What @a begin places at @a at follows the pointer from there. @a what: "paste", for "Can't paste". */
   private async placing(at: Point, what: string, begin: (p: Point) => Promise<{ ok: boolean; error?: string; kiids?: string[]; notice?: string }>) {
-    const p = { x: snap(at.x), y: snap(at.y) };
-    // Set up now so pointer moves while the paste lands are kept; the drag's offsets are from p
-    const d: MoveDrag = { start: p, kiids: [], box: [0, 0, 0, 0], began: Promise.resolve(false), dx: 0, dy: 0, hover: false };
+    // Set up now so pointer moves while the paste lands are kept
+    const d: MoveDrag = { at, kiids: [], box: [0, 0, 0, 0], began: Promise.resolve(false), hover: false };
     this.drag = d;
     this.kbd = "move";
     let result: { ok: boolean; error?: string } = { ok: false };
     d.began = (async () => {
       let kiids: string[] = [];
       const r = await this.session.beginDrag(async () => {
-        const r = await begin(p);
+        const r = await begin(at);
         kiids = r.kiids ?? [];
         if (r.notice) this.callbacks.onMessage?.(r.notice);
         return r;
@@ -835,7 +880,7 @@ export class SelectMoveTool implements ToolHandler {
       d.kiids = kiids;
       d.box = await this.boxOf(d.kiids);
       await this.select(d.kiids);
-      this.core.notify("sharedcopper.edit.v1.DragMove", { dx: d.dx, dy: d.dy });
+      this.dragTo(d);
       return true;
     })();
     await d.began;
@@ -1051,35 +1096,43 @@ export class SelectMoveTool implements ToolHandler {
     );
   }
 
-  private startMove(start: Point, kiids: string[], hover: boolean) {
+  private startMove(start: Point, kiids: string[], hover: boolean, how: PickUp = {}) {
     // Set up synchronously so later moves don't start a second drag; the core drag begins once the
-    // box for the presence preview is read. Offsets are totals from the press point.
-    const d = { start, kiids, box: [0, 0, 0, 0] as Box, began: Promise.resolve(false), dx: 0, dy: 0, hover };
+    // box for the presence preview is read.
+    const d: MoveDrag = { at: start, kiids, box: [0, 0, 0, 0], began: Promise.resolve(false), hover };
     this.drag = d;
     d.began = (async () => {
       d.box = await this.boxOf(kiids);
-      const r = await this.session.beginDrag(() => this.core.request("sharedcopper.edit.v1.DragBegin", { kiids }));
-      if (!r.ok) {
-        this.callbacks.onMessage?.(`Can't move: ${r.error}`);
-        return false;
+      const r = await this.session.beginDrag(async () => {
+        const begun = await this.core.request("sharedcopper.edit.v1.DragBegin", { kiids, aim: { x: start.x, y: start.y, ...how } });
+        if (begun.bbox) d.box = begun.bbox;
+        return begun;
+      });
+      if (r.ok) {
+        this.dragTo(d);
+        return true;
       }
-      this.core.notify("sharedcopper.edit.v1.DragMove", { dx: d.dx, dy: d.dy });
-      return true;
+      this.callbacks.onMessage?.(`Can't move: ${r.error}`);
+      // (nothing follows the pointer, and nothing waits for a click to drop it)
+      if (this.drag === d) {
+        this.drag = null;
+        this.kbd = null;
+        this.end("cancelled");
+      }
+      return false;
     })();
   }
 
   /**
-   * R / F while dragging, as pcbnew's move: the dragged items turn or flip about the cursor (the
-   * press point on the grid plus the offset so far) within the drag, which commits them with the
-   * move as one change; the core recomputes their ratsnest.
+   * R / F while dragging, as pcbnew's move: the dragged items turn or flip about the point they are held by within the
+   * drag, which commits them with the move as one change; the core recomputes their ratsnest.
    */
   private async transformDrag(d: MoveDrag, kind: "rotate" | "flip", degrees = 0) {
     if (!(await d.began) || this.drag !== d) return null;
-    const at = { x: snap(d.start.x) + d.dx, y: snap(d.start.y) + d.dy };
     const r =
       kind === "rotate"
-        ? await this.core.request("sharedcopper.edit.v1.DragRotate", { degrees, ...at })
-        : await this.core.request("sharedcopper.edit.v1.DragFlip", at);
+        ? await this.core.request("sharedcopper.edit.v1.DragRotate", { degrees })
+        : await this.core.request("sharedcopper.edit.v1.DragFlip", {});
     if (!r.ok) this.callbacks.onMessage?.(`Can't ${kind}: ${r.error}`);
     else if (r.bbox) d.box = r.bbox;
     return r;

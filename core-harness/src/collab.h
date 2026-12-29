@@ -67,13 +67,24 @@ std::string EditDragBegin( int aBoard, const std::string& aKiidsJson );
 /// short of (@a aDx, @a aDy), else "".
 std::string EditDragMove( int aBoard, double aDx, double aDy );
 
+/// The drag follows a pointer from here (move_aim.h: the grid, and other items' points), which is at {"x", "y"} now.
+/// "origin": [x, y], or "item" for the item's position, is the point that jumps to it; without one the items keep their
+/// distance from it. "pack": the footprints are first put side by side (EDIT_TOOL::PackAndMoveFootprints()).
+/// {"ok", "bbox"? (of the packed ones)} or an error.
+std::string EditDragAim( int aBoard, const std::string& aJson );
+/// The pointer is at (@a aX, @a aY); @a aMods: 1 Shift (no snapping to items), 2 Ctrl (off the grid). Returns where the
+/// items are: "[dx, dy]" from where they began, or "" without a drag that has an aim.
+std::string EditDragTo( int aBoard, double aX, double aY, int aMods );
+/// The board's view goes: what a drag or a picked point draws in it does too.
+void DragViewChanged( int aBoard );
+
 /// (Geometric constraints, constraint_solve.h: what is constrained to the items follows within the drag's
 /// commit, and the items stop where their constraints hold them. The drop's result then may carry "notice",
 /// pcbnew's warning about constraints the edit left unsatisfied, as may the edits below.)
 
 /// R and F during the drag, as in pcbnew's move: the dragged items turn by @a aDegrees
-/// (counter-clockwise) about the move's reference point (@a aX, @a aY: the cursor, nm), or flip
-/// about it (several items: about the centre of their box), within the drag's commit; the moving
+/// (counter-clockwise) about the move's reference point (EditDragAim()'s, or without it the cursor: @a aX,
+/// @a aY, nm), or flip about it (several items: about the centre of their box), within the drag's commit; the moving
 /// ratsnest is computed again. {"ok", "bbox"} (the items' box less the drag's offset) or an error.
 std::string EditDragRotate( int aBoard, double aDegrees, double aX, double aY );
 std::string EditDragFlip( int aBoard, double aX, double aY );

@@ -452,9 +452,11 @@ std::string SHAREDCOPPER::EditFlip( int aBoard, const std::string& aKiidsJson )
 }
 
 
-std::string SHAREDCOPPER::EditMirror( int aBoard, const std::string& aKiidsJson, bool aVertical )
+/// EDIT_TOOL::Mirror and MirrorInteractive, about @a aAxisOf the items
+static std::string mirrorAbout( int aBoard, const std::string& aKiidsJson,
+                                const std::function<SEG( const std::vector<BOARD_ITEM*>& )>& aAxisOf )
 {
-    BOARD* board = GetBoard( aBoard );
+    BOARD* board = SHAREDCOPPER::GetBoard( aBoard );
 
     if( !board )
         return errorJson( "bad board handle" ).dump();
@@ -464,16 +466,18 @@ std::string SHAREDCOPPER::EditMirror( int aBoard, const std::string& aKiidsJson,
     if( std::string err = resolveAll( board, aKiidsJson, items, false, false, true ); !err.empty() )
         return errorJson( "mirror: " + err ).dump();
 
-    const SEG    axis = MIRROR_AXIS( pivotOf( aBoard, items ),
-                                     aVertical ? FLIP_DIRECTION::TOP_BOTTOM : FLIP_DIRECTION::LEFT_RIGHT );
+    const SEG    axis = aAxisOf( items );
     MIRROR_SKIPS skips;
+
+    if( axis.A == axis.B )
+        return errorJson( "mirror: the line's ends are the same point" ).dump();
 
     json r = SHAREDCOPPER::PushEdit(
             aBoard,
             [&]( BOARD_COMMIT& c )
             {
                 skips = MirrorItems( items, axis, c );
-                SolveAfterMove( board, items, c );
+                SHAREDCOPPER::SolveAfterMove( board, items, c );
             },
             _( "Mirror" ) );
 
@@ -487,14 +491,39 @@ std::string SHAREDCOPPER::EditMirror( int aBoard, const std::string& aKiidsJson,
         r["message"] = utf8( _( "Groups containing footprints or other items that cannot be "
                                 "mirrored were skipped." ) );
     }
+    else if( skips.items > 0 )
+    {
+        r["message"] = utf8( _( "Items that cannot be mirrored about an arbitrary axis were skipped." ) );
+    }
 
     return withNotice( r, board, items ).dump();
 }
 
 
-std::string SHAREDCOPPER::EditCopy( int aBoard, const std::string& aKiidsJson )
+std::string SHAREDCOPPER::EditMirror( int aBoard, const std::string& aKiidsJson, bool aVertical )
 {
-    BOARD* board = GetBoard( aBoard );
+    return mirrorAbout( aBoard, aKiidsJson,
+                        [&]( const std::vector<BOARD_ITEM*>& aItems )
+                        {
+                            return MIRROR_AXIS( pivotOf( aBoard, aItems ), aVertical ? FLIP_DIRECTION::TOP_BOTTOM
+                                                                                     : FLIP_DIRECTION::LEFT_RIGHT );
+                        } );
+}
+
+
+std::string SHAREDCOPPER::EditMirrorLine( int aBoard, const std::string& aKiidsJson, double aX1, double aY1, double aX2,
+                                          double aY2 )
+{
+    const SEG axis( VECTOR2I( KiROUND( aX1 ), KiROUND( aY1 ) ), VECTOR2I( KiROUND( aX2 ), KiROUND( aY2 ) ) );
+
+    return mirrorAbout( aBoard, aKiidsJson, [&]( const std::vector<BOARD_ITEM*>& ) { return axis; } );
+}
+
+
+/// The items as text, relative to @a aFrom or else their centre
+static std::string copyItems( int aBoard, const std::string& aKiidsJson, const std::optional<VECTOR2I>& aFrom )
+{
+    BOARD* board = SHAREDCOPPER::GetBoard( aBoard );
 
     if( !board )
         return errorJson( "bad board handle" ).dump();
@@ -515,7 +544,7 @@ std::string SHAREDCOPPER::EditCopy( int aBoard, const std::string& aKiidsJson )
 
     // pcbnew copies relative to a reference point the user picks or the selection's anchor; the
     // centre of the selection is what "paste at the pointer" then puts under the pointer
-    selection.SetReferencePoint( bb.GetCenter() );
+    selection.SetReferencePoint( aFrom.value_or( bb.GetCenter() ) );
 
     wxString     text;
     CLIPBOARD_IO io;
@@ -528,6 +557,18 @@ std::string SHAREDCOPPER::EditCopy( int aBoard, const std::string& aKiidsJson )
     j["text"] = utf8( text );
     j["count"] = items.size();
     return j.dump();
+}
+
+
+std::string SHAREDCOPPER::EditCopy( int aBoard, const std::string& aKiidsJson )
+{
+    return copyItems( aBoard, aKiidsJson, std::nullopt );
+}
+
+
+std::string SHAREDCOPPER::EditCopyFrom( int aBoard, const std::string& aKiidsJson, double aX, double aY )
+{
+    return copyItems( aBoard, aKiidsJson, VECTOR2I( KiROUND( aX ), KiROUND( aY ) ) );
 }
 
 

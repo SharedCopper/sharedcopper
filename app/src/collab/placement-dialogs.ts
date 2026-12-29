@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // pcbnew's placement dialogs on KiCad's code in the core (core-harness/src/placement.h, KiCad patch
-// 0035): Move Exactly (Shift+M; Ctrl+M too), Position Relative To (Shift+P) and Create Array (Ctrl+T).
+// 0035): Move Exactly (Shift+M; Ctrl+M too), Position Relative To (Shift+P), Set Offset Between Points and Create Array
+// (Ctrl+T).
 // Each takes the items KiCad's tool would (select.v1.ForAction with the tool's client filter) and
 // applies as one commit: one op group, one undo step. Polar entries are converted with KiCad's own
 // functions (edit.v1.Polar). As in pcbnew, each dialog remembers its last entries for the session.
@@ -11,14 +12,12 @@ import type { CoreClient } from "../client";
 import type { ArrayRequest, EditResult, OffsetEntry, RelativeReference, RotationAnchor } from "../protocol";
 import type { CursorReadout } from "../coords";
 import { Entry, fieldset, row, Segmented, Switch } from "./controls";
+import type { Picked, PickLine } from "./point-picker";
 import type { CollabSession } from "./session";
 import type { SelectMoveTool } from "./tools";
 import { DialogShell } from "./dialog-shell";
 
 type Point = { x: number; y: number };
-
-/** What a pick on the canvas gave: an item (KiCad's first candidate there) or a point. */
-export type Picked = { kind: "item"; kiid: string; text: string; x: number; y: number } | { kind: "point"; x: number; y: number } | null;
 
 export interface PlacementDialogDeps {
   client: CoreClient;
@@ -27,7 +26,7 @@ export interface PlacementDialogDeps {
   coords: CursorReadout;
   status(text: string): void;
   /** Let the user click an item or a point on the canvas (Esc cancels). */
-  pick(kind: "item" | "point", prompt: string): Promise<Picked>;
+  pick(kind: "item" | "point", prompt: string, line?: PickLine): Promise<Picked>;
 }
 
 /** Polar <-> Cartesian with KiCad's own functions (DIALOG_MOVE_EXACT::ToPolarDeg, FromPolar). */
@@ -306,7 +305,7 @@ export class PositionRelativeDialog {
   private async pick() {
     const kind = relState.kind === "point" ? "point" : "item";
     this.shell.dialog.close("pick");
-    const p = await this.deps.pick(kind, kind === "item" ? "Select reference item…" : "Select reference point…");
+    const p = await this.deps.pick(kind, kind === "item" ? "Click the reference item." : "Click the reference point.");
     if (p?.kind === "item") relState.item = { kiid: p.kiid, text: p.text };
     else if (p?.kind === "point") relState.point = { x: p.x, y: p.y };
     this.syncRef();
@@ -346,6 +345,68 @@ export class PositionRelativeDialog {
     Object.assign(relState, this.offset.state());
     this.deps.status(`Positioned ${kiids.length} item${kiids.length === 1 ? "" : "s"} relative to the reference`);
     await this.deps.tool.endAction(this.hover);
+    return true;
+  }
+}
+
+// ---- Set Offset Between Points
+
+/** Both offsets are shown as distances from the second point (POSITION_RELATIVE_TOOL::InteractiveOffset). */
+const offsetState = { polar: false };
+
+export class SetOffsetDialog {
+  private readonly shell: DialogShell;
+  private readonly offset: OffsetEntries;
+  private items: string[] = [];
+  private hover = false;
+  /** The offset the points have now. */
+  private now: Point = { x: 0, y: 0 };
+
+  constructor(private readonly deps: PlacementDialogDeps) {
+    this.shell = new DialogShell("set-offset-dialog", "Set Offset Between Points", "Move", () => this.apply(), "placement");
+    this.offset = new OffsetEntries(deps.client, { x: "Offset X", y: "Offset Y" }, { ...offsetState, x: 0, y: 0 });
+    this.shell.body.append(
+      note("How far the first point is from the second. The selection moves to match."),
+      fieldset("Offset", row(this.offset.a.el, this.offset.b.el), this.offset.polarSwitch.el),
+    );
+  }
+
+  /** The two points first: one that moves with the selection, and the one to measure from. */
+  async open() {
+    const a = await this.deps.tool.forAction("moveExact");
+    if (!a?.items?.length) return;
+    this.items = a.items;
+    this.hover = !!a.hover;
+    const p = await this.deps.pick("point", "Click a point on the selection.");
+    const from = p && (await this.deps.pick("point", "Click the point to measure from.", { from: p }));
+    if (p && from) {
+      this.now = { x: p.x - from.x, y: p.y - from.y };
+      await this.offset.show(this.now.x, this.now.y);
+      this.shell.open();
+      if ((await this.shell.closed()) === "ok") return;
+    }
+    await this.deps.tool.endAction(this.hover);
+  }
+
+  private async apply() {
+    const entered = this.offset.read();
+    if (!entered) {
+      this.shell.error.textContent = "Enter numbers (lengths in mm, or with a unit: mil, in)";
+      return false;
+    }
+    const { client, session, status, tool } = this.deps;
+    const to = "dx" in entered ? { x: entered.dx, y: entered.dy } : await fromPolar(client, entered.r, entered.angle);
+    const kiids = this.items;
+    const r = await session.edit(() =>
+      client.request("sharedcopper.edit.v1.MoveExact", { kiids, dx: to.x - this.now.x, dy: to.y - this.now.y, rotation: 0, anchor: "item", localOrigin: [0, 0] }),
+    );
+    if (!r.ok) {
+      this.shell.error.textContent = r.error ?? "Move refused";
+      return false;
+    }
+    offsetState.polar = this.offset.polar;
+    status(`Moved ${kiids.length} item${kiids.length === 1 ? "" : "s"} to the offset`);
+    await tool.endAction(this.hover);
     return true;
   }
 }
@@ -547,7 +608,7 @@ export class CreateArrayDialog {
 
   private async pickCentre(kind: "item" | "point") {
     this.shell.dialog.close("pick");
-    const p = await this.deps.pick(kind, kind === "item" ? "Select center item…" : "Select center point…");
+    const p = await this.deps.pick(kind, kind === "item" ? "Click the item to put the center on." : "Click the center point.");
     if (p) {
       this.e.centerX.setValue(p.x);
       this.e.centerY.setValue(p.y);

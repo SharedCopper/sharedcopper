@@ -1349,6 +1349,27 @@ void SHAREDCOPPER::ViewerConfigure( int aViewer, const std::string& aJson )
         updateRatsnest( *v );
     }
 
+    if( j.contains( "snap" ) && j["snap"].is_object() )
+    {
+        // The magnetic toolbar options and Preferences > PCB Editor > Editing Options: the tools' grid helpers read
+        // them from the app settings
+        if( PCBNEW_SETTINGS* cfg = GetAppSettings<PCBNEW_SETTINGS>( "pcbnew" ) )
+        {
+            const nlohmann::json& s = j["snap"];
+            const auto            magnetic = [&]( const char* aKey )
+            {
+                return s.value( aKey, false ) ? MAGNETIC_OPTIONS::CAPTURE_ALWAYS
+                                              : MAGNETIC_OPTIONS::CAPTURE_CURSOR_IN_TRACK_TOOL;
+            };
+
+            cfg->m_MagneticItems.pads = magnetic( "pads" );
+            cfg->m_MagneticItems.tracks = magnetic( "tracks" );
+            cfg->m_MagneticItems.graphics = s.value( "graphics", false );
+            cfg->m_MagneticItems.allLayers = s.value( "allLayers", false );
+            cfg->m_SnapInference.alignmentDistribution = s.value( "guides", false );
+        }
+    }
+
     if( recolour )
     {
         // A previewed layer's faded opacity is laid over these: take it off and put it back

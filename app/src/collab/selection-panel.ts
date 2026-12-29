@@ -6,11 +6,12 @@
 // and selection boxes (PCB_SELECTION_TOOL::itemPassesFilter). As in pcbnew: "All items" sets every
 // box but "Locked items", a right click (or the context menu key) on a box offers "Only …", and a
 // click whose items the filter took flashes their boxes. The filter is part of the user's view state
-// of the board (pcbnew keeps it in the project's .kicad_prl), the drag preference is per browser (an
-// app setting in pcbnew).
+// of the board (pcbnew keeps it in the project's .kicad_prl), the drag preference and what moves snap to (pcbnew's
+// magnetic options and Preferences > Editing Options) are per browser (app settings in pcbnew).
 
 import type { CoreClient } from "../client";
-import type { DragAction, FilterCategory, SelectionFilter } from "../protocol";
+import type { DragAction, FilterCategory, SelectionFilter, SnapOptions } from "../protocol";
+import { h } from "../pages/ui";
 import { PopupMenu } from "./menu";
 import { platformName } from "./tools";
 
@@ -41,6 +42,19 @@ const DRAG_ACTIONS: [DragAction, string][] = [
 
 const DRAG_KEY = "sharedcopper.dragAction";
 
+/** pcbnew's defaults, and its alignment guides. */
+const SNAP: SnapOptions = { pads: false, tracks: false, graphics: false, allLayers: false, guides: false };
+
+const SNAP_LABELS: [keyof SnapOptions, string][] = [
+  ["pads", "Pads"],
+  ["tracks", "Tracks"],
+  ["graphics", "Graphics"],
+  ["allLayers", "All layers"],
+  ["guides", "Alignment guides"],
+];
+
+const SNAP_KEY = "sharedcopper.snap";
+
 function load<T>(key: string): T | null {
   try {
     const v = localStorage.getItem(key);
@@ -61,6 +75,7 @@ function store(key: string, value: unknown) {
 export class SelectionPanel {
   filter!: SelectionFilter;
   dragAction: DragAction = "dragSelected";
+  snap: SnapOptions = { ...SNAP, ...load<Partial<SnapOptions>>(SNAP_KEY) };
   private readonly chips = new Map<FilterCategory | "all", HTMLButtonElement>();
   private readonly menu: PopupMenu;
 
@@ -68,6 +83,7 @@ export class SelectionPanel {
     private readonly core: CoreClient,
     private readonly filterRoot: HTMLElement,
     private readonly dragRoot: HTMLElement,
+    private readonly snapRoot: HTMLElement,
     /** The filter is part of the user's view state of the board (viewstate.ts): saved by the page. */
     private readonly onFilterChange: (filter: SelectionFilter) => void = () => undefined,
   ) {
@@ -84,6 +100,15 @@ export class SelectionPanel {
     this.filter = r.filter;
     this.dragAction = r.dragAction;
     this.render();
+    await this.setSnap({});
+  }
+
+  /** What moves snap to besides the grid. */
+  async setSnap(change: Partial<SnapOptions>) {
+    this.snap = { ...this.snap, ...change };
+    for (const b of this.snapRoot.querySelectorAll<HTMLButtonElement>("[data-snap]")) b.setAttribute("aria-checked", String(this.snap[b.dataset.snap as keyof SnapOptions]));
+    await this.core.request("sharedcopper.viewer.v1.Configure", { snap: this.snap });
+    store(SNAP_KEY, this.snap);
   }
 
   async setFilter(change: Partial<SelectionFilter>) {
@@ -169,6 +194,9 @@ export class SelectionPanel {
       return b;
     });
     this.dragRoot.replaceChildren(...radios);
+    this.snapRoot.replaceChildren(
+      ...SNAP_LABELS.map(([key, text]) => h("button", { type: "button", className: "chip", role: "checkbox", "data-snap": key, text, onclick: () => void this.setSnap({ [key]: !this.snap[key] }) })),
+    );
     this.sync();
     this.syncDrag();
   }

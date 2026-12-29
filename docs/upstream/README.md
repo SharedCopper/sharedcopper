@@ -43,6 +43,10 @@ Bugs a desktop user can hit, fixable on their own with no web code.
   point have the same corner as those to the pointer, so they lead back over the sides already drawn
   (`POLYGON_GEOM_MANAGER::updateTemporaryLines()`). With it, eeschema's rule areas could offer the 90° mode too; now they
   draw at 45° when it is set.
+- **0180** Alignment guides do nothing for a moved footprint unless the magnetic option for graphics is on too, and then
+  only for the footprints on the active layer.
+- Not yet a patch: with the 45° or 90° mode of a move on, the line of a shown alignment guide is a point to snap to
+  itself (`applySnapResultGuides()` sets the snap line's origin), and holds the item there over nearer alignments.
 - **0066** Assign Footprints hides an empty Footprint field before staging: undo doesn't show it again.
 - **0117** A via's and a pad's `operator=` leave out their zone layer overrides (conditional flashing, saved as
   `zone_layer_connections`): `CopyFrom()` and undo's `swapData()` keep the item's old flashing, and a pad's copy has
@@ -201,7 +205,8 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
   clean-up, Break and Slice, and what Repeat Last Item keeps, without a frame), 0176 (rule areas, placing one sheet pin,
   Unfold Bus, and the lasso as host steps of the schematic's drawing and selection tools), 0178 (Shape Modification,
   Create from Selection, Swap, and Mirror as functions on items and a commit, out of the edit and conversion tools), 0179
-  (the board selection tool's Select Connection, net, sheet, and Unroute actions as host steps, on the host's commit), 0099 (the 3D model export job,
+  (the board selection tool's Select Connection, net, sheet, unconnected footprints, and Unroute actions as host steps, on
+  the host's commit), 0099 (the 3D model export job,
   STEP, STL, GLB and the others, joins them too, in a file beside the STEP exporter, so a build without
   OpenCASCADE leaves all of it out), 0109 (the length tuning tools' loop as begin / event / end steps, as the
   drawing tools', so a host drives Tune Length, Diff Pair Length and Skew one event at a time; their info bar

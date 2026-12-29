@@ -254,6 +254,7 @@ export class BoardContextMenu {
     if (canEdit) {
       items.push(
         "separator",
+        ...commands.move,
         { id: "rot-ccw", label: `Rotate ${rotationAngle()}° CCW`, key: "R", icon: "rotateCcw", disabled: item.locked },
         { id: "rot-cw", label: `Rotate ${rotationAngle()}° CW`, key: "Shift+R", accel: "", icon: "rotateCw", disabled: item.locked },
         { id: "flip", label: "Flip / Change Side", key: "F", icon: "flip", disabled: item.locked },
@@ -263,7 +264,7 @@ export class BoardContextMenu {
     // pcbnew's Position submenu and Create Array (one item: no Align/Distribute)
     items.push(
       "separator",
-      { id: "position-menu", label: "Position", icon: "position", submenu: positionMenuItems() },
+      { id: "position-menu", label: "Position", icon: "moveExact", submenu: positionMenuItems() },
       { id: "create-array", label: "Create Array…", key: "Ctrl+T", accel: "", icon: "array" },
       ...groupingMenu(tool),
       ...(isTop ? blockItems([item]) : []),
@@ -353,6 +354,7 @@ export class BoardContextMenu {
       "separator",
       { id: "duplicate", label: "Duplicate", key: "Ctrl+D", accel: "", icon: "duplicate" },
       { id: "copy", label: "Copy", key: "Ctrl+C", accel: "", icon: "copy" },
+      ...commands.copy,
       { id: "paste", label: "Paste Here", key: "Ctrl+V", accel: "", icon: "paste" },
       { id: "delete", label: "Delete", key: "Del", accel: "", danger: true, icon: "trash", disabled: item.locked },
       ...commands.remove,
@@ -382,6 +384,7 @@ export class BoardContextMenu {
     const top = selected.filter((i) => !i.parent);
     const anyLocked = top.some((i) => i.locked);
     const items: MenuItem[] = [
+      ...commands.move,
       { id: "rot-ccw", label: `Rotate ${rotationAngle()}° CCW`, key: "R", icon: "rotateCcw" },
       { id: "rot-cw", label: `Rotate ${rotationAngle()}° CW`, key: "Shift+R", accel: "", icon: "rotateCw" },
       { id: "flip", label: "Flip / Change Side", key: "F", icon: "flip" },
@@ -400,7 +403,7 @@ export class BoardContextMenu {
     items.push(
       "separator",
       { id: "align-menu", label: "Align/Distribute", icon: "alignLeft", submenu: alignMenuItems(selected.length) },
-      { id: "position-menu", label: "Position", icon: "position", submenu: positionMenuItems() },
+      { id: "position-menu", label: "Position", icon: "moveExact", submenu: positionMenuItems() },
       { id: "create-array", label: "Create Array…", key: "Ctrl+T", accel: "", icon: "array" },
       ...groupingMenu(this.deps.tool),
       ...blockItems(top),
@@ -447,6 +450,7 @@ export class BoardContextMenu {
       "separator",
       { id: "duplicate", label: "Duplicate", key: "Ctrl+D", accel: "", icon: "duplicate" },
       { id: "copy", label: "Copy", key: "Ctrl+C", accel: "", icon: "copy" },
+      ...commands.copy,
       { id: "delete", label: "Delete Selection", key: "Del", accel: "", danger: true, icon: "trash" },
       ...commands.remove,
       ...historyItems(this.deps.tool, selected),
@@ -471,6 +475,7 @@ export class BoardContextMenu {
       { id: "paste", label: "Paste Here", key: "Ctrl+V", accel: "", icon: "paste" },
       "separator",
       { id: "add-fp", label: "Add Footprint…", key: "A", icon: "footprint" },
+      { id: "cmd:getFootprint", label: "Get and Move Footprint…", key: "T", icon: "position" },
       { id: "tool-route", label: "Route Track", key: "X", icon: "route" },
       { id: "tool-zone", label: "Draw Filled Zone", key: "Z", icon: "zone" },
       "separator",

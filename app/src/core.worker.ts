@@ -16,6 +16,7 @@ import type {
   BoardStats,
   Camera,
   CameraOp,
+  DragAim,
   EditResult,
   Envelope,
   FootprintModels,
@@ -114,6 +115,10 @@ interface KiCadCore extends CanvasCore {
   collabFingerprint(board: number, kiid: string): string;
   editDragBegin(board: number, kiidsJson: string): string;
   editDragMove(board: number, dx: number, dy: number): string;
+  editDragAim(board: number, json: string): string;
+  editDragTo(board: number, x: number, y: number, mods: number): string;
+  editPickPoint(board: number, json: string): string;
+  editPickEnd(board: number): void;
   editDragRotate(board: number, degrees: number, x: number, y: number): string;
   editDragFlip(board: number, x: number, y: number): string;
   editDragEnd(board: number): string;
@@ -285,11 +290,13 @@ interface KiCadCore extends CanvasCore {
   boardOutlineFromCourtyards(board: number, json: string): string;
   editRotate(board: number, kiidsJson: string, degrees: number): string;
   editFlip(board: number, kiidsJson: string): string;
+  editMirrorLine(board: number, kiidsJson: string, x1: number, y1: number, x2: number, y2: number): string;
   editMirror(board: number, kiidsJson: string, vertical: boolean): string;
   boardCommandState(board: number): string;
   boardCommand(board: number, json: string): string;
   editLock(board: number, kiidsJson: string, mode: string): string;
   editGroup(board: number, action: string, kiidsJson: string, name: string): string;
+  editCopyFrom(board: number, kiidsJson: string, x: number, y: number): string;
   editCopy(board: number, kiidsJson: string): string;
   editPaste(board: number, text: string, x: number, y: number, mode: string): string;
   editPasteDrag(board: number, text: string, x: number, y: number, mode: string): string;
@@ -619,6 +626,18 @@ function edit<T>(fn: (c: KiCadCore, b: number) => string): T {
   // The schematic draws the decoupling links the board resolves (the core marks it after a commit)
   if (surfaces.sch.viewer) scheduleFrame(surfaces.sch);
   return r;
+}
+
+/** The drag just begun follows a pointer; one that can't is given up. */
+function aimDrag(aim: DragAim) {
+  const r = edit<ResponseOf<"sharedcopper.edit.v1.DragBegin">>((c, b) => c.editDragAim(b, JSON.stringify(aim)));
+  if (!r.ok) need().editDragCancel(needBoard());
+  return r;
+}
+
+/** What was just placed at (x, y) follows the pointer by that point. */
+function placedDrag<T extends { ok: boolean }>(placed: T, x: number, y: number): T {
+  return placed.ok ? { ...placed, ...aimDrag({ x, y, origin: [x, y] }) } : placed;
 }
 
 /** A step of the 3D models dialog that changes nothing. */
@@ -1402,16 +1421,18 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
     return { fp: need().collabFingerprint(needBoard(), kiid) };
   },
 
-  "sharedcopper.edit.v1.DragBegin"({ kiids }) {
-    return edit((c, b) => c.editDragBegin(b, JSON.stringify(kiids)));
+  "sharedcopper.edit.v1.DragBegin"({ kiids, aim }) {
+    const begun = edit<ResponseOf<"sharedcopper.edit.v1.DragBegin">>((c, b) => c.editDragBegin(b, JSON.stringify(kiids)));
+    return begun.ok && aim ? { ...begun, ...aimDrag(aim) } : begun;
   },
 
-  "sharedcopper.edit.v1.DragRotate"({ degrees, x, y }) {
-    return edit((c, b) => c.editDragRotate(b, degrees, x, y));
+  // (about the aim's own point: the cursor is for drags without one)
+  "sharedcopper.edit.v1.DragRotate"({ degrees }) {
+    return edit((c, b) => c.editDragRotate(b, degrees, 0, 0));
   },
 
-  "sharedcopper.edit.v1.DragFlip"({ x, y }) {
-    return edit((c, b) => c.editDragFlip(b, x, y));
+  "sharedcopper.edit.v1.DragFlip"() {
+    return edit((c, b) => c.editDragFlip(b, 0, 0));
   },
 
   "sharedcopper.edit.v1.DragEnd"() {
@@ -1445,6 +1466,17 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   "sharedcopper.edit.v1.Mirror"({ kiids, vertical }) {
     return edit((c, b) => c.editMirror(b, JSON.stringify(kiids), vertical));
   },
+  "sharedcopper.edit.v1.MirrorLine"({ kiids, from, to }) {
+    return edit((c, b) => c.editMirrorLine(b, JSON.stringify(kiids), ...from, ...to));
+  },
+  "sharedcopper.edit.v1.PickPoint"(at) {
+    return edit((c, b) => c.editPickPoint(b, JSON.stringify(at)));
+  },
+  "sharedcopper.edit.v1.PickEnd"() {
+    need().editPickEnd(needBoard());
+    scheduleFrame(surfaces.board);
+    return {};
+  },
   "sharedcopper.edit.v1.CommandState"() {
     return JSON.parse(need().boardCommandState(needBoard()));
   },
@@ -1457,20 +1489,21 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   "sharedcopper.edit.v1.Group"({ action, kiids, name }) {
     return edit((c, b) => c.editGroup(b, action, JSON.stringify(kiids), name ?? ""));
   },
-  "sharedcopper.edit.v1.Copy"({ kiids }) {
-    return JSON.parse(need().editCopy(needBoard(), JSON.stringify(kiids)));
+  "sharedcopper.edit.v1.Copy"({ kiids, from }) {
+    const c = need();
+    return JSON.parse(from ? c.editCopyFrom(needBoard(), JSON.stringify(kiids), ...from) : c.editCopy(needBoard(), JSON.stringify(kiids)));
   },
   "sharedcopper.edit.v1.Paste"({ text, x, y, mode = "" }) {
     return edit((c, b) => c.editPaste(b, text, x, y, mode));
   },
   "sharedcopper.edit.v1.PasteDrag"({ text, x, y, mode = "" }) {
-    return edit((c, b) => c.editPasteDrag(b, text, x, y, mode));
+    return placedDrag(edit((c, b) => c.editPasteDrag(b, text, x, y, mode)), x, y);
   },
   "sharedcopper.edit.v1.ApplyBlockLayout"({ kiids }) {
     return edit((c, b) => c.editApplyBlockLayout(b, sch, JSON.stringify(kiids)));
   },
   "sharedcopper.edit.v1.BlockDrag"({ x, y, ...block }) {
-    return edit((c, b) => c.editBlockDrag(b, sch, JSON.stringify(block), x, y));
+    return placedDrag(edit((c, b) => c.editBlockDrag(b, sch, JSON.stringify(block), x, y)), x, y);
   },
   "sharedcopper.edit.v1.Align"({ kiids, mode, x, y }) {
     return edit((c, b) => c.editAlign(b, JSON.stringify(kiids), mode, x, y));
@@ -2278,10 +2311,11 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
 
 self.onmessage = async (event: MessageEvent<Envelope>) => {
   const { id, type, payload } = event.data;
-  if (type === "sharedcopper.edit.v1.DragMove") {
-    const { dx, dy } = payload as { dx: number; dy: number };
+  if (type === "sharedcopper.edit.v1.DragMove" || type === "sharedcopper.edit.v1.DragTo") {
     try {
-      const at = need().editDragMove(needBoard(), dx, dy);
+      const c = need(), b = needBoard();
+      const to = payload as { dx: number; dy: number } | { x: number; y: number; mods: number };
+      const at = "dx" in to ? c.editDragMove(b, to.dx, to.dy) : c.editDragTo(b, to.x, to.y, to.mods);
       if (at) {
         const [x, y] = JSON.parse(at) as [number, number];
         emit("sharedcopper.edit.v1.DragAt", { dx: x, dy: y });

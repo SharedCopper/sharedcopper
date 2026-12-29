@@ -302,8 +302,25 @@ Pin and gate swaps belong to the router's thread.
 - [x] Gemini review: applied, except lowercase "from" in "Route Selected From Other End" (KiCad's name, used elsewhere too)
 - [ ] The gate, merge
 
+### Decisions in 9c2a: ways to move
+
+- The pointer's position goes to the core, and KiCad's own grid helper says where the move lands (`core-harness/src/move_aim.h`). Before, the page rounded the offset to the grid itself, so nothing could snap to a pad.
+- `Shift` is KiCad's "no snapping to items", and `Ctrl` its "no grid", on boards and in the footprint editor.
+- **Snap to** (Pads, Tracks, Graphics, All layers, Alignment guides) starts all off on a board, as in KiCad: the grid is what a board is laid out on, and guides can take a part off it. In the footprint editor, pads and graphics start on.
+- KiCad's guides did nothing for footprints unless graphics were magnetic too: patch 0180.
+- Move Individually goes in the order the items were selected. `Tab` skips one, and `Esc` stops.
+
+### Steps in 9c2a
+
+- [x] The core: aiming a move, Pack, Grab Nearest Unconnected, a picked point, Mirror about a line, Copy with Reference; patch 0180
+- [x] The page: Move menu, notes on what the next click does, Get and Move Footprint, Set Offset Between Points, Snap to
+- [x] Guide, shortcuts, a core test (`board-moves-smoke`), a browser test (`board-moves`), gate steps
+- [ ] Gemini review
+- [ ] The gate (with 9c1's), merge
+
 ## Findings
 
+- KiCad's snap-line manager also offers the line of a shown alignment guide as a point to snap to, above the alignments themselves. A move at any angle clears its directions, as `EDIT_TOOL` does.
 - Five core tests counted a failed check as passed when its details had `ok: true` in them (collab, mcad, router, tuning, zones). Fixed; none had hidden a failure.
 - A push is refused when a commit in it adds a private name, plans included: check `git diff` for them before a commit.
 - Undo of a net class change on the schematic leaves the board's copy as it was. It was so before Assign Net Class: `ISSUES.md`.
@@ -314,7 +331,7 @@ Pin and gate swaps belong to the router's thread.
 - A Zoom to Fit right after a panel came or went fitted the canvas's old size. `BoardView.fit()` now tells the Worker the size first; the board editor has it too.
 - KiCad's reader ignores a chosen drill format when the file's header gives the units, so Drill File Format is offered only for what a file leaves out.
 - `parity.md` says M12 f needs P1; accounts, organizations, and folders are there.
-- `upstream/kicad` in this worktree starts at KiCad's own `master`, not at the patched branch. Patches go on the branch `m12e-web` (0179 is the last patch).
+- `upstream/kicad` in this worktree starts at KiCad's own `master`, not at the patched branch. Patches go on the branch `m12e-web` (0180 is the last patch).
 
 - An edit in a library's editor reaches the project's files about 20 seconds later. `GET /api/projects/<id>/library/files?path=` writes it first, so an update back never takes the old part.
 - **Checks without the build host:** the published core, fonts, and a few libraries, downloaded to `.cache/live`, run any step that doesn't need new core code, headless on this machine: `node app/test/library-loop.mjs --server server/src/main.ts --core .cache/live/core --fonts .cache/live/fonts --symlib .cache/live/symlib --fplib .cache/live/fplib --app app/dist --demos upstream/kicad/demos --out .cache/out/x --only 'U1|U2' --port 8781`, with `PLAYWRIGHT_DIR` set. Two at a time on different ports is fine.

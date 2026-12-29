@@ -8,6 +8,7 @@
 
 #include "harness.h"
 #include "board_page.h"
+#include "collab.h"
 #include "drc_libraries.h"
 #include "headless_app.h"
 #include "design_rules.h"
@@ -660,6 +661,7 @@ void SHAREDCOPPER::SetSessionView( int aHandle, KIGFX::VIEW* aView )
         PointEditViewChanged( aHandle );
         ConstraintsViewChanged( aHandle );
         SelectionViewDetach( aHandle );
+        DragViewChanged( aHandle );
 
         // (after the drawing tool, which may have a tuning pattern of the generator tool's router in
         // progress)

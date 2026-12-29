@@ -431,6 +431,18 @@ CLIENT_SELECTION_FILTER actionFilter( const std::string& aAction )
         };
     }
 
+    if( aAction == "pack" ) // EDIT_TOOL::PackAndMoveFootprints
+    {
+        return []( const VECTOR2I&, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
+        {
+            sTool->FilterCollectorForMarkers( aCollector );
+            sTool->FilterCollectorForHierarchy( aCollector, true );
+            sTool->FilterCollectorForFreePads( aCollector, true );
+            keepIf( aCollector, []( BOARD_ITEM* aItem ) { return aItem->Type() == PCB_FOOTPRINT_T; } );
+            sTool->FilterCollectorForLockedItems( aCollector );
+        };
+    }
+
     if( aAction == "rotate" || aAction == "flip" || aAction == "mirror" ) // EDIT_TOOL::Rotate (second request), Flip, Mirror
     {
         return []( const VECTOR2I&, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* sTool )
@@ -649,6 +661,7 @@ json command( int aBoard, STATE& s, const std::string& aName )
         { "deselectNet", &PCB_ACTIONS::deselectNet },             { "selectNetChain", &PCB_ACTIONS::selectNetChain },
         { "selectUnconnected", &PCB_ACTIONS::selectUnconnected }, { "selectSameSheet", &PCB_ACTIONS::selectSameSheet },
         { "unrouteSelected", &PCB_ACTIONS::unrouteSelected },     { "unrouteSegment", &PCB_ACTIONS::unrouteSegment },
+        { "grabUnconnected", &PCB_ACTIONS::grabUnconnected },
     };
 
     json j = { { "ops", json::array() } };

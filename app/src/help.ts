@@ -11,6 +11,7 @@ export const HELP = {
   "fab-outputs": "board-editor#fabrication-outputs",
   "pad-properties": "board-editor#pad-properties",
   placement: "board-editor#placement-tools",
+  moving: "board-editor#move",
   editSelection: "board-editor#change-what-is-selected",
   tuning: "board-editor#length-tuning",
   "via-stitching": "board-editor#via-stitching",

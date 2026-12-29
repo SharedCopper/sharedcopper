@@ -31,6 +31,8 @@ std::string EditRotate( int aBoard, const std::string& aKiidsJson, double aDegre
 /// EDIT_TOOL::Mirror (KiCad patch 0178): about a vertical axis through the selection, or a horizontal one (@a aVertical:
 /// Mirror Vertically). Footprints aren't mirrored: "message" says what was left out.
 std::string EditMirror( int aBoard, const std::string& aKiidsJson, bool aVertical );
+/// EDIT_TOOL::MirrorInteractive: about the line through two points (nm).
+std::string EditMirrorLine( int aBoard, const std::string& aKiidsJson, double aX1, double aY1, double aX2, double aY2 );
 
 /// Flip items to the other side (footprints change side), about the same point, in the flip
 /// direction of the editor settings.
@@ -39,6 +41,8 @@ std::string EditFlip( int aBoard, const std::string& aKiidsJson );
 /// The items in KiCad's clipboard format (what pcbnew puts on the clipboard), relative to the centre
 /// of the selection: {"ok", "text", "count"}.
 std::string EditCopy( int aBoard, const std::string& aKiidsJson );
+/// The same relative to a point the user picked (pcbnew's Copy with Reference), nm.
+std::string EditCopyFrom( int aBoard, const std::string& aKiidsJson, double aX, double aY );
 
 /// Paste KiCad clipboard text with its reference point at (@a aX, @a aY): new UUIDs, nets matched by
 /// name. In the footprint editor what is pasted goes into the footprint, and @a aMode says what it is: "" a paste,

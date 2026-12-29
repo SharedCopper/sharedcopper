@@ -1,0 +1,70 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 29 Dec 2026 12:15:59 -0800
+Subject: [PATCH] pcbnew: alignment guides for footprints without the magnetic
+ options
+
+Preferences > Alignment guides did nothing for footprints unless the
+magnetic option for graphics was on too, and then only for those on the
+active layer. A moved footprint now lines up with the footprints on its
+side of the board, and with the center of their pads, whenever the
+guides are on.
+
+Assisted-by: Claude Code
+---
+ pcbnew/tools/pcb_grid_helper.cpp | 28 ++++++++++++++++++++++++++--
+ 1 file changed, 26 insertions(+), 2 deletions(-)
+
+diff --git a/pcbnew/tools/pcb_grid_helper.cpp b/pcbnew/tools/pcb_grid_helper.cpp
+index c78a5a2f075d8b06f40d472a50696b948d796618..1c49fd6232957681732795e5ed2f805c06eed614 100644
+--- a/pcbnew/tools/pcb_grid_helper.cpp
++++ b/pcbnew/tools/pcb_grid_helper.cpp
+@@ -935,6 +935,30 @@ SNAP_RESULT PCB_GRID_HELPER::ResolveSnap( const VECTOR2I& aOrigin, const LSET& a
+             }
+         };
+ 
++        // Alignment guides are switched on by themselves: a footprint lines up with the ones on its side, and
++        // with the center of their pads, whatever the magnets and the active layer are.
++        const auto footprintOf = []( BOARD_ITEM* aItem ) -> FOOTPRINT*
++        {
++            return aItem->Type() == PCB_FOOTPRINT_T ? static_cast<FOOTPRINT*>( aItem ) : aItem->GetParentFootprint();
++        };
++
++        const auto eligibleLayoutTarget = [&]( BOARD_ITEM* aItem )
++        {
++            if( FOOTPRINT* target = footprintOf( aItem ); target && !editingInsideFootprint() )
++            {
++                for( BOARD_ITEM* source : aSkip )
++                {
++                    if( source && source->Type() == PCB_FOOTPRINT_T
++                        && static_cast<FOOTPRINT*>( source )->IsFlipped() == target->IsFlipped() )
++                    {
++                        return true;
++                    }
++                }
++            }
++
++            return eligibleInferenceTarget( aItem );
++        };
++
+         for( BOARD_ITEM* item : visibleItems )
+         {
+             if( !eligibleInferenceTarget( item ) )
+@@ -1007,7 +1031,7 @@ SNAP_RESULT PCB_GRID_HELPER::ResolveSnap( const VECTOR2I& aOrigin, const LSET& a
+             {
+                 // Aligning to a container of the move would align the move to itself.  The
+                 // container's other children remain valid targets.
+-                if( !eligibleInferenceTarget( item ) || moving.count( item ) )
++                if( !eligibleLayoutTarget( item ) || moving.count( item ) )
+                     continue;
+ 
+                 std::optional<SNAP_TARGET_ID> parent;
+@@ -1025,7 +1049,7 @@ SNAP_RESULT PCB_GRID_HELPER::ResolveSnap( const VECTOR2I& aOrigin, const LSET& a
+ 
+             const auto addPadCenter = [&]( PAD* aPad )
+             {
+-                if( !eligibleInferenceTarget( aPad ) || moving.count( aPad ) )
++                if( !eligibleLayoutTarget( aPad ) || moving.count( aPad ) )
+                     return;
+ 
+                 std::optional<SNAP_TARGET_ID> parent;

@@ -44,6 +44,12 @@ This reference lists the keyboard shortcuts supported in SharedCopper. On macOS,
 |---|---|
 | `E` | Focus Inspector properties, or open the properties dialog of one selected pad, text, text box, table, dimension, reference image, via stitch area, or zone; with a geometric constraint's badge selected, change its value (if it has one) |
 | `M` | Move selection or item under pointer: it follows the pointer until you click (`Esc` puts it back) |
+| `Shift` | While moving: snap only to the grid |
+| `Ctrl` | While moving: leave the grid |
+| `T` | Get and Move Footprint: choose one by its reference |
+| `P` | Pack and Move Footprints: put the selected footprints close together and move them |
+| `Shift+O` | Grab Nearest Unconnected Footprints: move them one after another |
+| `Tab` | While moving one item after another: skip the item |
 | `D` | Drag with the router: tracks and vias drag 45°, a footprint's tracks follow it; anything else moves as with `M` |
 | `R` | Rotate counterclockwise by the rotation angle, 90° unless changed (in place, while dragging, or while placing a footprint) |
 | `Shift+R` | Rotate clockwise by the rotation angle (in place, while dragging, or while placing a footprint) |
@@ -326,7 +332,10 @@ Pressing the active tool's key again while drawing or placing clicks at the poin
 |---|---|
 | `E` | Properties of the pad, text, table, dimension, image, or rule area, or the panel's of anything else |
 | `Ctrl+E` | Edit Pad as Graphic Shapes, or Finish Pad Edit |
-| `M` | Move selection or item under pointer (hold `Shift` to ignore the grid) |
+| `M` | Move selection or item under pointer |
+| `Shift` | While moving: snap only to the grid |
+| `Ctrl` | While moving: leave the grid |
+| `Tab` | While moving one item after another: skip the item |
 | `R` | Rotate 90° counterclockwise (in place, while moving, or while placing a pad) |
 | `Shift+R` | Rotate 90° clockwise (in place, while moving, or while placing a pad) |
 | `F` | Change Side / Flip (in place, while moving, or while placing a pad) |

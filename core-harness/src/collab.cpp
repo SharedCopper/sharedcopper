@@ -43,6 +43,7 @@
 #include "fp_library.h"
 #include "fp_pads.h"
 #include "harness.h"
+#include "move_aim.h"
 #include "project_file.h"
 #include "project_pieces.h"
 #include "viewer.h"
@@ -58,6 +59,7 @@
 #include <connectivity/connectivity_algo.h>
 #include <connectivity/connectivity_data.h>
 #include <diff_merge/property_diff.h>
+#include <autorouter/spread_footprints.h>
 #include <drc/drc_engine.h>
 #include <footprint.h>
 #include <pad.h>
@@ -971,6 +973,9 @@ struct DRAG
     /// The offset last asked for, when the constraints held the items short of it
     VECTOR2I asked;
 
+    /// Where the pointer takes them (EditDragAim); without it, the offsets are the caller's
+    std::unique_ptr<SHAREDCOPPER::MOVE_AIM> aim;
+
     /// A paste that follows the pointer (EditPasteDrag): the paste's ops, held until the drop
     /// merges the move into them; a cancel takes the pasted items away again
     json pasted;
@@ -1067,6 +1072,8 @@ std::set<int> dragNets( const std::vector<BOARD_ITEM*>& aRatsnestItems )
 /// highlight is what it was before the drag.
 void endDragFeedback( int aBoard, DRAG& aDrag )
 {
+    aDrag.aim.reset();
+
     if( aDrag.dynamic )
     {
         if( BOARD* board = SHAREDCOPPER::GetBoard( aBoard ) )
@@ -1081,11 +1088,18 @@ void endDragFeedback( int aBoard, DRAG& aDrag )
 std::map<int, DRAG> g_drags;
 
 
-/// How far a drag's items are from the offset asked for (constraints hold them short of it)
-VECTOR2I heldBack( int aBoard )
+/// The move's reference point, as EDIT_TOOL::Rotate and Flip have it during a move: where the aim's origin is now, or
+/// without an aim the caller's cursor (@a aX, @a aY), less what the constraints hold the items short of it.
+VECTOR2I dragPivot( int aBoard, double aX, double aY )
 {
-    auto it = g_drags.find( aBoard );
-    return it == g_drags.end() ? VECTOR2I() : it->second.applied - it->second.asked;
+    const VECTOR2I at( KiROUND( aX ), KiROUND( aY ) );
+    auto           it = g_drags.find( aBoard );
+
+    if( it == g_drags.end() )
+        return at;
+
+    const DRAG& drag = it->second;
+    return drag.aim ? drag.aim->Origin() + drag.applied : at + drag.applied - drag.asked;
 }
 
 
@@ -2473,11 +2487,96 @@ std::string SHAREDCOPPER::EditDragMove( int aBoard, double aDx, double aDy )
 }
 
 
+std::string SHAREDCOPPER::EditDragAim( int aBoard, const std::string& aJson )
+{
+    auto          it = g_drags.find( aBoard );
+    TOOL_MANAGER* tools = GetToolManager( aBoard );
+    json          in = json::parse( aJson, nullptr, false );
+
+    if( it == g_drags.end() || !in.is_object() )
+        return errorJson( "no drag in progress" );
+
+    if( !tools || !tools->GetView() )
+        return errorJson( "no board is shown" );
+
+    DRAG&                   drag = it->second;
+    const VECTOR2I          from( KiROUND( in.value( "x", 0.0 ) ), KiROUND( in.value( "y", 0.0 ) ) );
+    std::optional<VECTOR2I> origin;
+    std::string             result = "{\"ok\":true}";
+
+    if( in.value( "pack", false ) )
+    {
+        // EDIT_TOOL::PackAndMoveFootprints(), within the drag
+        std::vector<FOOTPRINT*> footprints;
+        BOX2I                   box;
+
+        for( BOARD_ITEM* item : drag.items )
+        {
+            if( item->Type() == PCB_FOOTPRINT_T )
+            {
+                footprints.push_back( static_cast<FOOTPRINT*>( item ) );
+                box.Merge( footprints.back()->GetBoundingBox( false ) );
+            }
+        }
+
+        if( footprints.empty() )
+            return errorJson( "no footprints to pack" );
+
+        SpreadFootprints( &footprints, box.Normalize().GetOrigin(), false );
+        result = dragTransform( aBoard, []( BOARD_ITEM& ) {} );
+        box = BOX2I();
+
+        for( FOOTPRINT* fp : footprints )
+            box.Merge( fp->GetBoundingBox( false ) );
+
+        // (picked up at the footprint nearest to the middle)
+        const VECTOR2I middle = box.GetCenter();
+        auto           off = [&]( FOOTPRINT* aFp ) { return aFp->GetPosition().SquaredDistance( middle ); };
+
+        origin = ( *std::ranges::min_element( footprints, {}, off ) )->GetPosition();
+    }
+    else if( in.contains( "origin" ) && in["origin"].is_array() && in["origin"].size() == 2 )
+    {
+        origin = VECTOR2I( KiROUND( in["origin"][0].get<double>() ), KiROUND( in["origin"][1].get<double>() ) );
+    }
+    else if( in.contains( "origin" ) && in["origin"] == "item" )
+    {
+        origin = drag.items.front()->GetPosition();
+    }
+
+    drag.aim = std::make_unique<MOVE_AIM>( tools, drag.items, from, origin );
+    return result;
+}
+
+
+std::string SHAREDCOPPER::EditDragTo( int aBoard, double aX, double aY, int aMods )
+{
+    auto it = g_drags.find( aBoard );
+
+    if( it == g_drags.end() || !it->second.aim )
+        return "";
+
+    const VECTOR2I to = it->second.aim->OffsetTo( { KiROUND( aX ), KiROUND( aY ) }, aMods );
+
+    EditDragMove( aBoard, to.x, to.y );
+    return json( { it->second.applied.x, it->second.applied.y } ).dump();
+}
+
+
+void SHAREDCOPPER::DragViewChanged( int aBoard )
+{
+    if( auto it = g_drags.find( aBoard ); it != g_drags.end() )
+        it->second.aim.reset();
+
+    EditPickEnd( aBoard );
+}
+
+
 std::string SHAREDCOPPER::EditDragRotate( int aBoard, double aDegrees, double aX, double aY )
 {
     // EDIT_TOOL::Rotate while dragging: about the move's reference point, the cursor (where the
     // constraints let it come)
-    VECTOR2I  pivot = VECTOR2I( KiROUND( aX ), KiROUND( aY ) ) + heldBack( aBoard );
+    VECTOR2I  pivot = dragPivot( aBoard, aX, aY );
     EDA_ANGLE angle( aDegrees, DEGREES_T );
 
     return dragTransform( aBoard,
@@ -2497,7 +2596,7 @@ std::string SHAREDCOPPER::EditDragFlip( int aBoard, double aX, double aY )
 
     // EDIT_TOOL::Flip while dragging: a lone item flips about the move's reference point (the
     // cursor), several about the centre of their box
-    VECTOR2I pivot = VECTOR2I( KiROUND( aX ), KiROUND( aY ) ) + heldBack( aBoard );
+    VECTOR2I pivot = dragPivot( aBoard, aX, aY );
 
     if( it->second.items.size() > 1 )
     {

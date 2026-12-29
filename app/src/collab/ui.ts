@@ -21,7 +21,7 @@ import type {
   ZoneSettings,
 } from "../protocol";
 import type { CursorReadout } from "../coords";
-import type { BoardView, ToolHandler, ViewCallbacks } from "../view";
+import type { BoardView, ViewCallbacks } from "../view";
 import { AutorouteControl } from "./autoroute";
 import { BoardSetupPanel } from "./board-setup";
 import { DrcPanel } from "./drc-panel";
@@ -77,7 +77,8 @@ import { DisplayPanel } from "./display-panel";
 import { Overlay } from "./overlay";
 import { CollapsiblePanels } from "./panels";
 import { alignMenuItems, PlacementActions, positionMenuItems } from "./placement";
-import { CreateArrayDialog, MoveExactDialog, PositionRelativeDialog, type Picked } from "./placement-dialogs";
+import { CreateArrayDialog, MoveExactDialog, PositionRelativeDialog, SetOffsetDialog } from "./placement-dialogs";
+import { PointPicker, StepHint } from "./point-picker";
 import { RouteTool } from "./route";
 import { mountRotationAngle, rotationAngle } from "./rotation";
 import { SelectionPanel } from "./selection-panel";
@@ -85,7 +86,7 @@ import { colorFor, resolveName } from "./identity";
 import { CollabSession } from "./session";
 import type { ModelsForm } from "../models3d/models-form";
 import { followViewOnly } from "./view-only";
-import { paintSelectionBox, SelectMoveTool, setMoveGrid, platformName } from "./tools";
+import { paintSelectionBox, SelectMoveTool, platformName } from "./tools";
 import { PageLibraries, type LibraryPages } from "../libraries";
 import { offerPlaced, openedFrom } from "../placed";
 import { ToolPointer } from "../pointers/pointer";
@@ -293,7 +294,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
 
   // Selection filter + left drag preference (right dock)
   mountRotationAngle($("rotation-angle"));
-  const selectionPanel = new SelectionPanel(page.client, $("selection-filter"), $("drag-action"), (filter) =>
+  const selectionPanel = new SelectionPanel(page.client, $("selection-filter"), $("drag-action"), $("snap-to"), (filter) =>
     viewState.patch({ selectionFilter: filter }),
   );
   await selectionPanel.init(saved.selectionFilter);
@@ -333,6 +334,12 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   });
   view.tool = tool;
   const groupHint = new GroupHint(page.stage, () => void tool.leaveGroup());
+  // PCB_PICKER_TOOL, for the commands and dialogs that ask for an item or a point
+  const stepHint = new StepHint(page.stage, () => {
+    groupHint.allow(toolName === "select" && !stepHint.shown);
+    pointer?.refresh();
+  });
+  const picker = new PointPicker(page.client, view, stepHint);
 
   // pcbnew's geometric constraints (constraints.ts): the Constraints menus, picking, badges and values
   const constraints = new ConstraintTool(page.client, session, page.stage, {
@@ -453,7 +460,6 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   dpSelect.addEventListener("change", () => void route.configure({ diffPairIndex: Number(dpSelect.value) }));
 
   const setGrid = async (nmVal: number) => {
-    setMoveGrid(nmVal);
     await page.client.request("sharedcopper.viewer.v1.SetGrid", { size: [nmVal, nmVal], origin: [0, 0], snap: true, visible: false });
   };
   gridSelect.replaceChildren(
@@ -1172,6 +1178,8 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   const setTool = (next: ToolName) => {
     if (next === toolName) return;
     contextMenu.close();
+    picker.cancel();
+    if (toolName === "select" && tool.keyboardDragging) void tool.cancel();
     if (toolName === "route") void route.cancel();
     if (toolName === "zone") void zoneTool.cancel();
     if (toolName === "draw") void drawing.stop();
@@ -1183,7 +1191,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     view.tool =
       { select: tool, route, zone: zoneTool, draw: drawing, place: placeTool, measure, constrain: constraints }[next];
     if (next === "measure") void measure.start();
-    groupHint.allow(next === "select");
+    groupHint.allow(next === "select" && !stepHint.shown);
     pointer?.refresh();
     for (const n of TOOLS) $(`tool-${n}`).setAttribute("aria-pressed", String(n === next || (n === "select" && next === "place")));
     drawBtn.setAttribute("aria-pressed", String(next === "draw"));
@@ -1234,50 +1242,12 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   // Create Array), and the toolbar's Arrange menu
   const placement = new PlacementActions({ client: page.client, session, tool, status: page.status });
 
-  /** PCB_PICKER_TOOL for the dialogs: the next click picks KiCad's first candidate, or a point on the grid. */
-  let picking: ((p: Picked) => void) | null = null;
-  const pick = (kind: "item" | "point", prompt: string) =>
-    new Promise<Picked>((resolve) => {
-      const before = view.tool;
-      const done = (p: Picked) => {
-        picking = null;
-        view.tool = before;
-        pointer?.refresh();
-        resolve(p);
-      };
-      picking = done;
-      pointer?.refresh();
-      page.status(`${prompt} Click on the board (Esc cancels)`);
-      const picker: ToolHandler = {
-        press: async () => false,
-        dragMove() {},
-        dragEnd() {},
-        contextMenu: () => done(null),
-        click: (world) => {
-          void (async () => {
-            if (kind === "point") {
-              done({ kind: "point", ...snapToGrid(world) });
-              return;
-            }
-            const { items } = await page.client.request("sharedcopper.select.v1.Candidates", { x: world.x, y: world.y });
-            const c = items[0];
-            if (!c) {
-              page.status(`${prompt} Nothing there: click an item (Esc cancels)`);
-              return;
-            }
-            const { info } = await page.client.request("sharedcopper.edit.v1.ItemInfo", { kiid: c.uuid });
-            const at = info ? { x: info.x, y: info.y } : { x: c.bbox[0] + c.bbox[2] / 2, y: c.bbox[1] + c.bbox[3] / 2 };
-            done({ kind: "item", kiid: c.uuid, text: c.text, ...at });
-          })();
-        },
-      };
-      view.tool = picker;
-    });
-  const dialogDeps = { client: page.client, session, tool, coords: page.coords, status: page.status, pick };
+  const dialogDeps = { client: page.client, session, tool, coords: page.coords, status: page.status, pick: picker.pick.bind(picker) };
   const moveExact = new MoveExactDialog(dialogDeps);
   const positionRelative = new PositionRelativeDialog(dialogDeps);
+  const setOffset = new SetOffsetDialog(dialogDeps);
   const createArray = new CreateArrayDialog(dialogDeps);
-  placement.dialogs = { moveExact, positionRelative, createArray };
+  placement.dialogs = { moveExact, positionRelative, setOffset, createArray };
   const autorouteControl = new AutorouteControl({
     client: page.client,
     session,
@@ -1304,7 +1274,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
           disabled: n < 2,
           submenu: alignMenuItems(n),
         },
-        { id: "position-menu", label: "Position", icon: "position", disabled: n < 1, submenu: positionMenuItems() },
+        { id: "position-menu", label: "Position", icon: "moveExact", disabled: n < 1, submenu: positionMenuItems() },
         { id: "create-array", label: "Create Array…", key: "Ctrl+T", accel: "", icon: "array", disabled: n < 1 },
         "separator",
         { id: "decoupling", label: "Decoupling Links from Schematic…" },
@@ -1339,6 +1309,8 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     client: page.client,
     session,
     tool,
+    picker,
+    hint: stepHint,
     status: page.status,
     copperLayers: () => route.info?.copperLayers ?? [],
     activeLayer: () => drawing.state.layer ?? route.activeLayer,
@@ -1769,6 +1741,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     $("collab-tools").inert = on;
     $("collab-panel").inert = historyReadOnly;
     page.stage.classList.toggle("history-preview", historyReadOnly);
+    if (on) picker.cancel();
     view.tool = on ? null : tool;
     pointer?.refresh();
   };
@@ -1785,7 +1758,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
         draw: drawing.tool,
         drawing: !!drawing.state.inProgress,
         handle: pointEditor.hovered || pointEditor.dragging,
-        picking: !!picking,
+        picking: picker.picking,
         readOnly: historyReadOnly || watchOnly,
         panning: view.panning,
       }),
@@ -1901,10 +1874,10 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     // Watching only: nothing edits
     if (watchOnly) return;
     if (tool.menu.isOpen || contextMenu.isOpen || arrangeMenu.isOpen || drawMenu.isOpen || drawing.menu.isOpen) return;
-    if (picking) {
+    if (picker.picking) {
       if (e.key === "Escape") {
         e.preventDefault();
-        picking(null);
+        picker.cancel();
       }
       return;
     }
@@ -1986,6 +1959,10 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       if (e.key === "Escape") {
         e.preventDefault();
         void tool.cancel();
+      } else if (e.key === "Tab" && !mod && stepHint.shown) {
+        // (Move Individually: pcbnew's Skip)
+        e.preventDefault();
+        void tool.skip();
       } else if (k === "r" && !mod) {
         e.preventDefault();
         void tool.rotateSelection((e.shiftKey ? -1 : 1) * rotationAngle());
@@ -2061,6 +2038,12 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     if (toolName === "select" && !mod && !e.altKey && !e.shiftKey && (k === "u" || k === "o")) {
       e.preventDefault();
       void commands.select(k === "u" ? "selectConnection" : "selectUnconnected");
+      return;
+    }
+    // pcbnew's Get and Move Footprint (T), Pack and Move Footprints (P), and Grab Nearest Unconnected Footprints (Shift+O)
+    if (toolName === "select" && !mod && !e.altKey && (e.shiftKey ? k === "o" : k === "t" || k === "p")) {
+      e.preventDefault();
+      void commands.moves.run(k === "t" ? "getFootprint" : k === "p" ? "packAndMove" : "grabUnconnected");
       return;
     }
     // pcbnew's Swap (Alt+S; by e.code: macOS's Option changes e.key)

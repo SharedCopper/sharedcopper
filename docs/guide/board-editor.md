@@ -147,9 +147,8 @@ KiCad's own pcbnew selection tool runs in your browser:
   **Drag selected** (default), or **Drag any**.
 - **Move, rotate, and flip**: drag a selected footprint to move it (its ratsnest redraws live and its
   nets highlight until dropped); press `R` / `Shift+R` to rotate or `F` to flip either in place or while dragging.
-  Press `M` to move the selection (or the item under the pointer) without holding the button: it follows the pointer
-  until you click, and `Esc` puts it back. While you move, drag, route, draw, or place, holding the pointer near the
-  canvas's edge pans the view that way (pcbnew's auto-pan), faster the nearer the edge.
+  [Move](#move) has the other ways to move, and what a move snaps to. While you move, drag, route, draw, or place,
+  holding the pointer near the canvas's edge pans the view that way (pcbnew's auto-pan), faster the nearer the edge.
 - **Rotation angle**: what `R` and `Shift+R` (and the rotate commands in menus and the inspector) turn by, 90° unless
   you pick 45°, 15°, 5°, or 1° under **Rotation angle** in the **Selection Filter** panel (pcbnew's Editing Options
   setting). This browser remembers it.
@@ -184,12 +183,42 @@ Right-click an item and open **Select**:
 - **Items on the Same Schematic Sheet**: with one footprint selected, all footprints of its schematic sheet and the tracks
   between them.
 
+### Move
+
+Press `M` to move the selection, or the item under the pointer, without holding the button. It follows the pointer until
+you click to place it. `Esc` puts it back. An item is held by its point nearest to the pointer, such as a pad, a corner,
+or its middle, and that point lands on the grid.
+
+The other ways to move are under **Move** in the right-click menu. In each, the items follow the pointer until you click:
+
+- **Move with Reference…**: click a point first, and the selection is held by it.
+- **Move Individually**: places the selected items one after another, in the order you selected them. `Tab` skips an item.
+  `Esc` stops: the item you were moving goes back, and those already placed stay.
+- **Pack and Move Footprints** (`P`): puts the selected footprints close together and moves them as one.
+- **Grab Nearest Unconnected Footprints** (`Shift+O`): takes the nearest footprints with unrouted connections to the
+  selected ones, and moves them one after another.
+- **Get and Move Footprint…** (`T`): choose a footprint by its reference, wherever it is on the board. Right-click empty
+  space to find it in the menu.
+
+**Snap to**, in the **Selection Filter** panel, sets what a move can snap to besides the grid:
+
+- **Pads**, **Tracks**, and **Graphics**: the points of these items on the active layer, or on every layer with **All
+  layers**.
+- **Alignment guides**: lines a footprint up with the edges, middles, and pads of others on its side of the board, or
+  puts the same gap between them. A line shows what it is aligned with. This can place it off the grid.
+
+While you move, hold `Shift` to snap only to the grid, or `Ctrl` to leave the grid. This browser remembers what you turn on.
+
+To copy items by a point you choose, right-click them and choose **Copy with Reference…**. When you paste, that point is
+at the pointer.
+
 ### Change what is selected
 
 These commands are in the right-click menu when they fit what is selected. Each is one undoable change.
 
 - **Mirror Horizontally** and **Mirror Vertically**: around the middle of the selection. Footprints can't be mirrored on
   a board: flip them with `F`.
+- **Mirror About a Line…**: click two points of the line. Hold `Ctrl` to keep it at a multiple of 45°.
 - **Swap Positions** (`Alt+S`): two items change places. With more, each goes to the next one's place.
 
 **Modify Shapes** changes graphic shapes (**Simplify Polygons** also works on zones):
@@ -521,6 +550,8 @@ Open placement tools from the toolbar's **Arrange** menu or by right-clicking a 
 - **Position ▸ Position Relative To…** (`Shift+P`): position the selection's anchor relative to an **Item** or
   **Point** picked on the board (**Select Item…** / **Select Point…**), the **Local origin**, or the **Grid origin**,
   plus a Cartesian or polar offset.
+- **Position ▸ Set Offset Between Points…**: click a point on the selection, then the point to measure from. The dialog
+  shows how far apart they are. Enter the offset you want, and the selection moves to match.
 - **Create Array…** (`Ctrl+T` or `Alt+T` when the browser reserves `Ctrl+T`): create a **Grid Array** (counts,
   spacing, offsets, stagger, **Source items remain in place** or **Centre on source items**) or **Circular Array**
   (center typed or picked, count, angle or **Full circle**, **Clockwise** or **Anti-clockwise**, **Rotate items**).

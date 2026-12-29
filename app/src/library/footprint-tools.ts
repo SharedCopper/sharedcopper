@@ -6,7 +6,7 @@
 
 import type { CoreClient } from "../client";
 import { BoardCommandDialogs } from "../collab/board-command-dialogs";
-import { BoardCommands, selectedLayer } from "../collab/board-commands";
+import { BoardCommands, COPY_WITH_REFERENCE, selectedLayer } from "../collab/board-commands";
 import { DIMENSION_CLASSES, REFERENCE_IMAGE_CLASS, TEXT_CLASSES } from "../collab/context-menu";
 import { DimensionPropertiesDialog } from "../collab/dimension-dialog";
 import { drawableLayers, PcbDrawingTool, PCB_ANCHOR_TOOL, PCB_DIMENSION_TOOLS, PCB_DRAW_TOOLS, PCB_PAD_TOOLS, PCB_POINT_TOOL } from "../collab/drawing";
@@ -19,10 +19,11 @@ import { OutlinesDialog } from "../collab/outlines-dialog";
 import { PopupMenu, type MenuItem } from "../collab/menu";
 import { PadActions, PadDialog } from "../collab/pad-dialog";
 import { PointEditor } from "../collab/point-edit";
+import { PointPicker, StepHint } from "../collab/point-picker";
 import type { PresenceState } from "../collab/protocol";
 import type { CollabSession, ToolSession } from "../collab/session";
 import { TextPropertiesDialog } from "../collab/text-dialog";
-import { paintSelectionBox, platformName, SelectMoveTool, setMoveGrid } from "../collab/tools";
+import { paintSelectionBox, platformName, SelectMoveTool } from "../collab/tools";
 import { ZoneDrawTool } from "../collab/zone";
 import { ZonePropertiesDialog } from "../collab/zone-dialog";
 import { type IconName } from "../icons";
@@ -156,6 +157,9 @@ export class FootprintTools {
   private areaSettings: ZoneSettings | null = null;
   private readonly edits: ToolSession;
   private readonly points: PointEditor;
+  /** What a command that asks for points wants clicked, in place of the tool's hint. */
+  private readonly steps: StepHint;
+  private readonly picker: PointPicker;
   private readonly bar: ToolBar<FootprintTool>;
   private readonly menu: PopupMenu;
   private readonly hintText = h("span", { className: "draw-hint-text" });
@@ -191,6 +195,11 @@ export class FootprintTools {
     });
     this.menu = new PopupMenu(d.canvas);
     this.points = new PointEditor(client, edits, () => this.toolPointer?.refresh());
+    this.steps = new StepHint(d.canvas, () => {
+      this.syncHint();
+      this.toolPointer?.refresh();
+    });
+    this.picker = new PointPicker(client, view, this.steps);
     // (The drawing tool's own calls go through whether or not they are edits: it isn't in use where nothing can be edited)
     this.drawing = new PcbDrawingTool(client, { ...edits, beginDrag: (fn) => session!.beginDrag(fn) }, d.canvas, {
       onState: (s) => {
@@ -246,6 +255,8 @@ export class FootprintTools {
       client,
       session: edits,
       tool: this.select,
+      picker: this.picker,
+      hint: this.steps,
       status,
       copperLayers,
       activeLayer,
@@ -292,7 +303,7 @@ export class FootprintTools {
         draw: drawing.tool,
         drawing: drawing.inProgress,
         handle: points.hovered || points.dragging,
-        picking: false,
+        picking: this.picker.picking,
         readOnly: false,
         panning: view.panning,
       });
@@ -303,6 +314,8 @@ export class FootprintTools {
   /** Before the first footprint is shown. */
   async init(grid: number) {
     await this.d.client.request("sharedcopper.select.v1.Configure", { platform: platformName() });
+    // (KiCad's footprint editor's own defaults)
+    await this.d.client.request("sharedcopper.viewer.v1.Configure", { snap: { pads: true, tracks: false, graphics: true, allLayers: false, guides: false } });
     await this.setGrid(grid);
     await this.setLayer(SILKSCREEN);
   }
@@ -341,6 +354,7 @@ export class FootprintTools {
 
   private async end() {
     const was = this.tool;
+    this.picker.cancel();
     if (this.select.keyboardDragging) await this.select.cancel();
     if (!was) return;
     if (was === "measure") await this.measure.stop();
@@ -400,7 +414,7 @@ export class FootprintTools {
   }
 
   private syncHint() {
-    const now = this.hint();
+    const now = this.steps?.shown ? null : this.hint();
     this.d.hint.hidden = !now;
     if (now) {
       if (this.hintText.textContent !== now.text) this.hintText.textContent = now.text;
@@ -428,6 +442,7 @@ export class FootprintTools {
 
   /** Another footprint is on the canvas: what was under way on the one before is over. */
   shown() {
+    this.picker.cancel();
     this.renumber.cancel();
     if (this.tool && this.tool !== "measure") void this.setTool("");
   }
@@ -439,7 +454,6 @@ export class FootprintTools {
 
   async setGrid(nm: number) {
     this.grid = nm;
-    setMoveGrid(nm);
     await this.d.client.request("sharedcopper.viewer.v1.SetGrid", { size: [nm, nm], origin: [0, 0], snap: true, visible: true });
     this.d.onGrid(GRIDS.find((g) => g.nm === nm)?.label ?? "");
   }
@@ -585,6 +599,11 @@ export class FootprintTools {
     const plain = !mod && !e.altKey;
     const k = e.key.toLowerCase();
     if (this.menu.isOpen || this.select.menu.isOpen || this.drawing.menu.isOpen) return false;
+    if (this.picker.picking) {
+      if (e.key === "Escape") this.picker.cancel();
+      // (The selection's keys do nothing meanwhile)
+      return ["escape", "delete", "backspace"].includes(k);
+    }
     const starts = !e.shiftKey ? undefined : mod && !e.altKey ? KEYS[k] : e.altKey && !mod ? ALT_KEYS[e.code] : undefined;
     if (starts) {
       void this.setTool(starts, this.place());
@@ -627,7 +646,11 @@ export class FootprintTools {
       return true;
     }
     // (No undo of a move under way: Esc)
-    if (select.keyboardDragging) return undoes;
+    if (select.keyboardDragging) {
+      const skips = e.key === "Tab" && this.steps.shown;
+      if (skips) void select.skip();
+      return skips || undoes;
+    }
     if (mod && !e.altKey) {
       if (k === "c" && !e.shiftKey) {
         // (With nothing to copy on the canvas, the footprint itself)
@@ -705,7 +728,7 @@ export class FootprintTools {
       line();
     }
     if (some && editable) {
-      add("Move", "M", () => select.moveFromKeyboard());
+      items.push(...commands!.move);
       add("Rotate Counterclockwise", "R", () => select.rotateSelection(90));
       add("Rotate Clockwise", "Shift+R", () => select.rotateSelection(-90));
       add("Change Side / Flip", "F", () => select.flipSelection());
@@ -718,7 +741,10 @@ export class FootprintTools {
       line();
       add("Cut", "Ctrl+X", () => select.cutSelection());
     }
-    if (some) add("Copy", "Ctrl+C", () => select.copySelection());
+    if (some) {
+      add("Copy", "Ctrl+C", () => select.copySelection());
+      items.push(COPY_WITH_REFERENCE);
+    }
     if (editable) {
       add("Paste", "Ctrl+V", () => this.pasteFromMenu(world));
       if (some) {

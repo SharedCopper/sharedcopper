@@ -985,6 +985,27 @@ export interface ViewerOptions {
   hiddenNets?: string[];
   /** pcbnew's Net colors (the Display panel; .kicad_prl's net_color_mode). */
   netColorMode?: NetColorMode;
+  /** Board: what moved items and drawn points snap to besides the grid. */
+  snap?: SnapOptions;
+}
+
+/** What moves snap to: other items' points (pads and tracks are for the track tools even when false), on any layer
+ *  instead of the active one, and lines through other items' edges and centers. */
+export interface SnapOptions {
+  pads: boolean;
+  tracks: boolean;
+  graphics: boolean;
+  allLayers: boolean;
+  guides: boolean;
+}
+
+/** Where a drag has its items for a pointer at (x, y): @a origin (a point, or "item": the item's position) jumps to the
+ *  pointer; without one they keep their distance from it. @a pack: the footprints are put side by side first. */
+export interface DragAim {
+  x: number;
+  y: number;
+  origin?: [number, number] | "item";
+  pack?: boolean;
 }
 
 /** A top-level item as the properties panel and the tests see it (core ItemInfo). */
@@ -1131,7 +1152,9 @@ export type SelectionAction =
   | "outset"
   | "convert"
   | "toLines"
-  | "toArc";
+  | "toArc"
+  /** The footprints that Pack and Move takes. */
+  | "pack";
 
 /** The selection tool's own commands, on the selection or the item at a point; the two that unroute delete tracks. */
 export type SelectionCommand =
@@ -1140,6 +1163,7 @@ export type SelectionCommand =
   | "deselectNet"
   | "selectNetChain"
   | "selectUnconnected"
+  | "grabUnconnected"
   | "selectSameSheet"
   | "unrouteSelected"
   | "unrouteSegment";
@@ -3919,11 +3943,13 @@ export interface Requests extends GerberRequests {
   "sharedcopper.pcbmeasure.v1.Stop": [Record<string, never>, MeasureResult];
   "sharedcopper.collab.v1.Fingerprint": [{ kiid: string }, { fp: string }];
 
-  "sharedcopper.edit.v1.DragBegin": [{ kiids: string[] }, { ok: boolean; error?: string }];
-  /** R / F during the drag (pcbnew's move): turn or flip the dragged items about (x, y), the cursor, in
+  /** With @a aim the items follow a pointer (edit.v1.DragTo); without it they go by offsets (edit.v1.DragMove). bbox: the
+   *  packed footprints' box. */
+  "sharedcopper.edit.v1.DragBegin": [{ kiids: string[]; aim?: DragAim }, { ok: boolean; error?: string; bbox?: [number, number, number, number] }];
+  /** R / F while the items follow the pointer (pcbnew's move): turn or flip them about the point it holds them by, in
    *  the drag's commit; bbox is their box less the drag's offset (nm). */
-  "sharedcopper.edit.v1.DragRotate": [{ degrees: number; x: number; y: number }, { ok: boolean; error?: string; bbox?: [number, number, number, number] }];
-  "sharedcopper.edit.v1.DragFlip": [{ x: number; y: number }, { ok: boolean; error?: string; bbox?: [number, number, number, number] }];
+  "sharedcopper.edit.v1.DragRotate": [{ degrees: number }, { ok: boolean; error?: string; bbox?: [number, number, number, number] }];
+  "sharedcopper.edit.v1.DragFlip": [Record<string, never>, { ok: boolean; error?: string; bbox?: [number, number, number, number] }];
   "sharedcopper.edit.v1.DragEnd": [Record<string, never>, EditResult];
   "sharedcopper.edit.v1.DragCancel": [Record<string, never>, Record<string, never>];
   "sharedcopper.edit.v1.Delete": [{ kiids: string[] }, EditResult];
@@ -3985,6 +4011,16 @@ export interface Requests extends GerberRequests {
   "sharedcopper.edit.v1.Flip": [{ kiids: string[] }, EditResult];
   /** pcbnew's Mirror; message: what it left out (footprints are flipped, not mirrored). */
   "sharedcopper.edit.v1.Mirror": [{ kiids: string[]; vertical: boolean }, EditResult & { message?: string }];
+  /** The same about the line through two points. */
+  "sharedcopper.edit.v1.MirrorLine": [{ kiids: string[]; from: [number, number]; to: [number, number] }, EditResult & { message?: string }];
+  /** A point picked on the board, as KiCad's picker has it: on the grid or on what shows there (mods: 1 Shift, no
+   *  snapping to items; 2 Ctrl, off the grid). It shows until PickEnd. With @a from, a line shows from there (@a angle45:
+   *  with Ctrl at a multiple of 45°). */
+  "sharedcopper.edit.v1.PickPoint": [
+    { x: number; y: number; mods: number; from?: [number, number]; angle45?: boolean },
+    { ok: boolean; error?: string; x: number; y: number },
+  ];
+  "sharedcopper.edit.v1.PickEnd": [Record<string, never>, Record<string, never>];
   /** Which commands fit the selection: BoardCommandName's, SelectionCommand's, and the menus' others. */
   "sharedcopper.edit.v1.CommandState": [Record<string, never>, { ok: boolean; error?: string; commands?: string[] }];
   "sharedcopper.edit.v1.Command": [BoardCommandRequest, BoardCommandResult];
@@ -3994,9 +4030,10 @@ export interface Requests extends GerberRequests {
   /** Groups (core-harness/src/groups.h): make one of the items, take the groups among them apart, add the items
    *  to the one group among them, or take them out of theirs. kiids: what to select after it. */
   "sharedcopper.edit.v1.Group": [{ action: GroupAction; kiids: string[]; name?: string }, EditResult & { kiids?: string[] }];
-  "sharedcopper.edit.v1.Copy": [{ kiids: string[] }, { ok: boolean; error?: string; text: string; count: number }];
+  /** @a from: the point that a paste puts at the pointer (else the middle of the items). */
+  "sharedcopper.edit.v1.Copy": [{ kiids: string[]; from?: [number, number] }, { ok: boolean; error?: string; text: string; count: number }];
   "sharedcopper.edit.v1.Paste": [{ text: string; x: number; y: number; mode?: PasteMode }, EditResult & { kiids?: string[] }];
-  /** Paste, the copy then following the pointer as a drag (edit.v1.DragMove / DragEnd / DragCancel): pcbnew's paste. */
+  /** Paste, the copy then following the pointer as a drag (edit.v1.DragTo / DragEnd / DragCancel): pcbnew's paste. */
   "sharedcopper.edit.v1.PasteDrag": [{ text: string; x: number; y: number; mode?: PasteMode }, { ok: boolean; error?: string; kiids?: string[]; notice?: string }];
   /** A design block's layout placed as PasteDrag places a copy (core-harness/src/pcb_design_blocks.h). */
   /** Give the groups among @a kiids the layouts of the design blocks they are linked to. */
@@ -4234,6 +4271,9 @@ export interface Notifications {
   "sharedcopper.viewer.v1.Camera": CameraOp;
   /** Move the dragged items to this total offset from the drag start (nm); drawn with the next frame. */
   "sharedcopper.edit.v1.DragMove": { dx: number; dy: number };
+  /** The pointer that the dragged items follow is at (x, y) (nm; mods: 1 Shift, no snapping to items; 2 Ctrl, off the
+   *  grid); DragAt says where that puts them. */
+  "sharedcopper.edit.v1.DragTo": { x: number; y: number; mods: number };
   /** The schematic's move or drag (sharedcopper.schedit.v1.MoveBegin) follows the pointer (nm); snapped
    *  to the grid unless `snap` is false (Shift). */
   "sharedcopper.schedit.v1.MoveTo": { x: number; y: number; snap: boolean };
@@ -4259,8 +4299,8 @@ export interface Events {
   /** The core's download during Init. */
   "sharedcopper.core.v1.LoadProgress": DownloadProgress;
   "sharedcopper.core.v1.Log": { level: "info" | "warn" | "error"; text: string };
-  /** Where a move's items are (nm from where they began) after a DragMove, when geometric constraints may hold
-   *  them short of the pointer. */
+  /** Where a move's items are (nm from where they began) after a DragTo, or after a DragMove when geometric constraints
+   *  may hold them short of it. */
   "sharedcopper.edit.v1.DragAt": { dx: number; dy: number };
 }
 

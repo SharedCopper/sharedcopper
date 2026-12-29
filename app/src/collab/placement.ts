@@ -69,6 +69,7 @@ export function positionMenuItems(): MenuItem[] {
   return [
     { id: "move-exact", label: "Move Exactly…", key: "Shift+M", accel: "", icon: "moveExact" },
     { id: "position-relative", label: "Position Relative To…", key: "Shift+P", accel: "", icon: "positionRelative" },
+    { id: "set-offset", label: "Set Offset Between Points…", accel: "", icon: "measure" },
   ];
 }
 
@@ -76,6 +77,7 @@ export function positionMenuItems(): MenuItem[] {
 export interface PlacementDialogs {
   moveExact: { open(): Promise<void> };
   positionRelative: { open(): Promise<void> };
+  setOffset: { open(): Promise<void> };
   createArray: { open(): Promise<void> };
 }
 
@@ -97,10 +99,10 @@ export class PlacementActions {
    */
   async run(id: string, at?: Point): Promise<boolean> {
     if (at) this.deps.tool.pointer = at;
-    if (id === "move-exact" || id === "position-relative" || id === "create-array") {
-      const d = this.dialogs;
-      if (!d) return false;
-      await (id === "move-exact" ? d.moveExact : id === "position-relative" ? d.positionRelative : d.createArray).open();
+    const dialog = ({ "move-exact": "moveExact", "position-relative": "positionRelative", "set-offset": "setOffset", "create-array": "createArray" } as const)[id];
+    if (dialog) {
+      if (!this.dialogs) return false;
+      await this.dialogs[dialog].open();
       return true;
     }
     const align = /^align-(\w+)$/.exec(id);

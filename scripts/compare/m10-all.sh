@@ -111,6 +111,8 @@ step cleanup-edit-smoke bash "$S/cleanup-edit/smoke.sh"
 step cleanup-teardrops bash "$S/cleanup-teardrops-test.sh" cairo webgpu
 step board-commands-smoke bash "$S/board-commands/smoke.sh"
 step board-commands bash "$S/board-commands-test.sh" cairo webgpu
+step board-moves-smoke bash "$S/board-moves/smoke.sh"
+step board-moves bash "$S/board-moves-test.sh" cairo webgpu
 step place-vias-smoke bash "$S/place-vias/smoke.sh"
 step place-vias bash "$S/place-vias-test.sh" cairo webgpu
 step via-stitch-smoke bash "$S/via-stitch/smoke.sh"

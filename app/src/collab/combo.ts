@@ -17,11 +17,12 @@ export class Combo {
   private matches: string[] = [];
   private at = -1;
 
-  /** @a names: every choice; @a value: the one picked. */
+  /** @a names: every choice; @a value: the one picked; @a onPick: one was picked from the list. */
   constructor(
     label: string,
     private readonly names: string[],
     value: string,
+    private readonly onPick?: () => void,
   ) {
     const id = `combo-${++ids}`;
     this.list = h("div", { id, className: "combo-list", role: "listbox", "aria-label": label, hidden: true });
@@ -48,7 +49,13 @@ export class Combo {
 
   private show() {
     const text = this.input.value.trim().toLowerCase();
-    const found = this.names.filter((n) => n.toLowerCase().includes(text));
+    // (the name itself first, then those that begin with it)
+    const rank = (n: string) => (n === text ? 0 : n.startsWith(text) ? 1 : 2);
+    const found = this.names
+      .map((name) => ({ name, low: name.toLowerCase() }))
+      .filter(({ low }) => low.includes(text))
+      .sort((a, b) => rank(a.low) - rank(b.low))
+      .map(({ name }) => name);
     this.matches = found.slice(0, SHOWN);
     this.at = this.matches.length ? 0 : -1;
     const more = found.length - this.matches.length;
@@ -72,6 +79,7 @@ export class Combo {
     this.input.value = this.matches[i];
     this.input.removeAttribute("aria-invalid");
     this.close();
+    this.onPick?.();
   }
 
   private mark() {
