@@ -248,7 +248,8 @@ try {
     await alice.page.waitForFunction(() => window.sharedcopper.collab.tool.holding, null, { timeout: 30000 });
     await alice.page.keyboard.press("Escape");
     await alice.page.waitForFunction(() => !window.sharedcopper.collab.tool.holding, null, { timeout: 30000 });
-    const now = await count();
+    // (the copy that was held is taken off after the pointer lets go of it)
+    const now = (await until(async () => (await count()) === n + 4 && n + 4)) || (await count());
     step("B2 the layout placed twice in a row, then Esc", {
       drawn: c.drawn === "Blocks:Filter" && /2 footprints/.test(c.info) && c.place,
       placed: now === n + 4,

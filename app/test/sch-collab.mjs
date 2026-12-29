@@ -349,6 +349,8 @@ try {
   {
     const c = await client(centre(target).x, centre(target).y);
     await alice.page.mouse.click(c.x, c.y);
+    // (software WebGPU can take longer over a click than a fixed wait)
+    await alice.page.waitForFunction((k) => window.sharedcopper.project.tools.selection.includes(k), target.kiid, { timeout: 15000 });
     await alice.page.waitForTimeout(300);
     const k = await alice.page.evaluate(() => window.sharedcopper.project.pane.view.cssPerNm());
     const before = (await serverSheets()).seq;
@@ -1588,7 +1590,8 @@ try {
     const t = target ?? (await fresh(shared)).find((s) => sharedItems.some((i) => i.kiid === s.kiid));
     const p = await page.evaluate(([a, b]) => window.sharedcopper.project.toClient(a, b), [centre(t).x, centre(t).y]);
     await page.touchscreen.tap(p.x, p.y);
-    await page.waitForTimeout(600);
+    await page.waitForFunction(() => window.sharedcopper.project.tools.menu.isOpen || window.sharedcopper.project.tools.selection.length, null, { timeout: 15000 }).catch(() => {});
+    await page.waitForTimeout(300);
     // At a phone's zoom a tap often lands on a symbol and its field at once: eeschema asks which
     // (its clarification menu); the symbol is picked from the menu with another tap
     const menu = await page.evaluate(() => {
