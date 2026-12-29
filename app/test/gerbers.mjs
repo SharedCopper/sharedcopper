@@ -239,7 +239,7 @@ try {
     const again = await layers();
     await more("Close All Files");
     await settled();
-    const closed = await p.isVisible("#welcome");
+    const closed = await p.waitForSelector("#welcome", { state: "visible", timeout: 5000 }).then(() => true, () => false);
     await put([asFile("fab.zip", zip)]);
     const zipped = await layers();
     await more("Close All Files");
