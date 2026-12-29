@@ -4,9 +4,9 @@
 // has what is wired to one pad only. Signals have ESP-IDF's names (SPI2 is the datasheet's HSPI, SPI3 its VSPI); `set`
 // has the datasheet's.
 //
-// Left out: the SD host's port 1 and the pads GPIO6 to GPIO11 for anything but the flash, which sits there, and quad SPI.
+// Left out: a 1.8 V flash (it needs GPIO12 high at reset), the SD host's port 1 and the pads GPIO6 to GPIO11 for anything but the flash, which sits there, and quad SPI.
 
-import type { Chip, Fn, Package, Pad } from '../format.ts';
+import type { Chip, Fn, Package, Pad, Startup } from '../format.ts';
 
 /** Wired to the pad: analog, and the IO MUX with its function number. */
 const WIRED = `
@@ -49,14 +49,29 @@ GPIO11  FLASH_CS0:1:SPICS0
 const INPUT_ONLY = ['GPIO34', 'GPIO35', 'GPIO36', 'GPIO37', 'GPIO38', 'GPIO39'];
 
 const AVOID: Record<string, string> = {
-  GPIO0: 'Read at reset: low starts the download mode instead of the firmware.',
-  GPIO2: 'Read at reset: high blocks the download mode.',
-  GPIO5: 'Read at reset, and pulled up then: sets the timing of the SDIO slave.',
-  GPIO12: 'Read at reset: high sets the flash supply (VDD_SDIO) to 1.8 V.',
-  GPIO15: 'Read at reset, and pulled up then: low silences the boot messages.',
   GPIO1: 'The serial port that loads firmware and prints boot messages.',
   GPIO3: 'The serial port that loads firmware.',
 };
+
+/** The pulls are table IO_MUX's. The chip reads five of the pads at reset (section 3). */
+const STARTUP: Record<string, Startup> = {
+  GPIO0: { idle: 'pulled up', low: 'the chip waits for a download instead of starting the firmware.', needs: 'high' },
+  GPIO1: { idle: 'driven' }, // the boot messages
+  GPIO2: { idle: 'pulled down', high: 'no firmware can be loaded over the serial port.' },
+  GPIO3: { idle: 'pulled up' },
+  GPIO4: { idle: 'pulled down' },
+  GPIO5: { idle: 'pulled up', low: 'the SDIO slave has other timing.' },
+  GPIO12: {
+    idle: 'pulled down',
+    high: 'the flash gets 1.8 V, and one for 3.3 V does not start.',
+    needs: 'low',
+    unless: 'Flash supply fused',
+  },
+  GPIO13: { idle: 'pulled down' },
+  GPIO14: { idle: 'pulled up' },
+  GPIO15: { idle: 'pulled up', low: 'there are no boot messages, and the SDIO slave has other timing.' },
+};
+for (let n = 6; n <= 11; n++) STARTUP[`GPIO${n}`] = { idle: 'pulled up' };
 
 /** Through the GPIO matrix, to any pad (an "in" to the input-only ones too): the datasheet's signal and its number. */
 const MATRIX: { name: string; dir: 'in' | 'out' | 'io'; signal: string; number: number }[] = [];
@@ -129,7 +144,11 @@ for (const line of WIRED.trim().split('\n')) {
           ...(m.name.startsWith('UART0_') && { avoid: 'UART0 loads firmware and prints boot messages.' }),
         });
   }
-  pads[pad] = { functions, ...(AVOID[pad] && { avoid: AVOID[pad] }) };
+  pads[pad] = {
+    functions,
+    ...(AVOID[pad] && { avoid: AVOID[pad] }),
+    ...(STARTUP[pad] && { startup: STARTUP[pad] }),
+  };
 }
 
 /** "5:36": pin 5 is GPIO36. */
@@ -212,6 +231,12 @@ const chip: Chip = {
   },
   shared: { LEDC: '', 'ADC#': '', DAC: '' },
   features: { 'Wi-Fi': { ADC2: 'Wi-Fi' } },
+  config: {
+    'Flash supply fused': {
+      how: 'Fuses SDIO_FORCE, SDIO_TIEH, and XPD_SDIO burned: the flash always gets 3.3 V, whatever GPIO12 is.',
+      permanent: true,
+    },
+  },
 };
 
 export default chip;

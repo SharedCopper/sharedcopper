@@ -20,6 +20,26 @@ const same = (what: string, ours: Iterable<string>, theirs: Iterable<string>) =>
   assert.deepEqual([...new Set(ours)].sort(), [...new Set(theirs)].sort(), what);
 const pinsOf = (pkg: Package) => Object.entries(pkg.pins).map(([pin, pad]) => `${squash(pad)} ${pin}`);
 
+test('what the pads do at reset', () => {
+  // A pad with no pull in the datasheet floats. The ESP32's GPIO1 has a pull-up during reset, then sends the boot messages.
+  const drives: Record<string, string[]> = { ESP32: ['GPIO1'], STM32G431: [], RP2040: [] };
+  // The STM32's reset pin has its pull-up in table 11.
+  const elsewhere = ['PG10 Pull-Up'];
+  for (const c of chips) {
+    const theirs = read(c.name.toLowerCase()).filter(r => r[0] === 'RESET').map(([, pad, pull]) => `${pad} ${pull}`);
+    const ours = Object.entries(c.pads).flatMap(([pad, { startup }]) =>
+      startup?.idle ? [`${squash(pad)} ${startup.idle === 'pulled down' ? 'Pull-Down' : 'Pull-Up'}`] : [],
+    );
+    same(c.name, ours.filter(x => !elsewhere.includes(x)), theirs);
+    same(c.name, Object.keys(c.pads).filter(p => c.pads[p].startup?.idle === 'driven'), drives[c.name]);
+  }
+  // ESP32 datasheet, table 3-1; DS12589, 3.7; RP2040 datasheet, 2.8.1.
+  const readAtReset = (name: string) => Object.entries(chip(name).pads).filter(([, p]) => p.startup?.low || p.startup?.high).map(([pad]) => pad);
+  same('ESP32', readAtReset('ESP32'), ['GPIO0', 'GPIO2', 'GPIO5', 'GPIO12', 'GPIO15']);
+  same('STM32G431', readAtReset('STM32G431'), ['PB8']);
+  same('RP2040', readAtReset('RP2040'), ['QSPI_CSn']);
+});
+
 test('RP2040: functions and pins', () => {
   const c = chip('RP2040');
   const rows = read('rp2040');

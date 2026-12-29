@@ -2,20 +2,26 @@
 
 Goal: pick what each pin of a chip does, for any chip, see conflicts and why, and let the router move what may move. What STM32CubeMX does for pins, for all chips.
 
-Branch `pin-planner`. Status (2026-12-28): step 1 is built and tested, and waits for Cameron's word on the format.
+Branch `pin-planner`. Status (2026-12-28): step 1 is built and tested, Cameron said yes to the format, and the panel is next.
 
 ## What Cameron asked for (2026-12-28)
 
 - "I want to end up with something similar in functionality to STM32 CubeMX but that works for all chips. Some chips can map to any pin... some only every other... all the options. maybe each chip in the part library has it's own little code that helps codify this"
 - "I want to keep compatibility with native KiCAD too. so ideally extra feautures/fields we have are backwards compatible or clearly marked extensions to the format"
 - On permission to swap: "We might be able to set up the schematic ahead of time so that pre-tags the things that are swappable". A tag in the schematic is the yes: tagged pins move without asking, untagged ones never do, and at most are suggested in a list to accept.
+- "don't forget startup pins (that need to be in a certain state for startup but can change later, and maybe different levels. because for instance boot0 just can't be held low at startup, but some chips allow reconfiguring reset (permanently)"
+
+## Decisions
+
+- The format is right: go on to the panel (Cameron, 2026-12-28).
+- A chosen function goes in the pin's own `alternate` where KiCad's symbol lists it, and otherwise in a symbol field, `SharedCopper Pins`. That field also has the uses and which signals may move; what isn't marked there stays. `Swap` stays as it is, for parts without a module (Cameron, 2026-12-28). Not chosen: adding the functions to the schematic's copy of the symbol, because KiCad then says it differs from its library, and Update Symbols from Library takes them out again.
 
 ## Steps
 
 - [x] 1. The module format, proven on an STM32G4 (a table), an RP2040 (a regular rule), and an ESP32 (nearly any pin), each checked against the maker's datasheet
-- [ ] **Cameron sees the format with these three before the panel**
+- [x] Cameron sees the format with these three before the panel (yes, 2026-12-28), and pins with a state at startup (asked for then)
 - [ ] 2. The panel: functions per pin or per peripheral, conflicts and why, locks
-- [ ] 3. The choice in the schematic (below), and back from a routed board: a moved pin's new function, marked as a firmware change
+- [ ] 3. The choice in the schematic (`SharedCopper Pins`, below), and back from a routed board: a moved pin's new function, marked as a firmware change
 - [ ] 4. The router gets the uses (`pins` in its constraints) from the design
 - [ ] 5. More chips: every STM32 with alternate function numbers from ST's data, then what the repo's users need
 - [ ] 6. Modules from other people, sandboxed
@@ -33,23 +39,22 @@ Changes from the first proposal, and why:
 - **A module runs once per chip, not once per design.** The first idea was code that gets the functions a design uses and lists options. All the rules of these three chips fit in data that doesn't depend on the design, so the result can be kept and only a new or changed module ever needs the sandbox.
 - **No `check` function.** Every rule met so far fits in `takes`: interrupt lines, I2S and SPI as one block, timer frequencies, ADC2 with Wi-Fi, state machines, and on paper STM32F1 remaps, AVR PORTMUX, SAMD pad sets, and FPGA banks. A `check` would also refuse plans only after the router has made them. What `takes` can't say is a limit on a sum (current per port). Add a declared limit when a chip needs one.
 - **Pins to avoid** are new: strapping pins, the boot console, debug pins, weak outputs. Allowed, never chosen while anything else fits, with the reason shown. The router is not offered them unless the design is already there.
+- **Startup states** (`startup`, `config`): what a pad does by itself from reset until the firmware runs, what each level read at reset does, the level it needs, and the option byte or fuse that turns that off. A design says what the board holds a signal at, and what the board needs. A pin that would stop the chip from starting is not offered, and the reason is shown. A lasting setting is never assumed: the design has to turn it on, since it has to be written into every chip, and a fuse can't be undone.
 
 ## Findings
 
+- The motor example (USB and CAN on an STM32G431 with 48 pins) had CAN RX on PB8, BOOT0. A transceiver holds RX high, so the chip would have started its loader. The planner now says so, and the design fits only with the option bit `nSWBOOT0` = 0. The datasheet calls that bit `nBOOT_SEL`; ST's headers have `nSWBOOT0`.
 - Datasheet against ST's STM32_open_pin_data (`45c0459`), all 86 pads and 9 packages of the STM32G431: one real difference. ST's data has `PVD_IN` on PA10; DS12589 Rev 6 and KiCad have it on PB7. The module corrects it. So ST's data makes the tables, and the datasheet check stays for each die.
 - Misprints in the datasheets, named in the test: DS12589's WLCSP49 ball "A43" for PB5 (A4), and the ESP32's matrix signal 92 "rmt_sig_out6" with no 93 (ESP-IDF's `gpio_sig_map.h`: 92 out5, 93 out6).
 - ST lists a function per package and drops it where the rest of the peripheral isn't brought out (UART4 on the LQFP48). One table for the die is enough: the solver can't use half a UART anyway.
 - All alternates of KiCad 10's 27 STM32G431 symbols are in the module but the ADC and DAC triggers (`ADC1_EXTI11`), which choose no function. Pin numbers agree for all three chips. (KiCad has a symbol for the ESP32-WROOM-32E but none for the bare chip.)
 - **KiCad drops a pin's `alternate` without a word if the symbol doesn't list that function** (`kicad-cli` 10.0.9, `sch upgrade --force`). With the function added to the symbol's copy in the schematic, it stays. KiCad's RP2040 and ESP32 symbols list none.
-- Sizes: the modules as JSON are 28, 17, and 201 KB (5, 1.4, and 5 KB gzipped). A design with 14 to 29 signals is planned in 6 to 14 ms, and its list for the router is 24 to 49 KB.
+- Sizes: the modules as JSON are 28, 17, and 202 KB (5, 1.5, and 5 KB gzipped). A design with 14 to 29 signals is planned in 6 to 26 ms, and its list for the router is 25 to 49 KB.
 - The router's side is tested only for its shape. No list from here has been through SharedCopper Router yet.
 
 ## Open questions
 
-1. **Is the format right?** Recommended: yes, go on to the panel.
-2. **Where does a chosen function go when KiCad's symbol doesn't list it** (RP2040, ESP32)? Recommended: a pin's own `alternate` where the symbol has it, and otherwise a field on the symbol, `SharedCopper Pins`. The other way is to add the functions to the schematic's copy of the symbol: KiCad then shows them too, but it says the symbol differs from its library, and Update Symbols from Library takes them out again.
-3. **Which signals may move, and where is that written?** Recommended: the same `SharedCopper Pins` field, which also has the uses (flash, motor, ...); what isn't marked there stays. `Swap` stays as it is, for parts without a module.
-4. **What runs other people's modules?** Recommended: QuickJS compiled to WebAssembly, on the server, once when a module is added, with limits on time and memory; it has no network or files to begin with. Not before step 6: the modules here are our own code.
+1. **What runs other people's modules?** Recommended: QuickJS compiled to WebAssembly, on the server, once when a module is added, with limits on time and memory; it has no network or files to begin with. Not before step 6: the modules here are our own code.
 
 ## With other threads
 

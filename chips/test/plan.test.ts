@@ -143,10 +143,10 @@ test('ESP32: input-only pins, pins to avoid, and Wi-Fi', () => {
   const p = plan(list);
   assert.match(p['volts.IN'], /ADC1_/);
   assert.doesNotMatch(p['gps.TX'], /UART0/);
-  const { chip, pkg } = chipOf('ESP32-WROOM-32E')!;
+  const { pkg } = chipOf('ESP32-WROOM-32E')!;
   for (const [id, v] of Object.entries(p)) {
     const pad = pkg.pins[v.split(' ')[0]];
-    assert.equal(chip.pads[pad].avoid, undefined, `${id} on ${pad}`);
+    assert.equal(list.find(c => c.id === id)!.options.find(o => `${o.pins[0]} ${o.function}` === v)!.avoid, undefined, `${id} on ${pad}`);
     if (!/MISO|RX|IN$/.test(id)) assert.ok(!['GPIO34', 'GPIO35', 'GPIO36', 'GPIO39'].includes(pad), `${id} on ${pad}`);
   }
 
@@ -157,6 +157,50 @@ test('ESP32: input-only pins, pins to avoid, and Wi-Fi', () => {
   const s = solve(adc(7, ['Wi-Fi']));
   assert.ok(!s.ok && 'clash' in s);
   assert.deepEqual(s.notes, ['ADC2 is not free: Wi-Fi uses it']);
+});
+
+test('pins that are read at reset, or do something of their own then', () => {
+  const pad = (part: string, id: string, need: Need) => {
+    const list = optionsOf(part, need);
+    const { pkg } = chipOf(part)!;
+    const at = (name: string) => list.find(c => c.id === id)!.options.find(o => pkg.pins[o.pins[0]] === name);
+    return { at, notes: list.flatMap(c => c.notes).join('\n'), list };
+  };
+  // BOOT0 of an STM32 must be low. A CAN transceiver holds RX high, so the loader would start.
+  const can = { uses: [use('can', 'CAN', 'TX RX'), use('usb', 'USB', 'DP DM')] };
+  const rx = pad('STM32G431CBU6', 'can.RX', can);
+  assert.equal(rx.at('PB8'), undefined);
+  assert.match(rx.notes, /PB8 is read at reset, and is high then: the loader starts .* The setting "BOOT0 pin off" changes that/);
+  assert.deepEqual(clash(rx.list).map(id => id.split('.')[0]), ['can', 'usb']);
+  // With the option byte the pin is like any other.
+  const freed = pad('STM32G431CBU6', 'can.RX', { ...can, config: ['BOOT0 pin off'] });
+  assert.equal(freed.at('PB8')!.avoid, undefined);
+  assert.match(plan(freed.list)['can.RX'], /^46 /);
+  assert.throws(() => pad('RP2040', 'can.RX', { uses: [], config: ['BOOT0 pin off'] }), /has no setting/);
+
+  // The ESP32's GPIO0 is the other way round: it can't be low. What nobody knows is only to avoid.
+  const io = (signal: Partial<Use['signals'][0]>, config?: string[]) =>
+    pad('ESP32-WROOM-32E', 'x.IO', { uses: [{ name: 'x', kind: 'GPIO', signals: [{ signal: 'IO', ...signal }] }], config }).at;
+  assert.equal(io({ holds: 'low' })('GPIO0'), undefined);
+  assert.equal(io({ holds: 'high' })('GPIO0')!.avoid, undefined);
+  assert.equal(io({ holds: 'nothing' })('GPIO0')!.avoid, undefined); // its own pull-up does it
+  assert.match(io({})('GPIO0')!.avoid!, /^GPIO0 is read at reset\. If low, the chip waits/);
+  // GPIO12 can't be high, unless a fuse sets the flash's supply for good.
+  assert.equal(io({ holds: 'high' })('GPIO12'), undefined);
+  assert.equal(io({ holds: 'high' }, ['Flash supply fused'])('GPIO12')!.avoid, undefined);
+  // GPIO15 may be low: it only silences the boot messages.
+  assert.match(io({ holds: 'low' })('GPIO15')!.avoid!, /no boot messages/);
+
+  // A gate that must be low until the firmware runs: not on a pin that sends something, better not on a pull-up.
+  assert.equal(io({ needs: 'low' })('GPIO1'), undefined);
+  assert.match(io({ needs: 'low' })('GPIO14')!.avoid!, /pulled up until the firmware runs/);
+  assert.equal(io({ needs: 'low' })('GPIO13')!.avoid, undefined);
+  assert.equal(io({ needs: 'low', holds: 'low' })('GPIO14')!.avoid, undefined); // the board has a resistor for it
+
+  // The STM32's reset pin is a pin like any other only with its option byte.
+  const led = { uses: [use('led', 'GPIO', 'OUT')] };
+  assert.equal(pad('STM32G431CBU6', 'led.OUT', led).at('PG10'), undefined);
+  assert.ok(pad('STM32G431CBU6', 'led.OUT', { ...led, config: ['Reset pin off'] }).at('PG10'));
 });
 
 test('a locked signal stays, and what the pins have now can be checked', () => {

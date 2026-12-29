@@ -21,7 +21,10 @@ const chip: Chip = {
     P0: { functions: [{ name: 'GPIO' }, { name: 'SPI0_SCK', set: 'MUX=1' }] },
     P1: { functions: [{ name: 'GPIO' }, { name: 'SPI0_MOSI', set: 'MUX=1' }] },
     P2: { functions: [{ name: 'GPIO' }, { name: 'TIM0_CH1', set: 'MUX=2' }] },
-    P3: { functions: [{ name: 'GPIO' }, { name: 'TIM0_CH2', set: 'MUX=2' }], avoid: 'Read at reset: low starts the loader.' },
+    P3: {
+      functions: [{ name: 'GPIO' }, { name: 'TIM0_CH2', set: 'MUX=2' }],
+      startup: { idle: 'pulled up', low: 'the loader starts instead of the firmware.', needs: 'high' },
+    },
   },
   kinds: {
     GPIO: { IN: 'GPIO', OUT: 'GPIO' },
@@ -45,9 +48,27 @@ Rules between pins, from the usual to the odd:
 | Wi-Fi has ADC2 to itself | `takes: { ADC2: 'ADC' }` on its functions, and `features: { 'Wi-Fi': { ADC2: 'Wi-Fi' } }` |
 | The whole peripheral moves at once (STM32F1 remap, AVR PORTMUX) | `takes: { 'USART1 remap': '1' }` on each function of that position |
 | A bank of pins has one voltage | `takes: { 'bank 3': '1.8 V' }` |
-| It works, but costs something (read at reset, the debug port) | `avoid`, with the reason. It is used only if nothing else fits, and the router never moves anything there |
+| It works, but costs something (the debug port, a weak output) | `avoid`, with the reason. It is used only if nothing else fits, and the router never moves anything there |
 
-`takes` is what the last ones are made of: things, each with a value. Two choices that name the same thing with the same value share it, and with different values exclude each other.
+`takes` is what most of these are made of: things, each with a value. Two choices that name the same thing with the same value share it, and with different values exclude each other.
+
+## From reset until the firmware runs
+
+Some pads are read at reset and are free after that, and some have a pull or send something by themselves. `startup` on the pad says so:
+
+| What the chip does | How to say it |
+| --- | --- |
+| The pad has a pull, or sends something | `idle: 'pulled up'`, `'pulled down'`, or `'driven'` |
+| BOOT0 must be low (STM32), or GPIO0 must be high (ESP32) | What the wrong level does, and the right one: `high: 'the loader starts ...', needs: 'low'` |
+| The level chooses something, and the chip starts either way | Only what the unusual level does: `low: 'there are no boot messages.'` |
+| An option byte or a fuse turns that off | `unless`, with a name from the chip's `config`, which says how, and whether it is `permanent` |
+| A pad is something else until an option byte frees it (the reset pin) | `config` on its functions |
+
+A design says what the board does to a signal then (`holds`: a level, or nothing), what the board needs (`needs`: a gate that must stay low), and which of the chip's settings it relies on (`config`). Lines that idle high on nearly every board, such as I2C and a CAN transceiver's RX, are known. From that:
+
+- The chip would not start: the pin is not offered, and the reason is there if nothing else fits.
+- It starts, but something is different, or nobody has said what the board does: the pin is one to avoid, with the reason.
+- The board holds the right level, or the chip's own pull makes it: the pin is as good as any.
 
 ## Checking a module
 

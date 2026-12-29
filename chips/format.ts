@@ -19,12 +19,30 @@ export interface Fn {
   takes?: Takes;
   /** Why not to use this pad for it unless someone says so; "" if the pad's own reason doesn't count here. */
   avoid?: string;
+  /** It is there only with this lasting setting (Chip.config): a reset pin made a GPIO. */
+  config?: string;
+}
+
+export type Level = 'low' | 'high';
+
+/** A pad from reset until the firmware runs. After that it is as free as any other. */
+export interface Startup {
+  /** What the pad does by itself then; left out, it floats. "driven": the chip sends something. */
+  idle?: 'pulled up' | 'pulled down' | 'driven';
+  /** For a pad that is read at reset: what happens when it is low, or high. A level left out is the usual start. */
+  low?: string;
+  high?: string;
+  /** The level it must have then, or the chip doesn't start as it should. Left out: it starts either way. */
+  needs?: Level;
+  /** The lasting setting (Chip.config) with which the pad isn't read. */
+  unless?: string;
 }
 
 export interface Pad {
   functions: Fn[];
-  /** Why not to use this pad unless someone says so: "Read at reset: ...". */
+  /** Why not to use this pad unless someone says so: "Used to load firmware." */
   avoid?: string;
+  startup?: Startup;
 }
 
 export interface Package {
@@ -66,6 +84,8 @@ export interface Chip {
   rows?: Record<Pattern, string[]>;
   /** Things without a pin that take something up: { "Wi-Fi": { ADC2: "Wi-Fi" } }. */
   features?: Record<string, Takes>;
+  /** What can be written into the chip itself and stays there (option bytes, fuses), by name, and how. */
+  config?: Record<string, { how: string; /** It can never be undone. */ permanent?: true }>;
 }
 
 export function matcher(pattern: Pattern): (name: string) => boolean {
@@ -95,8 +115,14 @@ export function packageOf(chip: Chip, part: string): Package | undefined {
 export function problems(chip: Chip): string[] {
   const out: string[] = [];
   const names = new Set<string>();
-  for (const [pad, { functions }] of Object.entries(chip.pads)) {
+  for (const [pad, { functions, startup }] of Object.entries(chip.pads)) {
     const here = new Set<string>();
+    if (startup?.needs) {
+      if (startup[startup.needs]) out.push(`${pad}: the level it needs at reset is the usual one, so it has no text`);
+      if (!startup[startup.needs === 'low' ? 'high' : 'low']) out.push(`${pad}: say what the wrong level does`);
+    }
+    for (const c of [startup?.unless, ...functions.map(f => f.config)])
+      if (c !== undefined && !chip.config?.[c]) out.push(`${pad}: no config "${c}"`);
     for (const f of functions) {
       if (!/^[A-Za-z0-9]+(_[A-Za-z0-9_+-]+)?$/.test(f.name)) out.push(`${pad}: "${f.name}" is not a function name`);
       if (here.has(f.name)) out.push(`${pad}: ${f.name} is there twice`);
