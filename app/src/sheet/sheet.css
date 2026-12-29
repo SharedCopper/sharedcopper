@@ -265,6 +265,10 @@
   }
 }
 
+.sheet-page-dialog .dlg-note {
+  margin: 0;
+}
+
 .sheet-page-field > span {
   flex: none;
   width: 70px;

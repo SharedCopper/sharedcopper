@@ -434,6 +434,8 @@ try {
 
   if (runs("W10")) {
     const seq = (await seqs(carol)).sch;
+    // (KiCad's default, or the one W6 embedded)
+    const shown = (await schPage(carol)).state.drawing_sheet?.split("/").pop() || "drawing-sheet.kicad_wks";
     await openDialog(carol, "schematic");
     await control(carol, "schematic", "title").fill("House style");
     const none = await control(carol, "schematic", "edit-sheet").isVisible();
@@ -472,9 +474,9 @@ try {
     const again = await control(carol, "schematic", "edit-sheet").isVisible();
     await cancel(carol, "schematic");
     step(
-      "W10 Edit a Copy: the default drawing sheet as the project's own file, in its editor in a new tab; the schematic follows the edits",
-      { none: none === false, offered: offered === "drawing-sheet.kicad_wks", refused: /name/.test(refused), address: at.path.endsWith("/-/drawing-sheets/house.kicad_wks"), items: at.items > 10, label: /landscape/.test(at.label), named: named === "house.kicad_wks", one: (await seqs(carol)).sch === seq + 1, follows: pixels > SAME * 4, again },
-      { offered, refused, at, named, pixels },
+      "W10 Edit a Copy: the drawing sheet shown as the project's own file, in its editor in a new tab; the schematic follows the edits",
+      { none: none === false, offered: offered === shown, refused: /name/.test(refused), address: at.path.endsWith("/-/drawing-sheets/house.kicad_wks"), items: at.items > 10, label: /landscape/.test(at.label), named: named === "house.kicad_wks", one: (await seqs(carol)).sch === seq + 1, follows: pixels > SAME * 4, again },
+      { shown, offered, refused, at, named, pixels },
     );
   }
 
