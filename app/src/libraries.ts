@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// The libraries of a page (M12 a, plans/library-tables.md): the project's (its sym-lib-table and fp-lib-table and
-// the libraries in its files), the user's own (kept with their account, /api/me/libraries), and KiCad's official ones
+// The libraries of a page (M12 a, plans/library-tables.md): the project's (its sym-lib-table, fp-lib-table and
+// design-block-lib-table, and the libraries in its files), the user's own (kept with their account, /api/me/libraries), and KiCad's official ones
 // (fetched one by one as they're used: schematic/symbol-chooser.ts, collab/footprints.ts).
 //
 // The core reads them with KiCad's code (core-harness/src/lib_tables.h: which library a nickname means, with KiCad's
@@ -10,11 +10,11 @@
 // libraries reads them again when it moved.
 
 import type { CoreClient } from "./client";
-import type { FootprintCatalog, FpIndex, LibraryKind, LibraryScope, OfficialLibraries, SymbolCatalog, SymIndex } from "./protocol";
+import type { FootprintCatalog, FpIndex, LibraryKind, LibraryScope, OfficialLibraries, SymbolCatalog, SymIndex, TableKind } from "./protocol";
 import { kicadLibraryUrl, libraryUrl, userLibraryUrl, type LibraryPageKind, type RepoInfo } from "./repo-urls";
 
 /** A library table's file name. */
-export const TABLE_FILE: Record<LibraryKind, string> = { symbol: "sym-lib-table", footprint: "fp-lib-table" };
+export const TABLE_FILE: Record<TableKind, string> = { symbol: "sym-lib-table", footprint: "fp-lib-table", block: "design-block-lib-table" };
 
 /** Where each side's libraries are, as a table's URIs write it. */
 export const ROOT = { project: "${KIPRJMOD}", user: "${SHAREDCOPPER_USER_LIBS}" } as const;
@@ -56,7 +56,11 @@ export function userLibrariesChanged() {
 }
 
 /** A file only libraries are made of: an import of these alone is taken into open pages without reloading them. */
-export const isLibraryFile = (path: string) => /(^|\/)(sym-lib-table|fp-lib-table)$/.test(path) || /\.(kicad_sym|kicad_mod)$/i.test(path);
+export const isLibraryFile = (path: string) =>
+  /(^|\/)(sym-lib-table|fp-lib-table|design-block-lib-table)$/.test(path) || /\.(kicad_sym|kicad_mod)$/i.test(path) || inDesignBlock(path);
+
+/** A file of a design block: its sheet and layout are none of the project's own. */
+export const inDesignBlock = (path: string) => /\.kicad_block\//.test(path);
 
 const encodePath = (p: string) => p.split("/").map(encodeURIComponent).join("/");
 

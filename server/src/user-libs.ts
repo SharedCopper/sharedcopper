@@ -3,10 +3,11 @@
 // Each user's own libraries (M12 a, plans/library-tables.md): what KiCad keeps in its settings folder, kept with
 // the account. A folder of files:
 //
-//   sym-lib-table, fp-lib-table   the user's library tables, KiCad's files (none yet: KiCad's default one)
+//   sym-lib-table, fp-lib-table, design-block-lib-table
+//                                 the user's library tables, KiCad's files (none yet: KiCad's default one)
 //   overrides.json                the user's switches for single libraries of KiCad's own table
 //   libs/...                      the libraries they uploaded (<name>.kicad_sym, <name>.kicad_symdir/<symbol>.kicad_sym,
-//                                 <name>.pretty/<footprint>.kicad_mod)
+//                                 <name>.pretty/<footprint>.kicad_mod, <name>.kicad_blocks/<block>.kicad_block/...)
 //
 // The page puts them in its core's filesystem, which reads them with KiCad's code (core-harness/src/lib_tables.h).
 // Here they are bytes: nothing on the server reads a table or follows a path in one. (A symbol library someone opened in
@@ -20,7 +21,7 @@ import type { AccountsDb } from "./accounts-db.ts";
 import { putAddressed, sha256, type BlobStore } from "./blobs.ts";
 import * as t from "./db/schema.ts";
 import { ImportError } from "./import.ts";
-import { cleanPath, isLeftover } from "./projects.ts";
+import { cleanPath, DESIGN_BLOCK_FILE, isLeftover } from "./projects.ts";
 
 export interface UserLibraryFile {
   path: string;
@@ -40,7 +41,9 @@ export const MAX_USER_LIBRARY_FILES = 20_000;
 
 /** Whether @a path is one of a user's library files. */
 export function isUserLibraryPath(path: string) {
-  return /^(sym-lib-table|fp-lib-table|overrides\.json)$/.test(path) || (/^libs\/([^/]+\.pretty\/[^/]+\.kicad_mod|([^/]+\.kicad_symdir\/)?[^/]+\.kicad_sym)$/.test(path) && !isLeftover(path));
+  if (/^(sym-lib-table|fp-lib-table|design-block-lib-table|overrides\.json)$/.test(path)) return true;
+  const library = /^libs\/([^/]+\.pretty\/[^/]+\.kicad_mod|([^/]+\.kicad_symdir\/)?[^/]+\.kicad_sym)$/.test(path) || (/^libs\/[^/]+\/[^/]+\/[^/]+$/.test(path) && DESIGN_BLOCK_FILE.test(path));
+  return library && !isLeftover(path);
 }
 
 export class UserLibraries {

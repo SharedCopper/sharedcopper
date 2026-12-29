@@ -2789,6 +2789,8 @@ export interface FpIndex {
 }
 
 export type LibraryKind = "symbol" | "footprint";
+/** What a library table lists: these, and design blocks, which KiCad has no official libraries of (and no editor). */
+export type TableKind = LibraryKind | "block";
 
 /** Whose library table a library is in: the project's or the user's own ("official": KiCad's, which the user's nests). */
 export type LibraryScope = "project" | "user" | "official";
@@ -2847,6 +2849,16 @@ export type LibraryCatalog<Content> = {
 export type FootprintCatalog = LibraryCatalog<{ footprints: [string, string, string, number, string][] }>;
 /** Symbols: [name, description, keywords, units, power] */
 export type SymbolCatalog = LibraryCatalog<{ hidden: boolean; symbols: [string, string, string, number, boolean][] }>;
+
+/** The project's and the user's own design blocks: [name, description, keywords, has a sheet, has a layout, its fields] */
+export interface DesignBlockCatalog {
+  ok: boolean;
+  error?: string;
+  libs: { nickname: string; scope: "project" | "user"; uri: string; error?: string; blocks: DesignBlockRow[] }[];
+  /** Tables that can't be read. */
+  tableErrors: string[];
+}
+export type DesignBlockRow = [string, string, string, boolean, boolean, Record<string, string>];
 
 /** A library a command names: in the core, an official one to fetch, or missing (@a error says why). */
 export interface LibraryNeed {
@@ -3590,12 +3602,13 @@ export interface Requests {
    * uploaded library can be read. RowFor: the row KiCad adds for a library's path. Find: the library a nickname means.
    */
   "sharedcopper.libs.v1.Files": [{ scope: "project" | "user" | LibraryKind; files: Record<string, ArrayBuffer>; remove: string[] }, Record<string, never>];
-  "sharedcopper.libs.v1.Read": [{ kind: LibraryKind; text: string }, { ok: boolean; error?: string; rows?: LibraryTableRow[] }];
-  "sharedcopper.libs.v1.Write": [{ kind: LibraryKind; rows: LibraryTableRow[] }, { ok: boolean; error?: string; row?: number; text?: string }];
-  "sharedcopper.libs.v1.Status": [{ kind: LibraryKind; rows: LibraryTableRow[] }, { ok: boolean; error?: string; rows?: LibraryRowStatus[] }];
-  "sharedcopper.libs.v1.Check": [{ kind: LibraryKind; files: Record<string, ArrayBuffer>; library: string }, { ok: boolean; error?: string }];
-  "sharedcopper.libs.v1.RowFor": [{ kind: LibraryKind; uri: string }, { ok: boolean; error?: string; row: LibraryTableRow }];
-  "sharedcopper.libs.v1.Find": [{ kind: LibraryKind; nickname: string }, { ok: boolean; error?: string; path?: string; uri?: string; scope?: LibraryScope; official?: string }];
+  "sharedcopper.libs.v1.Read": [{ kind: TableKind; text: string }, { ok: boolean; error?: string; rows?: LibraryTableRow[] }];
+  "sharedcopper.libs.v1.Write": [{ kind: TableKind; rows: LibraryTableRow[] }, { ok: boolean; error?: string; row?: number; text?: string }];
+  "sharedcopper.libs.v1.Status": [{ kind: TableKind; rows: LibraryTableRow[] }, { ok: boolean; error?: string; rows?: LibraryRowStatus[] }];
+  "sharedcopper.libs.v1.Check": [{ kind: TableKind; files: Record<string, ArrayBuffer>; library: string }, { ok: boolean; error?: string }];
+  "sharedcopper.libs.v1.RowFor": [{ kind: TableKind; uri: string }, { ok: boolean; error?: string; row: LibraryTableRow }];
+  "sharedcopper.libs.v1.Find": [{ kind: TableKind; nickname: string }, { ok: boolean; error?: string; path?: string; uri?: string; scope?: LibraryScope; official?: string }];
+  "sharedcopper.libs.v1.DesignBlocks": [Record<string, never>, DesignBlockCatalog];
   "sharedcopper.libs.v1.Footprints": [Record<string, never>, FootprintCatalog];
   "sharedcopper.libs.v1.Symbols": [Record<string, never>, SymbolCatalog];
   /** A footprint's preview, from the library its nickname means (an official one must be ensured). */

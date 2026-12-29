@@ -133,13 +133,18 @@ export interface ProjectMeta {
   board: string | null;
 }
 
+/** A file of a design block in its library: <library>.kicad_blocks/<block>.kicad_block/<block>.<ext> (KiCad's DESIGN_BLOCK_IO). */
+export const DESIGN_BLOCK_FILE = /(?:^|\/)[^/]+\.kicad_blocks\/([^/]+)\.kicad_block\/\1\.(?:kicad_sch|kicad_pcb|json)$/;
+
 /** What a project upload keeps: KiCad's own project, schematic, board, library and settings files. */
 export function kindOf(path: string): FileKind | null {
+  // (a block's sheet and layout are none of the project's own; KiCad reads nothing else in its folder)
+  if (/\.kicad_block\//i.test(path)) return DESIGN_BLOCK_FILE.test(path) ? "library" : null;
   const base = posix.basename(path);
   if (/\.kicad_pro$/i.test(base)) return "project";
   if (/\.kicad_sch$/i.test(base)) return "schematic";
   if (/\.kicad_pcb$/i.test(base)) return "board";
-  if (/\.(kicad_sym|kicad_mod|kicad_wks|kicad_blocks?|kicad_dbl|kicad_httplib)$/i.test(base)) return "library";
+  if (/\.(kicad_sym|kicad_mod|kicad_wks|kicad_dbl|kicad_httplib)$/i.test(base)) return "library";
   if (/^(sym-lib-table|fp-lib-table|design-block-lib-table)$/.test(base) || /\.(kicad_prl|kicad_dru|kicad_jobset)$/i.test(base))
     return "settings";
   return null;

@@ -9,7 +9,7 @@
 // (First: the feedback dialog's recent errors start here)
 import "./feedback/errors";
 import { CoreClient } from "./client";
-import type { CanvasTheme, FrameEvent, FrameGpuEvent, HitItem, LayerInfo, LibraryKind, Renderer } from "./protocol";
+import type { CanvasTheme, FrameEvent, FrameGpuEvent, HitItem, LayerInfo, Renderer, TableKind } from "./protocol";
 import { toolPointersOffered } from "./pointers/pointer";
 import { ThemeController, type CanvasThemeMode } from "./theme";
 import { Segmented, Switch } from "./collab/controls";
@@ -896,8 +896,8 @@ const docMenuBtn = $<HTMLButtonElement>("doc-menu-btn");
 const docMenu = new PopupMenu(document.body);
 let deleteDialog: DeleteDialog | null = null;
 let updateFilesDialog: UpdateFilesDialog | null = null;
-/** Manage Symbol Libraries and Manage Footprint Libraries (a project's page). */
-let manageLibraries: ((kind: LibraryKind) => void) | null = null;
+/** Manage Symbol Libraries, Manage Footprint Libraries, and Manage Design Block Libraries (a project's page). */
+let manageLibraries: ((kind: TableKind) => void) | null = null;
 let fabOutputs: FabOutputsDialog | null = null;
 let textGraphics: TextGraphicsDialog | null = null;
 let trackVia: TrackViaDialog | null = null;
@@ -969,6 +969,7 @@ function openDocMenu() {
           ? [
               { id: "symbol-libraries", label: "Manage Symbol Libraries…" },
               { id: "footprint-libraries", label: "Manage Footprint Libraries…" },
+              { id: "block-libraries", label: "Manage Design Block Libraries…" },
             ]
           : []),
         ...(browserAt("symbols")
@@ -1013,6 +1014,7 @@ function openDocMenu() {
       else if (id === "project-file") projectFileDownload?.();
       else if (id === "symbol-libraries") manageLibraries?.("symbol");
       else if (id === "footprint-libraries") manageLibraries?.("footprint");
+      else if (id === "block-libraries") manageLibraries?.("block");
       else if (id === "browse-symbols") window.open(browserAt("symbols")!, "_blank", "noopener");
       else if (id === "browse-footprints") window.open(browserAt("footprints")!, "_blank", "noopener");
       else if (id === "update-files") updateFilesDialog?.open();

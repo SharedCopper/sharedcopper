@@ -6,6 +6,7 @@
 //  - `expect`: a save made from files that changed since is a 409 and saves nothing; two saves at once run in turn
 //  - only library tables, the switches and library files, by clean paths
 //  - their bytes count in the user's personal org, and go with the account
+//  - a project's design block libraries: their sheets and layouts are library files, not the project's sheets and board
 //
 //   node --test server/test/user-libs-test.ts
 
@@ -19,6 +20,7 @@ import { FsBlobStore, sha256 } from "../src/blobs.ts";
 import { DB_FILE, MetaDb } from "../src/db.ts";
 import * as t from "../src/db/schema.ts";
 import { ImportError } from "../src/import.ts";
+import { kindOf, selectProject } from "../src/projects.ts";
 import { NO_LIMITS, QuotaError, Quotas } from "../src/quotas.ts";
 import { isUserLibraryPath, UserLibraries } from "../src/user-libs.ts";
 
@@ -76,11 +78,22 @@ test("expect: what changed since is a 409, and saves nothing", async () => {
 });
 
 test("paths: library tables, switches and library files only", async () => {
-  for (const p of ["sym-lib-table", "fp-lib-table", "overrides.json", "libs/A.kicad_sym", "libs/R&D µ.pretty/R 0402.kicad_mod"]) assert.ok(isUserLibraryPath(p), p);
+  for (const p of ["sym-lib-table", "fp-lib-table", "design-block-lib-table", "overrides.json", "libs/A.kicad_sym", "libs/R&D µ.pretty/R 0402.kicad_mod", "libs/B µ.kicad_blocks/Buck 5V.kicad_block/Buck 5V.kicad_sch", "libs/B.kicad_blocks/Buck.kicad_block/Buck.json"]) assert.ok(isUserLibraryPath(p), p);
   const { userId } = await user("paths");
-  for (const p of ["../x.kicad_sym", "libs/../sym-lib-table", "/sym-lib-table", "libs\\A.kicad_sym", "libs/a/A.kicad_sym", "libs/A.txt", "libs/.pretty/../A.kicad_sym", "x/sym-lib-table", "A.kicad_sym", "libs/A.pretty/B/C.kicad_mod", "libs/~A.kicad_sym"])
+  for (const p of ["../x.kicad_sym", "libs/../sym-lib-table", "/sym-lib-table", "libs\\A.kicad_sym", "libs/a/A.kicad_sym", "libs/A.txt", "libs/.pretty/../A.kicad_sym", "x/sym-lib-table", "A.kicad_sym", "libs/A.pretty/B/C.kicad_mod", "libs/~A.kicad_sym", "libs/B.kicad_blocks/Buck.kicad_block/Other.kicad_sch", "libs/B.kicad_blocks/Buck.kicad_block/Buck.kicad_pro", "libs/x/B.kicad_blocks/Buck.kicad_block/Buck.json", "libs/Buck.kicad_block/Buck.json"])
     await assert.rejects(libs.save(userId, { files: files({ "libs/Good.kicad_sym": "x", [p]: "x" }) }), refused(400, /isn't a library table or a library file/), p);
   assert.deepEqual(await libs.files(userId), []);
+});
+
+test("design blocks in a project: library files, not its sheets or its board", () => {
+  const block = "libs/Power.kicad_blocks/Buck.kicad_block/Buck";
+  for (const ext of ["kicad_sch", "kicad_pcb", "json"]) assert.equal(kindOf(`${block}.${ext}`), "library", ext);
+  assert.equal(kindOf("design-block-lib-table"), "settings");
+  // (KiCad reads nothing else in a block's folder, and a .json anywhere else isn't its file)
+  for (const p of [`${block}.kicad_pro`, "libs/Power.kicad_blocks/Buck.kicad_block/Other.kicad_sch", "Buck.kicad_block/Buck.kicad_sch", "libs/Buck.json"]) assert.equal(kindOf(p), null, p);
+  const p = selectProject(files({ "p/p.kicad_pro": "{}", "p/p.kicad_sch": "s", "p/p.kicad_pcb": "b", [`p/${block}.kicad_sch`]: "bs", [`p/${block}.kicad_pcb`]: "bb", [`p/${block}.json`]: "{}" }));
+  assert.deepEqual([...p.kinds].filter(([, k]) => k === "library").map(([f]) => f), [`${block}.kicad_sch`, `${block}.kicad_pcb`, `${block}.json`]);
+  assert.deepEqual(p.skipped, []);
 });
 
 test("storage: in the personal org, gone with the account", async () => {

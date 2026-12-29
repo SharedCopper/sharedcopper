@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// KiCad's Manage Symbol Libraries and Manage Footprint Libraries (M12 a, plans/library-tables.md): the project's
-// library table, and the user's own, which applies to every project they open. Rows are KiCad's (nickname, path, options,
+// KiCad's Manage Symbol Libraries, Manage Footprint Libraries, and Manage Design Block Libraries (M12 a and e,
+// plans/library-tables.md): the project's library table, and the user's own, which applies to every project they open. Rows are KiCad's (nickname, path, options,
 // description, enabled, and Show for symbols), read, checked and written by KiCad's code in the core.
 //
 // A library is added by uploading it: into the project's files (libs/), where the project's download and commits have it
@@ -13,7 +13,7 @@ import type { CoreClient } from "../client";
 import type { HelpTopic } from "../help";
 import { iconSvg, type IconName } from "../icons";
 import { PageLibraries, pathOf, ROOT, sha256Hex, TABLE_FILE, type LibraryPages } from "../libraries";
-import type { FpIndex, LibraryKind, LibraryRowStatus, LibraryTableRow, SymIndex } from "../protocol";
+import type { FpIndex, LibraryKind, LibraryRowStatus, LibraryTableRow, SymIndex, TableKind } from "../protocol";
 import { Segmented, Switch } from "./controls";
 import { DialogShell } from "./dialog-shell";
 import { readEntry, type Chosen } from "./update-files";
@@ -31,9 +31,10 @@ export interface LibraryTablesDeps {
   core: CoreClient;
   /** The open project (null: a board alone, where only the user's own libraries apply). */
   project: { id: string; readOnly(): boolean } | null;
-  /** The pages of its kind's editor. */
-  editor: LibraryPages;
-  official: Record<LibraryKind, Official>;
+  /** The pages of its kind's editor (null: it has none). */
+  editor: LibraryPages | null;
+  /** Its kind's official libraries (null: there are none). */
+  official: Official | null;
   /** The name this page goes by (the history's author). */
   user(): string;
   status(text: string): void;
@@ -71,16 +72,34 @@ interface Override {
 type Overrides = Partial<Record<LibraryKind, Record<string, Override>>>;
 
 const OVERRIDES = "overrides.json";
-/** KiCad's default global table: one row that nests its table of the official libraries. */
-const stockRow = (kind: LibraryKind): LibraryTableRow => ({
-  nickname: "KiCad",
-  uri: `\${KICAD10_TEMPLATE_DIR}/${TABLE_FILE[kind]}`,
-  type: "Table",
-  options: "",
-  descr: "",
-  enabled: true,
-  visible: true,
-});
+/** KiCad's default global table: one row that nests its table of the official libraries, if there are any. */
+const defaultRows = (kind: TableKind): LibraryTableRow[] =>
+  kind === "block" ? [] : [{ nickname: "KiCad", uri: `\${KICAD10_TEMPLATE_DIR}/${TABLE_FILE[kind]}`, type: "Table", options: "", descr: "", enabled: true, visible: true }];
+
+/** What the dialog says for each kind. */
+const TEXT: Record<TableKind, { title: string; add: string; how: string; none: string; saved: string }> = {
+  symbol: {
+    title: "Symbol Libraries",
+    add: "Add Libraries…",
+    how: "Choose .kicad_sym files, or drop them here. Adding a file with the same name replaces the existing library.",
+    none: "No symbol library (.kicad_sym) found. Choose or drop .kicad_sym files.",
+    saved: "Symbol libraries saved",
+  },
+  footprint: {
+    title: "Footprint Libraries",
+    add: "Add Library Folder…",
+    how: "Choose a .pretty folder (or a folder of .pretty folders), or drop it here. Adding a folder with the same name replaces the existing library.",
+    none: "No footprint library found. Choose or drop a .pretty folder containing .kicad_mod files.",
+    saved: "Footprint libraries saved",
+  },
+  block: {
+    title: "Design Block Libraries",
+    add: "Add Library Folder…",
+    how: "Choose a .kicad_blocks folder (or a folder of them), or drop it here. Adding a folder with the same name replaces the existing library.",
+    none: "No design block library found. Choose or drop a .kicad_blocks folder containing .kicad_block folders.",
+    saved: "Design block libraries saved",
+  },
+};
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text = "") => {
   const e = document.createElement(tag);
@@ -96,9 +115,16 @@ const button = (text: string, run: () => void, cls = "") => {
   return b;
 };
 
+/** A file in a library's folder; its first group is the folder. */
+const IN_FOLDER: Record<TableKind, RegExp> = {
+  symbol: /^((?:.*\/)?[^/]+\.kicad_symdir)\/[^/]+\.kicad_sym$/i,
+  footprint: /^((?:.*\/)?[^/]+\.pretty)\/[^/]+\.kicad_mod$/i,
+  block: /^((?:.*\/)?[^/]+\.kicad_blocks)\/([^/]+)\.kicad_block\/\2\.(?:kicad_sch|kicad_pcb|json)$/,
+};
+
 /** The library a path is part of: the file itself, or the folder it is in ("libs/Parts.pretty"); null if it isn't one's. */
-export function libraryOf(kind: LibraryKind, path: string): string | null {
-  const m = (kind === "symbol" ? /^((?:.*\/)?[^/]+\.kicad_symdir)\/[^/]+\.kicad_sym$/i : /^((?:.*\/)?[^/]+\.pretty)\/[^/]+\.kicad_mod$/i).exec(path);
+export function libraryOf(kind: TableKind, path: string): string | null {
+  const m = IN_FOLDER[kind].exec(path);
   if (m) return m[1];
   return kind === "symbol" && /\.kicad_sym$/i.test(path) ? path : null;
 }
@@ -130,9 +156,9 @@ export class LibraryTablesDialog {
 
   constructor(
     private readonly deps: LibraryTablesDeps,
-    readonly kind: LibraryKind,
+    readonly kind: TableKind,
   ) {
-    const title = kind === "symbol" ? "Manage Symbol Libraries" : "Manage Footprint Libraries";
+    const title = `Manage ${TEXT[kind].title}`;
     const help: HelpTopic = "libraries";
     this.shell = new DialogShell(`${kind}-libraries-dialog`, title, "Save", () => this.save(), help);
     this.shell.dialog.classList.add("library-tables-dialog");
@@ -145,7 +171,7 @@ export class LibraryTablesDialog {
         })
       : null;
     this.list.setAttribute("role", "list");
-    this.list.setAttribute("aria-label", title.replace("Manage ", ""));
+    this.list.setAttribute("aria-label", TEXT[kind].title);
     this.conflict.hidden = true;
     this.files = Object.assign(el("input"), { type: "file", multiple: true, hidden: true, accept: ".kicad_sym" });
     this.folder = Object.assign(el("input"), { type: "file", multiple: true, hidden: true });
@@ -192,14 +218,10 @@ export class LibraryTablesDialog {
     return this.tables[this.side]!;
   }
 
-  private get official() {
-    return this.deps.official[this.kind];
-  }
-
   // ---- Reading
 
   private async load() {
-    await Promise.all([this.libraries.ready(), this.official.load()]);
+    await Promise.all([this.libraries.ready(), this.deps.official?.load()]);
     const [project, user] = await Promise.all([this.loadProject(), this.loadUser()]);
     this.tables = { ...(project ? { project } : {}), user };
   }
@@ -234,7 +256,7 @@ export class LibraryTablesDialog {
   private async loadUser(): Promise<Table> {
     const { user, text } = this.libraries;
     const own = text.get(TABLE_FILE[this.kind]);
-    const { rows, error } = own === undefined ? { rows: [stockRow(this.kind)], error: null } : await this.read(own);
+    const { rows, error } = own === undefined ? { rows: defaultRows(this.kind), error: null } : await this.read(own);
     const overrides = text.get(OVERRIDES);
     this.overridesSha = user?.get(OVERRIDES) ?? null;
     this.overrides = overrides ? (JSON.parse(overrides) as Overrides) : {};
@@ -294,8 +316,7 @@ export class LibraryTablesDialog {
       return;
     }
     const bar = el("div", "lib-bar");
-    if (this.kind === "symbol") bar.append(button("Add Libraries…", () => this.files.click()));
-    else bar.append(button("Add Library Folder…", () => this.folder.click()));
+    bar.append(button(TEXT[this.kind].add, () => (this.kind === "symbol" ? this.files : this.folder).click()));
     bar.append(
       button("Add Empty Row", () => {
         t.rows.push({ nickname: "", uri: "", type: "KiCad", options: "", descr: "", enabled: true, visible: true });
@@ -303,17 +324,8 @@ export class LibraryTablesDialog {
         this.list.querySelector<HTMLInputElement>(`[data-row="${t.rows.length - 1}"] input`)?.focus();
       }),
     );
-    if (this.side === "user") bar.append(button("Reset to Default", () => this.reset(), "lib-reset"));
-    this.tools.append(
-      bar,
-      el(
-        "p",
-        "dlg-note",
-        this.kind === "symbol"
-          ? "Choose .kicad_sym files, or drop them here. Adding a file with the same name replaces the existing library."
-          : "Choose a .pretty folder (or a folder of .pretty folders), or drop it here. Adding a folder with the same name replaces the existing library.",
-      ),
-    );
+    if (this.side === "user" && this.deps.official) bar.append(button("Reset to Default", () => this.reset(), "lib-reset"));
+    this.tools.append(bar, el("p", "dlg-note", TEXT[this.kind].how));
     // Libraries among the files that no row names
     const named = new Set(t.rows.map((r) => pathOf(this.side, r.uri)));
     const removed = new Set(t.removed.map((r) => r.library));
@@ -396,7 +408,7 @@ export class LibraryTablesDialog {
   }
 
   /** A link to a library's editor, in a new tab (this dialog may have changes): hidden until @a href is known. */
-  private editorLink(name: string, href: string | null = null) {
+  private editorLink(name: string, href?: string | null) {
     const a = el("a", "lib-open", "Open");
     a.target = "_blank";
     a.rel = "noopener";
@@ -428,10 +440,11 @@ export class LibraryTablesDialog {
     const t = this.table;
     const open = this.stock.open;
     const listed = t.rows.some((r) => r.type === "Table" && r.enabled);
+    const { kind } = this;
     this.stock.hidden = this.side !== "user" || !!t.locked || !listed;
-    if (this.stock.hidden) return;
-    const index = this.official.index!;
-    const mine = (this.overrides[this.kind] ??= {});
+    if (this.stock.hidden || kind === "block") return;
+    const index = this.deps.official!.index!;
+    const mine = (this.overrides[kind] ??= {});
     const off = () => Object.values(mine).filter((o) => o.disabled).length;
     const summary = el("summary", "", "");
     const title = () => (summary.textContent = `KiCad's libraries (${index.libs.length.toLocaleString("en-US")}${off() ? `, ${off()} turned off` : ""})`);
@@ -456,8 +469,8 @@ export class LibraryTablesDialog {
             const line = el("div", "lib-stock-row");
             line.dataset.library = l.name;
             line.append(new Switch(l.name, !mine[l.name]?.disabled, (on) => set(l.name, "disabled", !on)).el);
-            line.append(this.editorLink(l.name, this.deps.editor.kicad(l.name)));
-            if (this.kind === "symbol")
+            line.append(this.editorLink(l.name, this.deps.editor?.kicad(l.name)));
+            if (kind === "symbol")
               line.append(new Switch("Show in chooser", !mine[l.name]?.hidden, (on) => set(l.name, "hidden", !on)).el);
             return line;
           }),
@@ -482,7 +495,8 @@ export class LibraryTablesDialog {
     const r = await this.deps.core.request("sharedcopper.libs.v1.Status", { kind: this.kind, rows: t.rows });
     if (mine !== this.seq || t !== this.table) return;
     this.status = r.rows ?? [];
-    const index = this.official.index!;
+    const index = this.deps.official?.index;
+    const served = (name: string) => !!index?.libs.some((l) => l.name === name);
     const names = new Set(this.side === "user" ? (this.tables.project?.rows ?? []).map((x) => x.nickname) : []);
     t.rows.forEach((row, i) => {
       const s = this.status[i] ?? {};
@@ -493,15 +507,16 @@ export class LibraryTablesDialog {
       let text = "", bad = false;
       if (fresh) text = "Uploads when you save.";
       else if (!row.uri) text = "Enter a path, or this row won't be saved.";
-      else if (s.official && !index.libs.some((l) => l.name === s.official)) [text, bad] = [`"${s.official}" isn't in KiCad's libraries (${index.version}). Check the path, or add the library.`, true];
+      else if (s.official && !served(s.official)) [text, bad] = [`"${s.official}" isn't in KiCad's libraries (${index?.version}). Check the path, or add the library.`, true];
       else if (s.error) [text, bad] = [s.error, true];
       if (!text && names.has(row.nickname)) text = "Overridden by a library with the same nickname in This Project.";
       state.textContent = text;
       state.classList.toggle("bad", bad);
       const link = this.list.querySelector<HTMLAnchorElement>(`[data-row="${i}"] .lib-open`);
       if (!link) return;
-      const kicad = s.official && index.libs.some((l) => l.name === s.official) ? s.official : null;
-      const href = bad || fresh ? null : kicad ? this.deps.editor.kicad(kicad) : library ? this.deps.editor[this.side](library) : null;
+      const { editor } = this.deps;
+      const kicad = s.official && served(s.official) ? s.official : null;
+      const href = bad || fresh || !editor ? null : kicad ? editor.kicad(kicad) : library ? editor[this.side](library) : null;
       if (href) link.href = href;
       link.hidden = !href;
     });
@@ -526,11 +541,11 @@ export class LibraryTablesDialog {
   /** KiCad's default table (the user's); an empty one (a project's that can't be read). */
   private reset() {
     const t = this.table;
-    t.rows = this.side === "user" ? [stockRow(this.kind)] : [];
+    t.rows = this.side === "user" ? defaultRows(this.kind) : [];
     t.error = null;
     t.add.clear();
     t.removed = [];
-    if (this.side === "user") this.overrides[this.kind] = {};
+    if (this.side === "user" && this.kind !== "block") this.overrides[this.kind] = {};
     // (an unreadable table is replaced even if nothing else is changed)
     t.saved = "";
     this.render();
@@ -568,7 +583,7 @@ export class LibraryTablesDialog {
     const libraries = await this.grouped(chosen);
     const problems: string[] = [];
     if (!libraries.length)
-      problems.push(this.kind === "symbol" ? "No symbol library (.kicad_sym) found. Choose or drop .kicad_sym files." : "No footprint library found. Choose or drop a .pretty folder containing .kicad_mod files.");
+      problems.push(TEXT[this.kind].none);
     for (const l of libraries) {
       const files = Object.fromEntries([...l.files].map(([p, d]) => [p, d.slice().buffer]));
       const check = await this.deps.core.request("sharedcopper.libs.v1.Check", { kind: this.kind, files, library: l.name });
@@ -632,7 +647,7 @@ export class LibraryTablesDialog {
       Object.assign(t, { add: new Map(), removed: [], saved: JSON.stringify(t.rows) });
       if (side === "user") this.savedOverrides = JSON.stringify(this.overrides);
     }
-    this.deps.status(this.kind === "symbol" ? "Symbol libraries saved" : "Footprint libraries saved");
+    this.deps.status(TEXT[this.kind].saved);
     return true;
   }
 

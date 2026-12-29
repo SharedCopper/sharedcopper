@@ -15,7 +15,7 @@ import type { PresenceState } from "../collab/protocol";
 import { CollabSession } from "../collab/session";
 import { followViewOnly } from "../collab/view-only";
 import { colorFor } from "../collab/identity";
-import type { CanvasTheme, ItemInfo, LibraryKind, Renderer, SchAnnotateOptions, SheetInfo } from "../protocol";
+import type { CanvasTheme, ItemInfo, LibraryKind, Renderer, SchAnnotateOptions, SheetInfo, TableKind } from "../protocol";
 import type { BoardView, RendererInfo } from "../view";
 import type { ThemeController } from "../theme";
 import { ViewStateController, viewStateStore, type SchematicView } from "../viewstate";
@@ -407,13 +407,14 @@ export async function openProject(opts: {
     panelHost("sch-change-symbols"),
   );
   offerPlaced(symbolsPlaced({ core: client, session, symbols, project: project.id }));
-  // KiCad's Manage Symbol Libraries and Manage Footprint Libraries
-  const manage = new Map<LibraryKind, LibraryTablesDialog>();
-  const manageLibraries = (kind: LibraryKind) => {
+  // KiCad's Manage Symbol Libraries, Manage Footprint Libraries, and Manage Design Block Libraries
+  const manage = new Map<TableKind, LibraryTablesDialog>();
+  const manageLibraries = (kind: TableKind) => {
     let d = manage.get(kind);
     if (!d) {
-      const official = { symbol: symbols, footprint: footprintLibrary };
-      d = new LibraryTablesDialog({ core: client, project: { id: project.id, readOnly: () => session.readOnly }, editor: opts.libraryEditor[kind], official, user: () => opts.user, status: opts.status }, kind);
+      const official = kind === "symbol" ? symbols : kind === "footprint" ? footprintLibrary : null;
+      const editor = kind === "block" ? null : opts.libraryEditor[kind];
+      d = new LibraryTablesDialog({ core: client, project: { id: project.id, readOnly: () => session.readOnly }, editor, official, user: () => opts.user, status: opts.status }, kind);
       manage.set(kind, d);
     }
     void d.open();

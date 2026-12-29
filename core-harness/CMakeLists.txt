@@ -35,6 +35,7 @@ set( SHAREDCOPPER_HARNESS_LIBS
 add_library( core_harness_view STATIC
     src/buffer_gal.cpp
     src/color_themes.cpp
+    src/design_blocks.cpp
     src/gpu_canvas.cpp
     src/lib_tables.cpp
     )

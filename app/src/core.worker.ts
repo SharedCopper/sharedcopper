@@ -59,6 +59,7 @@ import type {
   PadProperties,
   PointEditResult,
   LibraryKind,
+  TableKind,
   LibSymbolDisplay,
   GridSettings,
   LibFootprintRow,
@@ -269,6 +270,7 @@ interface KiCadCore {
   libCheck(kind: string, path: string): string;
   libFind(kind: string, sch: number, libRoot: string, nickname: string): string;
   libFootprintCatalog(sch: number, libRoot: string): string;
+  libDesignBlockCatalog(sch: number): string;
   libSymbolCatalog(sch: number, libRoot: string): string;
   /** Not in kicad-web-board, which has no schematic half: only that keeps what it read of a library. */
   libFilesChanged?(): void;
@@ -449,6 +451,8 @@ interface KiCadCore {
 /** The official libraries' folders in the virtual FS: /symlib/<lib>.kicad_symdir (KiCad 10's form) and
  *  /fplib/<lib>.pretty, each written when it's first used. */
 const LIB_ROOT: Record<LibraryKind, string> = { symbol: "/symlib", footprint: "/fplib" };
+/** Where a kind's official libraries are ("": it has none). */
+const libRoot = (kind: TableKind) => (kind === "block" ? "" : LIB_ROOT[kind]);
 const symlibs = new Map<string, number>();
 const fplibs = new Map<string, number>();
 /** The user's own library tables and libraries (libraries.ts), as core-harness/src/lib_tables.h looks for them. */
@@ -459,12 +463,12 @@ const PROJECT_LIBS = "/projectlibs";
 let fpInfoCount: number | null = null;
 
 /** The library a nickname means: the project's, the user's, or an official one. */
-function findLib(kind: LibraryKind, nickname: string) {
-  return JSON.parse(need().libFind(kind, sch, LIB_ROOT[kind], nickname)) as ResponseOf<"sharedcopper.libs.v1.Find">;
+function findLib(kind: TableKind, nickname: string) {
+  return JSON.parse(need().libFind(kind, sch, libRoot(kind), nickname)) as ResponseOf<"sharedcopper.libs.v1.Find">;
 }
 
 /** Its path in the core, for a command that reads it. */
-function libPath(kind: LibraryKind, nickname: string) {
+function libPath(kind: TableKind, nickname: string) {
   const r = findLib(kind, nickname);
   if (!r.ok) throw new Error(r.error);
   return r.path!;
@@ -1780,7 +1784,7 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     return JSON.parse(need().libTableWrite(kind, JSON.stringify(rows)));
   },
   "sharedcopper.libs.v1.Status"({ kind, rows }) {
-    return JSON.parse(need().libTableStatus(kind, sch, LIB_ROOT[kind], JSON.stringify(rows)));
+    return JSON.parse(need().libTableStatus(kind, sch, libRoot(kind), JSON.stringify(rows)));
   },
   "sharedcopper.libs.v1.Check"({ kind, files, library }) {
     const root = "/libcheck";
@@ -1803,6 +1807,9 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
   "sharedcopper.libs.v1.Symbols"() {
     return JSON.parse(need().libSymbolCatalog(sch, LIB_ROOT.symbol));
+  },
+  "sharedcopper.libs.v1.DesignBlocks"() {
+    return JSON.parse(need().libDesignBlockCatalog(sch));
   },
   "sharedcopper.fplib.v1.Preview"({ lib, name }) {
     const preview = JSON.parse(need().footprintPreview(libPath("footprint", lib), name)) as FootprintPreview;

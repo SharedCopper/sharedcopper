@@ -31,7 +31,7 @@ import type { JobRunner } from "./jobs.ts";
 import type { ItemRow } from "./model.ts";
 import type { BoardRenderer } from "./models.ts";
 import { LIB_DOC_PREFIX } from "./library-docs.ts";
-import { SCH_DOC_PREFIX, type ProjectStore } from "./projects.ts";
+import { kindOf, SCH_DOC_PREFIX, type ProjectStore } from "./projects.ts";
 import { BOARD_BACKGROUND, svgToPng } from "./raster.ts";
 
 /** Bumped when the drawings change: older ones are served until drawn again. */
@@ -429,7 +429,7 @@ export class Thumbnails {
       frame = partFrame(part);
     }
     const files: Record<string, Uint8Array> = {};
-    for (const [p, d] of tree) if (p.endsWith(".kicad_sch") || p === `${meta.name}.kicad_pro`) files[p] = d;
+    for (const [p, d] of tree) if (kindOf(p) === "schematic" || p === `${meta.name}.kicad_pro`) files[p] = d;
     const r = await this.jobs.schExport({ files, root: meta.root, exportKind: "plot", options: { format: "svg", pages: "1" } });
     const page = r.ok ? r.files?.[0] : undefined;
     if (!page) throw failed(r);

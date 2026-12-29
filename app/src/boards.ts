@@ -15,6 +15,7 @@ import { convertedBoard, importFailure, isOtherToolBoard, OTHER_TOOL_EXTENSIONS,
 import type { ConvertMessage, ConvertRequest } from "./convert.worker";
 import type { InvitationForMe, Me, RepoList, RepoSummary } from "./account-types";
 import { icon } from "./icons";
+import { inDesignBlock } from "./libraries";
 import { accountMenu, loadMe, loginUrl } from "./pages/menu";
 import { canManageRepo, repoList } from "./pages/repo-list";
 import { thumbnailTile } from "./thumbnail";
@@ -589,9 +590,11 @@ const lower = (c: Chosen) => c.file.name.toLowerCase();
 function kindOfChoice(list: Chosen[]) {
   const zip = list.find((c) => lower(c).endsWith(".zip"));
   if (zip) return { kind: "zip" as const, zip: zip.file };
-  const pro = list.find((c) => lower(c).endsWith(".kicad_pro"));
-  const sch = list.some((c) => lower(c).endsWith(".kicad_sch"));
-  const pcb = list.find((c) => lower(c).endsWith(".kicad_pcb"));
+  // (a design block's sheet and layout, in a library, are none of the project's own)
+  const own = list.filter((c) => !inDesignBlock(c.path));
+  const pro = own.find((c) => lower(c).endsWith(".kicad_pro"));
+  const sch = own.some((c) => lower(c).endsWith(".kicad_sch"));
+  const pcb = own.find((c) => lower(c).endsWith(".kicad_pcb"));
   if (pro && sch) return { kind: "project" as const, pro: pro.file };
   if (pcb) return { kind: "board" as const, pcb: pcb.file, pro: pro?.file };
   if (list.length === 1 && isOtherToolBoard(list[0].file.name)) return { kind: "convert" as const, file: list[0].file };

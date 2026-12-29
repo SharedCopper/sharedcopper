@@ -6,8 +6,9 @@
                                    calls.json: what each nickname means, the rows' status, the catalogs, and
                                    KiCad's demos' tables read
 
-Every library holds one symbol or footprint, X, drawn for that library alone (its width is the library's number),
-so the one a nickname means can be told from what it holds."""
+Every library holds one symbol, footprint or design block, X, made for that library alone (its width is the library's
+number, and its description names it), so the one a nickname means can be told from what it holds. KiCad has no design
+blocks of its own: that kind's "official" tables and libraries are there for the core to refuse."""
 import json
 import os
 import sys
@@ -75,6 +76,7 @@ OVERRIDES = {"Switched": {"disabled": True}, "Unseen": {"hidden": True}}
 KINDS = {
     "symbol": {"table": "sym-lib-table", "ext": ".kicad_sym", "official": "${KICAD10_SYMBOL_DIR}"},
     "footprint": {"table": "fp-lib-table", "ext": ".pretty", "official": "${KICAD10_FOOTPRINT_DIR}"},
+    "block": {"table": "design-block-lib-table", "ext": ".kicad_blocks", "official": "${KICAD10_DESIGN_BLOCK_DIR}"},
 }
 
 
@@ -101,6 +103,11 @@ def footprint(number):
             f'(pad "1" smd rect (at 0 0) (size {number} 1) (layers "F.Cu" "F.Mask" "F.Paste")))\n')
 
 
+def block_sheet(number):
+    return ('(kicad_sch (version 20250114) (generator "eeschema") (generator_version "9.0") '
+            f'(uuid "00000000-0000-4000-8000-{number:012d}") (paper "A4") (lib_symbols) (embedded_fonts no))\n')
+
+
 def put(path, text):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8", newline="") as f:
@@ -115,6 +122,10 @@ def put_library(root, where, kind, name, number):
     base = os.path.join(folder(root, where, kind), "libs" if where in ("project", "user") else "")
     if kind == "footprint":
         put(os.path.join(base, name + ".pretty", "X.kicad_mod"), footprint(number))
+    elif kind == "block":
+        block = os.path.join(base, name + ".kicad_blocks", "X.kicad_block")
+        put(os.path.join(block, "X.kicad_sch"), block_sheet(number))
+        put(os.path.join(block, "X.json"), json.dumps({"description": f"X number {number}", "keywords": "", "fields": {}}))
     elif where == "official":
         put(os.path.join(base, name + ".kicad_symdir", "X.kicad_sym"), symbol_lib(number))
     else:
@@ -144,11 +155,14 @@ def nicknames():
     return list(dict.fromkeys(nick for table in TABLES.values() for nick, _, _ in table)) + ["Nowhere"]
 
 
+KIND_OF_TABLE = {k["table"]: kind for kind, k in KINDS.items()}
+
+
 def demo_tables():
     found = []
     for d, dirs, files in os.walk(os.environ["DEMOS"]):
         dirs.sort()
-        found += [os.path.join(d, f) for f in sorted(files) if f in ("sym-lib-table", "fp-lib-table")]
+        found += [os.path.join(d, f) for f in sorted(files) if f in KIND_OF_TABLE]
     return found
 
 
@@ -166,13 +180,14 @@ def build(root, answers):
         for (where, name), number in NUMBER.items():
             put_library(root, where, kind, name, number)
         broken = os.path.join(root, "project", "libs", "Broken" + k["ext"])
-        put(broken if kind == "symbol" else os.path.join(broken, "X.kicad_mod"), "(kicad_symbol_lib (version\n")
+        inner = {"symbol": "", "footprint": "/X.kicad_mod", "block": "/X.kicad_block/X.json"}[kind]
+        put(broken + inner, "(kicad_symbol_lib (version\n")
 
         calls += [{"call": "find", "kind": kind, "nickname": nick} for nick in nicknames()]
         calls += [{"call": "status", "kind": kind, "rows": rows_of(root, kind, t)} for t in (PROJECT_ROWS, USER_ROWS)]
         calls.append({"call": "catalog", "kind": kind})
     for f in demo_tables():
-        calls.append({"call": "read", "kind": "symbol" if f.endswith("sym-lib-table") else "footprint", "file": f,
+        calls.append({"call": "read", "kind": KIND_OF_TABLE[os.path.basename(f)], "file": f,
                       "text": open(f, encoding="utf-8", newline="").read()})
     put(os.path.join(root, "calls.json"), json.dumps(calls))
 

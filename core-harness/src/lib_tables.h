@@ -2,7 +2,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * SharedCopper library tables (plans/library-tables.md): the one place that decides which library a nickname
- * means. A project's own tables (sym-lib-table and fp-lib-table in its folder) and the user's global ones
+ * means. A project's own tables (sym-lib-table, fp-lib-table and design-block-lib-table in its folder) and the
+ * user's global ones
  * ($SHAREDCOPPER_USER_LIBS/<table>) are KiCad's files, read and written with KiCad's LIBRARY_TABLE, and combined
  * with LIBRARY_MANAGER::listRows()'s precedence: the user's rows in order with the nested tables among them, then
  * the project's, which replace a global row of the same nickname even when they are disabled.
@@ -34,10 +35,11 @@ namespace SHAREDCOPPER
 enum class LIB_KIND
 {
     SYMBOL,
-    FOOTPRINT
+    FOOTPRINT,
+    DESIGN_BLOCK ///< (KiCad has no official ones)
 };
 
-/// "symbol" or "footprint" (the JSON calls' name for it); false if it is neither.
+/// "symbol", "footprint" or "block" (the JSON calls' name for it); false if it is none of them.
 bool ParseLibKind( const std::string& aName, LIB_KIND* aKind );
 
 enum class LIB_SCOPE
@@ -122,8 +124,8 @@ private:
 /// A message about a library with its URI as the table writes it, not the path it has in this core.
 std::string LibMessage( const LIBRARY_ENTRY& aEntry, std::string aMessage );
 
-/// Why a library's content can't be read (KiCad's message), or empty. Each half sets its kind's (footprints:
-/// cvpcb.cpp; symbols: sch_symbols.cpp), so this file needs neither.
+/// Why a library's content can't be read (KiCad's message), or empty. Each kind's reader sets its own (footprints:
+/// fp_catalog.cpp; symbols: sch_symbols.cpp; design blocks: design_blocks.cpp), so this file needs none of them.
 using LIBRARY_CHECK = std::string ( * )( const std::string& aPath );
 bool SetLibraryCheck( LIB_KIND aKind, LIBRARY_CHECK aCheck );
 

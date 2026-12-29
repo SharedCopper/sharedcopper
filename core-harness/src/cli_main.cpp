@@ -54,6 +54,7 @@
 
 #include "autoroute.h"
 #include "cvpcb.h"
+#include "design_blocks.h"
 #include "footprints.h"
 #include "fp_catalog.h"
 #include "harness.h"
@@ -534,7 +535,7 @@ int main( int argc, char** argv )
         for( const nlohmann::json& step : script )
         {
             const std::string call = step.at( "call" ), kind = step.value( "kind", "footprint" );
-            const char*       root = kind == "symbol" ? argv[5] : argv[4];
+            const char*       root = kind == "symbol" ? argv[5] : kind == "footprint" ? argv[4] : "";
             std::string       r;
 
             if( call == "read" )
@@ -550,7 +551,9 @@ int main( int argc, char** argv )
             else if( call == "find" )
                 r = SHAREDCOPPER::LibFind( kind, h, root, step.at( "nickname" ) );
             else if( call == "catalog" )
-                r = kind == "symbol" ? SHAREDCOPPER::LibSymbolCatalog( h, root ) : SHAREDCOPPER::LibFootprintCatalog( h, root );
+                r = kind == "symbol"      ? SHAREDCOPPER::LibSymbolCatalog( h, root )
+                    : kind == "footprint" ? SHAREDCOPPER::LibFootprintCatalog( h, root )
+                                          : SHAREDCOPPER::LibDesignBlockCatalog( h );
             else
                 r = "{\"ok\": false, \"error\": \"unknown call\"}";
 

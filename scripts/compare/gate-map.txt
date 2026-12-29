@@ -103,6 +103,7 @@ core-harness/src/constraint_steps.* -> constraints
 core-harness/src/pcb_exports*.cpp -> pcb-exports @corpus
 core-harness/src/cvpcb.cpp -> cvpcb
 core-harness/src/lib_tables.* -> library-tables cvpcb project-sync sch-symbols exchange library-loop
+core-harness/src/design_blocks.* -> library-tables
 core-harness/src/sym_*.* -> library-editor
 core-harness/src/library_script.* -> library-editor footprint-editor
 core-harness/src/fp_library.* -> footprint-editor

@@ -18,6 +18,8 @@
 //   T10 removing a library with its files; the project's download has the table and the libraries
 //   T11 phone width (390 px): the dialog fits
 //   T12 a board without a project (the smaller core, kicad-web-board): Alice's own footprint library and KiCad's
+//   T13 a design block library: added to the project as a folder, its blocks known to Bob at once; its sheets aren't the
+//       project's; one of Alice's own; both in their tables, and the project's in the download
 // Then the project downloaded for KiCad 10.0 is written to <out>/kicad10/ for scripts/compare/sch-v10-check.sh.
 //
 //   node library-tables.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --fplib <dir> --symlib <dir>
@@ -81,6 +83,14 @@ const footprint = (width) => `(footprint "X" (version 20241229) (generator "pcbn
 const libraries = join(out, "libraries");
 await mkdir(join(libraries, "Parts.pretty"), { recursive: true });
 await writeFile(join(libraries, "Parts.pretty", "X.kicad_mod"), footprint(3));
+// A design block library: one block with a sheet, and what it says about itself
+const blockSheet = `(kicad_sch (version 20250114) (generator "eeschema") (generator_version "9.0") (uuid "00000000-0000-4000-8000-000000000b10") (paper "A4") (lib_symbols) (embedded_fonts no))\n`;
+const blockFiles = (name) => ({ [`${name}.kicad_sch`]: blockSheet, [`${name}.json`]: JSON.stringify({ description: `block ${name}`, keywords: "test", fields: { Vout: "5V" } }) });
+for (const [lib, block] of [["Blocks", "Filter"], ["Own blocks", "Mine"]]) {
+  const dir = join(libraries, `${lib}.kicad_blocks`, `${block}.kicad_block`);
+  await mkdir(dir, { recursive: true });
+  for (const [n, text] of Object.entries(blockFiles(block))) await writeFile(join(dir, n), text);
+}
 const symFile = (name, text) => ({ name, mimeType: "application/octet-stream", buffer: Buffer.from(text) });
 
 const server = spawn(
@@ -159,10 +169,12 @@ async function converge(pages) {
 
 // ---- The dialog
 const dlg = (kind) => `#${kind}-libraries-dialog`;
+const NOUN = { symbol: "Symbol", footprint: "Footprint", block: "Design Block" };
 async function manage(p, kind) {
   await p.page.click("#doc-menu-btn");
-  await p.page.click(`[role="menuitem"]:has-text("Manage ${kind === "symbol" ? "Symbol" : "Footprint"} Libraries")`);
-  await p.page.waitForSelector(`${dlg(kind)}[open] .lib-row`, { timeout: 60000 });
+  await p.page.click(`[role="menuitem"]:has-text("Manage ${NOUN[kind]} Libraries")`);
+  // (a project without design block libraries has no rows)
+  await p.page.waitForSelector(`${dlg(kind)}[open] ${kind === "block" ? ".lib-bar" : ".lib-row"}`, { timeout: 60000 });
 }
 const tab = (p, kind, side) => p.page.click(`${dlg(kind)} [role=radio][data-value=${side}]`);
 const save = (p, kind) => p.page.click(`${dlg(kind)} button[type=submit]`);
@@ -592,6 +604,42 @@ try {
       placed: placed === true,
       libId: libId === "Own:X",
     }, { saved, cores, official, own, libId });
+  }
+
+  // T13 design block libraries
+  {
+    const blocks = (p) => ev(p, () => window.sharedcopper.project.libraries.core.request("sharedcopper.libs.v1.DesignBlocks", {}));
+    const sheets0 = (await schServer()).files;
+    await manage(alice, "block");
+    const empty = await alice.page.locator(`${dlg("block")} .lib-rows`).innerText();
+    await alice.page.locator(`${dlg("block")} input[webkitdirectory]`).setInputFiles(join(libraries, "Blocks.kicad_blocks"));
+    await rowState(alice, "block", "Blocks", /Uploads when you save/);
+    await tab(alice, "block", "user");
+    await alice.page.locator(`${dlg("block")} input[webkitdirectory]`).setInputFiles(join(libraries, "Own blocks.kicad_blocks"));
+    await rowState(alice, "block", "Own blocks", /Uploads when you save/);
+    await tab(alice, "block", "project");
+    await alice.page.locator(dlg("block")).screenshot({ path: join(out, "dialog-block.png") });
+    const v = await ev(bob, () => window.sharedcopper.project.libraries.version);
+    await save(alice, "block");
+    await closed(alice, "block");
+    await bob.page.waitForFunction((x) => window.sharedcopper.project.libraries.version > x, v, { timeout: 30000 });
+    const [hers, his] = [await blocks(alice), await blocks(bob)];
+    const row = (name) => [name, `block ${name}`, "test", true, false, { Vout: "5V" }];
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    await manage(alice, "block");
+    const state = (await rows(alice, "block"))[0]?.state;
+    await cancel(alice, "block");
+    const z = unzipSync(new Uint8Array(await (await fetch(`${base}/api/projects/${projectId}/download?format=native`)).arrayBuffer()));
+    const at = `${PROJECT}/libs/Blocks.kicad_blocks/Filter.kicad_block`;
+    step("T13 design block libraries, the project's and Alice's own: Bob has the project's at once; a block's sheet isn't the project's; in the download", {
+      empty: /No libraries yet/.test(empty),
+      hers: same(hers.libs.map((l) => [l.nickname, l.scope, l.blocks]), [["Own blocks", "user", [row("Mine")]], ["Blocks", "project", [row("Filter")]]]),
+      his: same(his.libs.map((l) => [l.nickname, l.scope, l.blocks]), [["Blocks", "project", [row("Filter")]]]),
+      state: state === "",
+      sheets: same(Object.keys((await schServer()).files), Object.keys(sheets0)),
+      download: ["Filter.kicad_sch", "Filter.json"].every((n) => Buffer.from(z[`${at}/${n}`] ?? []).toString("utf8") === blockFiles("Filter")[n]) && !!z[`${PROJECT}/design-block-lib-table`],
+      noReload: !(await reloaded(alice, bob)),
+    }, { empty, hers, his, state });
   }
 
   // The project for KiCad 10.0, for the round trip

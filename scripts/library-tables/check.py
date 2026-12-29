@@ -42,6 +42,27 @@ OFFICIAL = {
     "user": {"stock": True, "off": ["Power", "Switched"], "hidden": ["Unseen"], "aliases": []},
     "project": {"stock": True, "off": [], "hidden": [], "aliases": ["Alias"]},
 }
+KEY = {"symbol": "symbols", "footprint": "footprints", "block": "blocks"}
+
+
+def expected(case, kind):
+    """What each nickname must mean: KiCad has no design blocks, so its own names mean nothing there and a path to one
+    is outside."""
+    find = FIND[case]
+    if kind != "block":
+        return find
+    ours = {n: w for n, w in find.items() if n not in ("Switched", "Unseen") and (isinstance(w, str) or w[0] != "official")}
+    return {**ours, **({"Alias": OUTSIDE} if "Alias" in PROJECT and case != "user" else {})}
+
+
+def listed(case, kind):
+    own = OWN[case]
+    if kind == "block" and case != "user":
+        at = own.index("R&D \u00b5 1") + 1
+        return own[:at] + ["Alias"] + own[at:]
+    return own
+
+
 BAD_ROWS = [
     ([("", "a")], 0, "Library must have a nickname."),
     ([("a", "x"), ("b:c", "y")], 1, "Illegal character"),
@@ -76,7 +97,8 @@ if mode == "again":
                                                               {"nickname": "h", "uri": "y", "visible": False}]})
         again.append({"call": "read", "kind": kind, "text": ""})
         again.append({"call": "read", "kind": kind, "text": "(what"})
-        again.append({"call": "read", "kind": kind, "text": "(design_block_lib_table (version 7))"})
+        other = "sym_lib_table" if kind == "block" else "design_block_lib_table"
+        again.append({"call": "read", "kind": kind, "text": f"({other} (version 7))"})
         again += [{"call": "rowFor", "kind": kind, "uri": "${KIPRJMOD}/libs/My Lib" + fx.KINDS[kind]["ext"]},
                   {"call": "rowFor", "kind": kind, "uri": "${KIPRJMOD}/a:b" + fx.KINDS[kind]["ext"]}]
         # An uploaded library, before it is in a table
@@ -97,11 +119,11 @@ def library_path(where, kind, name):
     return os.path.normpath(os.path.join(base, name + ext))
 
 
-for case, find in FIND.items():
+for case in FIND:
     answers = load(f"{case}-native.json")
-    statuses = {}
     for call, got in zip(calls, answers):
         kind = call["kind"]
+        find = expected(case, kind)
         where = f"{case} {kind}"
         if call["call"] == "find":
             nick = call["nickname"]
@@ -132,7 +154,7 @@ for case, find in FIND.items():
                         want = NO_PROJECT
                     ok(want in error, what)
                 elif nick == "Alias":
-                    ok(status == {"official": "Device"}, what)
+                    ok(OUTSIDE in error if kind == "block" else status == {"official": "Device"}, what)
                 elif table is fx.USER_ROWS:
                     ok(status == {} if case != "project" else OUTSIDE in error, what)
                 elif case == "user":
@@ -145,9 +167,9 @@ for case, find in FIND.items():
                 else:
                     ok(status == {}, what)
         elif call["call"] == "catalog":
-            key = "symbols" if kind == "symbol" else "footprints"
+            key = KEY[kind]
             libs = {lib["nickname"]: lib for lib in got["libs"]}
-            ok([lib["nickname"] for lib in got["libs"]] == OWN[case], f"{where}: the libraries listed: {list(libs)}")
+            ok([lib["nickname"] for lib in got["libs"]] == listed(case, kind), f"{where}: the libraries listed: {list(libs)}")
             for nick, lib in libs.items():
                 want = find.get(nick)
                 if isinstance(want, str) or nick in ("Missing", "Broken"):
@@ -160,13 +182,15 @@ for case, find in FIND.items():
                     ok(lib["scope"] == want[0], f"{where}: {nick} is the {want[0]}'s")
             if kind == "symbol" and "Quiet" in libs:
                 ok([n for n, lib in libs.items() if lib["hidden"]] == ["Quiet"], f"{where}: hidden libraries")
+            ok(got["tableErrors"] == [], f"{where}: table errors {got['tableErrors']}")
+            if kind == "block":
+                continue
             official = dict(got["official"], aliases=[a["nickname"] for a in got["official"]["aliases"]])
             want = OFFICIAL[case]
             # (every other name in "off" isn't one of KiCad's libraries)
             ok(official["stock"] == want["stock"] and [n for n in official["off"] if n in fx.OFFICIAL] == want["off"]
                and official["hidden"] == want["hidden"] and official["aliases"] == want["aliases"],
                f"{where}: the official libraries: {official}")
-            ok(got["tableErrors"] == [], f"{where}: table errors {got['tableErrors']}")
         elif call["call"] == "read":
             # (a demo's table may have no rows: simulation/amplifier-ac's)
             rows = re.search(r"\(lib\b", open(call["file"], encoding="utf-8").read()) is not None
@@ -182,7 +206,7 @@ for call, got in zip(again, answers):
     tables += 1
     original = open(call["file"], encoding="utf-8", newline="").read().replace("\r\n", "\n")
     exact += got.get("text") == original
-    ok(got["ok"] and got["text"].startswith("(sym_lib_table" if call["kind"] == "symbol" else "(fp_lib_table"),
+    ok(got["ok"] and got["text"].startswith("(" + fx.KINDS[call["kind"]]["table"].replace("-", "_")),
        f"{call['file']} writes: {got}")
 print(f"KiCad's demos' tables: {tables} read and written, {exact} byte for byte as KiCad saved them")
 ok(tables > 10 and exact > 0, "some of the demos' tables are as this KiCad saves them")

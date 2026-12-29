@@ -49,18 +49,32 @@ json errorReply( const std::string& aMessage )
 }
 
 
-const char* const BAD_KIND = "the kind is symbol or footprint";
+const char* const BAD_KIND = "the kind is symbol, footprint or block";
 
 
 wxString tableName( SHAREDCOPPER::LIB_KIND aKind )
 {
-    return aKind == SHAREDCOPPER::LIB_KIND::SYMBOL ? wxS( "sym-lib-table" ) : wxS( "fp-lib-table" );
+    switch( aKind )
+    {
+    case SHAREDCOPPER::LIB_KIND::SYMBOL:       return wxS( "sym-lib-table" );
+    case SHAREDCOPPER::LIB_KIND::FOOTPRINT:    return wxS( "fp-lib-table" );
+    case SHAREDCOPPER::LIB_KIND::DESIGN_BLOCK: return wxS( "design-block-lib-table" );
+    }
+
+    return wxEmptyString;
 }
 
 
 LIBRARY_TABLE_TYPE tableType( SHAREDCOPPER::LIB_KIND aKind )
 {
-    return aKind == SHAREDCOPPER::LIB_KIND::SYMBOL ? LIBRARY_TABLE_TYPE::SYMBOL : LIBRARY_TABLE_TYPE::FOOTPRINT;
+    switch( aKind )
+    {
+    case SHAREDCOPPER::LIB_KIND::SYMBOL:       return LIBRARY_TABLE_TYPE::SYMBOL;
+    case SHAREDCOPPER::LIB_KIND::FOOTPRINT:    return LIBRARY_TABLE_TYPE::FOOTPRINT;
+    case SHAREDCOPPER::LIB_KIND::DESIGN_BLOCK: return LIBRARY_TABLE_TYPE::DESIGN_BLOCK;
+    }
+
+    return LIBRARY_TABLE_TYPE::UNINITIALIZED;
 }
 
 
@@ -97,15 +111,16 @@ bool exists( const std::string& aPath )
 
 SHAREDCOPPER::LIBRARY_CHECK& checkOf( SHAREDCOPPER::LIB_KIND aKind )
 {
-    static SHAREDCOPPER::LIBRARY_CHECK checks[2] = { nullptr, nullptr };
-    return checks[aKind == SHAREDCOPPER::LIB_KIND::SYMBOL ? 0 : 1];
+    static SHAREDCOPPER::LIBRARY_CHECK checks[3] = { nullptr, nullptr, nullptr };
+    return checks[static_cast<int>( aKind )];
 }
 
 
 wxString notFound( SHAREDCOPPER::LIB_KIND aKind, const wxString& aUri )
 {
-    return wxString::Format( aKind == SHAREDCOPPER::LIB_KIND::SYMBOL ? _( "Symbol library '%s' not found." )
-                                                                  : _( "Footprint library '%s' not found." ),
+    return wxString::Format( aKind == SHAREDCOPPER::LIB_KIND::SYMBOL      ? _( "Symbol library '%s' not found." )
+                             : aKind == SHAREDCOPPER::LIB_KIND::FOOTPRINT ? _( "Footprint library '%s' not found." )
+                                                                          : _( "Design block library '%s' not found." ),
                              aUri );
 }
 
@@ -152,6 +167,8 @@ bool SHAREDCOPPER::ParseLibKind( const std::string& aName, LIB_KIND* aKind )
         *aKind = LIB_KIND::SYMBOL;
     else if( aName == "footprint" )
         *aKind = LIB_KIND::FOOTPRINT;
+    else if( aName == "block" )
+        *aKind = LIB_KIND::DESIGN_BLOCK;
     else
         return false;
 
@@ -219,7 +236,7 @@ SHAREDCOPPER::LIBRARIES::LIBRARIES( LIB_KIND aKind, const PROJECT* aProject, con
 
     wxString overrides = wx( m_userDir ) + wxS( "/overrides.json" );
 
-    if( !m_userDir.empty() && wxFileName::FileExists( overrides ) )
+    if( !m_userDir.empty() && m_kind != LIB_KIND::DESIGN_BLOCK && wxFileName::FileExists( overrides ) )
     {
         wxFFile  f( overrides, wxS( "rb" ) );
         wxString text;
@@ -245,9 +262,10 @@ SHAREDCOPPER::LIBRARIES::LIBRARIES( LIB_KIND aKind, const PROJECT* aProject, con
         addTable( LIBRARY_TABLE( user, LIBRARY_TABLE_SCOPE::GLOBAL, tableType( m_kind ) ), LIB_SCOPE::USER, false,
                   false, seen );
     }
-    else
+    else if( m_kind != LIB_KIND::DESIGN_BLOCK )
     {
-        // KiCad's default global table (LIBRARY_MANAGER::CreateGlobalTable()): one row nesting its own table
+        // KiCad's default global table (LIBRARY_MANAGER::CreateGlobalTable()): one row nesting its own table (it has
+        // none of design blocks)
         LIBRARY_TABLE      table = emptyTable( m_kind, LIBRARY_TABLE_SCOPE::GLOBAL );
         LIBRARY_TABLE_ROW& row = table.InsertRow();
         row.SetType( LIBRARY_TABLE_ROW::TABLE_TYPE_NAME );
@@ -284,10 +302,13 @@ wxString SHAREDCOPPER::LIBRARIES::expand( const wxString& aUri, const wxString& 
         uri.Replace( wxS( "${SHAREDCOPPER_USER_LIBS}" ), wx( m_userDir ) );
 
     // KiCad's own libraries and their table, whichever version's variable names them
-    wxRegEx official( m_kind == LIB_KIND::SYMBOL
-                              ? wxS( "[$][{(](KICAD[0-9]*_SYMBOL_DIR|KICAD[0-9]*_TEMPLATE_DIR)[)}]" )
-                              : wxS( "[$][{(](KICAD[0-9]*_FOOTPRINT_DIR|KISYSMOD|KICAD[0-9]*_TEMPLATE_DIR)[)}]" ) );
-    official.ReplaceAll( &uri, wx( m_officialRoot ) );
+    if( m_kind != LIB_KIND::DESIGN_BLOCK )
+    {
+        wxRegEx official( m_kind == LIB_KIND::SYMBOL
+                                  ? wxS( "[$][{(](KICAD[0-9]*_SYMBOL_DIR|KICAD[0-9]*_TEMPLATE_DIR)[)}]" )
+                                  : wxS( "[$][{(](KICAD[0-9]*_FOOTPRINT_DIR|KISYSMOD|KICAD[0-9]*_TEMPLATE_DIR)[)}]" ) );
+        official.ReplaceAll( &uri, wx( m_officialRoot ) );
+    }
 
     // The project's text variables
     uri = ExpandEnvVarSubstitutions( uri, m_project );
@@ -380,7 +401,8 @@ void SHAREDCOPPER::LIBRARIES::addTable( const LIBRARY_TABLE& aTable, LIB_SCOPE a
                 continue;
 
             const wxString path = expand( row.URI(), wxFileName( aTable.Path() ).GetPath() );
-            const bool     stock = path == wx( m_officialRoot ) + wxS( "/" ) + tableName( m_kind );
+            const bool     stock = m_kind != LIB_KIND::DESIGN_BLOCK
+                                   && path == wx( m_officialRoot ) + wxS( "/" ) + tableName( m_kind );
 
             if( std::find( aSeen.begin(), aSeen.end(), utf8( path ) ) != aSeen.end() )
                 continue; // "A reference to this library table already exists"
