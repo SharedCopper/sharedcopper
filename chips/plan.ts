@@ -1,0 +1,336 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// A plan for one chip of a design while someone works on it: the uses, where their signals are on the schematic and
+// where they go, what is wrong, and what applying it changes. The panel shows this and the core applies it; nothing
+// here knows either.
+
+import { type PinField, type PlannedSignal, type PlannedUse, plainText, readField, writeField } from './field.ts';
+import { type Chip, instanceOf, matcher, type Package } from './format.ts';
+import { type Choice, choices, clashes, type Option } from './options.ts';
+import { solve } from './solve.ts';
+
+/** A pin of the chip's symbol. */
+export interface SymbolPin {
+  number: string;
+  /** The function it has by KiCad's alternate, or "". */
+  alt: string;
+  alternates: string[];
+  /** The net on it, or "" if nothing is connected. */
+  net: string;
+}
+
+export interface DraftSignal extends PlannedSignal {
+  /** `at` and `function` are where it is on the schematic. This is the pin chosen by hand in the plan. */
+  to?: { pins: string[]; function?: string };
+}
+
+export interface DraftUse extends PlannedUse {
+  signals: DraftSignal[];
+}
+
+export interface Draft {
+  uses: DraftUse[];
+  /** The chip's features and settings that are on, by name. */
+  chip: string[];
+}
+
+/** A chip as the plan sees it. */
+export interface Subject {
+  chip: Chip;
+  pkg: Package;
+  pins: SymbolPin[];
+}
+
+export const idOf = (use: DraftUse, signal: DraftSignal): string => `${use.name}.${signal.signal}`;
+
+/** The signals a new use has; the kind's others can be added. */
+const USUAL: Record<string, string[]> = {
+  SPI: ['SCK', 'MOSI', 'MISO'],
+  UART: ['TX', 'RX'],
+  I2C: ['SDA', 'SCL'],
+  'Motor PWM': ['UH', 'UL', 'VH', 'VL', 'WH', 'WL'],
+  Encoder: ['A', 'B'],
+  SWD: ['SWDIO', 'SWCLK'],
+  USB: ['DP', 'DM'],
+  I2S: ['SCK', 'WS', 'SD', 'SDO'],
+};
+/** Kinds whose signals are each a choice, not parts of one thing. */
+const ONE_OF = new Set(['GPIO', 'Clock', 'Pulses', 'DAC', 'ADC', 'PWM', 'Counter', 'Touch', 'PIO']);
+
+export function newUse(chip: Chip, draft: Draft, kind: string, signal?: string): DraftUse {
+  const all = Object.keys(chip.kinds[kind]);
+  const usual = (USUAL[kind] ?? all).filter(s => all.includes(s));
+  const signals = signal ? [signal] : ONE_OF.has(kind) ? all.slice(0, 1) : usual;
+  return { name: freeName(draft, kind.toLowerCase()), kind, signals: signals.map(s => ({ signal: s })) };
+}
+
+/** A name no other use has, like @a wanted. */
+export function freeName(draft: Draft, wanted: string, self?: DraftUse): string {
+  const base = plainText(wanted) || 'use';
+  const taken = new Set(['chip', ...draft.uses.filter(u => u !== self).map(u => u.name)]);
+  let name = base;
+  for (let n = 2; taken.has(name); n++) name = `${base}${n}`;
+  return name;
+}
+
+/** The functions of a pin: its pads' (a package may join several). */
+export function functionsOf({ chip, pkg }: Subject, pin: string) {
+  return (pkg.pins[pin]?.split(' ') ?? []).filter(p => !pkg.taken?.[p]).flatMap(p => chip.pads[p].functions);
+}
+
+const isSignal = (chip: Chip, kind: string, signal: string): ((fn: string) => boolean) =>
+  matcher(chip.kinds[kind]?.[signal] ?? signal);
+
+/** The plan that is on the symbol: its field, with the functions KiCad's alternates say. */
+export function readDraft(subject: Subject, text: string): { draft: Draft; errors: string[] } {
+  const { errors, ...field } = readField(text);
+  const { chip, pkg } = subject;
+  const pinOf = new Map(subject.pins.map(p => [p.number, p]));
+  const uses: DraftUse[] = [];
+  for (const u of field.uses) {
+    if (!chip.kinds[u.kind]) {
+      errors.push(`${chip.name} has no ${u.kind} (${u.name})`);
+      continue;
+    }
+    const signals = u.signals.filter(s => {
+      const missing = s.at!.find(p => !pkg.pins[p] || !pinOf.has(p));
+      if (!chip.kinds[u.kind][s.signal]) errors.push(`${u.kind} has no ${s.signal} (${u.name})`);
+      else if (missing) errors.push(`there is no pin ${missing} for ${u.name}.${s.signal}`);
+      else return true;
+      return false;
+    });
+    for (const s of signals) {
+      const alt = pinOf.get(s.at![0])!.alt;
+      if (alt && isSignal(chip, u.kind, s.signal)(alt)) s.function = alt;
+      else if (!s.function && isSignal(chip, u.kind, s.signal)('GPIO')) s.function = 'GPIO';
+    }
+    if (signals.length) uses.push({ ...u, signals });
+  }
+  const on = field.chip.filter(name => {
+    const known = name in (chip.features ?? {}) || name in (chip.config ?? {});
+    if (!known) errors.push(`${chip.name} has no "${name}"`);
+    return known;
+  });
+  return { draft: { uses, chip: on }, errors };
+}
+
+/**
+ * Give a pin a function: to a use that has the instance and lacks the signal, or to a new one. What the pin was used for
+ * is dropped. Where a function serves several kinds (a timer channel), the simplest is taken.
+ */
+export function assign(subject: Subject, draft: Draft, pin: string, fn: string, kind?: string): Draft {
+  const { chip } = subject;
+  const out = release(draft, pin);
+  const fits = Object.entries(chip.kinds)
+    .filter(([k]) => !kind || k === kind)
+    .flatMap(([k, signals]) =>
+      Object.keys(signals)
+        .filter(s => isSignal(chip, k, s)(fn))
+        .map(s => ({ kind: k, signal: s, size: Object.keys(signals).length })),
+    )
+    .sort((a, b) => a.size - b.size);
+  if (!fits.length) return out;
+  const spot: DraftSignal = { signal: '', at: [pin], function: fn };
+  const instance = instanceOf(fn);
+  for (const f of fits) {
+    if (ONE_OF.has(f.kind)) continue;
+    const use = out.uses.find(
+      u =>
+        u.kind === f.kind &&
+        !u.signals.some(s => s.signal === f.signal && (s.at || s.to)) &&
+        u.signals.some(s => instanceOf(s.to?.function ?? s.function ?? '') === instance),
+    );
+    if (!use) continue;
+    const signals = [...use.signals.filter(s => s.signal !== f.signal), { ...spot, signal: f.signal }];
+    return { ...out, uses: out.uses.map(u => (u === use ? { ...u, signals } : u)) };
+  }
+  const use = newUse(chip, out, fits[0].kind, fits[0].signal);
+  const name = freeName(out, ONE_OF.has(use.kind) ? use.name : instance.toLowerCase());
+  return { ...out, uses: [...out.uses, { ...use, name, signals: [{ ...spot, signal: fits[0].signal }] }] };
+}
+
+/** The pin is used for nothing. */
+export function release(draft: Draft, pin: string): Draft {
+  const uses = draft.uses
+    .map(u => ({ ...u, signals: u.signals.filter(s => !(s.to?.pins ?? s.at ?? []).includes(pin)) }))
+    .filter(u => u.signals.length);
+  return { ...draft, uses };
+}
+
+/** The uses that KiCad's alternates on the pins already say. */
+export function fromAlternates(subject: Subject): Draft {
+  let draft: Draft = { uses: [], chip: [] };
+  for (const pin of subject.pins)
+    if (pin.alt && functionsOf(subject, pin.number).some(f => f.name === pin.alt))
+      draft = assign(subject, draft, pin.number, pin.alt);
+  return draft;
+}
+
+/** Other words for a signal in the names of nets. */
+const WORDS: Record<string, string[]> = {
+  SCK: ['SCK', 'SCLK', 'CLK', 'BCK', 'BCLK'],
+  MOSI: ['MOSI', 'COPI', 'SDI', 'DIN'],
+  MISO: ['MISO', 'CIPO', 'SDO', 'DOUT'],
+  CS: ['CS', 'NCS', 'CSN', 'NSS', 'SS'],
+  TX: ['TX', 'TXD'],
+  RX: ['RX', 'RXD'],
+  WS: ['WS', 'LRCK', 'LRCLK'],
+  DP: ['DP', 'D+'],
+  DM: ['DM', 'DN', 'D-'],
+};
+const wordsOf = (net: string): string[] => {
+  const words = net.toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
+  const sign = /[+-]$/.exec(net)?.[0]; // USB_D+
+  return sign && words.length ? [...words, words.at(-1)! + sign] : words;
+};
+
+/**
+ * Where a use's signals already are on the schematic, by the names of the nets: FLASH_SCK for the SCK of "flash", or the
+ * only SCK there is. All of the signals without a place, together on one peripheral, or none.
+ */
+export function findOnSheet(subject: Subject, draft: Draft, use: DraftUse): DraftUse {
+  const used = new Set(draft.uses.flatMap(u => u.signals.flatMap(s => s.to?.pins ?? s.at ?? [])));
+  const free = subject.pins.filter(p => p.net && !used.has(p.number));
+  const name = wordsOf(use.name);
+  const open = use.signals.filter(s => !s.at && !s.to);
+  if (!open.length) return use;
+  const candidates = open.map(s => {
+    const words = WORDS[s.signal] ?? [s.signal.toUpperCase()];
+    const named = free.filter(p => name.every(w => wordsOf(p.net).includes(w)));
+    if (ONE_OF.has(use.kind)) return named;
+    const right = free.filter(p => words.some(w => wordsOf(p.net).includes(w)));
+    const both = named.filter(p => right.includes(p));
+    return both.length ? both : right.length === 1 ? right : [];
+  });
+  if (candidates.some(c => !c.length)) return use;
+  const { chip, pkg } = subject;
+  const list = choices(chip, pkg, { uses: [{ ...use, signals: use.signals.map(toSignal) }], ...switches(chip, draft) });
+  open.forEach((s, i) => {
+    const c = list[use.signals.indexOf(s)];
+    c.options = c.options.filter(o => o.pins.length === 1 && candidates[i].some(p => p.number === o.pins[0]));
+  });
+  const found = solve(list);
+  if (!found.ok) return use;
+  const signals = use.signals.map((s, i) =>
+    open.includes(s) ? { ...s, at: found.picks[i].option.pins, function: found.picks[i].option.function } : s,
+  );
+  return { ...use, signals };
+}
+
+/** A signal as the solver takes it: fixed where it was put by hand, or where it is and may not move. */
+function toSignal({ to, moves, ...s }: DraftSignal): PlannedSignal {
+  if (to) return { ...s, at: to.pins, function: to.function, locked: true };
+  return s.at ? { ...s, locked: !moves } : s;
+}
+
+const switches = (chip: Chip, draft: Draft) => ({
+  features: draft.chip.filter(n => n in (chip.features ?? {})),
+  config: draft.chip.filter(n => n in (chip.config ?? {})),
+});
+
+export interface Live {
+  /** For each signal, where it goes; nothing where the plan doesn't fit. */
+  picks: Map<string, Option>;
+  choices: Map<string, Choice>;
+  /** The signals that can't all be placed. */
+  clash: string[];
+  /** Why, in sentences. */
+  reasons: string[];
+}
+
+/** Work the plan out. @a last: the plan before, to keep what has no place on the schematic yet where it was. */
+export function work(subject: Subject, draft: Draft, last?: Live): Live {
+  const { chip, pkg, pins } = subject;
+  const mine = new Set(draft.uses.flatMap(u => u.signals.flatMap(s => s.at ?? [])));
+  const uses = draft.uses.map(u => ({
+    ...u,
+    signals: u.signals.map(s => {
+      const out = toSignal(s);
+      const before = out.at ? undefined : last?.picks.get(idOf(u, s))?.pins;
+      return before?.length === (s.width ?? 1) ? { ...out, at: before } : out;
+    }),
+  }));
+  const list = choices(chip, pkg, {
+    uses,
+    occupied: pins.filter(p => p.net && !mine.has(p.number)).map(p => p.number),
+    ...switches(chip, draft),
+  });
+  const byId = new Map(list.map(c => [c.id, c]));
+  const s = solve(list);
+  if (s.ok) return { picks: new Map(s.picks.map(p => [p.id, p.option])), choices: byId, clash: [], reasons: [] };
+  if ('gaveUp' in s)
+    return { picks: new Map(), choices: byId, clash: [], reasons: ['There are too many ways to try. Choose pins for some of the signals.'] };
+
+  const signals = uses.flatMap(u => u.signals.map(signal => ({ id: idOf(u, signal), use: u, signal })));
+  const reasons: string[] = [];
+  const said = new Set<string>();
+  for (const { id, use, signal } of signals) {
+    const c = byId.get(id)!;
+    if (!s.clash.includes(id) || c.options.length) continue;
+    c.notes.forEach(n => said.add(n));
+    const at = signal.locked && signal.at![0];
+    if (at) reasons.push(`Pin ${at} (${pkg.pins[at]}) can't be ${signal.signal} of ${use.name}. ${c.notes.join(' ')}`.trim());
+    else reasons.push(`No free pin can be ${signal.signal} of ${use.name}. ${c.notes.join(' ')}`.trim());
+  }
+  const fixed = s.clash.map(id => byId.get(id)!).filter(c => c.options.length === 1);
+  for (const { between, why } of clashes(fixed.map(c => ({ id: c.id, option: c.options[0] }))))
+    if (!why.includes(' is on: ')) reasons.push(`${between.join(' and ')}: ${why}.`);
+  if (!reasons.length) reasons.push(`There is no way to place all of these: ${s.clash.join(', ')}.`);
+  reasons.push(...s.notes.filter(n => !said.has(n)));
+  return { picks: new Map(), choices: byId, clash: s.clash, reasons };
+}
+
+export interface Change {
+  id: string;
+  from?: string[];
+  to: string[];
+  function: string;
+  set?: string;
+}
+
+export interface Applied {
+  /** Nets that go from one pin to another, all at once; closed: as many pins get a net as give one. */
+  moves: { from: string; to: string }[];
+  /** Pins whose alternate changes; "" is the pin's own name. */
+  alts: Record<string, string>;
+  field: string;
+  /** What is different for the firmware: a signal on another pin, or with another function. */
+  changes: Change[];
+}
+
+/** What a plan that fits changes on the schematic. @a before: the plan that is on the symbol. */
+export function apply(subject: Subject, draft: Draft, live: Live, before: Draft): Applied {
+  const pinOf = new Map(subject.pins.map(p => [p.number, p]));
+  const moves: { from: string; to: string }[] = [];
+  const functions = new Map<string, string>();
+  const changes: Change[] = [];
+  const uses = draft.uses.map((u): PlannedUse => {
+    const signals = u.signals.map((signal): PlannedSignal => {
+      const { to: _to, at, function: was, width: _width, ...s } = signal;
+      const id = idOf(u, signal);
+      const { pins, function: fn, set } = live.picks.get(id)!;
+      pins.forEach(p => functions.set(p, fn));
+      at?.forEach((from, i) => from !== pins[i] && moves.push({ from, to: pins[i] }));
+      if (at?.join() !== pins.join() || was !== fn)
+        changes.push({ id, ...(at && { from: at }), to: pins, function: fn, ...(set && { set }) });
+      const said = pins.every(p => pinOf.get(p)!.alternates.includes(fn));
+      return { ...s, at: pins, ...(!said && fn !== 'GPIO' && { function: fn }) };
+    });
+    return { name: u.name, kind: u.kind, ...(u.setting && { setting: u.setting }), signals };
+  });
+  // The pins that get a net and give none: what they have (nothing) goes to the ones left empty.
+  const gives = new Set(moves.map(m => m.from));
+  const gets = new Set(moves.map(m => m.to));
+  const left = [...gives].filter(p => !gets.has(p));
+  [...gets].filter(p => !gives.has(p)).forEach((from, i) => moves.push({ from, to: left[i] }));
+
+  const alts: Record<string, string> = {};
+  const dropped = before.uses.flatMap(u => u.signals.flatMap(s => s.at ?? []));
+  for (const pin of new Set([...functions.keys(), ...gives, ...dropped])) {
+    const p = pinOf.get(pin)!;
+    const fn = functions.get(pin);
+    const alt = fn && p.alternates.includes(fn) ? fn : '';
+    if (alt !== p.alt) alts[pin] = alt;
+  }
+  return { moves, alts, field: writeField({ uses, chip: draft.chip } satisfies PinField), changes };
+}
