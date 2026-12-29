@@ -264,6 +264,7 @@ interface LibraryCalls {
   apply: (h: number, opsJson: string, capture: boolean) => string;
   stateOf: (h: number, kiid: string) => string;
   items: (h: number) => string;
+  edit: (h: number, json: string) => string;
 }
 
 /**
@@ -324,6 +325,11 @@ export abstract class LibraryModel implements DocModel {
     return JSON.parse(this.calls.items(h)) as ItemRow[];
   }
 
+  /** An edit of whole parts, as the library editor's list makes it; the part it made or changed is `kiid`. */
+  edit(h: number, e: { op: "paste"; text: string } | { op: "rename"; kiid: string; name: string } | { op: "delete"; kiid: string }) {
+    return JSON.parse(this.calls.edit(h, JSON.stringify(e))) as { ok: boolean; error?: string; kiid?: string };
+  }
+
   fingerprint(h: number, kiid: string) {
     return this.stateOf(h, kiid)?.fp ?? "";
   }
@@ -352,6 +358,7 @@ class SymbolLibraryModel extends LibraryModel {
       apply: (h, ops, capture) => core.symLibApply(h, ops, capture),
       stateOf: (h, kiid) => core.symLibStateOf(h, kiid),
       items: (h) => core.symLibItems(h),
+      edit: (h, json) => core.symLibEdit(h, json),
     });
     this.folder = folder;
   }
@@ -385,6 +392,7 @@ class FootprintLibraryModel extends LibraryModel {
       apply: (h, ops, capture) => core.fpLibApply(h, ops, capture),
       stateOf: (h, kiid) => core.fpLibStateOf(h, kiid),
       items: (h) => core.fpLibItems(h),
+      edit: (h, json) => core.fpLibEdit(h, json),
     });
   }
 

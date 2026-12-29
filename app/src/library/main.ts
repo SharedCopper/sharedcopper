@@ -29,6 +29,7 @@ import { LibraryEditor, type PartRow } from "./editor";
 import { footprintPage } from "./footprint-page";
 import { LibraryHistory } from "./history";
 import type { LibraryPage, PageTools } from "./page";
+import { saveCopy } from "./save-copy";
 import { symbolPage } from "./symbol-page";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -196,6 +197,8 @@ async function openLibrary<Row extends PartRow>(lib: LibraryPage<Row>, own: stri
   });
   void themes.hydrate();
 
+  const project = "project" in found ? found.project : null;
+  const here = "kicad" in found ? null : { owner: project ?? "", path: found.path };
   let tools: PageTools | null = null;
   const editor = new LibraryEditor<Row>({
     client,
@@ -225,8 +228,8 @@ async function openLibrary<Row extends PartRow>(lib: LibraryPage<Row>, own: stri
     onChange: () => void tools?.refresh().catch((e) => status(String(e))),
     toolKey: (e) => tools?.key(e) ?? false,
     toolPaste: async (text) => (await tools?.paste(text)) ?? false,
+    saveCopy: (part) => saveCopy({ kind: lib.pages, noun: lib.kind.noun, repo, project, here, user: () => resolveName(params), status }, part),
   });
-  const project = "project" in found ? found.project : null;
   if (project) PageLibraries.of(client).useProject(project, "footprint");
   const footprintPages = libraryPagesOf("footprints", repo, repo?.projects.find((p) => p.id === project)?.dirPath);
   const chooseFootprint = footprintFieldChooser(new FootprintLibrary(client, new URL("/fplib/", location.href).href), () => footprintPages);

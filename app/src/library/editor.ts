@@ -71,6 +71,8 @@ export interface EditorDeps<Row extends PartRow> {
   toolKey(e: KeyboardEvent): boolean;
   /** Paste from the browser's clipboard onto the canvas; false: the text is for the list. */
   toolPaste(text: string): Promise<boolean>;
+  /** Save a Copy of the part @a name, whose text @a text gives. */
+  saveCopy(part: { name: string; text: () => Promise<string> }): Promise<void>;
 }
 
 const capital = (s: string) => s[0].toUpperCase() + s.slice(1);
@@ -315,12 +317,15 @@ export class LibraryEditor<Row extends PartRow> {
   }
 
   private actions(row: Row) {
-    const copy = h("button", { type: "button", text: "Copy", onclick: () => void this.copyPart(row) });
+    const copies = [
+      h("button", { type: "button", text: "Copy", onclick: () => void this.copyPart(row) }),
+      h("button", { type: "button", text: "Save a Copy…", onclick: () => void this.d.saveCopy({ name: row.name, text: () => this.d.kind.copy(row) }).catch((e) => this.d.status(String(e))) }),
+    ];
     const own = this.d.kind
       .actions(row)
       .filter((a) => this.editable || !a.edits)
       .map((a) => h("button", { type: "button", text: a.label, onclick: () => void a.run() }));
-    if (!this.editable) return h("div", { className: "lib-actions" }, ...own, copy);
+    if (!this.editable) return h("div", { className: "lib-actions" }, ...own, ...copies);
     const remove = h("button", { type: "button", className: "danger-hover", text: "Delete…" });
     const box = h(
       "div",
@@ -328,7 +333,7 @@ export class LibraryEditor<Row extends PartRow> {
       ...own,
       h("button", { type: "button", text: "Rename…", onclick: () => this.rename(row) }),
       h("button", { type: "button", text: "Duplicate", onclick: () => void this.act({ op: "duplicate", kiid: row.kiid }) }),
-      copy,
+      ...copies,
       remove,
     );
     remove.addEventListener("click", () => {

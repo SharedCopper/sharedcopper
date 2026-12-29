@@ -115,6 +115,8 @@ export interface KiCadCore {
   symLibApply(lib: number, opsJson: string, capture: boolean): string;
   symLibStateOf(lib: number, kiid: string): string;
   symLibItems(lib: number): string;
+  /** An edit of whole symbols (new, duplicate, rename, delete, paste): {ok, ops, kiid?, error?} JSON. */
+  symLibEdit(lib: number, editJson: string): string;
   /** A footprint library as a document (core-harness/src/fp_library.h), as a symbol library's. */
   fpLibLoad(json: string): number;
   fpLibLoadLike(live: number, json: string): number;
@@ -127,6 +129,12 @@ export interface KiCadCore {
   fpLibApply(lib: number, opsJson: string, capture: boolean): string;
   fpLibStateOf(lib: number, kiid: string): string;
   fpLibItems(lib: number): string;
+  fpLibEdit(lib: number, editJson: string): string;
+  /** KiCad's library tables, @a kind symbol or footprint (core-harness/src/lib_tables.h): a table's rows, their text, and
+   *  the row KiCad adds for a library at @a uri. */
+  libTableRead(kind: string, text: string): string;
+  libTableWrite(kind: string, rowsJson: string): string;
+  libTableRowFor(kind: string, uri: string): string;
 }
 
 /** exportOlder's report (core-harness/src/harness.cpp ExportOlder). */

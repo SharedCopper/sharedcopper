@@ -93,7 +93,7 @@
 //
 // HTTP: GET /health; GET /source (302 to the exact commit served);
 // GET/POST /api/me/libraries (?contents: with each file's text; the user's own library tables and libraries:
-// user-libs.ts);
+// user-libs.ts); POST /api/me/libraries/parts and /api/projects/<id>/library/parts (Save a Copy: library-parts.ts);
 // GET/PUT /api/viewstate/<key> (signed in: a page's view state, per user; JSON);
 // accounts (auth.ts, accounts-http.ts): /api/auth/* (better-auth), GET /join/<code> (an invite's link), GET /setup/<code>
 // (the first account's setup link),
@@ -219,6 +219,7 @@ import { mcadApi, mcadPeerCall } from "./mcad/api.ts";
 import { docHostDocs, McadExchange } from "./mcad/exchange.ts";
 import { UserLibraries } from "./user-libs.ts";
 import { UserLibraryDocs } from "./user-library-docs.ts";
+import { copyInto, MAX_PART_KB, newLibrary, readPartCopy } from "./library-parts.ts";
 import "./mcad/idx.ts"; // registers the IDX formats (format.ts)
 
 const { values } = parseArgs({
@@ -1532,6 +1533,8 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
       schSeq: projects.schLastSeq(id) ?? null,
       lastChange: projects.lastChange(id),
       mirror: mirrors?.info(id) ?? null,
+      /** Whoever asks may change it. */
+      write: who.write,
     });
   }
 
@@ -1591,6 +1594,28 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
       )) !== null;
     if (!found) json(res, 404, { error: "no such library in this project" });
     return;
+  }
+
+  if (what === "library" && parts[4] === "parts" && parts.length === 5) {
+    // Save a Copy (library-parts.ts): a part into one of the project's libraries, or a new one
+    if (req.method !== "POST") return json(res, 405, { error: "method not allowed" });
+    const body = await readJson(req, MAX_PART_KB);
+    try {
+      const copy = readPartCopy(body);
+      const author = viewer?.name ?? (typeof body.author === "string" ? body.author : "someone");
+      await checkRepoStorage(db!.projectRepo(id), copy.text.length);
+      if (copy.path) {
+        const copied = await withDoc(host, libraryDocId(id, copy.path), (doc) => copyInto(doc, copy, author));
+        return copied ? json(res, 200, copied) : json(res, 404, { error: "This project doesn't have that library anymore." });
+      }
+      const has = { paths: db!.projectFiles(id).map((f) => f.path), read: (p: string) => projects!.file(id, p) };
+      const { copied, files, expect } = await newLibrary(core, "project", copy, has);
+      await projects.importFiles(id, { files, expect, author, source: "Save a Copy" });
+      return json(res, 200, copied);
+    } catch (e) {
+      if (e instanceof ImportError) return json(res, e.status, e.body);
+      throw e;
+    }
   }
 
   if (what === "schematic")
@@ -1801,6 +1826,7 @@ async function viewStateApi(req: IncomingMessage, res: ServerResponse, parts: st
  * bytes, sha256}]}); with ?contents each has its `text`; POST /api/me/libraries (multipart as an import's: files +
  * paths, remove, expect), the files after it or a 409 when one isn't as `expect` says. An open library's edits are in
  * its file by then. /api/me/libraries/history[/...]?path=<library>: a library document's history (historyApi()).
+ * POST /api/me/libraries/parts: Save a Copy into one of them, or a new one (library-parts.ts).
  */
 async function userLibrariesApi(req: IncomingMessage, res: ServerResponse, parts: string[], query: URLSearchParams) {
   if (!userLibraries || !userLibraryDocs || !accounts) return json(res, 400, { error: "this server has no data dir; accounts are off" });
@@ -1813,6 +1839,27 @@ async function userLibrariesApi(req: IncomingMessage, res: ServerResponse, parts
     const found = docId !== null && (await withDoc(host, docId, (doc) => historyApi(req, res, doc, parts.slice(4), query, origin(), { viewer, write: true }))) !== null;
     if (!found) json(res, 404, { error: "you have no such library" });
     return;
+  }
+  if (parts[3] === "parts" && parts.length === 4) {
+    if (req.method !== "POST") return json(res, 405, { error: "method not allowed" });
+    const { userId, name } = viewer;
+    try {
+      const copy = readPartCopy(await readJson(req, MAX_PART_KB));
+      const org = await accounts.personalOrg(userId);
+      if (org) await quotas?.checkStorage(org.id, copy.text.length);
+      if (copy.path) {
+        const copied = await withDoc(host, userLibraryDocId(userId, copy.path), (doc) => copyInto(doc, copy, name));
+        return copied ? json(res, 200, copied) : json(res, 404, { error: "You don't have that library anymore." });
+      }
+      const mine = new Map((await userLibraries.files(userId)).map((f) => [f.path, f]));
+      const has = { paths: [...mine.keys()], read: (p: string) => userLibraries!.data(userId, mine.get(p)!) };
+      const { copied, files, expect } = await newLibrary(core, "user", copy, has);
+      await userLibraryDocs.save(userId, { files, expect });
+      return json(res, 200, copied);
+    } catch (e) {
+      if (e instanceof ImportError) return json(res, e.status, e.body);
+      throw e;
+    }
   }
   if (parts.length === 3 && req.method === "GET") {
     await userLibraryDocs.settle(viewer.userId);

@@ -8,11 +8,14 @@
 //   F5  Change Footprint: the footprint it has first; this one, or all with its value
 //   E1  from the board: the selected footprint in the footprint editor, by the link, the menu, and the key
 //   E2  from the schematic: the selected symbol in the symbol editor, by the link and the key
+//   C1  Save a Copy: a symbol of the project's library into a new library of the project's, which opens at it
+//   C2  the same name again is refused with a free one; whoever has that library open sees the copy come in
+//   C3  a footprint of one of KiCad's libraries into a new library of one's own
 //   P1  phone width (390 px)
 //
 //   node library-loop.mjs <library-editor.mjs's arguments>
 import { join } from "node:path";
-import { base, context, crashed, createProject, ev, finish, openLibrary, out, pageErrors, renderer, row, runs, site, step, until, watch } from "./library-harness.mjs";
+import { api, base, context, crashed, createProject, ev, fileOf, finish, openLibrary, out, pageErrors, renderer, row, runs, site, step, until, watch } from "./library-harness.mjs";
 
 const OWN = "complex_hierarchy";
 const shot = (p, name) => p.page.screenshot({ path: join(out, `${name}.png`) });
@@ -201,6 +204,105 @@ try {
     });
     await lib.page.close();
     step("F4 Symbol Properties: a footprint from the project's own library", { own: !!target?.startsWith(`${OWN}:`), typed: typed === target, saved: saved === target }, { target, typed, saved, names: names.slice(0, 5) });
+  }
+
+  // ---- Save a Copy
+  const COPY = "#save-copy";
+  const askCopy = async (p) => {
+    await p.page.click('#part-info .lib-actions button:text-is("Save a Copy…")');
+    await p.page.waitForSelector(`${COPY}[open]`, { timeout: 30000 });
+  };
+  const copyInto = (p, name) => p.page.click(`${COPY} [role=option]:has(.sym-name:text-is("${name}"))`);
+  const field = (p, label) => p.page.locator(`${COPY} label.field`, { hasText: label }).locator("input");
+  /** The library page after Save and Open: another library, at the copy. */
+  const landed = async (p, part, path) => {
+    await p.page.waitForURL((u) => decodeURIComponent(u.pathname).endsWith(path), { timeout: 30000 });
+    await p.page.waitForFunction((n) => window.sharedcopperLibrary?.editor.current?.name === n && !document.body.classList.contains("lib-loading"), part, { timeout: 120000 });
+    return decodeURIComponent(new URL(p.page.url()).pathname);
+  };
+
+  if (runs("C1") || runs("C2")) {
+    const lib = await openLibrary("Alice", { ctx: alice.page.context(), url: `${site.projectUrl}/-/symbols/${OWN}.kicad_sym` });
+    const part = "LM358N";
+    await row(lib, part).click();
+    await lib.page.waitForFunction((n) => window.sharedcopperLibrary.editor.current.name === n, part);
+    await askCopy(lib);
+    const offered = await ev(lib, (d) => [...document.querySelectorAll(`${d} [role=option] .sym-name`)].map((e) => e.textContent), COPY);
+    await copyInto(lib, "New library…");
+    await field(lib, "Library name").fill("a/b");
+    await lib.page.click(`${COPY} button[type=submit]`);
+    await lib.page.waitForFunction((d) => document.querySelector(`${d} .dlg-error`).textContent, COPY);
+    const badName = await lib.page.textContent(`${COPY} .dlg-error`);
+    await field(lib, "Library name").fill("Copies");
+    await shot(lib, "c1-save-a-copy");
+    await lib.page.click(`${COPY} button[type=submit]`);
+    const at = await landed(lib, part, "Copies.kicad_sym");
+    const files = await api("");
+    const table = await fileOf("sym-lib-table");
+    const text = await fileOf("libs/Copies.kicad_sym");
+    const created = await ev(lib, () => window.sharedcopperLibrary.editor.rows.length);
+    if (runs("C1"))
+      step("C1 Save a Copy: into a new library of the project's, in its table; the copy opens there", {
+        offered: offered.at(-1) === "New library…" && !offered.includes(OWN),
+        badName: /can't start or end with a period/.test(badName),
+        at: at === `${site.projectUrl}/-/symbols/libs/Copies.kicad_sym`,
+        table: table.includes("${KIPRJMOD}/libs/Copies.kicad_sym") && table.includes(OWN),
+        file: files.files.some((f) => f.path === "libs/Copies.kicad_sym") && text.includes(`(symbol "${part}"`),
+        alone: created === 1,
+      }, { offered, badName, at, table, head: text.slice(0, 200) });
+    if (runs("C2")) {
+      const bob = await openLibrary("Bob", { url: `${site.projectUrl}/-/symbols/libs/Copies.kicad_sym` });
+      const from = await openLibrary("Alice", { ctx: alice.page.context(), url: `${site.projectUrl}/-/symbols/${OWN}.kicad_sym` });
+      await row(from, part).click();
+      await askCopy(from);
+      const remembered = await ev(from, (d) => document.querySelector(`${d} [role=option][aria-selected=true] .sym-name`).textContent, COPY);
+      await from.page.click(`${COPY} button:text-is("Save")`);
+      await from.page.waitForFunction((d) => document.querySelector(`${d} .dlg-error`).textContent, COPY);
+      const refused = await from.page.textContent(`${COPY} .dlg-error`);
+      const free = await field(from, "Name").first().inputValue();
+      await shot(from, "c2-name-in-use");
+      await from.page.click(`${COPY} button:text-is("Save")`);
+      await from.page.waitForSelector(COPY, { state: "detached", timeout: 30000 });
+      const seen = await bob.page.waitForFunction((n) => window.sharedcopperLibrary.editor.rows.some((r) => r.name === n), `${part}_1`, { timeout: 15000 }).then(() => true, () => false);
+      const stayed = decodeURIComponent(new URL(from.page.url()).pathname).endsWith(`${OWN}.kicad_sym`);
+      const said = await from.page.textContent("#status");
+      const history = await api(`/library/history?path=${encodeURIComponent("libs/Copies.kicad_sym")}`);
+      step("C2 a name in use is refused with a free one; the copy comes in where the library is open, and in its history", {
+        remembered: remembered === "Copies",
+        refused: refused === `Copies already has a symbol named ${part}. ${part}_1 is free.`,
+        free: free === `${part}_1`,
+        seen,
+        stayed,
+        said: said === `Saved ${part}_1 in Copies`,
+        history: JSON.stringify(history).includes("Save a Copy") && history.versions?.[0]?.author === "Alice",
+      }, { remembered, refused, free, said, history: JSON.stringify(history).slice(0, 600) });
+      await bob.ctx.close();
+      await from.page.close();
+    }
+    await lib.page.close();
+  }
+
+  if (runs("C3")) {
+    const part = "R_0603_1608Metric";
+    const lib = await openLibrary("Alice", { ctx: alice.page.context(), url: `${site.projectUrl}/-/footprints?kicad=Resistor_SMD&footprint=${part}` });
+    await askCopy(lib);
+    await copyInto(lib, "New library…");
+    await field(lib, "Library name").fill("Mine");
+    await lib.page.click(`${COPY} [role=radio]:text-is("All my projects")`);
+    await field(lib, "Name").first().fill("R_Mine");
+    await shot(lib, "c3-from-kicad");
+    await lib.page.click(`${COPY} button[type=submit]`);
+    const at = await landed(lib, "R_Mine", "Mine.pretty");
+    await shot(lib, "c3-the-copy");
+    const mine = await ev(lib, () => fetch("/api/me/libraries?contents=1").then((r) => r.json()));
+    const table = mine.files.find((f) => f.path === "fp-lib-table")?.text ?? "";
+    step("C3 Save a Copy: a footprint of KiCad's into a new library of one's own", {
+      at: at === "/settings/footprints/Mine.pretty",
+      file: mine.files.some((f) => f.path === "libs/Mine.pretty/R_Mine.kicad_mod" && f.text.includes('(footprint "R_Mine"')),
+      table: table.includes("${SHAREDCOPPER_USER_LIBS}/libs/Mine.pretty") && table.includes("KICAD10_TEMPLATE_DIR"),
+      editable: await ev(lib, () => window.sharedcopperLibrary.editor.editable),
+    }, { at, files: mine.files.map((f) => f.path), table });
+    await lib.page.close();
   }
 
   // A footprint of the board that is in the project's own library

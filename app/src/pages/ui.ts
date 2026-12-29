@@ -29,16 +29,17 @@ export function toTerms() {
   location.assign(`/terms?next=${encodeURIComponent(location.pathname + location.search + location.hash)}`);
 }
 
-/** An answer's error message (the server's {error} or better-auth's {message}), or its status. A refusal until the
- *  user accepts the server's terms (code terms_required) also goes to them. */
-async function problem(r: Response): Promise<string> {
+/** An answer's error message (the server's {error} or better-auth's {message}), or its status, with all it says (`body`).
+ *  A refusal until the user accepts the server's terms (code terms_required) also goes to them. */
+async function problem(r: Response): Promise<Error & { status: number; body?: Record<string, unknown> }> {
+  const failed = (message: string, body?: Record<string, unknown>) => Object.assign(new Error(message), { status: r.status, body });
   const text = await r.text();
   try {
-    const b = JSON.parse(text) as { error?: string; message?: string; code?: string };
+    const b = JSON.parse(text) as { error?: string; message?: string; code?: string; [k: string]: unknown };
     if (r.status === 403 && b.code === "terms_required") toTerms();
-    return b.error ?? b.message ?? `${r.status} ${r.statusText}`;
+    return failed(b.error ?? b.message ?? `${r.status} ${r.statusText}`, b);
   } catch {
-    return text.trim() || `${r.status} ${r.statusText}`;
+    return failed(text.trim() || `${r.status} ${r.statusText}`);
   }
 }
 
@@ -49,7 +50,7 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
     headers: { accept: "application/json", ...(init.body === undefined ? {} : { "content-type": "application/json" }) },
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
   });
-  if (!r.ok) throw Object.assign(new Error(await problem(r)), { status: r.status });
+  if (!r.ok) throw await problem(r);
   // (204 No Content: nothing to parse, e.g. POST /api/legal/accept)
   return (r.status === 204 ? undefined : await r.json()) as T;
 }

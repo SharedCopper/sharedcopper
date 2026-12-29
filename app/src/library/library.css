@@ -378,6 +378,15 @@
 }
 
 /* (Away from what is safe to press) */
+.save-copy-list {
+  max-height: min(34vh, 260px);
+}
+
+.save-copy-new {
+  display: grid;
+  gap: 10px;
+}
+
 .lib-actions > .danger-hover {
   margin-left: auto;
 }
