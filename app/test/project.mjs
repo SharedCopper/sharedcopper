@@ -814,7 +814,7 @@ try {
     await p.click("#doc-menu-btn");
     // (the ⋯ menu's setup, inspection and editing entries, in their order)
     const INSPECT = "Find…,Net Inspector,Zone Manager,Geometric Constraints,Board Statistics,Clearance Resolution,Constraints Resolution,Measure Tool";
-    const EDITS = `Board Setup…,${INSPECT},Edit Track & Via Properties…,Edit Teardrops…,Cleanup Tracks & Vias…,Edit Text and Graphics Properties…,Generate Placement Rule Areas…,Fabrication Outputs…,Export 3D…`;
+    const EDITS = `Board Setup…,Page Settings…,${INSPECT},Edit Track & Via Properties…,Edit Teardrops…,Cleanup Tracks & Vias…,Edit Text and Graphics Properties…,Generate Placement Rule Areas…,Fabrication Outputs…,Export 3D…`;
     const MCAD = "Link MCAD tool…";
     const LIBRARIES = "Manage Symbol Libraries…,Manage Footprint Libraries…,Manage Design Block Libraries…,Symbol Library Browser,Footprint Library Browser";
     const SHARE = "Share & access…,Repository settings";
