@@ -62,7 +62,7 @@ Why M12 e and f come before M13: they build on the library documents while those
 - [x] d4
 - [x] The guide, and a Gemini 4 Neon review (its changes are in `924130d6`)
 - [x] Every step of `library-loop` passes on the new core (2026-12-28, Cairo)
-- [ ] The tiered gate, merge
+- [x] The tiered gate, merge
 
 ## Findings
 
