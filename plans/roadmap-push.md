@@ -1,6 +1,6 @@
 # Roadmap push: build everything that's approved and not built
 
-Status (2026-12-29): **M12 d to f and M13 a to g are written and pass on this machine; their gates on the build host are open** (M12 d's is half done). Next: the history crash, then M14. Branch `t3/sharedcopper-build-out-the-rest-of-the`, with M12 d alone on `m12d`; each increment merges to `master` on its own.
+Status (2026-12-29): **M12 d to f and M13 a to g are written and pass on this machine; their gates on the build host are open** (M12 d's is half done). M14 is in progress. Next: the history crash. Branch `t3/sharedcopper-build-out-the-rest-of-the`, with M12 d alone on `m12d`; each increment merges to `master` on its own.
 
 ## Goal
 
@@ -26,7 +26,7 @@ Checked against the code on 2026-12-28.
 3. **M12 f: organizations' libraries.** Written. Steps below.
 4. **Issues that people using the site meet** ([ISSUES.md](../ISSUES.md)): the phone-width header, contrast, the focus outline, and the wall of library warnings in a first DRC are written. Left: the page crash in the history test, which happens only in the Linux test container (four runs on Windows were fine). The test now prints the crash's code.
 5. **M13: the 3D viewer.** The view, Render Image, and Export 3D are written. So are a footprint's models, and presence. Steps below.
-6. **M14: the Gerber viewer.** Nothing yet.
+6. **M14: the Gerber viewer.** In progress. Steps below.
 7. **M17: imports.** Boards of other tools convert (`server/src/convert.ts`, `app/src/convert-formats.ts`). Left: schematics and whole projects, and older formats KiCad reads.
 8. **M16: utilities.** Nothing yet: Image Converter, the drawing sheet editor, New from template, archive and unarchive. The PCB Calculator goes on M18.
 9. **KiCad's own tools that no milestone names.** For example: shapes, text boxes, tables, images, align and lock on sheets; barcodes, unroute, swap, fillet, and shape editing on boards. They come with "parity" and are cheap, since the code is KiCad's. The list is in the private checklist (`Tier: core`, `SC: gap`); read the code first, since some of its lines are stale (Zone Manager, courtyards, and board Cleanup Graphics exist).
@@ -139,6 +139,29 @@ A shared organization has library tables and libraries of its own, for every pro
 - [x] A Gemini review of d and e
 - [x] A Gemini review of f
 - [ ] The gate, merge (a to e first, then f and g)
+
+## M14: the Gerber viewer
+
+### Decisions in M14
+
+- **KiCad's gerbview, compiled from its own sources, in a module of its own** (`kicad-web-gerber`): its Gerber, Excellon, and job file readers, its painter, its export to a board, and its image and comparison tools. A Gerber viewer has nothing to do with the board's core, and its layers are one global list in KiCad, so it gets its own worker, loaded only on this page. No KiCad patch: the sources are listed in `core-harness/CMakeLists.txt`, and its windows aren't among them.
+- **A page of its own, `/gerbers`** (the roadmap item is an application of its own in KiCad). Files are opened in the browser and **never uploaded**, so it works without an account. Drop files or a zip anywhere on it, or choose them.
+- **From a board**: Fabrication Outputs has Open in Gerber Viewer, which makes the board's Gerbers and drill files and shows them.
+- **Layers keep an id** when they are moved, and their color, visibility, and place when a file of the same name is opened again.
+- **Colors**: a layer that says what it is (X2's `FileFunction`, a job file, KiCad's or a known tool's file names) gets the board editor's color for it. Others get gerbview's palette.
+- **Highlight** a net, a part, an aperture function, or a D-code: what matches keeps its color, and the rest dims, on every layer.
+- **Measuring** snaps to what's drawn: centers, and ends of lines.
+- **Compared with `kicad-cli`**: `gerber info`, `gerber convert png`, and `gerber diff` run the same code natively, so the test needs no native harness of its own.
+
+### Steps
+
+- [x] a. The module: open files, zips, and job files; layers; the canvas. `core-harness/test/gerber-smoke.mjs` passes on this machine; its comparison with `kicad-cli` waits for the build host
+- [ ] b. The page: open, layers, camera, display modes. The canvas loop is shared with the board's worker, not copied
+- [ ] c. Inspect, highlight, lists of nets, parts, and D-codes, messages of the readers, measure
+- [ ] d. From a board, export to a board, save as PNG, compare two layers
+- [ ] The guide, a browser test, and a step in the gate
+- [ ] A Gemini review (with M13 g's one new line in the guide)
+- [ ] The gate, merge
 
 ## Findings
 

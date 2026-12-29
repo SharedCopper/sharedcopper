@@ -145,6 +145,33 @@ void CAIRO_BUFFER_GAL::ClearTarget( RENDER_TARGET aTarget )
 }
 
 
+// (CAIRO_GAL's; the Gerber viewer's layers that cancel out, and those that take away what's drawn on them)
+void CAIRO_BUFFER_GAL::StartDiffLayer()
+{
+    SetTarget( TARGET_TEMP );
+    ClearTarget( TARGET_TEMP );
+}
+
+
+void CAIRO_BUFFER_GAL::EndDiffLayer()
+{
+    m_compositor->DrawBuffer( m_tempBuffer, m_mainBuffer, CAIRO_OPERATOR_DIFFERENCE );
+}
+
+
+void CAIRO_BUFFER_GAL::StartNegativesLayer()
+{
+    SetTarget( TARGET_TEMP );
+    ClearTarget( TARGET_TEMP );
+}
+
+
+void CAIRO_BUFFER_GAL::EndNegativesLayer()
+{
+    m_compositor->DrawBuffer( m_tempBuffer, m_mainBuffer, CAIRO_OPERATOR_OVER );
+}
+
+
 void CAIRO_BUFFER_GAL::SetAntialiasing( GAL_ANTIALIASING_MODE aMode )
 {
     m_options.antialiasing_mode = aMode;

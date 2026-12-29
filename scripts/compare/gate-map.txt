@@ -18,6 +18,7 @@
 
 area pcb: view3d-smoke view3d pcb-drawing-smoke import-graphics pcb-drawing item-properties-smoke item-properties track-edit-smoke track-via cleanup-edit-smoke cleanup-teardrops place-vias-smoke place-vias via-stitch-smoke via-stitch generator-edit-smoke generator-edit board-setup-smoke board-setup pcb-exports-smoke pcb-exports drc-smoke drc net-find-smoke net-find inspect-smoke inspect measure-smoke measure layer-pairs-smoke layer-pairs net-colors-smoke net-colors collab-smoke router-smoke router-rules zones-smoke zone-edits zone-manager constraints-smoke constraints basics-smoke selection-smoke placement-smoke collab collab-webgpu layout selection placement viewstate zoom gpu decoupling exchange app app-webgpu
 area sch: library-tables-smoke library-tables library-editor-smoke library-editor footprint-editor-smoke footprint-editor library-loop org-libraries sch-groups-smoke design-blocks-smoke design-blocks project-sync-smoke project-sync-oracle project-sync pin-swap-smoke pin-swap cvpcb-smoke cvpcb sch-decoupling-smoke sch-decoupling fields-table-smoke fields-table sch-symbols-smoke sch-symbols sch-setup-smoke sch-setup sch-find-smoke sch-find sch-exports-smoke sch-exports sch-collab-smoke sch-collab project schview
+area gerber: gerber-smoke
 area corpus: convert convert-test sch m0 plotrefs
 area service: jobs router metrics loading image deploy
 
@@ -120,6 +121,7 @@ core-harness/src/fp_library.* -> footprint-editor
 core-harness/src/fp_edit_script.* -> footprint-editor
 core-harness/src/fp_pads.* -> footprint-editor
 core-harness/src/fp_properties.* -> footprint-editor
+core-harness/src/gerber_* -> gerber-smoke
 core-harness/src/fp_models.* -> view3d footprint-editor
 core-harness/src/fp_catalog.* -> library-tables cvpcb project-sync exchange
 core-harness/src/sch_find.* -> sch-find

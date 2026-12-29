@@ -6,6 +6,7 @@
 #   core-harness      command line (wasm: Node, real filesystem via NODERAWFS)
 #   kicad-web-core    wasm only: ES module with the Embind API (virtual filesystem)
 #   kicad-web-import  wasm only: the importers of other tools' boards, apart from the core
+#   kicad-web-gerber  wasm only: gerbview's readers and painter, for the page for Gerber files (gerber_embind.cpp)
 #   kicad-web-models  wasm only: KiCad's 3D model loaders and OCCT, scenes for the core (model_scenes.h)
 #   kicad-web-core-mcad  wasm only: the core with OCCT and kicad-cli's 3D model exports (pcb_exports_3d.cpp)
 
@@ -31,12 +32,14 @@ set( SHAREDCOPPER_HARNESS_LIBS
     )
 
 # The canvases both viewers draw through: KiCad's Cairo GAL into a pixel buffer, and GAL_MODERN on
-# WebGPU; and the library tables both halves read. Common code only (no pcbnew or eeschema headers).
+# WebGPU; the library tables both halves read; and every program's start. Common code only (no pcbnew or eeschema
+# headers).
 add_library( core_harness_view STATIC
     src/buffer_gal.cpp
     src/color_themes.cpp
     src/design_blocks.cpp
     src/gpu_canvas.cpp
+    src/headless_program.cpp
     src/lib_tables.cpp
     )
 
@@ -162,8 +165,8 @@ target_link_libraries( core_harness_3d PUBLIC core_harness_sg ${SHAREDCOPPER_HAR
 # does and send the job through the headless KIWAY.
 set( SHAREDCOPPER_CLI_DIR ${CMAKE_SOURCE_DIR}/kicad/cli )
 
-# The headless program itself, which every module and the command line link: pcbnew's face, KiCad's
-# editor-only symbols, and kicad-cli's command base.
+# The headless program itself, which every module (but the Gerber viewer's) and the command line link: pcbnew's face,
+# KiCad's editor-only symbols, and kicad-cli's command base.
 add_library( core_harness_base STATIC
     src/headless_app.cpp
     ${KICAD_WEB_LAYER}/stubs/pcbnew_headless_stubs.cpp
@@ -465,6 +468,38 @@ if( EMSCRIPTEN )
     set_target_properties( kicad-web-import PROPERTIES SUFFIX ".mjs" )
     # the core and the importer ship together: building the core builds both
     add_dependencies( kicad-web-core kicad-web-import )
+
+    # The Gerber viewer's module: gerbview without its windows, and nothing of pcbnew or eeschema. The page for Gerber
+    # files loads it, and nothing else does.
+    set( SHAREDCOPPER_GERBVIEW_SRCS
+        X2_gerber_attributes.cpp am_param.cpp am_primitive.cpp aperture_macro.cpp dcode.cpp evaluate.cpp
+        excellon_read_drill_file.cpp export_to_pcbnew.cpp gerber_collectors.cpp gerber_diff.cpp gerber_draw_item.cpp
+        gerber_file_image.cpp gerber_file_image_list.cpp gerber_to_png.cpp gerber_to_polyset.cpp
+        gerbview_painter.cpp gerbview_settings.cpp readgerb.cpp rs274_read_XY_and_IJ_coordinates.cpp rs274d.cpp
+        rs274x.cpp
+        )
+    list( TRANSFORM SHAREDCOPPER_GERBVIEW_SRCS PREPEND ${CMAKE_SOURCE_DIR}/gerbview/ )
+
+    add_executable( kicad-web-gerber src/gerber_embind.cpp src/gerber_app.cpp src/gerber_doc.cpp src/gerber_viewer.cpp
+                    ${SHAREDCOPPER_GERBVIEW_SRCS} )
+    target_include_directories( kicad-web-gerber PRIVATE
+        ${CMAKE_SOURCE_DIR}/gerbview
+        ${CMAKE_SOURCE_DIR}/include
+        ${CMAKE_SOURCE_DIR}/common
+        ${CMAKE_SOURCE_DIR}/common/dialogs
+        ${CMAKE_BINARY_DIR}
+        )
+    target_link_libraries( kicad-web-gerber PRIVATE core_harness_view kiplatform ${SHAREDCOPPER_PNG_LIBRARY}
+                           ${SHAREDCOPPER_GLU_LIBRARY} )
+    target_link_options( kicad-web-gerber PRIVATE
+        ${SHAREDCOPPER_LINK_COMMON}
+        -sINITIAL_MEMORY=128MB
+        -lembind -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createKiCadGerber
+        -sENVIRONMENT=node,worker -sEXIT_RUNTIME=0 -sFORCE_FILESYSTEM=1
+        -sEXPORTED_RUNTIME_METHODS=FS
+        )
+    set_target_properties( kicad-web-gerber PROPERTIES SUFFIX ".mjs" )
+    add_dependencies( kicad-web-core kicad-web-gerber )
 
     # The models module (models_embind.cpp): KiCad's 3D model loaders and OCCT, which the core leaves out. The
     # server loads it to turn a board's models into scenes for the core's renders; M13's 3D viewer will, lazily,

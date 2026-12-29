@@ -136,6 +136,8 @@ step constraints bash "$S/constraints-test.sh" cairo webgpu
 # M13
 step view3d-smoke bash "$S/view3d/smoke.sh"
 step view3d bash "$S/view3d-test.sh"
+# M14
+step gerber-smoke bash "$S/gerber/smoke.sh"
 # M12
 step library-tables-smoke bash "$S/library-tables/smoke.sh"
 step library-tables bash "$S/library-tables-test.sh" cairo webgpu

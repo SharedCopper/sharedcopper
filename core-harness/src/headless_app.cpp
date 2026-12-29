@@ -13,24 +13,16 @@
  */
 
 #include "headless_app.h"
-
-#include <clocale>
+#include "headless_program.h"
 
 #include <3d_viewer/eda_3d_viewer_settings.h>
 #include <footprint_editor_settings.h>
 #include <kiface_base.h>
-#include <kiplatform/app.h>
-#include <kiplatform/environment.h>
 #include <kiway.h>
 #include <libraries/library_manager.h>
 #include <pcbnew_settings.h>
 #include <pgm_base.h>
 #include <settings/settings_manager.h>
-
-#include <wx/app.h>
-#include <wx/gdicmn.h>
-#include <wx/init.h>
-#include <wx/log.h>
 
 
 namespace
@@ -92,16 +84,10 @@ struct HEADLESS_KIWAY : public KIWAY
 };
 
 
-struct HEADLESS_PGM : public PGM_BASE
-{
-    void MacOpenFile( const wxString& aFileName ) override {}
-};
-
-
-HEADLESS_KIFACE g_kiface;
-HEADLESS_PGM    g_program;
-HEADLESS_KIWAY* g_kiway = nullptr;
-bool            g_started = false;
+HEADLESS_KIFACE            g_kiface;
+SHAREDCOPPER::HEADLESS_PGM g_program;
+HEADLESS_KIWAY*            g_kiway = nullptr;
+bool                       g_started = false;
 
 } // namespace
 
@@ -130,42 +116,8 @@ bool SHAREDCOPPER::StartHeadless( int aArgc, char** aArgv, wxString* aError )
     if( g_started )
         return true;
 
-    SetPgm( &g_program );
-    KIPLATFORM::ENV::Init();
-
-    if( !KIPLATFORM::APP::Init() )
-    {
-        *aError = wxS( "KIPLATFORM::APP::Init failed" );
+    if( !StartHeadlessProgram( g_program, aArgc, aArgv, aError ) )
         return false;
-    }
-
-    wxApp::SetInstance( new wxAppConsole );
-
-    if( !wxInitialize( aArgc, aArgv ) )
-    {
-        *aError = wxS( "wxInitialize failed" );
-        return false;
-    }
-
-    // The C library converts characters as UTF-8 (wx formats text through it: in the "C" locale musl
-    // cannot convert a non-ASCII character, and wxString::Format() of "Updated 100µF from C1 to C6."
-    // came out empty in wasm while native glibc wrote it); numbers keep the "C" locale's format.
-    std::setlocale( LC_CTYPE, "C.UTF-8" );
-
-    // Named colours (a stackup layer's "White") resolve through wx's colour database, which the GUI ports' stock
-    // objects module creates at start-up and the wasm port's console start does not (a stackup exported from wasm
-    // had every named colour black)
-    if( !wxTheColourDatabase )
-        wxTheColourDatabase = new wxColourDatabase;
-
-    // Log to stderr, never to a dialog.
-    wxLog::SetActiveTarget( new wxLogStderr );
-
-    if( !Pgm().InitPgm( true ) )
-    {
-        *aError = wxS( "PGM_BASE::InitPgm failed" );
-        return false;
-    }
 
     g_kiway = new HEADLESS_KIWAY;
     Pgm().GetSettingsManager().SetKiway( g_kiway );

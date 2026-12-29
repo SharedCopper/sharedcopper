@@ -7,7 +7,7 @@
 #   toolchain   pinned emsdk + host tools, naga and the WebGPU bindings (base image, as docker/emsdk.Dockerfile)
 #   deps        wasm32 dependencies (scripts/wasm/deps.sh)                 ~7 min at 24 threads
 #   kicad-libs  KiCad at kicad.lock + patches/kicad, every library, no harness   the long one
-#   core        + core-harness: kicad-web-core, kicad-web-board and kicad-web-import (.mjs/.wasm), precompressed
+#   core        + core-harness: kicad-web-core, -board, -import, -gerber, -models and -core-mcad (.mjs/.wasm)
 #   fonts       the pinned font set (scripts/fonts.sh)
 #   web         the web app (Vite), typechecks of app and server
 #   server-deps the server's runtime packages (ws, fflate, drizzle-orm, @octokit/auth-app)
@@ -60,17 +60,18 @@ RUN --mount=type=cache,id=sharedcopper-ccache-wasm,target=/ccache \
  && rm -rf build/logs
 
 # ---- core: the harness on top, then the module the browsers and the server load, the board module (it
-# without the schematic, for a page that shows a board alone), the importer, the 3D models module (KiCad's
-# model loaders and OCCT: the git renders' 3D views, server/src/models.ts), and the core with OCCT
-# (kicad-web-core-mcad: the 3D model exports, plans/pcb-3d-export-b3d3.md)
+# without the schematic, for a page that shows a board alone), the importer, the Gerber viewer's module
+# (gerbview, for the page for Gerber files), the 3D models module (KiCad's model loaders and OCCT: the git
+# renders' 3D views, server/src/models.ts), and the core with OCCT (kicad-web-core-mcad: the 3D model
+# exports, plans/pcb-3d-export-b3d3.md)
 FROM kicad-libs AS core
 COPY core-harness core-harness
 RUN --mount=type=cache,id=sharedcopper-ccache-wasm,target=/ccache \
     env -u CCACHE_DISABLE CCACHE_DIR=/ccache CCACHE_MAXSIZE=6G \
       CCACHE_SLOPPINESS=pch_defines,time_macros,include_file_mtime,include_file_ctime \
-      KICAD_EXTRA_SUBDIRS=/src/core-harness bash scripts/wasm/kicad.sh build kicad-web-core kicad-web-board kicad-web-import kicad-web-models kicad-web-core-mcad \
+      KICAD_EXTRA_SUBDIRS=/src/core-harness bash scripts/wasm/kicad.sh build kicad-web-core kicad-web-board kicad-web-import kicad-web-gerber kicad-web-models kicad-web-core-mcad \
  && mkdir -p /out/core \
- && for m in kicad-web-core kicad-web-board kicad-web-import kicad-web-models kicad-web-core-mcad; do \
+ && for m in kicad-web-core kicad-web-board kicad-web-import kicad-web-gerber kicad-web-models kicad-web-core-mcad; do \
       cp build/wasm/kicad/extra/core-harness/$m.mjs build/wasm/kicad/extra/core-harness/$m.wasm /out/core/ || exit 1; \
     done
 

@@ -35,6 +35,10 @@ public:
     void SetTarget( KIGFX::RENDER_TARGET aTarget ) override;
     KIGFX::RENDER_TARGET GetTarget() const override { return m_currentTarget; }
     void ClearTarget( KIGFX::RENDER_TARGET aTarget ) override;
+    void StartDiffLayer() override;
+    void EndDiffLayer() override;
+    void StartNegativesLayer() override;
+    void EndNegativesLayer() override;
 
     void SetAntialiasing( KIGFX::GAL_ANTIALIASING_MODE aMode );
 
