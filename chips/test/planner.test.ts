@@ -1,0 +1,191 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// The field "SharedCopper Pins", and a plan from the schematic's pins to what applying it changes.
+
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { readField, writeField } from '../field.ts';
+import { chipOf } from '../modules/index.ts';
+import {
+  apply,
+  assign,
+  type Draft,
+  findOnSheet,
+  fromAlternates,
+  type Live,
+  newUse,
+  readDraft,
+  release,
+  type Subject,
+  work,
+} from '../plan.ts';
+
+/** A chip's symbol with these nets on it; KiCad's alternates as its STM32 symbols have them. */
+function subject(part: string, nets: Record<string, string> = {}, alts: Record<string, string> = {}): Subject {
+  const { chip, pkg } = chipOf(part)!;
+  const pins = Object.entries(pkg.pins).map(([number, pad]) => ({
+    number,
+    net: nets[number] ?? '',
+    alt: alts[number] ?? '',
+    alternates: chip.name.startsWith('STM32')
+      ? chip.pads[pad].functions.map(f => f.name).filter(n => n !== 'GPIO' && !n.startsWith('EXTI'))
+      : [],
+  }));
+  return { chip, pkg, pins };
+}
+const none: Draft = { uses: [], chip: [] };
+const placed = (live: Live) => {
+  assert.deepEqual(live.reasons, []);
+  return Object.fromEntries([...live.picks].map(([id, o]) => [id, `${o.pins.join('+')} ${o.function}`]));
+};
+
+test('the field reads back as it was written, and says what it cannot read', () => {
+  const text =
+    'flash: SPI | SCK 13, MISO 14, MOSI 15 may move; motor: Motor PWM, 20 kHz | UH 30, UL 15 may move held low needs low; ' +
+    'leds: PIO | IO 15+16+17 (PIO0SM0_IO) held by nothing; chip: Wi-Fi, BOOT0 pin off';
+  const { errors, ...field } = readField(text);
+  assert.deepEqual(errors, []);
+  assert.equal(writeField(field), text);
+  assert.deepEqual(field.uses[1], {
+    name: 'motor',
+    kind: 'Motor PWM',
+    setting: '20 kHz',
+    signals: [
+      { signal: 'UH', at: ['30'] },
+      { signal: 'UL', at: ['15'], moves: true, holds: 'low', needs: 'low' },
+    ],
+  });
+  assert.deepEqual(field.chip, ['Wi-Fi', 'BOOT0 pin off']);
+  assert.deepEqual(readField(''), { uses: [], chip: [], errors: [] });
+  const bad = readField('flash; a: SPI; b: SPI | SCK, MISO 3 maybe; b: SPI | SCK 1; c: I2C | SDA 4');
+  assert.equal(bad.errors.length, 5);
+  assert.deepEqual(bad.uses.map(u => u.name), ['b', 'c']);
+});
+
+test('a new chip: uses get pins, and applying writes them down', () => {
+  const s = subject('STM32G431CBU6');
+  const flash = newUse(s.chip, none, 'SPI');
+  assert.deepEqual(flash.signals.map(x => x.signal), ['SCK', 'MOSI', 'MISO']);
+  let draft: Draft = { uses: [flash], chip: [] };
+  const first = work(s, draft);
+  // Another use leaves what was placed where it was.
+  draft = { ...draft, uses: [...draft.uses, newUse(s.chip, draft, 'SPI')] };
+  draft = { ...draft, uses: [...draft.uses, newUse(s.chip, draft, 'I2C')] };
+  assert.deepEqual(draft.uses.map(u => u.name), ['spi', 'spi2', 'i2c']);
+  const live = work(s, draft, first);
+  for (const [id, at] of Object.entries(placed(first))) assert.equal(placed(live)[id], at);
+
+  const a = apply(s, draft, live, none);
+  assert.deepEqual(a.moves, []);
+  assert.equal(Object.keys(a.alts).length, 8);
+  assert.equal(a.changes.length, 8);
+  // KiCad's alternates say the functions, so the field doesn't.
+  assert.doesNotMatch(a.field, /\(/);
+
+  // Back from the sheet, nothing is left to change.
+  const again = subject('STM32G431CBU6', {}, a.alts);
+  const back = readDraft(again, a.field);
+  assert.deepEqual(back.errors, []);
+  const b = apply(again, back.draft, work(again, back.draft), back.draft);
+  assert.deepEqual([b.moves, b.alts, b.changes, b.field], [[], {}, [], a.field]);
+
+  // A use taken away gives its pins' functions back.
+  const less = { ...back.draft, uses: back.draft.uses.slice(1) };
+  const c = apply(again, less, work(again, less), back.draft);
+  assert.deepEqual(Object.values(c.alts), ['', '', '']);
+});
+
+test('a symbol without alternates has its functions in the field', () => {
+  const s = subject('RP2040');
+  const draft = { uses: [newUse(s.chip, none, 'I2C')], chip: [] };
+  const a = apply(s, draft, work(s, draft), none);
+  assert.deepEqual(a.alts, {});
+  assert.match(a.field, /^i2c: I2C \| SDA \d+ \(I2C\d_SDA\), SCL \d+ \(I2C\d_SCL\)$/);
+  assert.deepEqual(readDraft(s, a.field).draft.uses[0].signals.map(x => x.function?.slice(4)), ['_SDA', '_SCL']);
+  // A plain pin needs no word for it.
+  const led = readDraft(s, 'led: GPIO | IO 37').draft;
+  assert.deepEqual(apply(s, led, work(s, led), led).changes, []);
+});
+
+test('nets: found by name, stay where they are, and move only if they may', () => {
+  const nets = { 13: '/FLASH_SCK', 14: '/FLASH_MISO', 15: '/FLASH_MOSI', 41: '/LED', 8: 'Net-(U1-PA0)' };
+  const s = subject('STM32G431CBU6', nets);
+  const flash = findOnSheet(s, none, { ...newUse(s.chip, none, 'SPI'), name: 'flash' });
+  assert.deepEqual(flash.signals.map(x => [x.signal, x.at?.[0], x.function]), [
+    ['SCK', '13', 'SPI1_SCK'],
+    ['MOSI', '15', 'SPI1_MOSI'],
+    ['MISO', '14', 'SPI1_MISO'],
+  ]);
+  const led = findOnSheet(s, none, { ...newUse(s.chip, none, 'PWM'), name: 'led' });
+  assert.deepEqual(led.signals[0].at, ['41']);
+  // Nothing on the sheet is like it: no guess.
+  assert.equal(findOnSheet(s, none, newUse(s.chip, none, 'I2C')).signals[0].at, undefined);
+
+  // They stay where they are, and may not all be at one pin.
+  const draft: Draft = { uses: [flash], chip: [] };
+  assert.equal(placed(work(s, draft))['flash.SCK'], '13 SPI1_SCK');
+  const withDac = (moves: boolean): Draft => ({
+    chip: [],
+    uses: [
+      { ...flash, signals: flash.signals.map(x => ({ ...x, ...(moves && { moves: true as const }) })) },
+      { name: 'dac', kind: 'DAC', signals: [{ signal: 'OUT', to: { pins: ['13'], function: 'DAC1_OUT2' } }] },
+    ],
+  });
+  const stuck = work(s, withDac(false));
+  assert.deepEqual([...stuck.clash].sort(), ['dac.OUT', 'flash.SCK']);
+  assert.deepEqual(stuck.reasons, ['flash.SCK and dac.OUT: both are on pin 13.']);
+
+  // SPI1 has another pin for SCK, but the LED is on it, so the whole flash goes to another SPI.
+  const moved = work(s, withDac(true));
+  const at = placed(moved);
+  assert.equal(at['dac.OUT'], '13 DAC1_OUT2');
+  assert.ok(!Object.values(at).some(v => v.startsWith('41 ')));
+  const a = apply(s, withDac(true), moved, draft);
+  // The nets' moves close: as many pins get one as give one.
+  assert.deepEqual(a.moves.map(m => m.from).sort(), a.moves.map(m => m.to).sort());
+  for (const x of flash.signals) {
+    const to = at[`flash.${x.signal}`].split(' ')[0];
+    if (to !== x.at![0]) assert.ok(a.moves.some(m => m.from === x.at![0] && m.to === to), x.signal);
+  }
+  assert.ok(a.moves.length >= 2);
+});
+
+test('pin by pin: functions join the use that has the peripheral', () => {
+  const s = subject('STM32G431CBU6');
+  let d = assign(s, none, '13', 'SPI1_SCK');
+  d = assign(s, d, '14', 'SPI1_MISO');
+  d = assign(s, d, '26', 'SPI2_SCK');
+  d = assign(s, d, '8', 'TIM2_CH1');
+  d = assign(s, d, '9', 'TIM2_CH2');
+  assert.deepEqual(d.uses.map(u => `${u.name} ${u.kind} ${u.signals.map(x => x.signal)}`), [
+    'spi1 SPI SCK,MISO',
+    'spi2 SPI SCK',
+    'pwm PWM OUT',
+    'pwm2 PWM OUT',
+  ]);
+  // Another function takes the pin from what had it.
+  d = assign(s, d, '13', 'TIM2_CH1', 'PWM');
+  assert.deepEqual(d.uses[0].signals.map(x => x.signal), ['MISO']);
+  assert.equal(release(release(d, '14'), '26').uses.length, 3);
+
+  // The same from KiCad's alternates.
+  const set = subject('STM32G431CBU6', {}, { 13: 'SPI1_SCK', 14: 'SPI1_MISO', 34: 'USB_DP', 33: 'USB_DM' });
+  assert.deepEqual(
+    fromAlternates(set).uses.map(u => `${u.kind} ${u.signals.map(x => x.signal).sort()}`).sort(),
+    ['SPI MISO,SCK', 'USB DM,DP'],
+  );
+});
+
+test('what is wrong is said in words', () => {
+  const s = subject('STM32G431CBU6', { 46: '/CAN_RX', 47: '/CAN_TX' });
+  const can = { ...newUse(s.chip, none, 'CAN'), signals: [{ signal: 'TX', at: ['47'] }, { signal: 'RX', at: ['46'] }] };
+  const draft = { uses: [can], chip: [] };
+  const live = work(s, draft);
+  assert.deepEqual(live.clash, ['can.RX']);
+  assert.match(live.reasons[0], /^Pin 46 \(PB8\) can't be RX of can\. PB8 is read at reset, and is high then: the loader starts/);
+  assert.equal(live.reasons.length, 1);
+  assert.equal(placed(work(s, { ...draft, chip: ['BOOT0 pin off'] }))['can.RX'], '46 FDCAN1_RX');
+
+  const e = readDraft(s, 'x: Laser | A 1; y: SPI | SCK 99, MISO 14; chip: Warp drive').errors;
+  assert.deepEqual(e, ['STM32G431 has no Laser (x)', 'there is no pin 99 for y.SCK', 'STM32G431 has no "Warp drive"']);
+});
