@@ -1439,8 +1439,9 @@ body:not(.collab) .inspector {
   cursor: var(--tool-pointer, crosshair);
 }
 
-/* Under the canvas, and seen where a pan has moved it until its next frame: the pointer stays the same there */
-#stage::before,
+/* Under the canvas, and seen where a pan has moved it until its next frame: the pointer stays the same there
+   (a library editor's stage has its toolbar too: only its canvas has this) */
+#stage:not(.lib-stage)::before,
 .sch-canvas::before {
   content: "";
   position: absolute;
