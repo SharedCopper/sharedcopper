@@ -143,6 +143,7 @@ This reference lists the keyboard shortcuts supported in SharedCopper. On macOS,
 | Keys | Action |
 |---|---|
 | `Alt+3` | Show the board in 3D, or go back to the previous view |
+| `K` | Draw tracks as outlines, or fill them again |
 | `` ` `` | Highlight net under pointer |
 | `Space` | Set local coordinate origin at pointer |
 

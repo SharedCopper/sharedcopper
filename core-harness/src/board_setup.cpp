@@ -16,6 +16,7 @@
 #include "embedded_piece.h"
 #include "pcb_drc.h"
 #include "project_pieces.h"
+#include "saved_views.h"
 
 #include <board.h>
 #include <board_design_settings.h>
@@ -86,7 +87,7 @@ const std::vector<std::string> CLASSES_PATHS = { "sheet_component_classes", "ass
 bool customIs( const std::string& aKiid )
 {
     return aKiid == TUNING_KIID || aKiid == CLASSES_KIID || aKiid == EMBEDDED_KIID || aKiid == PAIRS_KIID
-           || aKiid == BOARD_PAGE_KIID;
+           || aKiid == BOARD_PAGE_KIID || SHAREDCOPPER::SavedViewsIs( aKiid );
 }
 
 
@@ -1158,6 +1159,10 @@ const std::vector<std::string>& SHAREDCOPPER::BoardPieceKiids()
         out.push_back( CLASSES_KIID );
         out.push_back( EMBEDDED_KIID );
         out.push_back( PAIRS_KIID );
+
+        for( const std::string& kiid : SavedViewsKiids() )
+            out.push_back( kiid );
+
         out.push_back( BOARD_PAGE_KIID );
         out.push_back( RULES_KIID );
         out.push_back( NET_SETTINGS_KIID );
@@ -1179,6 +1184,9 @@ const char* SHAREDCOPPER::BoardPieceType( const std::string& aKiid )
 {
     if( aKiid == RULES_KIID )
         return "DESIGN_RULES";
+
+    if( SavedViewsIs( aKiid ) )
+        return SavedViewsType( aKiid );
 
     if( customIs( aKiid ) )
     {
@@ -1224,6 +1232,9 @@ json SHAREDCOPPER::BoardPieceJson( BOARD& aBoard, const std::string& aKiid )
     if( aKiid == PAIRS_KIID )
         return pairsJson( aBoard );
 
+    if( SavedViewsIs( aKiid ) )
+        return SavedViewsJson( aBoard, aKiid );
+
     if( aKiid == BOARD_PAGE_KIID )
         return BoardPageJson( aBoard );
 
@@ -1249,6 +1260,9 @@ json SHAREDCOPPER::BoardPieceDefault( BOARD& aBoard, const std::string& aKiid )
 
     if( aKiid == PAIRS_KIID )
         return json{ { "pairs", json::object() } };
+
+    if( SavedViewsIs( aKiid ) )
+        return SavedViewsDefault( aKiid );
 
     if( aKiid == BOARD_PAGE_KIID )
         return BoardPageDefault();
@@ -1317,6 +1331,9 @@ std::set<std::string> SHAREDCOPPER::BoardPieceSet( BOARD& aBoard, const std::str
 
     if( aKiid == PAIRS_KIID )
         return pairsSet( aBoard, aState );
+
+    if( SavedViewsIs( aKiid ) )
+        return SavedViewsSet( aBoard, aKiid, aState );
 
     if( aKiid == BOARD_PAGE_KIID )
         return BoardPageSet( aBoard, aState ) ? std::set<std::string>{ aKiid } : std::set<std::string>();
@@ -1392,6 +1409,9 @@ std::vector<std::string> SHAREDCOPPER::BoardPiecePointers( const std::string& aK
 
     if( aKiid == PAIRS_KIID )
         return { "/pairs" };
+
+    if( SavedViewsIs( aKiid ) )
+        return { SavedViewsPointer( aKiid ) };
 
     if( aKiid == BOARD_PAGE_KIID )
         return { "/paper", "/title_block", "/drawing_sheet" };
@@ -1565,6 +1585,9 @@ std::string SHAREDCOPPER::BoardPieceCheck( const std::string& aKiid, const json&
 
     if( aKiid == PAIRS_KIID )
         return checkPairs( aBoard, aState, aBoard ? pairsJson( *aBoard ) : json(), aInvalid );
+
+    if( SavedViewsIs( aKiid ) )
+        return SavedViewsCheck( aKiid, aState, aInvalid );
 
     if( aKiid == "board-via-stacks" )
         return checkViaStacks( aBoard, aState, aInvalid );

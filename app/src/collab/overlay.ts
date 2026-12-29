@@ -64,8 +64,8 @@ export class Overlay {
     if (!k) return;
 
     const box = (b: [number, number, number, number], dx = 0, dy = 0) => {
-      const p = this.view.worldToCss(b[0] + dx, b[1] + dy);
-      return p ? { x: p.x, y: p.y, w: b[2] * k, h: b[3] * k } : null;
+      const p = this.view.worldToCss(b[0] + dx, b[1] + dy), q = this.view.worldToCss(b[0] + b[2] + dx, b[1] + dy);
+      return p && q ? { x: Math.min(p.x, q.x), y: p.y, w: b[2] * k, h: b[3] * k } : null;
     };
 
     const marker = (m: DrcMarker) => {

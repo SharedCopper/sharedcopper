@@ -53,7 +53,8 @@ import type { FeedbackPick } from "./feedback-types";
 import type { CollabSession } from "./collab/session";
 import { loadMe } from "./pages/menu";
 import { fitToolbar } from "./toolbar-fit";
-import { tooltipsOf } from "./tooltip";
+import { attachTooltip, tooltipsOf } from "./tooltip";
+import { isShowing, QUICK_PRESETS, shownWith, type LayerPreset } from "./layer-presets";
 import { LoadingScreen, projectParts } from "./loading";
 import { Views, type ViewMode } from "./views";
 import type { ViewState } from "./viewstate";
@@ -439,6 +440,8 @@ function getLayerColor(name: string): string | null {
 
 /** The hidden layer the pointer is over, drawn faintly (-1: none). */
 let previewedLayer = -1;
+/** The layer list's tooltips, which go when it is made again. */
+const layerTips = document.body.appendChild(document.createElement("div"));
 
 function renderLayers(layers: LayerInfo[]) {
   previewedLayer = -1;
@@ -449,6 +452,7 @@ function renderLayers(layers: LayerInfo[]) {
     ["Objects", ["object"]],
   ];
   layersEl.replaceChildren();
+  layerTips.replaceChildren();
   layerRows.clear();
   layerColors.clear();
   copperWrappers.clear();
@@ -475,7 +479,7 @@ function renderLayers(layers: LayerInfo[]) {
         actBtn.type = "button";
         actBtn.className = "layer-activate";
         actBtn.textContent = "▸";
-        actBtn.title = `Set ${l.name} as active routing layer`;
+        attachTooltip(actBtn, `Set ${l.name} as active routing layer`, layerTips);
         actBtn.setAttribute("aria-label", `Set ${l.name} as active layer`);
         actBtn.addEventListener("click", () => onActivateLayer?.(l.id));
         wrap.append(actBtn);
@@ -487,7 +491,7 @@ function renderLayers(layers: LayerInfo[]) {
       box.addEventListener("change", () => {
         if (previewedLayer === l.id) previewedLayer = -1;
         void view?.setLayerVisible(l.id, box.checked);
-        onLayersChanged?.();
+        layersChanged();
       });
       if (l.preview) {
         row.addEventListener("pointerenter", (e) => {
@@ -517,21 +521,52 @@ function renderLayers(layers: LayerInfo[]) {
 async function refreshLayers() {
   if (!view) return;
   renderLayers(await view.refreshLayers());
+  void syncPresets();
 }
 
-// Layer visibility presets (All / Front / Back)
-function applyLayerPreset(mode: "all" | "front" | "back") {
+/** Set a layer's box and show or hide it. */
+async function showLayer(l: LayerInfo, visible: boolean) {
+  if (l.visible === visible) return;
+  const box = layersEl.querySelector<HTMLInputElement>(`input[data-layer="${l.id}"]`);
+  if (box) box.checked = visible;
+  await view?.setLayerVisible(l.id, visible);
+}
+
+// ---- KiCad's Flip Board View, and its layer presets (All, Front, and Back are three of them)
+let flipped = false;
+let builtinPresets: Promise<LayerPreset[]> | null = null;
+const layerPresets = () => (builtinPresets ??= client.request("sharedcopper.viewer.v1.LayerPresets", {}).then((r) => r.presets));
+/** How the live session applies a preset (it changes the active layer too). */
+let applyPreset: ((p: LayerPreset) => Promise<void>) | null = null;
+
+/** See the board from the other side. */
+async function setFlipped(on: boolean) {
+  flipped = on;
+  $("flip-view").setAttribute("aria-pressed", String(on));
+  $("view-flipped").hidden = !on;
+  await client.request("sharedcopper.viewer.v1.Configure", { surface: "board", flip: on });
+}
+
+/** The layers, the objects, and the side of the board @a preset has. */
+async function showPreset(preset: LayerPreset) {
   if (!view) return;
-  for (const l of view.layers) {
-    if (l.kind === "object") continue;
-    let vis = true;
-    const canon = l.canonical ?? l.name;
-    if (mode === "front") vis = !canon.startsWith("B.") && !canon.startsWith("In");
-    else if (mode === "back") vis = !canon.startsWith("F.") && !canon.startsWith("In");
-    const box = layersEl.querySelector<HTMLInputElement>(`input[data-layer="${l.id}"]`);
-    if (box) box.checked = vis;
-    if (l.visible !== vis) void view.setLayerVisible(l.id, vis);
+  await Promise.all([...view.layers.map((l) => showLayer(l, shownWith(l, preset))), ...(preset.flip === flipped ? [] : [setFlipped(preset.flip)])]);
+  layersChanged();
+}
+
+const QUICK = Object.entries(QUICK_PRESETS).map(([id, name]) => ({ button: $<HTMLButtonElement>(`layers-${id}`), name }));
+
+/** Which of All, Front, and Back is what shows now. */
+async function syncPresets() {
+  const presets = await layerPresets();
+  for (const { button, name } of QUICK) {
+    const preset = presets.find((p) => p.name === name)!;
+    button.setAttribute("aria-pressed", String(!!view && isShowing(view.layers, flipped, preset)));
   }
+}
+
+function layersChanged() {
+  void syncPresets();
   onLayersChanged?.();
 }
 
@@ -548,18 +583,25 @@ async function applyLayerVisibility(saved: Record<string, boolean>) {
   if (!view) return;
   for (const l of view.layers) {
     const want = saved[layerKey(l)];
-    if (want === undefined || want === l.visible) continue;
-    const box = layersEl.querySelector<HTMLInputElement>(`input[data-layer="${l.id}"]`);
-    if (box) box.checked = want;
-    await view.setLayerVisible(l.id, want);
+    if (want !== undefined) await showLayer(l, want);
   }
+  void syncPresets();
 }
 
-/** Called after the user shows or hides layers (the live session saves its view state). */
+/** Called after the user shows or hides layers or flips the view (the live session saves its view state). */
 let onLayersChanged: (() => void) | null = null;
-$("layers-all").addEventListener("click", () => applyLayerPreset("all"));
-$("layers-front").addEventListener("click", () => applyLayerPreset("front"));
-$("layers-back").addEventListener("click", () => applyLayerPreset("back"));
+for (const { button, name } of QUICK) {
+  button.addEventListener("click", async () => {
+    const preset = (await layerPresets()).find((p) => p.name === name)!;
+    await (applyPreset ?? showPreset)(preset);
+  });
+}
+attachTooltip($("layers-all"), "Show every layer", document.body);
+attachTooltip($("layers-front"), "Show the front layers", document.body);
+attachTooltip($("layers-back"), "Show the back layers, seen from the back", document.body);
+attachTooltip($("flip-view"), "See the board from the back, or turn it to the front again", document.body);
+attachTooltip($("view-flipped"), "You're seeing the board from the back. Click to turn it to the front", document.body, "above");
+for (const id of ["flip-view", "view-flipped"]) $(id).addEventListener("click", () => void setFlipped(!flipped).then(layersChanged));
 
 function describe(item: HitItem | null, net: number) {
   if (!item) return "";
@@ -668,6 +710,7 @@ async function openBoard(name: string, pcb: ArrayBuffer, pro?: ArrayBuffer) {
   // If account theme hydrated while attach was in flight, bring the new viewer in sync
   if (themes.resolved.pcb !== appliedPcbTheme) void syncViewerThemes();
   renderLayers(view.layers);
+  void syncPresets();
   fitButton.disabled = false;
   views.offer("board");
   views.offer("3d");
@@ -979,6 +1022,11 @@ const collabPage: CollabPage = {
   layerVisibility,
   applyLayerVisibility,
   setLayersListener: (fn) => (onLayersChanged = fn),
+  flipped: () => flipped,
+  setFlipped,
+  layerPresets,
+  showPreset,
+  setPresetApplier: (fn) => (applyPreset = fn),
   useRenderer,
   setRendererListener: (fn) => (onRendererChosen = fn),
   onBoardSelection: (items) => {

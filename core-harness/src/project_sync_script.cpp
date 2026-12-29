@@ -3261,7 +3261,7 @@ std::string SHAREDCOPPER::RunProjectSyncScript( const int aBoards[3], const int 
                 for( const char* kiid : { "board-stackup", "board-layers", "board-finish", "board-mask-paste",
                                           "board-drill-chart", "board-formatting", "board-zones", "board-via-stacks",
                                           "board-tuning-profiles", "board-component-classes", "board-embedded-files",
-                                          "board-layer-pairs" } )
+                                          "board-layer-pairs", "board-layer-presets", "board-viewports" } )
                 {
                     if( now[kiid] != loaded[kiid] )
                         differ.push_back( { { "kiid", kiid }, { "copy", now[kiid] }, { "file", loaded[kiid] } } );

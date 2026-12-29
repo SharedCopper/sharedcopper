@@ -538,10 +538,15 @@
           <div class="dock-head">
             <h2>Layers</h2>
             <div class="layer-presets" role="group" aria-label="Layer visibility presets">
-              <button id="layers-all" type="button" title="Show all layers">All</button>
-              <button id="layers-front" type="button" title="Focus Front layers">Front</button>
-              <button id="layers-back" type="button" title="Focus Back layers">Back</button>
+              <button id="layers-all" type="button">All</button>
+              <button id="layers-front" type="button">Front</button>
+              <button id="layers-back" type="button">Back</button>
             </div>
+          </div>
+          <div class="layer-tools">
+            <button id="flip-view" type="button" class="chip" aria-pressed="false">Flip View</button>
+            <button id="layer-presets" type="button" class="props-menu-btn" aria-haspopup="menu" aria-expanded="false" hidden>Presets</button>
+            <button id="viewports" type="button" class="props-menu-btn" aria-haspopup="menu" aria-expanded="false" hidden>Viewports</button>
           </div>
           <div id="layers" class="layers-list" aria-label="Layers"></div>
         </div>
@@ -604,6 +609,7 @@
       <button id="polar-toggle" type="button" class="status-toggle" aria-pressed="false" aria-label="Display polar coordinates">r·θ</button>
       <span id="cursor" class="cursor-readout mono" aria-live="off"></span>
       <span id="pick" class="pick-readout"></span>
+      <button id="view-flipped" type="button" class="status-toggle" aria-pressed="true" hidden>Flipped view</button>
       <span id="view-only" class="view-only-badge" hidden>View only</span>
       <span id="status" class="status">Starting KiCad…</span>
       <a id="status-back" class="status-back" href="/" hidden>All boards</a>

@@ -109,6 +109,23 @@ def board_pages(pro, last):
             if pro.get("board", {}).get("layer_pairs", []) != want:
                 bad.append(kiid)
             continue
+        if kiid == "board-layer-presets":
+            # (the file keeps a list, PARAM_LAYER_PRESET; the state keys it by name)
+            held = {e["name"]: e for e in pro.get("board", {}).get("layer_presets", [])}
+            ok = len(held) == len(state["presets"]) > 0
+            for name, preset in state["presets"].items():
+                e = held.get(name, {})
+                shown = sorted(o for o, on in preset["objects"].items() if on)
+                ok = (ok and e.get("flipBoard") == preset["flip"] and len(e.get("layers", [])) == len(preset["layers"])
+                      and sorted(e.get("renderLayers", [])) == shown)
+            if not ok:
+                bad.append(kiid)
+            continue
+        if kiid == "board-viewports":
+            held = {e["name"]: {k: v for k, v in e.items() if k != "name"} for e in pro.get("board", {}).get("viewports", [])}
+            if held != state["viewports"] or not held:
+                bad.append(kiid)
+            continue
         if kiid == "board-mask-paste":
             # (the one value of the page the project file keeps)
             if not same(ds.get("rules", {}).get("solder_mask_to_copper_clearance"), state["solder_mask_to_copper_clearance"]):

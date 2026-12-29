@@ -498,6 +498,12 @@
 }
 
 /* The footprint editor's layers (layers.ts) */
+.lib-layer-view {
+  margin-top: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
 .lib-layer-group h3 {
   margin: 8px 4px 3px;
   color: var(--muted);

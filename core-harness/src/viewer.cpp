@@ -20,6 +20,7 @@
 #include "headless_app.h"
 #include "pcb_constraints.h"
 #include "point_edit.h"
+#include "saved_views.h"
 #include "selection.h"
 #include "zones.h"
 
@@ -934,6 +935,10 @@ std::string SHAREDCOPPER::ViewerCamera( int aViewer )
     j["nmPerPixel"] = nmPerPixel( *v );
     j["width"] = v->gal->GetScreenPixelSize().x;
     j["height"] = v->gal->GetScreenPixelSize().y;
+
+    if( v->view->IsMirroredX() )
+        j["mirrored"] = true;
+
     return j.dump();
 }
 
@@ -1089,6 +1094,13 @@ std::string SHAREDCOPPER::ViewerLayers( int aViewer )
         j["id"] = (int) layer;
         j["name"] = name;
         j["kind"] = "object";
+
+        if( const std::string object = SHAREDCOPPER::ObjectName( layer ); !object.empty() )
+        {
+            j["object"] = object;
+            j["shownByDefault"] = SHAREDCOPPER::ObjectDefault( layer );
+        }
+
         j["color"] = colorHex( layer == SHAREDCOPPER::DECOUPLING_LAYER ? SHAREDCOPPER::DECOUPLING_COLOR
                                                                    : v->colors->GetColor( layer ) );
         j["visible"] = v->view->IsLayerVisible( layer ) && layer != v->previewLayer;
@@ -1384,6 +1396,62 @@ void SHAREDCOPPER::ViewerConfigure( int aViewer, const std::string& aJson )
         }
     }
 
+    // What changes how the items are drawn, not only their colors (PCB_BASE_FRAME::displayOptionsRequireRecache())
+    bool redraw = false;
+
+    // Flip Board View
+    if( j.contains( "flip" ) && j["flip"].is_boolean() && j["flip"].get<bool>() != v->view->IsMirroredX() )
+    {
+        const VECTOR2D center = v->view->GetCenter();
+        v->displayOptions.m_FlipBoardView = j["flip"].get<bool>();
+        v->view->SetMirror( v->displayOptions.m_FlipBoardView, false );
+        v->view->SetCenter( center );
+        redraw = true;
+    }
+
+    // Draw Zone Fills / Draw Zone Outlines
+    if( j.contains( "zoneFills" ) && j["zoneFills"].is_boolean() )
+    {
+        const ZONE_DISPLAY_MODE mode = j["zoneFills"].get<bool>() ? ZONE_DISPLAY_MODE::SHOW_FILLED
+                                                                  : ZONE_DISPLAY_MODE::SHOW_ZONE_OUTLINE;
+
+        if( mode != v->displayOptions.m_ZoneDisplayMode )
+        {
+            v->displayOptions.m_ZoneDisplayMode = mode;
+            recolour = redraw = true;
+        }
+    }
+
+    // Sketch Tracks, Vias, Pads, Graphic Items, and Text Items. The painter reads them from its editor's settings
+    if( j.contains( "outlines" ) && j["outlines"].is_object() )
+    {
+        const nlohmann::json& o = j["outlines"];
+        const auto            fill = [&]( const char* aKey, bool& aFill )
+        {
+            if( o.contains( aKey ) && o[aKey].is_boolean() && aFill == o[aKey].get<bool>() )
+            {
+                aFill = !aFill;
+                redraw = true;
+            }
+        };
+        const auto shapes = [&]( PCB_VIEWERS_SETTINGS_BASE& aSettings )
+        {
+            fill( "pads", aSettings.m_ViewersDisplay.m_DisplayPadFill );
+            fill( "graphics", aSettings.m_ViewersDisplay.m_DisplayGraphicsFill );
+            fill( "text", aSettings.m_ViewersDisplay.m_DisplayTextFill );
+        };
+
+        if( PCBNEW_SETTINGS* cfg = GetAppSettings<PCBNEW_SETTINGS>( "pcbnew" ) )
+        {
+            fill( "tracks", cfg->m_Display.m_DisplayPcbTrackFill );
+            fill( "vias", cfg->m_Display.m_DisplayViaFill );
+            shapes( *cfg );
+        }
+
+        if( FOOTPRINT_EDITOR_SETTINGS* cfg = GetAppSettings<FOOTPRINT_EDITOR_SETTINGS>( "fpedit" ) )
+            shapes( *cfg );
+    }
+
     if( recolour )
     {
         // A previewed layer's faded opacity is laid over these: take it off and put it back
@@ -1399,7 +1467,7 @@ void SHAREDCOPPER::ViewerConfigure( int aViewer, const std::string& aJson )
         if( preview >= 0 )
             showPreview( *v, true );
 
-        if( themeChanged )
+        if( themeChanged || redraw )
         {
             v->view->UpdateAllItems( KIGFX::ALL );
 
@@ -1414,6 +1482,12 @@ void SHAREDCOPPER::ViewerConfigure( int aViewer, const std::string& aJson )
             // hidden inactive layers also change what is visible
             v->view->UpdateAllLayersColorAndVisibility();
         }
+    }
+
+    else if( redraw )
+    {
+        v->view->UpdateAllItems( KIGFX::ALL );
+        v->view->MarkGeometryDirty();
     }
 
     // (the ratsnest is one item drawn in its own colors, which a recolour leaves as they were)

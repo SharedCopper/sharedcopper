@@ -111,7 +111,7 @@ async function footprintTools(kind: FootprintKind, { client, editor, view, sessi
   };
 
   const layersBox = $<HTMLDetailsElement>("layers");
-  const layers = new LayersPanel(layersBox, view, browsing ? null : (layer) => void tools.setLayer(layer).catch(failed), failed);
+  const layers = new LayersPanel(layersBox, client, view, browsing ? null : (layer) => void tools.setLayer(layer).catch(failed), failed, $("status"));
   // (On a phone the panel is short)
   layersBox.open = !matchMedia("(max-width: 760px)").matches;
 

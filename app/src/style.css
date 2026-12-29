@@ -602,7 +602,6 @@ body:not(.collab) .inspector {
   border-left: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-  overflow: hidden;
 }
 
 .collab-panel {
@@ -1205,8 +1204,9 @@ body:not(.collab) .inspector {
   border-top: 1px solid var(--border);
 }
 
+/* (The room the other panels leave, and never so little that its list is gone: then the dock scrolls) */
 .layers-section {
-  flex: 1 1 0;
+  flex: 1 0 220px;
   min-height: 0;
   overflow: hidden;
   display: flex;
@@ -1231,6 +1231,32 @@ body:not(.collab) .inspector {
 .layer-presets button:hover {
   background: var(--hover);
   color: var(--text);
+}
+
+.layer-presets button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.layer-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+/* (Its color says it is on: a check mark would push the buttons beside it onto another row) */
+.layer-tools .chip[aria-pressed="true"]::before {
+  content: none;
+}
+
+.layer-tools .props-menu-btn {
+  padding: 2px 19px 2px 7px;
+  font-size: 11px;
+}
+
+.layer-tools .props-menu-btn::after {
+  right: 4px;
 }
 
 .layers-list {
@@ -2062,15 +2088,6 @@ body.showing-3d:not(.only-3d) .view3d-panel {
 
 body.showing-3d:not(.only-3d) .view3d-panel ~ .dock-section:not(.layers-section) {
   order: 2;
-}
-
-body.showing-3d .right-dock {
-  overflow-y: auto;
-}
-
-body.showing-3d .layers-section {
-  flex-shrink: 0;
-  flex-basis: 240px;
 }
 
 .dock-section.layers-section.collapsed {

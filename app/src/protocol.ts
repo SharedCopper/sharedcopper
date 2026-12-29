@@ -13,6 +13,7 @@
 import type { ApplyOp, AutorouteSwap, AutorouteSwapped, CapturedOp, ErcViolation, ItemState, OpSource, PcbDrcReport } from "./collab/protocol";
 import type { GraphicsPreview } from "./convert-formats";
 import type { GerberRequests } from "./gerber/types";
+import type { LayerPreset } from "./layer-presets";
 export type { OpSource } from "./collab/protocol";
 
 export interface Envelope<T extends string = string, P = unknown> {
@@ -39,6 +40,9 @@ export interface LayerInfo {
   visible: boolean;
   /** Whether hovering the hidden layer can draw it faintly (sharedcopper.viewer.v1.PreviewLayer). */
   preview: boolean;
+  /** An object: KiCad's name for it in a project file ("tracks"), and whether KiCad shows it by default. */
+  object?: string;
+  shownByDefault?: boolean;
 }
 
 /** An item a click would consider (KiCad's selection tool: core-harness/src/selection.h). */
@@ -985,10 +989,25 @@ export interface ViewerOptions {
   hiddenNets?: string[];
   /** pcbnew's Net colors (the Display panel; .kicad_prl's net_color_mode). */
   netColorMode?: NetColorMode;
+  /** Board: seen from the back (KiCad's Flip Board View). */
+  flip?: boolean;
+  /** Board: what is drawn as outlines. */
+  outlines?: Partial<Outlines>;
+  /** Board: whether zones show their fills, or only their outlines. */
+  zoneFills?: boolean;
   /** Board: the angles its lines, polygons, and zones are drawn at. */
   lineAngles?: LineAngles;
   /** Board: what moved items and drawn points snap to besides the grid. */
   snap?: SnapOptions;
+}
+
+/** What is drawn as outlines instead of filled (KiCad's Sketch Tracks and the others). */
+export interface Outlines {
+  tracks: boolean;
+  vias: boolean;
+  pads: boolean;
+  graphics: boolean;
+  text: boolean;
 }
 
 /** What moves snap to: other items' points (pads and tracks are for the track tools even when false), on any layer
@@ -2749,6 +2768,9 @@ export type BoardSetupPage =
   | "board-component-classes"
   // the layer pair presets (M11 f5; no page of Board Setup: Set Layer Pair edits them)
   | "board-layer-pairs"
+  // the Layers panel's saved presets and viewports (saved-views.ts)
+  | "board-layer-presets"
+  | "board-viewports"
   | "board-embedded-files"
   | "board-defaults"
   | "board-formatting"
@@ -3604,6 +3626,8 @@ export interface Requests extends GerberRequests {
     { viewer: number; layers: LayerInfo[]; camera: Camera; renderer: Renderer; gpu?: string; fallback?: string },
   ];
   "sharedcopper.viewer.v1.Resize": [{ width: number; height: number } & OnSurface, Record<string, never>];
+  /** KiCad's own layer presets. */
+  "sharedcopper.viewer.v1.LayerPresets": [Record<string, never>, { presets: LayerPreset[] }];
   "sharedcopper.viewer.v1.Layers": [OnSurface, { layers: LayerInfo[] }];
   "sharedcopper.viewer.v1.SetLayerVisible": [{ layer: number; visible: boolean } & OnSurface, Record<string, never>];
   /**

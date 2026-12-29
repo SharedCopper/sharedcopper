@@ -30,10 +30,32 @@ Phones, tablets, and browsers that don't support tool pointers always use the sy
   active grid in live sessions). The status bar shows X/Y and dx/dy/dist from the local origin; click **r·θ** in the
   status bar to add polar coordinates (θ measured counterclockwise).
 - **Layers**: in the **Layers** panel (right dock), check or uncheck layers under **Copper**, **Technical**, **User**,
-  and **Objects**, or click **All**, **Front**, or **Back** presets. Click the `▸` button on any copper layer row to
-  make it the active routing layer (or the active drawing layer while a drawing tool is open). Hovering over a hidden
-  layer or over a hidden **Tracks**, **Vias**, **Pads**, **Zones**, or **Ratsnest** toggle previews it faintly without
-  making it selectable.
+  and **Objects**, or click **All**, **Front**, or **Back**. **Back** also turns the view over. Click the `▸` button on
+  any copper layer row to make it the active routing layer (or the active drawing layer while a drawing tool is open).
+  Hovering over a hidden layer or over a hidden **Tracks**, **Vias**, **Pads**, **Zones**, or **Ratsnest** toggle
+  previews it faintly without making it selectable.
+- **Flip the view**: click **Flip View** in the **Layers** panel to see the board as if you had turned it over.
+  The status bar then shows **Flipped view**; click that to turn it back. Tools work as you see the board: `R` still
+  rotates counterclockwise on your screen, and **Align to Left** goes by the left of your screen.
+- **Outlines**: in the **Display** panel, choose what to **Draw as outlines**: tracks, vias, pads, graphics, or text. It
+  helps when filled shapes cover each other. Press `K` to turn it on or off for tracks. **Zones** shows
+  copper zones **Filled** or as **Outlines** only.
+
+### Presets and viewports
+
+A layer preset is a set of shown layers and objects, together with the side you see the board from. Click **Presets** in
+the **Layers** panel to choose one. KiCad's own presets, such as **All Copper Layers** and **Front Assembly View**, come
+first, and then the project's. A check mark shows the one that matches your view. If a preset hides the active copper
+layer, a visible one becomes active.
+
+To save what you see now, choose **Save Preset…** and enter a name. If the project already has a preset with that name,
+the button says **Replace**. KiCad's own presets can't be replaced or deleted.
+
+A viewport is a named area of the board. Pan and zoom to the area, click **Viewports**, and choose **Save Viewport…**.
+Choose its name from the same menu to go back to it. **Delete Preset** and **Delete Viewport** are in the same menus.
+
+Presets and viewports are saved in the project, so everyone who works on it can use them, and so can desktop KiCad.
+Saving, replacing, or deleting one can be undone. Choosing one changes only your own view.
 
 ## 3D view
 
@@ -1047,10 +1069,10 @@ a peer's `⋯` menu for **Rename…**, **Sync log and IDX files…**, or **Unlin
 
 Your visual setup is private to you and never alters what teammates see:
 
-- **Per-user view state**: layer visibility, the **Display** panel (**Inactive layers**: **Normal**, **Dim**, or
-  **Hide**; **Ratsnest**: **All layers** or **Visible layers**, plus the nets and net classes hidden in the ratsnest
-  with right-click **Hide Net in Ratsnest** or the Net Inspector, shown again with their `✕` chips; **Net colors**:
-  **All**, **Ratsnest**, or **None**; and **Opacity** sliders for **Tracks**, **Vias**, **Pads**, **Zones**,
+- **Per-user view state**: layer visibility, **Flip View**, the **Display** panel (**Inactive layers**: **Normal**,
+  **Dim**, or **Hide**; what is drawn as outlines; **Ratsnest**: **All layers** or **Visible layers**, plus the nets
+  and net classes hidden in the ratsnest with right-click **Hide Net in Ratsnest** or the Net Inspector, shown again
+  with their `✕` chips; **Net colors**: **All**, **Ratsnest**, or **None**; and **Opacity** sliders for **Tracks**, **Vias**, **Pads**, **Zones**,
   **Images**, and **Filled shapes**), active copper layer, [layer pair](#layer-pairs), **Selection Filter**,
   **Renderer**, collapsed panels, **Grid**, **r·θ** polar display, viewport position and zoom, and the
   [3D view](#3d-view)'s direction and settings. These are saved on the server per account and board (or in your browser

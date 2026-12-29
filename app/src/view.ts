@@ -404,6 +404,16 @@ export class BoardView {
     return { x: (px / this.dpr) * t.s + t.tx, y: (py / this.dpr) * t.s + t.ty };
   }
 
+  /** Seen from the back: x grows to the left. */
+  get mirrored() {
+    return this.camera?.mirrored ?? false;
+  }
+
+  /** @a degrees counterclockwise as seen, as counterclockwise on the front. */
+  asSeen(degrees: number) {
+    return this.mirrored ? -degrees : degrees;
+  }
+
   /** CSS pixels per nm at the current (pending) zoom. */
   cssPerNm(): number {
     if (!this.camera) return 0;

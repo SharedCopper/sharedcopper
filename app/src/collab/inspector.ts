@@ -470,10 +470,10 @@ export class PropertiesInspector {
       if (e.key === "Enter") this.fpAngleInput.blur();
     });
     $("prop-rot-ccw").addEventListener("click", () => {
-      if (this.current) void this.deps.tool.rotateItems([this.current.kiid], rotationAngle());
+      if (this.current) void this.deps.tool.rotateSelection(rotationAngle());
     });
     $("prop-rot-cw").addEventListener("click", () => {
-      if (this.current) void this.deps.tool.rotateItems([this.current.kiid], -rotationAngle());
+      if (this.current) void this.deps.tool.rotateSelection(-rotationAngle());
     });
     this.fpSideFront.addEventListener("click", () => {
       if (this.current?.class === "FOOTPRINT" && this.current.layer === "B.Cu") void this.deps.tool.flipItems([this.current.kiid]);

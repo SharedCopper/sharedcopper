@@ -340,8 +340,26 @@ Pin and gate swaps belong to the router's thread.
 - [x] Gemini review. 17 points taken; not "…" on Add Barcode, a tool whose first step is a click
 - [ ] The gate (with 9c1's), merge
 
+### Decisions in 9c3: how a board is shown
+
+- **Presets and viewports are the project's**, as in KiCad (`board.layer_presets` and `board.viewports` in the project file): everyone has them, and saving or deleting one is an edit that can be undone. What is shown, flipped, or drawn as outlines is each person's own (view state).
+- **All, Front, and Back** are KiCad's All Layers, Front Layers, and Back Layers presets, so Back flips the view too. KiCad's own presets leave tracks, pads, and other objects as they are, and bring back what a project's preset changed. "Inner Copper Layers" is offered only on a board that has some.
+- A preset that hides the active copper layer picks one that shows.
+- In a flipped view everything goes by what is seen: rotation, Align to Left and Right, boxes, and the lasso. The status bar says "Flipped view" and turns it back.
+- KiCad's quick switchers (Ctrl+Tab, Shift+Tab) are left out: browsers keep the first, and the second moves the focus.
+- The right dock scrolls when its panels need more than the window's height. Before, the Layers list was squeezed to nothing.
+
+### Steps in 9c3
+
+- [x] The core: presets, viewports (`saved_views.cpp`), flip, outlines, zone display
+- [x] The page: Layers and Display panels, menus, `K`, the footprint editor's Flip View and outlines
+- [x] Guide, shortcuts, unit test, a core test (`saved-views-smoke`), a browser test (`saved-views`), `footprint-editor` G10, gate steps
+- [x] Gemini review. All 14 points taken, some in other words
+- [ ] The gate (with 9c1's), merge
+
 ## Findings
 
+- The first whole-branch gate (`all1`, on `b0899f3a`, so M12 e/f, M13, M14, M17, M16, 9a, and 9b) found gaps in the checks themselves: `convert` compared schematics byte for byte, though KiCad's importers order them by memory address (now `canon-project.py`); its DipTrace sample loses connections in KiCad's importer (`ISSUES.md`); `import-graphics` has the same order question in one DXF; the board setup oracle didn't know the page settings piece; `library-tables` expected design block libraries in the wrong order.
 - KiCad's 90° angle mode doesn't reach its edit handles: `Is45Limited()` is true for it too, and `PCB_POINT_EDITOR` asks `Is45Limited() ? 45.0 : 90.0`. It doesn't matter here, as handles stay free.
 - KiCad's snap-line manager also offers the line of a shown alignment guide as a point to snap to, above the alignments themselves. A move at any angle clears its directions, as `EDIT_TOOL` does.
 - Five core tests counted a failed check as passed when its details had `ok: true` in them (collab, mcad, router, tuning, zones). Fixed; none had hidden a failure.

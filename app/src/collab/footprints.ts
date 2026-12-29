@@ -206,12 +206,17 @@ export class PlaceTool implements ToolHandler {
   key(e: KeyboardEvent): boolean {
     if (!this.pending) return false;
     if (e.key === "Escape") this.cancel();
-    else if (e.key.toLowerCase() === "r" && !e.ctrlKey) this.pending.rotation = (this.pending.rotation + (e.shiftKey ? -1 : 1) * rotationAngle() + 360) % 360;
+    else if (e.key.toLowerCase() === "r" && !e.ctrlKey) this.rotate(e.shiftKey ? -rotationAngle() : rotationAngle());
     else if (e.key.toLowerCase() === "f" && !e.ctrlKey) this.pending.back = !this.pending.back;
     else return false;
     e.preventDefault();
     this.redraw();
     return true;
+  }
+
+  /** Turn it @a degrees counterclockwise, as seen. */
+  rotate(degrees: number) {
+    if (this.pending) this.pending.rotation = (this.pending.rotation + this.view.asSeen(degrees) + 360) % 360;
   }
 
   /** The footprint's outline at the pointer (rotated / mirrored as it will be placed). */

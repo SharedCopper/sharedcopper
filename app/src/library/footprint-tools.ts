@@ -231,6 +231,7 @@ export class FootprintTools {
         // Esc with nothing in progress ends KiCad's tool: back to selecting
         if (!s.tool && isDrawn(this.tool)) this.use("");
       },
+      flippedView: () => view.mirrored,
       onMessage: status,
       onSelection: () => void this.select.refresh(),
       onDialog: (dialog, submit) =>

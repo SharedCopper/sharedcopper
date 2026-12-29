@@ -297,6 +297,7 @@ add_library( core_harness_common STATIC
     src/board_file_setup.cpp
     src/board_page.cpp
     src/board_setup.cpp
+    src/saved_views.cpp
     src/cleanup_edit.cpp
     src/collab.cpp
     src/constraint_solve.cpp

@@ -806,8 +806,14 @@ export class SelectMoveTool implements ToolHandler {
     return this.removeTaken(all && { ...all, hover: a.hover });
   }
 
-  /** R / Shift+R: rotate 90° counter-clockwise / clockwise. */
+  /** The board is seen from the back. */
+  get flippedView() {
+    return this.view.mirrored;
+  }
+
+  /** R / Shift+R: rotate @a degrees counterclockwise, as seen (EDIT_TOOL::Rotate() turns it round in a flipped view). */
   async rotateSelection(degrees: number) {
+    degrees = this.view.asSeen(degrees);
     if (this.drag) return this.transformDrag(this.drag, "rotate", degrees);
     if (this.rdrag) return null; // pcbnew: no rotation while the router drags
     const a = await this.forAction("rotate");

@@ -160,6 +160,8 @@ export interface PcbDrawingEvents {
   onSelection?(kiids: string[]): void;
   /** Ctrl+L, or the context menu's Length Tuning Settings: the tuning tool's settings dialog. */
   onTuningSettings?(): void;
+  /** The board is seen from the back. */
+  flippedView?(): boolean;
   /**
    * A new item's properties dialog: show it until @a submit takes its controls ("" when done, else
    * the error to show) or it is cancelled (false).
@@ -269,6 +271,8 @@ export class PcbDrawingTool implements ToolHandler {
     return this.serial(async () => {
       this.motions.clear();
       await this.motions.flush();
+      // (turned as seen, in a flipped view too)
+      if (this.events.flippedView?.()) action = action === "rotateCcw" ? "rotateCw" : action === "rotateCw" ? "rotateCcw" : action;
       const r = await this.call(() => this.core.request("sharedcopper.pcbdraw.v1.Event", { type: "action", action, arcMode }));
       // A mode or posture change shows at once (pcbnew posts a refresh)
       if (r.tool && (action === "arcMode" || action === "cycleArcMode" || action === "arcPosture")) this.motions.push({ ...this.pointer, mods: 0 });

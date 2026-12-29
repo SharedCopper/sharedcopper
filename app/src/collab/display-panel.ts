@@ -4,12 +4,14 @@
 // (normal, dimmed or hidden: pcbnew's high contrast mode), the ratsnest on all or only visible
 // layers, the nets and net classes left out of the ratsnest (Hide Net in Ratsnest, from an item's right-click menu
 // or the Net Inspector; listed here to show them again), pcbnew's Net colors (all, ratsnest, none), and the object
-// opacities (tracks, vias, pads, zones, images, filled shapes). They draw in
+// opacities (tracks, vias, pads, zones, images, filled shapes), and what is drawn as outlines (pcbnew's Sketch Tracks
+// and the others, and its zone display). They draw in
 // the core's viewer (sharedcopper.viewer.v1.Configure) and are the user's own: remembered per board in
 // the view state, never sent to collaborators.
 
 import type { CoreClient } from "../client";
-import type { HighContrastMode, NetColorMode, ObjectOpacity, RatsnestMode } from "../protocol";
+import type { HighContrastMode, NetColorMode, ObjectOpacity, Outlines, RatsnestMode } from "../protocol";
+import { attachTooltip } from "../tooltip";
 import { Segmented, Slider } from "./controls";
 
 /** pcbnew's defaults (PCB_DISPLAY_OPTIONS): fully opaque layers. */
@@ -42,7 +44,53 @@ const OPACITY_LABELS: [keyof ObjectOpacity, string][] = [
   ["shapes", "Filled shapes"],
 ];
 
+/** pcbnew's: everything filled. */
+export const NO_OUTLINES: Outlines = { tracks: false, vias: false, pads: false, graphics: false, text: false };
+
+const OUTLINE_LABELS: [keyof Outlines, string][] = [
+  ["tracks", "Tracks"],
+  ["vias", "Vias"],
+  ["pads", "Pads"],
+  ["graphics", "Graphics"],
+  ["text", "Text"],
+];
+
+/** Chips for what is drawn as outlines, @a kinds of it. */
+export class OutlineChips {
+  readonly el = document.createElement("div");
+  private readonly chips = new Map<keyof Outlines, HTMLButtonElement>();
+
+  constructor(
+    private shown: Outlines,
+    private readonly onChange: (o: Outlines) => void,
+    kinds: (keyof Outlines)[] = OUTLINE_LABELS.map(([k]) => k),
+  ) {
+    this.el.className = "chips outline-chips";
+    this.el.setAttribute("role", "group");
+    this.el.setAttribute("aria-label", "Draw as outlines");
+    for (const [kind, label] of OUTLINE_LABELS) {
+      if (!kinds.includes(kind)) continue;
+      const b = Object.assign(document.createElement("button"), { type: "button", className: "chip", textContent: label });
+      b.addEventListener("click", () => {
+        this.set({ ...this.shown, [kind]: !this.shown[kind] });
+        this.onChange(this.shown);
+      });
+      attachTooltip(b, `Draw ${label.toLowerCase()} as outlines${kind === "tracks" ? " (K)" : ""}`, document.body);
+      this.chips.set(kind, b);
+      this.el.append(b);
+    }
+    this.set(shown);
+  }
+
+  set(o: Outlines) {
+    this.shown = o;
+    for (const [kind, b] of this.chips) b.setAttribute("aria-pressed", String(o[kind]));
+  }
+}
+
 export interface DisplaySettings {
+  outlines: Outlines;
+  zoneFills: boolean;
   opacity: ObjectOpacity;
   highContrast: HighContrastMode;
   ratsnestMode: RatsnestMode;
@@ -58,6 +106,8 @@ export class DisplayPanel {
   private readonly contrast: Segmented<HighContrastMode>;
   private readonly ratsnest: Segmented<RatsnestMode>;
   private readonly netColors: Segmented<NetColorMode>;
+  private readonly outlines: OutlineChips;
+  private readonly zones: Segmented<"fills" | "outlines">;
   private readonly sliders = new Map<keyof ObjectOpacity, Slider>();
   private readonly opaqueBtn: HTMLButtonElement;
   private readonly translucentBtn: HTMLButtonElement;
@@ -72,6 +122,8 @@ export class DisplayPanel {
     private readonly netsOfClass: (netclass: string) => Promise<string[]>,
   ) {
     this.settings = {
+      outlines: { ...NO_OUTLINES, ...initial.outlines },
+      zoneFills: initial.zoneFills ?? true,
       opacity: { ...DEFAULT_OPACITY, ...initial.opacity },
       highContrast: initial.highContrast ?? "normal",
       ratsnestMode: initial.ratsnestMode ?? "all",
@@ -115,6 +167,16 @@ export class DisplayPanel {
       this.settings.netColorMode,
       (v) => void this.set({ netColorMode: v }),
     );
+    this.outlines = new OutlineChips(this.settings.outlines, (outlines) => void this.set({ outlines }));
+    this.zones = new Segmented<"fills" | "outlines">(
+      "Zones",
+      [
+        ["fills", "Filled"],
+        ["outlines", "Outlines"],
+      ],
+      this.settings.zoneFills ? "fills" : "outlines",
+      (v) => void this.set({ zoneFills: v === "fills" }),
+    );
     const opacityHead = document.createElement("div");
     opacityHead.className = "opacity-head";
     const presets = document.createElement("div");
@@ -126,7 +188,7 @@ export class DisplayPanel {
       b.type = "button";
       b.id = id;
       b.textContent = text;
-      b.title = title;
+      attachTooltip(b, title, document.body);
       b.addEventListener("click", () => void this.set({ opacity: { ...values } }));
       return b;
     };
@@ -164,6 +226,10 @@ export class DisplayPanel {
       this.hidden,
       sub("Net colors"),
       this.netColors.el,
+      sub("Draw as outlines"),
+      this.outlines.el,
+      sub("Zones"),
+      this.zones.el,
       opacityHead,
       sliders,
     );
@@ -254,6 +320,13 @@ export class DisplayPanel {
     };
   }
 
+  /** pcbnew's Sketch Tracks (K). */
+  async toggleTrackOutlines() {
+    const outlines = { ...this.settings.outlines, tracks: !this.settings.outlines.tracks };
+    await this.set({ outlines });
+    return outlines.tracks;
+  }
+
   /** Draw with the settings (at start, from the view state). */
   async init() {
     const { hiddenNetclasses: _, ...viewer } = this.settings;
@@ -265,6 +338,8 @@ export class DisplayPanel {
     if (change.highContrast) this.contrast.set(change.highContrast);
     if (change.ratsnestMode) this.ratsnest.set(change.ratsnestMode);
     if (change.netColorMode) this.netColors.set(change.netColorMode);
+    if (change.outlines) this.outlines.set(change.outlines);
+    if (change.zoneFills !== undefined) this.zones.set(change.zoneFills ? "fills" : "outlines");
     if (change.opacity) {
       for (const [k, s] of this.sliders) s.set(this.settings.opacity[k], false, false);
       this.syncOpacityPresets();

@@ -46,6 +46,7 @@
  *   viewerPixels(v) -> Uint8Array view of the RGBA frame in the wasm heap (copy it out before the
  *                      next call into the core: the view is invalidated by heap growth)
  *   viewerFrameStats(v), viewerLayers(v) -> JSON; viewerSetLayerVisible(v, layer, on)
+ *   builtinLayerPresets() -> JSON (saved_views.h)
  *   viewerPreviewLayer(v, layer | -1) (a hidden layer drawn faintly)
  *   viewerHitTest(v, sx, sy) -> JSON | "null" (what a click there selects first, selection.h);
  *   viewerHighlightNet(v, net); viewerHighlight(v) -> JSON; viewerConfigure(v, json)
@@ -239,6 +240,7 @@
 #include "reference_image_properties.h"
 #include "barcode_properties.h"
 #include "pcb_exports.h"
+#include "saved_views.h"
 #include "selection.h"
 #include "viewer.h"
 #include "zones.h"
@@ -759,6 +761,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "viewerBackend", &viewerBackend );
     emscripten::function( "viewerFree", &viewerFree );
     emscripten::function( "viewerResize", &viewerResize );
+    emscripten::function( "builtinLayerPresets", &SHAREDCOPPER::BuiltinLayerPresets );
     emscripten::function( "viewerZoomFit", &viewerZoomFit );
     emscripten::function( "viewerPan", &viewerPan );
     emscripten::function( "viewerZoom", &viewerZoom );

@@ -14,7 +14,7 @@
 // remember. A board uploaded again gets a new id, and starts from the defaults.
 
 import { currentAccount } from "./account";
-import type { HighContrastMode, NetColorMode, ObjectOpacity, RatsnestMode, Renderer, SelectionFilter } from "./protocol";
+import type { HighContrastMode, NetColorMode, ObjectOpacity, Outlines, RatsnestMode, Renderer, SelectionFilter } from "./protocol";
 import type { PersonalKind } from "./thumbnail-kinds";
 import type { ThemePrefs } from "./theme";
 import type { View3DState } from "./view3d/pane";
@@ -23,6 +23,11 @@ import type { Beside, ViewMode } from "./views";
 export interface ViewState {
   /** Board layers by KiCad's canonical name ("F.Cu"), object toggles by their name ("Tracks"). */
   layers?: Record<string, boolean>;
+  /** Seen from the back (.kicad_prl's flip_board_view). */
+  flipped?: boolean;
+  /** What is drawn as outlines, and whether zones show their fills. */
+  outlines?: Outlines;
+  zoneFills?: boolean;
   opacity?: ObjectOpacity;
   highContrast?: HighContrastMode;
   ratsnestMode?: RatsnestMode;

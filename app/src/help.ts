@@ -18,6 +18,7 @@ export const HELP = {
   "text-graphics": "board-editor#edit-text-and-graphics-properties",
   "track-via": "board-editor#edit-track-and-via-properties",
   "track-via-sizes": "board-editor#track-and-via-sizes",
+  "saved-views": "board-editor#presets-and-viewports",
   "layer-pairs": "board-editor#layer-pairs",
   "net-colors": "board-editor#net-colors-and-the-ratsnest",
   teardrops: "board-editor#edit-teardrops",

@@ -11,6 +11,7 @@ import type { GerberRequests } from "./gerber/types";
 import { Frames, newCanvas, type CanvasCore, type CanvasState } from "./frames";
 import { isDrawingSheet } from "./libraries";
 import { fetchWasm } from "./wasm-fetch";
+import type { LayerPreset } from "./layer-presets";
 import type {
   BoardRenderImage,
   BoardStats,
@@ -100,6 +101,7 @@ interface KiCadCore extends CanvasCore {
   viewerCreateGpu(board: number, width: number, height: number, canvasKey: number): number;
   viewerGpuError(): string;
   viewerLayers(viewer: number): string;
+  builtinLayerPresets(): string;
   viewerSetLayerVisible(viewer: number, layer: number, visible: boolean): void;
   viewerPreviewLayer(viewer: number, layer: number): void;
   viewerHitTest(viewer: number, x: number, y: number): string;
@@ -2193,6 +2195,10 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
 
   "sharedcopper.viewer.v1.Layers"(p) {
     return { layers: layers(surfaceOf(p)) };
+  },
+
+  "sharedcopper.viewer.v1.LayerPresets"() {
+    return { presets: JSON.parse(need().builtinLayerPresets()) as LayerPreset[] };
   },
 
   "sharedcopper.viewer.v1.SetLayerVisible"(p) {

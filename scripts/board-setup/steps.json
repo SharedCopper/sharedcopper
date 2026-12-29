@@ -132,6 +132,14 @@
     { "by": "b", "do": "boardEmbed", "name": "drawing.pdf", "data": "JVBERi0xLjQKJSVFT0YK" },
     { "by": "b", "do": "undo" },
     { "by": "a", "do": "boardOnly", "kiid": "board-embedded-files", "changes": { "/embedded_fonts": true } },
+    { "by": "a", "do": "boardOnly", "kiid": "board-layer-presets", "changes": { "/presets/Bottom side": { "layers": ["B.Cu", "Edge.Cuts", "B.Silkscreen"], "objects": { "tracks": true, "vias": false }, "flip": true, "active": "B.Cu" } } },
+    { "by": "b", "do": "boardOnly", "kiid": "board-layer-presets", "changes": { "/presets/A \"quoted\" one": { "layers": ["F.Cu"], "objects": {}, "flip": false } } },
+    { "by": "b", "do": "boardOnly", "kiid": "board-layer-presets", "changes": { "/presets/Bottom side": null } },
+    { "by": "b", "do": "undo" },
+    { "by": "a", "do": "boardOnly", "kiid": "board-layer-presets", "changes": { "/presets/Front Layers": { "layers": ["F.Cu"], "objects": {}, "flip": false } }, "expectFail": true },
+    { "by": "a", "do": "boardOnly", "kiid": "board-viewports", "changes": { "/viewports/Connector": { "x": 100000000, "y": 50000000, "w": 40000000, "h": 30000000 } } },
+    { "by": "b", "do": "boardOnly", "kiid": "board-viewports", "changes": { "/viewports/From the back": { "x": 140000000, "y": 50000000, "w": -40000000, "h": 30000000 } } },
+    { "by": "b", "do": "boardOnly", "kiid": "board-viewports", "changes": { "/viewports/Nothing": { "x": 0, "y": 0, "w": 0, "h": 1000000 } }, "expectFail": true },
     { "by": "a", "do": "piecesState" },
     { "by": "a", "do": "drc" }
   ]

@@ -32,6 +32,7 @@
  *                              already is refused, as one naming a layer that is not one of the board's copper
  *                              layers, or one layer twice. Edits set its fields ("/pairs/<key>/name", null to
  *                              unname; "/pairs/<key>/enabled"); a delete sets "/pairs/<key>" to null.
+ *   "board-layer-presets" and "board-viewports": the Appearance panel's (saved_views.h)
  * and the pages kept in the board file (board_file_setup.h): "board-stackup", "board-layers",
  * "board-finish", "board-mask-paste", "board-drill-chart" (and "board-formatting"'s dashed lines and
  * "board-zones"' hatch offsets).

@@ -658,8 +658,8 @@ export class BoardContextMenu {
       ],
       onChoose: (id) => {
         if (!placeTool.pending) return;
-        if (id === "rot-ccw") placeTool.pending.rotation = (placeTool.pending.rotation + rotationAngle()) % 360;
-        else if (id === "rot-cw") placeTool.pending.rotation = (placeTool.pending.rotation + 360 - rotationAngle()) % 360;
+        if (id === "rot-ccw") placeTool.rotate(rotationAngle());
+        else if (id === "rot-cw") placeTool.rotate(-rotationAngle());
         else if (id === "flip") placeTool.pending.back = !placeTool.pending.back;
         else if (id === "cancel") placeTool.cancel();
       },

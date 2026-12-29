@@ -34,6 +34,7 @@
 //   G8  Trim Shape: a line cut off at the one that crosses it
 //   G9  the lasso around a pad, and that pad's number up; a rule area at right angles, a corner of it in the table; a
 //       barcode
+//   G10 Flip View: a pad picked where it is seen, and turned as seen; pads and graphics as outlines; for Alice alone
 //   D1  Footprint Properties, and someone else's change meanwhile; what is refused
 //   D2  3D models, one embedded, with their offsets; an extruded body
 //   D3  net ties, jumper groups, a stackup, and private layers
@@ -637,7 +638,7 @@ try {
     await alice.page.click("#redo");
     await until(async () => (await numbers(bob, "Pads")) === "1,2,3");
     step("P1 pads go where the clicks are, with the next numbers; R turns the one that follows the pointer; undo", {
-      bar: bar.startsWith("Select,Add Pad,Add Through-Hole Pad,Add SMD Pad,Add NPTH Pad,Add Paste Aperture Pad,Draw Rule Areas,Draw Lines,") && bar.endsWith(",Measure Tool"),
+      bar: bar.startsWith("Select,Lasso Select,Add Pad,Add Through-Hole Pad,Add SMD Pad,Add NPTH Pad,Add Paste Aperture Pad,Draw Rule Areas,Draw Lines,") && bar.endsWith(",Measure Tool"),
       beside: beside === "Pad Table…,Renumber Pads…,Grid: 0.5 mm",
       on: on === "true",
       says: !!says,
@@ -1539,6 +1540,31 @@ try {
     }, { were, pads: await numbers(bob, "Newer"), zone: await itemsOf(bob, "Newer", "zone") });
   }
 
+  // G10 the footprint from the back
+  if (runs("G10")) {
+    await makeFootprint([alice, bob], "Flipped", "smd", 3, 1800);
+    const page = alice.page;
+    const mirrored = (p) => ev(p, () => window.sharedcopperLibrary.view.mirrored);
+    await page.locator(".lib-layer-view .chip", { hasText: "Flip View" }).click();
+    const flipped = await until(() => mirrored(alice), 5000);
+    const chip = page.locator(".statusbar .status-toggle", { hasText: "Flipped view" });
+    const said = await chip.isVisible();
+    const sides = [(await at(alice, 0, 0)).x, (await at(alice, 5.08, 0)).x];
+    await pickPad(alice, "Flipped", "3");
+    await page.keyboard.press("r");
+    // (counterclockwise as seen is clockwise on the board)
+    const angle = async () => (await itemsOf(bob, "Flipped", "pad")).map((e) => Number(e.at[2] ?? 0)).filter((a) => a)[0];
+    const turned = await until(async () => (await angle()) === 270);
+    await page.locator(".outline-chips .chip", { hasText: "Pads" }).click();
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: join(out, "flipped.png") });
+    const outlined = (await page.locator(".outline-chips .chip", { hasText: "Pads" }).getAttribute("aria-pressed")) === "true";
+    await page.locator(".outline-chips .chip", { hasText: "Pads" }).click();
+    await chip.click();
+    const back = (await until(async () => !(await mirrored(alice)), 5000)) && !(await chip.isVisible());
+    step("G10 Flip View: a pad picked and turned as seen, and pads as outlines, for one person", { flipped, said, sides: sides[0] > sides[1], turned, outlined, bob: !(await mirrored(bob)), back, converged: await converge([alice, bob]) }, { sides, angle: await angle() });
+  }
+
   // D1 Footprint Properties, by two people at once
   if (runs("D1")) {
     await makeFootprint([alice, bob], "Props", "smd", 2, 1700);
@@ -1791,7 +1817,7 @@ try {
     step("T12 a viewer sees the library and can't change it: in the page, through the socket, or with a file", {
       badge: controls.badge,
       controls: controls.add && controls.undo && controls.actions === LOOKS,
-      pads: pads.bar === "Select,Measure Tool" && pads.beside === "Pad Table…,Grid: 0.5 mm" && pads.panel === 0 && pads.same,
+      pads: pads.bar === "Select,Lasso Select,Measure Tool" && pads.beside === "Pad Table…,Grid: 0.5 mm" && pads.panel === 0 && pads.same,
       edit: /read-only/.test(edit),
       socket: socket.includes("welcome") && socket.includes("reject"),
       upload: bad.status === 403,

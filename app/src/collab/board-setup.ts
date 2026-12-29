@@ -148,6 +148,9 @@ const TUNING_KINDS = [
 /** "A", "A and B", "A, B, and C". */
 const listed = (names: string[]) => new Intl.ListFormat("en", { type: "conjunction" }).format(names);
 
+/** Pieces of the project that other parts of the page edit. */
+type NoPage = "board-layer-pairs" | "board-layer-presets" | "board-viewports";
+
 export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
   /** The project's schematic session, once the project page has opened it (null: a board alone). */
   private schematic: CollabSession | null = null;
@@ -254,8 +257,9 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
 
   protected fill(page: BoardSetupPage): HTMLElement[] {
     const sch = !!this.schematic;
-    // (the layer pair presets have no page: Set Layer Pair edits them, layer-pairs.ts)
-    const fill: Record<Exclude<BoardSetupPage, "board-layer-pairs">, () => HTMLElement[]> = {
+    // (the layer pair presets have no page: Set Layer Pair edits them, layer-pairs.ts; nor have the Layers panel's saved
+    // presets and viewports, saved-views.ts)
+    const fill: Record<Exclude<BoardSetupPage, NoPage>, () => HTMLElement[]> = {
       "net-settings": () =>
         this.netClassesPage(
           [
@@ -284,7 +288,7 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
       "design-rules": () => this.rulesPage(),
       "board-severities": () => this.severityPage(this.severities),
     };
-    return page === "board-layer-pairs" ? [] : fill[page]();
+    return page === "board-layer-pairs" || page === "board-layer-presets" || page === "board-viewports" ? [] : fill[page]();
   }
 
   // ---- Controls

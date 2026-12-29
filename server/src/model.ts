@@ -103,6 +103,8 @@ export const PROJECT_PIECE_KIIDS = new Set([
   "board-tuning-profiles",
   "board-component-classes",
   "board-layer-pairs",
+  "board-layer-presets",
+  "board-viewports",
   // (the page's drawing sheet; its paper and title block are in the board file)
   "board-page",
 ]);

@@ -131,6 +131,8 @@ step inspect-smoke bash "$S/inspect/smoke.sh"
 step inspect bash "$S/inspect-test.sh" cairo webgpu
 step measure-smoke bash "$S/measure/smoke.sh"
 step measure bash "$S/measure-test.sh" cairo webgpu
+step saved-views-smoke bash "$S/saved-views/smoke.sh"
+step saved-views bash "$S/saved-views-test.sh" cairo webgpu
 step layer-pairs-smoke bash "$S/layer-pairs/smoke.sh"
 step layer-pairs bash "$S/layer-pairs-test.sh" cairo webgpu
 step net-colors-smoke bash "$S/net-colors/smoke.sh"

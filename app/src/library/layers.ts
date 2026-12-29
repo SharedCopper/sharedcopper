@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // The footprint editor's layers (the Layers and Objects tabs of KiCad's Appearance panel): a click on a layer's name
-// makes it the active one, where new graphics go, and its eye shows or hides it. Both are this page's own.
+// makes it the active one, where new graphics go, and its eye shows or hides it. Above them, Flip View and what is drawn
+// as outlines. All of it is this page's own.
 
+import type { CoreClient } from "../client";
+import { NO_OUTLINES, OutlineChips } from "../collab/display-panel";
 import { iconSvg } from "../icons";
 import { h } from "../pages/ui";
-import type { LayerInfo } from "../protocol";
+import type { LayerInfo, ViewerOptions } from "../protocol";
+import { attachTooltip } from "../tooltip";
 import type { BoardView } from "../view";
 
 const GROUPS: [title: string, kind: LayerInfo["kind"]][] = [
@@ -23,12 +27,34 @@ export class LayersPanel {
 
   constructor(
     host: HTMLElement,
+    client: CoreClient,
     private readonly view: BoardView,
     /** null: nothing is drawn here, and no layer is the active one. */
     private readonly pick: ((layer: number) => void) | null,
     private readonly failed: (e: unknown) => void,
+    /** In the status bar: before it goes "Flipped view" while the footprint is seen from the back. */
+    status: HTMLElement,
   ) {
-    host.append(this.list);
+    const configure = (options: ViewerOptions) =>
+      void client.request("sharedcopper.viewer.v1.Configure", { surface: "board", ...options }).catch(failed);
+    const flip = h("button", { type: "button", className: "chip", "aria-pressed": "false", text: "Flip View" });
+    const flipped = h("button", { type: "button", className: "status-toggle", "aria-pressed": "true", hidden: true, text: "Flipped view" });
+    for (const b of [flip, flipped]) {
+      b.addEventListener("click", () => {
+        const on = flip.getAttribute("aria-pressed") !== "true";
+        flip.setAttribute("aria-pressed", String(on));
+        flipped.hidden = !on;
+        configure({ flip: on });
+      });
+    }
+    attachTooltip(flip, "See the footprint from the back, or turn it to the front again", document.body);
+    attachTooltip(flipped, "You're seeing the footprint from the back. Click to turn it to the front", document.body, "above");
+    status.before(flipped);
+    const outlines = new OutlineChips(NO_OUTLINES, (o) => configure({ outlines: o }), ["pads", "graphics", "text"]);
+    host.append(
+      h("div", { className: "lib-layer-view lib-layer-group" }, flip, h("h3", { text: "Draw as outlines" }), outlines.el),
+      this.list,
+    );
   }
 
   /** The layers there are now (a footprint has its own copper and user layers). */

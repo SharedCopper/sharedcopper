@@ -2271,7 +2271,7 @@ std::string SHAREDCOPPER::BoardProjectPieceSet( int aBoard, const std::string& a
     // completes or renumbers, as tuning profiles, component classes and layer pairs, differ by design)
     if( !ProjectPieceIs( kiid ) && kiid != "board-tuning-profiles" && kiid != "board-component-classes"
         && kiid != "board-drc-exclusions" && kiid != "board-layer-pairs"
-        && kiid != "board-embedded-files" )
+        && kiid != "board-embedded-files" && kiid != "board-layer-presets" )
     {
         for( const auto& [pointer, value] : in["changes"].items() )
         {

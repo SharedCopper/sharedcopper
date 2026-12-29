@@ -53,6 +53,8 @@ import { ConstraintTool, constraintMenu } from "./constraints";
 import { ConstraintsPanel } from "./constraints-panel";
 import { MeasureTool } from "./measure";
 import { LayerPairs } from "./layer-pairs";
+import { SavedViews } from "./saved-views";
+import type { LayerPreset } from "../layer-presets";
 import { escape as escapePointer, NO_COLOR } from "../setup/panel";
 import { TextPropertiesDialog } from "./text-dialog";
 import { ViaStitchPropertiesDialog } from "./via-stitch-dialog";
@@ -150,7 +152,16 @@ export interface CollabPage {
   /** Layer and object visibility by key (canonical layer name, or "object:<name>"). */
   layerVisibility(): Record<string, boolean>;
   applyLayerVisibility(saved: Record<string, boolean>): Promise<void>;
-  /** Called after the user shows or hides layers in the layer list. */
+  /** Whether the board is seen from the back (KiCad's Flip Board View). */
+  flipped(): boolean;
+  setFlipped(on: boolean): Promise<void>;
+  /** KiCad's own layer presets. */
+  layerPresets(): Promise<LayerPreset[]>;
+  /** Show the layers, the objects, and the side a preset has. */
+  showPreset(p: LayerPreset): Promise<void>;
+  /** What the All, Front, and Back buttons do. */
+  setPresetApplier(fn: (p: LayerPreset) => Promise<void>): void;
+  /** Called after the user shows or hides layers in the layer list, or flips the view. */
   setLayersListener(fn: () => void): void;
   /** Draw with this renderer (a board's remembered choice). */
   useRenderer(r: Renderer): void;
@@ -1107,6 +1118,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     onMessage: (text) => page.status(text),
     onSelection: () => void tool.refresh(),
     onTuningSettings: () => tuningDialog.open(drawing.state.tuning),
+    flippedView: () => view.mirrored,
     // pcbnew's dialog of the new text, text box or table, before it is placed (a new leader's, after)
     onDialog: (d, submit) =>
       d.kind === "viaStitch"
@@ -2127,6 +2139,12 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       void commands.command("swap");
       return;
     }
+    // pcbnew's Sketch Tracks (K)
+    if (k === "k" && !mod && !e.altKey && !e.shiftKey) {
+      e.preventDefault();
+      void display.toggleTrackOutlines().then((on) => page.status(on ? "Tracks are drawn as outlines. Press K to fill them again" : "Tracks are filled"));
+      return;
+    }
     // pcbnew's Switch Track Width to Next / Previous (W / Shift+W) and Increase / Decrease Via Size (' / \):
     // selected tracks or vias change size (one commit); with none selected, the router's next size
     if (toolName === "select" && !mod && !e.altKey && (k === "w" || ((e.key === "'" || e.key === "\\") && !e.shiftKey))) {
@@ -2241,8 +2259,25 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   mcad.render();
   proposals.render();
   if (!collapsed["history-panel"]) void history.open();
+  if (saved.flipped) await page.setFlipped(true);
   if (saved.layers) await page.applyLayerVisibility(saved.layers);
-  page.setLayersListener(() => viewState.patch({ layers: page.layerVisibility() }));
+  page.setLayersListener(() => viewState.patch({ layers: page.layerVisibility(), flipped: page.flipped() }));
+  const savedViews = new SavedViews({
+    client: page.client,
+    session,
+    view,
+    stage: page.stage,
+    presetsButton: $<HTMLButtonElement>("layer-presets"),
+    viewportsButton: $<HTMLButtonElement>("viewports"),
+    builtins: await page.layerPresets(),
+    flipped: page.flipped,
+    show: page.showPreset,
+    activeLayer: () => route.activeLayer,
+    activate: async (layer) => void (await route.switchLayer(layer)),
+    readOnly: () => watchOnly,
+    status: page.status,
+  });
+  page.setPresetApplier((p) => savedViews.apply(p));
   await layerPairs.restore();
   if (saved.activeLayer) {
     const l = view.layers.find((x) => x.kind === "copper" && x.canonical === saved.activeLayer);
