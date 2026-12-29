@@ -137,8 +137,8 @@ export class DesignBlockLibrary {
   }
 
   /** Change what @a block says about itself, its name included. */
-  async describe(block: DesignBlock, info: DesignBlockInfo) {
-    const place = this.placeOf(block)!;
+  async describe(listed: DesignBlock, info: DesignBlockInfo) {
+    const { place, block } = await this.now(listed);
     const files = new Map([[fileOf(place.path, info.name, "info"), encode(await this.meta(info))]]);
     const remove: string[] = [];
     if (info.name !== block.name) {
@@ -148,9 +148,18 @@ export class DesignBlockLibrary {
     if (!(await this.write(block.scope, files, remove, {}))) throw new Error(BUSY);
   }
 
-  async remove(block: DesignBlock) {
-    const place = this.placeOf(block)!;
+  async remove(listed: DesignBlock) {
+    const { place, block } = await this.now(listed);
     if (!(await this.write(block.scope, new Map(), this.filesOf(place, block), {}))) throw new Error(BUSY);
+  }
+
+  /** @a listed as it is now: someone may have given it its other half, which must come along. */
+  private async now(listed: DesignBlock) {
+    await this.refresh();
+    const place = this.placeOf(listed);
+    const block = place && this.at(place, listed.name);
+    if (!block) throw new Error(`${listed.lib}:${listed.name} is no longer there.`);
+    return { place, block };
   }
 
   /** (A folder without its .json is a block too) */

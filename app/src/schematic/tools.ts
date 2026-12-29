@@ -383,8 +383,12 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
 
   /** Place a design block's sheet as a paste is placed; @a keep: another one after each, until Esc. */
   async placeBlock(block: DesignBlockPlacement, keep: boolean) {
+    if (this.moving) return;
+    // (set first: a click can drop it before the core has it)
+    const again = keep ? () => this.placeBlock(block, keep) : null;
+    this.again = again;
     const placed = await this.startPasteMove((at) => this.core.request("sharedcopper.schclip.v1.Block", { ...block, x: at.x, y: at.y }));
-    if (placed && keep) this.again = () => this.placeBlock(block, keep);
+    if (!placed && this.again === again) this.again = null;
   }
 
   private async startPasteMove(begin: (at: Point) => Promise<SchSelectionResult & { error?: string; messages?: string[] }>) {

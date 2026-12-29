@@ -959,28 +959,30 @@ struct DRAG
 };
 
 
-/// Take a held paste's items off the board again (Esc before the drop, as pcbnew's paste reverts its
-/// commit): nothing was sent, so the ops of the removal are dropped too.
+/// Take a held paste back (Esc before the drop, as pcbnew's paste reverts its commit). Nothing was sent, so the board
+/// must be as it was: what the paste changed besides (the teardrops where it landed) is put back as well, which a
+/// removal of the items as an edit would only make anew.
 void removePasted( int aBoard, const json& aPasted )
 {
-    BOARD*        board = SHAREDCOPPER::GetBoard( aBoard );
-    TOOL_MANAGER* tools = SHAREDCOPPER::GetToolManager( aBoard );
-
-    if( !board || !tools || !aPasted.is_array() )
+    if( !aPasted.is_array() )
         return;
 
-    CAPTURE_COMMIT commit( tools );
+    json inverse = json::array();
 
-    for( const json& op : aPasted )
+    for( auto op = aPasted.rbegin(); op != aPasted.rend(); ++op )
     {
-        if( op.value( "kind", "" ) != "add" )
-            continue;
+        const std::string kind = op->value( "kind", "" );
 
-        if( BOARD_ITEM* item = resolveTop( board, op.value( "kiid", "" ) ) )
-            commit.Remove( item );
+        if( kind == "add" )
+            inverse.push_back( { { "kind", "remove" }, { "kiid", op->at( "kiid" ) } } );
+        else
+            inverse.push_back( { { "kind", kind == "remove" ? "add" : "modify" }, { "kiid", op->at( "kiid" ) }, { "state", op->at( "before" ) } } );
     }
 
-    pushCaptured( aBoard, commit, wxS( "Cancel paste" ) );
+    const json done = json::parse( SHAREDCOPPER::CollabApply( aBoard, inverse.dump(), false ), nullptr, false );
+
+    if( !done.is_object() || !done.value( "ok", false ) )
+        wxLogError( wxS( "Cancel paste: %s" ), wxString::FromUTF8( done.is_object() ? done.value( "error", "" ) : "" ) );
 }
 
 

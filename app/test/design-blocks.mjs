@@ -28,7 +28,7 @@ const SAVE = "#block-save";
 const opened = (p, id) => p.page.waitForSelector(`${id}[open]`, { timeout: 60000 });
 const gone = (p, id) => p.page.waitForFunction((d) => !document.querySelector(`${d}[open]`), id, { timeout: 60000 });
 const field = (p, id, label) => p.page.locator(`${id} label.field`, { hasText: label }).locator("input");
-const button = (p, id, text) => p.page.click(`${id} button:text-is("${text}")`);
+const button = (p, id, text) => p.page.click(`${id} button:text-is("${text}"):visible`);
 const mode = (p, m) => ev(p, (x) => window.sharedcopper.project.setMode(x), m);
 /** The project's and the user's blocks: "Library:Block" -> [description, has a sheet, has a layout]. */
 const blocks = (p) =>
@@ -148,10 +148,10 @@ try {
     await alice.page.fill(`${CHOOSER.sheet} input[type=search]`, "emi");
     const c = await chooser(alice, "sheet");
     await shot(alice, "s2-place");
+    const n = (await items(alice, "SCH_SYMBOL")).length; // (before the block is in hand)
     await alice.page.click(`${CHOOSER.sheet} [role=radio][data-value=group]`);
     await alice.page.keyboard.press("Enter");
     await gone(alice, CHOOSER.sheet);
-    const n = (await items(alice, "SCH_SYMBOL")).length;
     await alice.page.waitForFunction(() => window.sharedcopper.project.tools.holding, null, { timeout: 30000 });
     const sent = await change(alice, "sheet", () => clickAt(alice, "#sch-canvas", 0.7, 0.3));
     const now = (await items(alice, "SCH_SYMBOL")).length;
@@ -204,6 +204,7 @@ try {
     }, kiid);
     await alice.page.mouse.click(at[0], at[1], { button: "right" });
   };
+  let layout; // B1's two footprints, and their group
   // B1 (B2 and B3 need its layout)
   if (runs("B1|B2|B3")) {
     await mode(alice, "board");
@@ -227,6 +228,8 @@ try {
       linked: (await until(async () => same(await boardLinks(alice), ["Blocks:Filter"]))) === true,
       converged: await converged(alice, bob),
     }, { says, label, kept, his });
+    const groups = await ev(alice, () => window.sharedcopper.client.request("sharedcopper.board.v1.List", { class: "*" }).then((r) => r.items.filter((i) => i.class === "PCB_GROUP").map((i) => i.kiid)));
+    layout = { group: groups[0], parts: two };
   }
 
   if (runs("B2")) {
@@ -256,10 +259,7 @@ try {
 
   if (runs("B3")) {
     // B1's group is linked to the block its layout came from
-    const { group, parts } = await ev(alice, async () => {
-      const list = (c) => window.sharedcopper.client.request("sharedcopper.board.v1.List", { class: c }).then((r) => r.items.map((i) => i.kiid));
-      return { group: (await list("PCB_GROUP"))[0], parts: (await list("FOOTPRINT")).slice(0, 2) };
-    });
+    const { group, parts } = layout;
     const apart = (p) =>
       ev(p, async ([a, b]) => {
         const [i, j] = await Promise.all([a, b].map((kiid) => window.sharedcopper.client.request("sharedcopper.edit.v1.ItemInfo", { kiid }).then((r) => r.info)));

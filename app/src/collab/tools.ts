@@ -568,6 +568,9 @@ export class SelectMoveTool implements ToolHandler {
   /** After what follows the pointer is dropped: place another one (placeBlock()). */
   private again: ((at: Point) => Promise<unknown>) | null = null;
 
+  /** The design block that follows the pointer, as the status names it. */
+  private placed: string | null = null;
+
   /** Items follow the pointer. */
   get holding() {
     return !!(this.drag || this.rdrag);
@@ -630,12 +633,20 @@ export class SelectMoveTool implements ToolHandler {
     const { again } = this;
     this.again = null;
     await this.dragEnd(world);
-    await again?.(this.pointer);
+    if (again) await again(this.pointer);
+    else this.placingOver((block) => `Placed ${block}`);
+  }
+
+  /** Nothing of a design block follows the pointer any more: the status says so instead of what to do with it. */
+  private placingOver(say: (block: string) => string) {
+    if (this.placed) this.callbacks.onMessage?.(say(this.placed));
+    this.placed = null;
   }
 
   private async cancelKeyboardDrag() {
     this.kbd = null;
     this.again = null;
+    this.placingOver(() => "");
     const d = this.drag;
     if (d) {
       this.drag = null;
@@ -748,8 +759,14 @@ export class SelectMoveTool implements ToolHandler {
   /** Place a design block's layout as a paste is placed; @a keep: another one after each, until Esc. */
   async placeBlock(block: DesignBlockPlacement, keep: boolean, at: Point = this.pointer) {
     if (this.drag || this.rdrag || this.kbd) return null;
+    // (set first: a click can drop it before the core has it)
+    const again = keep ? (to: Point) => this.placeBlock(block, keep, to) : null;
+    this.again = again;
     const r = await this.placing(at, `place ${block.name}`, (p) => this.core.request("sharedcopper.edit.v1.BlockDrag", { ...block, x: p.x, y: p.y }));
-    if (r.ok && keep) this.again = (to) => this.placeBlock(block, keep, to);
+    if (!r.ok && this.again === again) this.again = null;
+    if (!r.ok || !this.drag) return r;
+    this.placed = `${block.lib}:${block.name}`;
+    this.callbacks.onMessage?.(`Placing ${this.placed}: click to place (R rotate, F flip, Esc ${keep ? "when done" : "cancel"})`);
     return r;
   }
 

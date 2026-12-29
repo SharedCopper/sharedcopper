@@ -157,6 +157,18 @@ a.brand {
   flex: none;
 }
 
+/* (the editor's header on a laptop: the logo alone, so its tools stay on one row) */
+@media (max-width: 1480px) {
+  .brand-name {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
 .brand-mark {
   width: 19px;
   height: 19px;

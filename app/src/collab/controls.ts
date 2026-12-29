@@ -72,6 +72,13 @@ export class Segmented<T extends string> {
       b.textContent = text;
       b.addEventListener("click", () => this.set(v, true));
       b.addEventListener("keydown", (e) => {
+        // In a dialog Enter is its main button, as on a native radio button (Space chooses)
+        const main = e.key === "Enter" && b.closest("form")?.querySelector<HTMLButtonElement>('button[type="submit"]');
+        if (main) {
+          e.preventDefault();
+          if (!e.repeat) main.click();
+          return;
+        }
         const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
         if (!step) return;
         e.preventDefault();

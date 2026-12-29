@@ -165,14 +165,18 @@ export class BoardContextMenu {
   async openSelect(world: Point, css: Point) {
     const { client, tool, view } = this.deps;
     tool.menu.cancel();
+    await tool.settledSelection();
     const { items: candidates } = await client.request("sharedcopper.select.v1.Candidates", { x: world.x, y: world.y });
 
-    // If right-clicking an unselected item, select the top candidate (like KiCad pcbnew). A right-click
+    // A right-click on something that isn't selected selects it (the top candidate). A right-click
     // inside the last box selection's area keeps that area for "Restore Area to Version…" (on a board
     // under a filled zone, the click lands on the zone).
-    const a = tool.lastArea;
-    const inArea = a && world.x >= a[0] && world.x <= a[0] + a[2] && world.y >= a[1] && world.y <= a[1] + a[3] ? a : null;
-    const hitInSelection = candidates.some((c: HitItem) => [c.uuid, c.top, c.group].some((id) => id && tool.selection.includes(id)));
+    const inside = ([x, y, w, h]: [number, number, number, number]) => world.x >= x && world.x <= x + w && world.y >= y && world.y <= y + h;
+    const inArea = tool.lastArea && inside(tool.lastArea) ? tool.lastArea : null;
+    // (a track under a selected part is the candidate, not the part: the selection stays anyway)
+    const hitInSelection =
+      candidates.some((c: HitItem) => [c.uuid, c.top, c.group].some((id) => id && tool.selection.includes(id))) ||
+      tool.selectedItems.some((i) => (i.class === "FOOTPRINT" || i.class === "PCB_GROUP") && inside(i.bbox));
     if (candidates.length > 0 && !hitInSelection) {
       await tool.select([candidates[0].group ?? candidates[0].uuid]);
       await tool.settledSelection();

@@ -1019,8 +1019,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     if (!pick) return;
     setTool("select");
     const { lib, name, group, keep } = pick;
-    const r = await tool.placeBlock({ lib, name, group }, keep, page.coords.last ?? tool.pointer);
-    if (r?.ok) page.status(`Placing ${lib}:${name}: click to place (R rotate, F flip, Esc ${keep ? "when done" : "cancel"})`);
+    await tool.placeBlock({ lib, name, group }, keep, page.coords.last ?? tool.pointer);
   };
 
   // ---- pcbnew's drawing tools (lines, arcs, rectangles, circles, polygons, curves): the toolbar's

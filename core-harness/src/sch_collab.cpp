@@ -482,6 +482,10 @@ std::unique_ptr<SCH_ITEM> parseProto( SCH_SCREEN* aContainer, const std::string&
     created.release();
     std::unique_ptr<SCH_ITEM> owned( item );
 
+    // (a group finds the schematic its members are in through its parent, and refuses without one)
+    if( owned->Type() == SCH_GROUP_T )
+        owned->SetParent( aContainer );
+
     if( !owned->Deserialize( any ) )
     {
         *aError = "could not deserialize " + utf8( owned->GetClass() );
