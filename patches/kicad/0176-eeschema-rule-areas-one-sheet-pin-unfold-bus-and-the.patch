@@ -1,0 +1,1014 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 29 Dec 2026 10:08:50 -0800
+Subject: [PATCH] eeschema: rule areas, one sheet pin, unfold bus and the lasso
+ as host steps
+
+A program that has the tools but no SCH_EDIT_FRAME drives them one event at a time.  RULE_AREA_CREATE_HELPER can hand
+the finished area to a callback instead of a frame.  SCH_DRAWING_TOOLS gets HostRuleArea*() and HostSheetPinBegin(), and
+SCH_LINE_WIRE_BUS_TOOL HostUnfoldBegin(), HostUnfoldRotate() and HostUnfolding().  doUnfoldBus() takes the bus and the
+commit from its caller, and BusMembers() lists a bus's nets for the menu and for a host's.
+
+The lasso's mode (inside or touching) and its preview are in lassoMode() and LassoUpdate(), which the tool's own loop
+uses too.
+
+Assisted-by: Claude Code
+---
+ eeschema/tools/rule_area_create_helper.cpp |  38 +++-
+ eeschema/tools/rule_area_create_helper.h   |  14 +-
+ eeschema/tools/sch_drawing_tools.cpp       | 209 +++++++++++++++--
+ eeschema/tools/sch_drawing_tools.h         |  27 ++-
+ eeschema/tools/sch_line_wire_bus_tool.cpp  | 251 ++++++++++++---------
+ eeschema/tools/sch_line_wire_bus_tool.h    |  28 ++-
+ eeschema/tools/sch_selection_tool.cpp      |  55 +++--
+ eeschema/tools/sch_selection_tool.h        |  12 +-
+ 8 files changed, 480 insertions(+), 154 deletions(-)
+
+diff --git a/eeschema/tools/rule_area_create_helper.cpp b/eeschema/tools/rule_area_create_helper.cpp
+index baaaed4d468936be0e095b8a03e9c79843401c67..301212dee68bde4d3fde7bf32a65f48ca3248de6 100644
+--- a/eeschema/tools/rule_area_create_helper.cpp
++++ b/eeschema/tools/rule_area_create_helper.cpp
+@@ -20,6 +20,7 @@
+ #include <core/spinlock.h>
+ #include <geometry/shape_poly_set.h>
+ #include <geometry/shape_line_chain.h>
++#include <gal/painter.h>
+ #include <sch_commit.h>
+ #include <sch_edit_frame.h>
+ #include <sch_rule_area.h>
+@@ -37,6 +38,17 @@ RULE_AREA_CREATE_HELPER::RULE_AREA_CREATE_HELPER( KIGFX::VIEW& aView, SCH_EDIT_F
+ }
+ 
+ 
++RULE_AREA_CREATE_HELPER::RULE_AREA_CREATE_HELPER( KIGFX::VIEW& aView, TOOL_MANAGER* aMgr,
++                                                  std::function<void( std::unique_ptr<SCH_RULE_AREA> )> aDrawn ) :
++        m_parentView( aView ),
++        m_frame( nullptr ),
++        m_drawn( std::move( aDrawn ) ),
++        m_toolManager( aMgr )
++{
++    m_parentView.Add( &m_previewItem );
++}
++
++
+ RULE_AREA_CREATE_HELPER::~RULE_AREA_CREATE_HELPER()
+ {
+     // remove the preview from the view
+@@ -57,6 +69,12 @@ std::unique_ptr<SCH_RULE_AREA> RULE_AREA_CREATE_HELPER::createNewRuleArea()
+ 
+ void RULE_AREA_CREATE_HELPER::commitRuleArea( std::unique_ptr<SCH_RULE_AREA> aRuleArea )
+ {
++    if( !m_frame )
++    {
++        m_drawn( std::move( aRuleArea ) );
++        return;
++    }
++
+     SCH_COMMIT commit( m_toolManager );
+ 
+     SCH_RULE_AREA* ruleArea = aRuleArea.release();
+@@ -76,13 +94,23 @@ bool RULE_AREA_CREATE_HELPER::OnFirstPoint( POLYGON_GEOM_MANAGER& aMgr )
+ 
+     if( m_rule_area )
+     {
+-        m_toolManager->RunAction( ACTIONS::selectionClear );
++        COLOR4D color;
++
++        if( m_frame )
++        {
++            m_toolManager->RunAction( ACTIONS::selectionClear );
+ 
+-        SCH_RENDER_SETTINGS renderSettings;
+-        COLOR_SETTINGS*     colorSettings = m_frame->GetColorSettings();
+-        renderSettings.LoadColors( colorSettings );
++            SCH_RENDER_SETTINGS renderSettings;
++            COLOR_SETTINGS*     colorSettings = m_frame->GetColorSettings();
++            renderSettings.LoadColors( colorSettings );
++
++            color = renderSettings.GetLayerColor( LAYER_RULE_AREAS );
++        }
++        else
++        {
++            color = m_parentView.GetPainter()->GetSettings()->GetLayerColor( LAYER_RULE_AREAS );
++        }
+ 
+-        COLOR4D color = renderSettings.GetLayerColor( LAYER_RULE_AREAS );
+         m_previewItem.SetLineColor( color );
+         m_previewItem.SetLeaderColor( color );
+         m_previewItem.SetFillColor( color.WithAlpha( 0.2 ) );
+diff --git a/eeschema/tools/rule_area_create_helper.h b/eeschema/tools/rule_area_create_helper.h
+index 2ea3b46f9a99c83a846df7268b0604decb1ee762..be012854f4661d247e87fbf66c528d157c1b025a 100644
+--- a/eeschema/tools/rule_area_create_helper.h
++++ b/eeschema/tools/rule_area_create_helper.h
+@@ -20,6 +20,9 @@
+ #ifndef EESCHEMA_TOOLS_RULE_CREATE_HELPER__H_
+ #define EESCHEMA_TOOLS_RULE_CREATE_HELPER__H_
+ 
++#include <functional>
++#include <memory>
++
+ #include <preview_items/polygon_geom_manager.h>
+ #include <preview_items/polygon_item.h>
+ #include "sch_rule_area.h"
+@@ -42,6 +45,12 @@ class RULE_AREA_CREATE_HELPER : public POLYGON_GEOM_MANAGER::CLIENT
+ public:
+     RULE_AREA_CREATE_HELPER( KIGFX::VIEW& aView, SCH_EDIT_FRAME* aFrame, TOOL_MANAGER* aMgr );
+ 
++    /**
++     * For a host with no frame, which takes the rule area once it is drawn.
++     */
++    RULE_AREA_CREATE_HELPER( KIGFX::VIEW& aView, TOOL_MANAGER* aMgr,
++                             std::function<void( std::unique_ptr<SCH_RULE_AREA> )> aDrawn );
++
+     virtual ~RULE_AREA_CREATE_HELPER();
+ 
+     SCH_RULE_AREA* GetRuleArea() const { return m_rule_area.get(); }
+@@ -76,9 +85,12 @@ private:
+     /// view that show the preview item
+     KIGFX::VIEW& m_parentView;
+ 
+-    /// The active schematic edit frame
++    /// The active schematic edit frame, or null
+     SCH_EDIT_FRAME* m_frame;
+ 
++    /// What takes the rule area where there is no frame
++    std::function<void( std::unique_ptr<SCH_RULE_AREA> )> m_drawn;
++
+     /// The rule area in progress
+     std::unique_ptr<SCH_RULE_AREA> m_rule_area;
+ 
+diff --git a/eeschema/tools/sch_drawing_tools.cpp b/eeschema/tools/sch_drawing_tools.cpp
+index 3dc8cd93d72623d4423365a03ae133bb060c4ce5..6cc1e393a48798244b0dc8864752bbf78f2f9f27 100644
+--- a/eeschema/tools/sch_drawing_tools.cpp
++++ b/eeschema/tools/sch_drawing_tools.cpp
+@@ -102,6 +102,32 @@ SCH_DRAWING_TOOLS::SCH_DRAWING_TOOLS() :
+ }
+ 
+ 
++/// A host's rule area in progress
++struct SCH_DRAWING_TOOLS::HOST_RULE_AREA
++{
++    std::unique_ptr<SCH_RULE_AREA>  drawn;
++    RULE_AREA_CREATE_HELPER         helper;
++    POLYGON_GEOM_MANAGER            geometry;
++    std::unique_ptr<EE_GRID_HELPER> grid;
++    VECTOR2I                        cursorPos;
++
++    HOST_RULE_AREA( KIGFX::VIEW& aView, TOOL_MANAGER* aMgr ) :
++            helper( aView, aMgr,
++                    [this]( std::unique_ptr<SCH_RULE_AREA> aRuleArea )
++                    {
++                        drawn = std::move( aRuleArea );
++                    } ),
++            geometry( helper )
++    {
++    }
++};
++
++
++SCH_DRAWING_TOOLS::~SCH_DRAWING_TOOLS()
++{
++}
++
++
+ bool SCH_DRAWING_TOOLS::Init()
+ {
+     SCH_TOOL_BASE::Init();
+@@ -3602,30 +3628,60 @@ SCH_ITEM* SCH_DRAWING_TOOLS::HostTwoClickBegin( int aLayer, const VECTOR2I& aPos
+         host->description = aLayer == LAYER_HIERLABEL ? _( "Add Hierarchical Label" ) : _( "Add Label" );
+     }
+ 
+-    cursorPos = host->grid->ResolveSnap( aPos, snapGrid, item ).position;
+-    host->item = item;
+-    host->cursorPos = cursorPos;
++    host->cursorPos = host->grid->ResolveSnap( aPos, snapGrid, item ).position;
++    m_hostTwoClick = std::move( host );
++    hostTwoClickHold( item );
++    return item;
++}
++
++
++SCH_ITEM* SCH_DRAWING_TOOLS::HostSheetPinBegin( SCH_SHEET* aSheet, const VECTOR2I& aPos, bool aSnap )
++{
++    HostTwoClickCancel();
++
++    SCH_HIERLABEL* label = importHierLabel( aSheet );
++
++    if( !label )
++        return nullptr;
++
++    toolClearSelection();
++
++    auto host = std::make_unique<HOST_TWO_CLICK>();
++    host->layer = LAYER_SHEETLABEL;
++    host->sheet = aSheet;
++    host->description = _( "Add Sheet Pin" );
++    host->grid = hostGrid( aSnap );
++    host->cursorPos = host->grid->ResolveSnap( aPos, GRID_CONNECTABLE, nullptr ).position;
++
++    SCH_ITEM* item = createNewSheetPinFromLabel( aSheet, host->cursorPos, label );
++
+     m_hostTwoClick = std::move( host );
++    hostTwoClickHold( item );
++    return item;
++}
++
+ 
++void SCH_DRAWING_TOOLS::hostTwoClickHold( SCH_ITEM* aItem )
++{
+     // prepItemForPlacement()
+-    item->SetPosition( cursorPos );
+-    item->SetFlags( IS_NEW | IS_MOVING );
++    m_hostTwoClick->item = aItem;
++    aItem->SetPosition( m_hostTwoClick->cursorPos );
++    aItem->SetFlags( IS_NEW | IS_MOVING );
+ 
+     // Not placed yet, so pass a nullptr screen reference
+-    item->AutoplaceFields( nullptr, AUTOPLACE_AUTO );
++    aItem->AutoplaceFields( nullptr, AUTOPLACE_AUTO );
+ 
+     m_view->ClearPreview();
+-    m_view->AddToPreview( item, false );
+-    item->RunOnChildren( [&]( SCH_ITEM* aChild )
+-                         {
+-                             m_view->AddToPreview( aChild, false );
+-                         },
+-                         RECURSE_MODE::NO_RECURSE );
++    m_view->AddToPreview( aItem, false );
++    aItem->RunOnChildren( [&]( SCH_ITEM* aChild )
++                          {
++                              m_view->AddToPreview( aChild, false );
++                          },
++                          RECURSE_MODE::NO_RECURSE );
+ 
+     m_selectionTool->ClearSelection( true );
+-    m_selectionTool->AddItemToSel( item, true /*quiet mode*/ );
++    m_selectionTool->AddItemToSel( aItem, true /*quiet mode*/ );
+     HostTwoClickRefresh();
+-    return item;
+ }
+ 
+ 
+@@ -3672,10 +3728,19 @@ bool SCH_DRAWING_TOOLS::HostTwoClickPlace( SCH_COMMIT* aCommit )
+     if( item->IsConnectable() )
+         toolAutoRotateItem( screen, item );
+ 
+-    toolKeepForRepeat( item );
++    if( SCH_SHEET* sheet = m_hostTwoClick->sheet )
++    {
++        // Sheet pins are owned by their parent sheet.
++        aCommit->Modify( sheet, screen );
++        sheet->AddPin( static_cast<SCH_SHEET_PIN*>( item ) );
++    }
++    else
++    {
++        toolKeepForRepeat( item );
+ 
+-    toolAddToScreen( item, screen );
+-    aCommit->Added( item, screen );
++        toolAddToScreen( item, screen );
++        aCommit->Added( item, screen );
++    }
+ 
+     item->AutoplaceFields( screen, AUTOPLACE_AUTO );
+ 
+@@ -4228,6 +4293,116 @@ SCH_BITMAP* SCH_DRAWING_TOOLS::HostImage() const
+ }
+ 
+ 
++void SCH_DRAWING_TOOLS::hostRuleAreaEvent( const VECTOR2I& aPos, bool aSnap )
++{
++    // The start of DrawRuleArea()'s loop for an event at aPos
++    HOST_RULE_AREA& host = *m_hostRuleArea;
++
++    host.grid->SetSnap( aSnap );
++    host.grid->SetUseGrid( getView()->GetGAL()->GetGridSnapping() );
++    host.cursorPos = host.grid->Align( aPos, GRID_HELPER_GRIDS::GRID_CONNECTABLE );
++    getViewControls()->ForceCursorPosition( true, host.cursorPos );
++
++    switch( toolSettings()->m_Drawing.line_mode )
++    {
++    case LINE_MODE_FREE: host.geometry.SetLeaderMode( LEADER_MODE::DIRECT ); break;
++    case LINE_MODE_90:   host.geometry.SetLeaderMode( LEADER_MODE::DEG90 );  break;
++    default:             host.geometry.SetLeaderMode( LEADER_MODE::DEG45 );  break;
++    }
++}
++
++
++void SCH_DRAWING_TOOLS::HostRuleAreaMotion( const VECTOR2I& aPos, bool aSnap )
++{
++    if( !m_hostRuleArea )
++        return;
++
++    hostRuleAreaEvent( aPos, aSnap );
++    m_hostRuleArea->geometry.SetCursorPosition( m_hostRuleArea->cursorPos );
++}
++
++
++bool SCH_DRAWING_TOOLS::HostRuleAreaClick( SCH_COMMIT* aCommit, const VECTOR2I& aPos, bool aSnap, bool aDouble )
++{
++    if( !m_hostRuleArea )
++    {
++        if( aDouble )
++            return false;
++
++        toolClearSelection();
++        m_hostRuleArea = std::make_unique<HOST_RULE_AREA>( *getView(), m_toolMgr );
++        m_hostRuleArea->grid = hostGrid( aSnap );
++    }
++
++    // (A click without a move before it is where the pointer is, too)
++    HostRuleAreaMotion( aPos, aSnap );
++
++    HOST_RULE_AREA& host = *m_hostRuleArea;
++
++    if( aDouble || host.geometry.NewPointClosesOutline( host.cursorPos ) )
++        return HostRuleAreaFinish( aCommit );
++
++    host.geometry.AddPoint( host.cursorPos );
++    return false;
++}
++
++
++bool SCH_DRAWING_TOOLS::HostRuleAreaFinish( SCH_COMMIT* aCommit )
++{
++    if( !m_hostRuleArea )
++        return false;
++
++    m_hostRuleArea->geometry.SetFinished();
++
++    std::unique_ptr<SCH_RULE_AREA> ruleArea = std::move( m_hostRuleArea->drawn );
++
++    HostRuleAreaCancel();
++
++    if( !ruleArea )
++        return false;
++
++    SCH_RULE_AREA* item = ruleArea.release();
++    aCommit->Add( item, toolScreen() );
++    m_selectionTool->AddItemToSel( item );
++    return true;
++}
++
++
++bool SCH_DRAWING_TOOLS::HostRuleAreaUndoPoint()
++{
++    if( !m_hostRuleArea )
++        return false;
++
++    HOST_RULE_AREA& host = *m_hostRuleArea;
++
++    if( host.geometry.PolygonPointCount() < 2 )
++    {
++        HostRuleAreaCancel();
++        return true;
++    }
++
++    host.geometry.DeleteLastCorner();
++    host.geometry.SetCursorPosition( host.cursorPos );
++    return true;
++}
++
++
++void SCH_DRAWING_TOOLS::HostRuleAreaCancel()
++{
++    if( !m_hostRuleArea )
++        return;
++
++    m_hostRuleArea.reset();
++    getViewControls()->ForceCursorPosition( false );
++}
++
++
++int SCH_DRAWING_TOOLS::HostRuleAreaPoints() const
++{
++    return m_hostRuleArea ? m_hostRuleArea->geometry.PolygonPointCount() : 0;
++}
++
++
+ void SCH_DRAWING_TOOLS::setTransitions()
+ {
+ #ifndef KICAD_WEB_CORE
+diff --git a/eeschema/tools/sch_drawing_tools.h b/eeschema/tools/sch_drawing_tools.h
+index 5b3f7dcdcc6b4374f8bdc52ade204bd09f13bed0..94465c5694ea2c338dd9622929d1ca241a0583f1 100644
+--- a/eeschema/tools/sch_drawing_tools.h
++++ b/eeschema/tools/sch_drawing_tools.h
+@@ -57,7 +57,7 @@ public:
+     };
+ 
+     SCH_DRAWING_TOOLS();
+-    ~SCH_DRAWING_TOOLS() override { }
++    ~SCH_DRAWING_TOOLS() override;
+ 
+     /// @copydoc TOOL_INTERACTIVE::Init()
+     bool Init() override;
+@@ -102,6 +102,11 @@ public:
+     /// The item then follows the pointer (selected, so rotate and mirror act on it).
+     SCH_ITEM* HostTwoClickBegin( int aLayer, const VECTOR2I& aPos, bool aSnap,
+                                  const std::function<bool( SCH_ITEM* )>& aEdit );
++
++    /// TwoClickPlace()'s sheet pin: the first of the hierarchical labels in @a aSheet that has no pin yet follows the
++    /// pointer along the sheet's edge, until HostTwoClickPlace() puts it into the sheet. Null when every label has one.
++    /// (The sheet must stay for as long: HostTwoClickCancel() before it goes.)
++    SCH_ITEM* HostSheetPinBegin( SCH_SHEET* aSheet, const VECTOR2I& aPos, bool aSnap );
+     void      HostTwoClickMotion( const VECTOR2I& aPos, bool aSnap );
+ 
+     /// Redraw the item where it is (after a rotate or mirror of it).
+@@ -162,12 +167,30 @@ public:
+     void        HostImageCancel();
+     SCH_BITMAP* HostImage() const;
+ 
++    /// DrawRuleArea() one event at a time: the first HostRuleAreaClick() starts the outline, the next ones add
++    /// corners. A click on the first corner, a double click (@a aDouble), or HostRuleAreaFinish() closes it: with
++    /// three corners or more the rule area is staged into @a aCommit and selected (true).
++    void HostRuleAreaMotion( const VECTOR2I& aPos, bool aSnap );
++    bool HostRuleAreaClick( SCH_COMMIT* aCommit, const VECTOR2I& aPos, bool aSnap, bool aDouble );
++    bool HostRuleAreaFinish( SCH_COMMIT* aCommit );
++
++    /// Take back the last corner; false if there was none.
++    bool HostRuleAreaUndoPoint();
++    void HostRuleAreaCancel();
++    int  HostRuleAreaPoints() const;
++
+ private:
+     /// The grid of a host's placement.
+     std::unique_ptr<EE_GRID_HELPER> hostGrid( bool aSnap ) const;
+ 
+     void hostSymbolAdd( SCH_SYMBOL* aSymbol, bool aAnnotate, bool aAutoplace );
+ 
++    /// HostTwoClickBegin()'s and HostSheetPinBegin()'s item in hand
++    void hostTwoClickHold( SCH_ITEM* aItem );
++
++    struct HOST_RULE_AREA;
++    void hostRuleAreaEvent( const VECTOR2I& aPos, bool aSnap );
++
+     enum class SINGLE_CLICK
+     {
+         NONE,
+@@ -250,6 +273,7 @@ private:
+     {
+         int                             layer = 0;
+         SCH_ITEM*                       item = nullptr;
++        SCH_SHEET*                      sheet = nullptr; ///< the sheet a pin goes into
+         wxString                        description;
+         VECTOR2I                        cursorPos;
+         std::unique_ptr<EE_GRID_HELPER> grid;
+@@ -291,6 +315,7 @@ private:
+     std::unique_ptr<HOST_SHEET>     m_hostSheet;
+     std::unique_ptr<HOST_TABLE>     m_hostTable;
+     std::unique_ptr<HOST_IMAGE>     m_hostImage;
++    std::unique_ptr<HOST_RULE_AREA> m_hostRuleArea;
+ };
+ 
+ #endif /* SCH_DRAWING_TOOLS_H */
+diff --git a/eeschema/tools/sch_line_wire_bus_tool.cpp b/eeschema/tools/sch_line_wire_bus_tool.cpp
+index 222bc38386ec2c1ffea22f308193bef7dc630030..2ab413b4b89d8a83e04e607db6874945e3df3701 100644
+--- a/eeschema/tools/sch_line_wire_bus_tool.cpp
++++ b/eeschema/tools/sch_line_wire_bus_tool.cpp
+@@ -98,81 +98,6 @@ protected:
+     }
+ 
+ private:
+-    struct MEMBER
+-    {
+-        wxString              name;
+-        bool                  bus = false;
+-        std::vector<wxString> members;
+-    };
+-
+-    static std::vector<MEMBER> memberEntries( const SCH_LINE& aBus )
+-    {
+-        using SCH_CONNECTIVITY::BUS_SCHEMA;
+-        std::vector<MEMBER> result;
+-
+-        if( ADVANCED_CFG::GetCfg().m_ConnectivityEngine )
+-        {
+-            SCHEMATIC* schematic = aBus.Schematic();
+-
+-            if( !schematic )
+-                return result;
+-
+-            const auto connection = schematic->Connectivity().Connection( aBus.m_Uuid,
+-                                                                           schematic->CurrentSheet().PathRef() );
+-
+-            if( !connection || !connection->IsBus() )
+-                return result;
+-
+-            const SCH_CONNECTIVITY::BUS_MEMBERS members = connection->Members();
+-
+-            if( !members.tree || !members.schema )
+-                return result;
+-
+-            const auto leafName = [&]( const BUS_SCHEMA::NODE& aNode )
+-            {
+-                const auto& leaves = members.schema->leaves;
+-                return aNode.leaf && *aNode.leaf < leaves.size() ? leaves[*aNode.leaf].name : wxString();
+-            };
+-
+-            // Leaf names carry their full group prefix; nested buses take the root group's prefix
+-            const bool     namedGroup = members.tree->kind == BUS_SCHEMA::NODE::KIND::GROUP
+-                                        && !members.tree->prefix.IsEmpty();
+-            const wxString prefix = namedGroup ? members.tree->prefix + wxS( "." ) : wxString();
+-
+-            for( const BUS_SCHEMA::NODE& node : members.tree->members )
+-            {
+-                MEMBER& entry = result.emplace_back();
+-                entry.bus = node.kind != BUS_SCHEMA::NODE::KIND::NET;
+-                entry.name = entry.bus ? prefix + node.text : leafName( node );
+-
+-                for( const BUS_SCHEMA::NODE& sub : node.members )
+-                {
+-                    if( wxString name = leafName( sub ); !name.IsEmpty() )
+-                        entry.members.push_back( std::move( name ) );
+-                }
+-            }
+-
+-            return result;
+-        }
+-
+-        const SCH_CONNECTION* connection = aBus.Connection();
+-
+-        if( !connection || !connection->IsBus() )
+-            return result;
+-
+-        for( const std::shared_ptr<SCH_CONNECTION>& member : connection->Members() )
+-        {
+-            MEMBER& entry = result.emplace_back();
+-            entry.name = member->FullLocalName();
+-            entry.bus = member->Type() == CONNECTION_TYPE::BUS;
+-
+-            for( const std::shared_ptr<SCH_CONNECTION>& sub : member->Members() )
+-                entry.members.push_back( sub->FullLocalName() );
+-        }
+-
+-        return result;
+-    }
+-
+     void update() override
+     {
+         SCH_LINE* bus = m_busGetter();
+@@ -187,7 +112,7 @@ private:
+             return;
+         }
+ 
+-        const std::vector<MEMBER> members = memberEntries( *bus );
++        const std::vector<SCH_LINE_WIRE_BUS_TOOL::BUS_MEMBER> members = SCH_LINE_WIRE_BUS_TOOL::BusMembers( *bus );
+ 
+         if( members.empty() )
+         {
+@@ -206,7 +131,7 @@ private:
+ 
+         std::unordered_map<wxString, ACTION_MENU*> diff_busses{};
+ 
+-        for( const MEMBER& member : members )
++        for( const SCH_LINE_WIRE_BUS_TOOL::BUS_MEMBER& member : members )
+         {
+             int id = ID_POPUP_SCH_UNFOLD_BUS + ( idx++ );
+             wxString name = member.name;
+@@ -442,6 +367,75 @@ int SCH_LINE_WIRE_BUS_TOOL::DrawSegments( const TOOL_EVENT& aEvent )
+ }
+ 
+ 
++std::vector<SCH_LINE_WIRE_BUS_TOOL::BUS_MEMBER> SCH_LINE_WIRE_BUS_TOOL::BusMembers( const SCH_LINE& aBus )
++{
++    using SCH_CONNECTIVITY::BUS_SCHEMA;
++    std::vector<BUS_MEMBER> result;
++
++    if( ADVANCED_CFG::GetCfg().m_ConnectivityEngine )
++    {
++        SCHEMATIC* schematic = aBus.Schematic();
++
++        if( !schematic )
++            return result;
++
++        const auto connection = schematic->Connectivity().Connection( aBus.m_Uuid,
++                                                                       schematic->CurrentSheet().PathRef() );
++
++        if( !connection || !connection->IsBus() )
++            return result;
++
++        const SCH_CONNECTIVITY::BUS_MEMBERS members = connection->Members();
++
++        if( !members.tree || !members.schema )
++            return result;
++
++        const auto leafName = [&]( const BUS_SCHEMA::NODE& aNode )
++        {
++            const auto& leaves = members.schema->leaves;
++            return aNode.leaf && *aNode.leaf < leaves.size() ? leaves[*aNode.leaf].name : wxString();
++        };
++
++        // Leaf names carry their full group prefix; nested buses take the root group's prefix
++        const bool     namedGroup = members.tree->kind == BUS_SCHEMA::NODE::KIND::GROUP
++                                    && !members.tree->prefix.IsEmpty();
++        const wxString prefix = namedGroup ? members.tree->prefix + wxS( "." ) : wxString();
++
++        for( const BUS_SCHEMA::NODE& node : members.tree->members )
++        {
++            BUS_MEMBER& entry = result.emplace_back();
++            entry.bus = node.kind != BUS_SCHEMA::NODE::KIND::NET;
++            entry.name = entry.bus ? prefix + node.text : leafName( node );
++
++            for( const BUS_SCHEMA::NODE& sub : node.members )
++            {
++                if( wxString name = leafName( sub ); !name.IsEmpty() )
++                    entry.members.push_back( std::move( name ) );
++            }
++        }
++
++        return result;
++    }
++
++    const SCH_CONNECTION* connection = aBus.Connection();
++
++    if( !connection || !connection->IsBus() )
++        return result;
++
++    for( const std::shared_ptr<SCH_CONNECTION>& member : connection->Members() )
++    {
++        BUS_MEMBER& entry = result.emplace_back();
++        entry.name = member->FullLocalName();
++        entry.bus = member->Type() == CONNECTION_TYPE::BUS;
++
++        for( const std::shared_ptr<SCH_CONNECTION>& sub : member->Members() )
++            entry.members.push_back( sub->FullLocalName() );
++    }
++
++    return result;
++}
++
++
+ int SCH_LINE_WIRE_BUS_TOOL::UnfoldBus( const TOOL_EVENT& aEvent )
+ {
+     if( m_inDrawingTool )
+@@ -501,7 +495,14 @@ int SCH_LINE_WIRE_BUS_TOOL::UnfoldBus( const TOOL_EVENT& aEvent )
+ 
+     // Break a wire for the given net out of the bus
+     if( !net.IsEmpty() )
+-        segment = doUnfoldBus( commit, net );
++    {
++        // use the same function as the menu selector, so we choose the same bus segment
++        SCH_LINE* bus = getBusForUnfolding();
++
++        wxCHECK_MSG( bus, 0, wxString::Format( "Couldn't find the originating bus line (but had a net: %s )", net ) );
++
++        segment = doUnfoldBus( commit, bus, net, getViewControls()->GetCursorPosition() );
++    }
+ 
+     // If we have an unfolded wire to draw, then draw it
+     if( segment )
+@@ -518,39 +519,30 @@ SCH_LINE* SCH_LINE_WIRE_BUS_TOOL::getBusForUnfolding()
+ }
+ 
+ 
+-SCH_LINE* SCH_LINE_WIRE_BUS_TOOL::doUnfoldBus( SCH_COMMIT& aCommit, const wxString& aNet,
+-                                               const std::optional<VECTOR2I>& aPos )
++SCH_LINE* SCH_LINE_WIRE_BUS_TOOL::doUnfoldBus( SCH_COMMIT& aCommit, SCH_LINE* aBus, const wxString& aNet,
++                                               const VECTOR2I& aPos )
+ {
+-    SCHEMATIC_SETTINGS& cfg = getModel<SCHEMATIC>()->Settings();
+-    SCH_SCREEN*         screen = m_frame->GetScreen();
+-    // use the same function as the menu selector, so we choose the same bus segment
+-    SCH_LINE* const     bus = getBusForUnfolding();
++    wxCHECK( aBus, nullptr );
+ 
+-    if ( bus == nullptr )
+-    {
+-        wxASSERT_MSG( false, wxString::Format( "Couldn't find the originating bus line (but had a net: %s )",
+-                                               aNet ) );
+-        return nullptr;
+-    }
+-
+-    VECTOR2I pos = aPos.value_or( static_cast<VECTOR2I>( getViewControls()->GetCursorPosition() ) );
++    SCHEMATIC_SETTINGS& cfg = toolSchematic().Settings();
++    SCH_SCREEN*         screen = toolScreen();
+ 
+     // It is possible for the position to be near the bus, but not exactly on it, but
+     // we need the bus entry to be on the bus exactly to connect.
+     // If the bus segment is H or V, this will be on the selection grid, if it's not,
+     // it might not be, but it won't be a broken connection (and the user asked for it!)
+-    pos = bus->GetSeg().NearestPoint( pos );
++    VECTOR2I pos = aBus->GetSeg().NearestPoint( aPos );
+ 
+-    m_toolMgr->RunAction( ACTIONS::selectionClear );
++    toolClearSelection();
+ 
++    // (Neither is on the screen until the wire is finished)
+     m_busUnfold.entry = new SCH_BUS_WIRE_ENTRY( pos );
+     m_busUnfold.entry->SetParent( screen );
+-    m_frame->AddToScreen( m_busUnfold.entry, m_frame->GetScreen() );
+ 
+     m_busUnfold.label = new SCH_LABEL( m_busUnfold.entry->GetEnd(), aNet );
+     m_busUnfold.label->SetTextSize( VECTOR2I( cfg.m_DefaultTextSize, cfg.m_DefaultTextSize ) );
+     m_busUnfold.label->SetSpinStyle( busUnfoldPersistentSettings.label_spin_style );
+-    m_busUnfold.label->SetParent( m_frame->GetScreen() );
++    m_busUnfold.label->SetParent( screen );
+     m_busUnfold.label->SetFlags( IS_NEW | IS_MOVING );
+ 
+     m_busUnfold.in_progress = true;
+@@ -789,8 +781,6 @@ void SCH_LINE_WIRE_BUS_TOOL::drawModeChange( SCH_COMMIT& aCommit, SCH_LINE*& aSe
+ 
+ void SCH_LINE_WIRE_BUS_TOOL::drawCleanup( SCH_LINE*& aSegment )
+ {
+-    SCH_SCREEN* screen = toolScreen();
+-
+     toolClearSelection();
+ 
+     for( SCH_LINE* wire : m_wires )
+@@ -799,15 +789,9 @@ void SCH_LINE_WIRE_BUS_TOOL::drawCleanup( SCH_LINE*& aSegment )
+     m_wires.clear();
+     aSegment = nullptr;
+ 
+-    if( m_busUnfold.entry )
+-        toolRemoveFromScreen( m_busUnfold.entry, screen );
+-
+     if( m_busUnfold.label && !m_busUnfold.label_placed )
+         m_selectionTool->RemoveItemFromSel( m_busUnfold.label, true );
+ 
+-    if( m_busUnfold.label && m_busUnfold.label_placed )
+-        toolRemoveFromScreen( m_busUnfold.label, screen );
+-
+     delete m_busUnfold.entry;
+     delete m_busUnfold.label;
+     m_busUnfold = {};
+@@ -829,7 +813,6 @@ bool SCH_LINE_WIRE_BUS_TOOL::drawClick( SCH_COMMIT& aCommit, SCH_LINE*& aSegment
+     {
+         wxASSERT( aType == LAYER_WIRE );
+ 
+-        toolAddToScreen( m_busUnfold.label, screen );
+         m_selectionTool->RemoveItemFromSel( m_busUnfold.label, true );
+         m_busUnfold.label_placed = true;
+     }
+@@ -919,13 +902,11 @@ void SCH_LINE_WIRE_BUS_TOOL::drawMotion( SCH_LINE*& aSegment, const VECTOR2I& aC
+             m_busUnfold.flipY = flipY;
+             m_busUnfold.flipX = flipX;
+ 
+-            toolUpdateItem( entry, false, true );
+             m_wires.front()->SetStartPoint( entry->GetEnd() );
+         }
+ 
+         // Update the label "ghost" position
+         m_busUnfold.label->SetPosition( cursorPos );
+-        m_view->AddToPreview( m_busUnfold.label->Clone() );
+ 
+         // Ensure segment is non-null at the start of bus unfold
+         if( !aSegment )
+@@ -947,6 +928,12 @@ void SCH_LINE_WIRE_BUS_TOOL::drawMotion( SCH_LINE*& aSegment, const VECTOR2I& aC
+             m_view->AddToPreview( wire->Clone() );
+     }
+ 
++    if( m_busUnfold.in_progress )
++    {
++        m_view->AddToPreview( m_busUnfold.entry->Clone() );
++        m_view->AddToPreview( m_busUnfold.label->Clone() );
++    }
++
+     std::vector<SCH_ITEM*> previewItems;
+ 
+     for( SCH_LINE* wire : m_wires )
+@@ -1218,7 +1205,7 @@ int SCH_LINE_WIRE_BUS_TOOL::doDrawSegments( const TOOL_EVENT& aTool, SCH_COMMIT&
+ 
+                 aType = LAYER_WIRE;
+                 wxString net = *evt->Parameter<wxString*>();
+-                segment = doUnfoldBus( aCommit, net, contextMenuPos );
++                segment = doUnfoldBus( aCommit, getBusForUnfolding(), net, contextMenuPos );
+             }
+         }
+         //------------------------------------------------------------------------
+@@ -1290,6 +1277,46 @@ bool SCH_LINE_WIRE_BUS_TOOL::HostDrawBegin( SCH_COMMIT* aCommit, int aLayer, con
+ }
+ 
+ 
++bool SCH_LINE_WIRE_BUS_TOOL::HostUnfoldBegin( SCH_COMMIT* aCommit, SCH_LINE* aBus, const wxString& aNet,
++                                              const VECTOR2I& aPos, bool aSnap )
++{
++    if( m_hostDraw || m_inDrawingTool || !aBus || aNet.IsEmpty() )
++        return false;
++
++    // As UnfoldBus() with a net
++    auto host = std::make_unique<HOST_DRAW>();
++    host->commit = aCommit;
++    host->type = LAYER_WIRE;
++    host->grid = std::make_unique<EE_GRID_HELPER>( m_toolMgr );
++    host->lastMode = toolSettings()->m_Drawing.line_mode;
++    host->grid->SetSnap( aSnap );
++    host->grid->SetUseGrid( getView()->GetGAL()->GetGridSnapping() );
++    host->cursorPos = host->grid->Align( aPos, GRID_WIRES );
++    host->segment = doUnfoldBus( *aCommit, aBus, aNet, host->cursorPos );
++
++    // Add the new label to the selection so the rotate command operates on it
++    m_selectionTool->AddItemToSel( m_busUnfold.label, true );
++
++    m_inDrawingTool = true;
++    m_hostDraw = std::move( host );
++
++    drawMotion( m_hostDraw->segment, m_hostDraw->cursorPos, m_hostDraw->lastMode );
++    return true;
++}
++
++
++bool SCH_LINE_WIRE_BUS_TOOL::HostUnfoldRotate( bool aRotateCCW )
++{
++    if( !m_hostDraw || !m_busUnfold.in_progress || m_busUnfold.label_placed )
++        return false;
++
++    m_busUnfold.label->Rotate90( !aRotateCCW );
++    busUnfoldPersistentSettings.label_spin_style = m_busUnfold.label->GetSpinStyle();
++    drawMotion( m_hostDraw->segment, m_hostDraw->cursorPos, m_hostDraw->lastMode );
++    return true;
++}
++
++
+ int SCH_LINE_WIRE_BUS_TOOL::hostDrawEvent( const VECTOR2I& aPos, bool aSnap )
+ {
+     // The start of doDrawSegments()'s loop for an event at aPos
+@@ -1493,6 +1520,14 @@ void SCH_LINE_WIRE_BUS_TOOL::finishSegments( SCH_COMMIT& aCommit )
+ 
+     SCH_SCREEN* screen = toolScreen();
+ 
++    // Finished before a click placed the label: it goes where it is shown
++    if( m_busUnfold.in_progress )
++    {
++        m_busUnfold.label_placed = true;
++        toolAddToScreen( m_busUnfold.entry, screen );
++        toolAddToScreen( m_busUnfold.label, screen );
++    }
++
+     // Remove segments backtracking over others
+     simplifyWireList();
+ 
+diff --git a/eeschema/tools/sch_line_wire_bus_tool.h b/eeschema/tools/sch_line_wire_bus_tool.h
+index 66b200a2fc47259d34d99993a0eb87cb56d3dd38..79c5e8182f2778060c1b0a0162753507cd6cd86c 100644
+--- a/eeschema/tools/sch_line_wire_bus_tool.h
++++ b/eeschema/tools/sch_line_wire_bus_tool.h
+@@ -113,6 +113,16 @@ public:
+     int DrawSegments( const TOOL_EVENT& aEvent );
+     int UnfoldBus( const TOOL_EVENT& aEvent );
+ 
++    /// What can be unfolded from a bus: a net, or a bus in it with its nets
++    struct BUS_MEMBER
++    {
++        wxString              name;
++        bool                  bus = false;
++        std::vector<wxString> members;
++    };
++
++    static std::vector<BUS_MEMBER> BusMembers( const SCH_LINE& aBus );
++
+     // SELECTION_CONDITIONs:
+     static bool IsDrawingLineWireOrBus( const SELECTION& aSelection );
+ 
+@@ -141,6 +151,17 @@ public:
+     bool HostDrawBegin( SCH_COMMIT* aCommit, int aLayer, const VECTOR2I& aPos, bool aSnap,
+                         SCH_LINE* aSource = nullptr );
+ 
++    /// As HostDrawBegin(), for UnfoldBus(): a wire for the member @a aNet of @a aBus, from a bus entry near @a aPos.
++    /// The member's label follows the pointer until the first click places it.
++    bool HostUnfoldBegin( SCH_COMMIT* aCommit, SCH_LINE* aBus, const wxString& aNet, const VECTOR2I& aPos,
++                          bool aSnap );
++
++    /// Turn the label that HostUnfoldBegin() has in hand; false if there is none.
++    bool HostUnfoldRotate( bool aRotateCCW );
++
++    /// A click will place the label that HostUnfoldBegin() has in hand.
++    bool HostUnfolding() const { return m_hostDraw && m_busUnfold.in_progress && !m_busUnfold.label_placed; }
++
+     /// The pointer moved: the segments follow (snapped unless @a aSnap is false, i.e. Shift).
+     void HostDrawMotion( const VECTOR2I& aPos, bool aSnap );
+ 
+@@ -192,12 +213,11 @@ private:
+      * Unfold the given bus from the given position.
+      *
+      * @param aCommit is the #SCH_COMMIT object to handle undo/redo actions.
++     * @param aBus is the bus
+      * @param aNet The name of the net to unfold
+-     * @param aPos The position to unfold the bus from, which will be the cursor if
+-     *             not provided, and will then be snapped to the selected bus segment.
++     * @param aPos The position to unfold the bus from, which will be snapped to the bus segment.
+      */
+-    SCH_LINE* doUnfoldBus( SCH_COMMIT& aCommit, const wxString& aNet,
+-                           const std::optional<VECTOR2I>& aPos = std::nullopt );
++    SCH_LINE* doUnfoldBus( SCH_COMMIT& aCommit, SCH_LINE* aBus, const wxString& aNet, const VECTOR2I& aPos );
+ 
+     void finishSegments( SCH_COMMIT& aCommit );
+ 
+diff --git a/eeschema/tools/sch_selection_tool.cpp b/eeschema/tools/sch_selection_tool.cpp
+index 54db1e4eb6acd119a38989e895b5fc75cd329dee..77ca0a20720457834221df30d81ffc80edddf5cb 100644
+--- a/eeschema/tools/sch_selection_tool.cpp
++++ b/eeschema/tools/sch_selection_tool.cpp
+@@ -2760,7 +2760,13 @@ const KIGFX::PREVIEW::SELECTION_AREA& SCH_SELECTION_TOOL::AreaUpdate( const VECT
+     // As selectMultiple() for every drag event (it clears the selection each time; only the
+     // first clear can change anything)
+     updateArea( m_hostArea, aOrigin, aEnd, true );
++    showHostArea();
++    return m_hostArea;
++}
+ 
++
++void SCH_SELECTION_TOOL::showHostArea()
++{
+     if( !m_hostAreaActive )
+     {
+         m_hostAreaActive = true;
+@@ -2770,6 +2776,36 @@ const KIGFX::PREVIEW::SELECTION_AREA& SCH_SELECTION_TOOL::AreaUpdate( const VECT
+ 
+     getView()->SetVisible( &m_hostArea, true );
+     getView()->Update( &m_hostArea );
++}
++
++
++SELECTION_MODE SCH_SELECTION_TOOL::lassoMode( const SHAPE_LINE_CHAIN& aOutline ) const
++{
++    double shapeArea = aOutline.Area( false );
++    bool   isClockwise = shapeArea > 0;
++
++    if( getView()->IsMirroredX() && shapeArea != 0 )
++        isClockwise = !isClockwise;
++
++    return isClockwise ? SELECTION_MODE::INSIDE_LASSO : SELECTION_MODE::TOUCHING_LASSO;
++}
++
++
++const KIGFX::PREVIEW::SELECTION_AREA& SCH_SELECTION_TOOL::LassoUpdate( const SHAPE_LINE_CHAIN& aOutline )
++{
++    // As selectLasso() with these points
++    SHAPE_LINE_CHAIN points( aOutline );
++    points.SetClosed( true );
++
++    if( !m_drag_additive && !m_drag_subtractive )
++        ClearSelection();
++
++    m_hostArea.SetPoly( points );
++    m_hostArea.SetAdditive( m_drag_additive );
++    m_hostArea.SetSubtractive( m_drag_subtractive );
++    m_hostArea.SetExclusiveOr( false );
++    m_hostArea.SetMode( lassoMode( points ) );
++    showHostArea();
+     return m_hostArea;
+ }
+ 
+@@ -2780,6 +2816,7 @@ void SCH_SELECTION_TOOL::AreaEnd()
+         return;
+ 
+     getView()->SetVisible( &m_hostArea, false );
++    m_hostArea.GetPoly().GenerateBBoxCache();
+     SelectMultiple( m_hostArea, m_drag_subtractive, false );
+     AreaCancel();
+     m_selection.ClearReferencePoint();
+@@ -2976,22 +3013,8 @@ bool SCH_SELECTION_TOOL::selectLasso()
+ 
+     while( TOOL_EVENT* evt = Wait() )
+     {
+-        double shapeArea = area.GetPoly().Area( false );
+-        bool   isClockwise = shapeArea > 0 ? true : false;
+-
+-        if( getView()->IsMirroredX() && shapeArea != 0 )
+-            isClockwise = !isClockwise;
+-
+-        if( isClockwise )
+-        {
+-            selectionMode = SELECTION_MODE::INSIDE_LASSO;
+-            setCursor( KICURSOR::SELECT_WINDOW );
+-        }
+-        else
+-        {
+-            selectionMode = SELECTION_MODE::TOUCHING_LASSO;
+-            setCursor( KICURSOR::SELECT_LASSO );
+-        }
++        selectionMode = lassoMode( area.GetPoly() );
++        setCursor( selectionMode == SELECTION_MODE::INSIDE_LASSO ? KICURSOR::SELECT_WINDOW : KICURSOR::SELECT_LASSO );
+ 
+         if( evt->IsCancelInteractive() || evt->IsActivate() )
+         {
+diff --git a/eeschema/tools/sch_selection_tool.h b/eeschema/tools/sch_selection_tool.h
+index f504266c938add1f32d1edd71710447f3b4e654c..473e9f900e5bd59fb75137609283b40cef68781f 100644
+--- a/eeschema/tools/sch_selection_tool.h
++++ b/eeschema/tools/sch_selection_tool.h
+@@ -276,6 +276,11 @@ private:
+     void                  updateArea( KIGFX::PREVIEW::SELECTION_AREA& aArea, const VECTOR2I& aOrigin,
+                                       const VECTOR2I& aEnd, bool aFirst );
+ 
++    /// What a lasso takes: drawn clockwise what is inside, else what it touches.
++    SELECTION_MODE        lassoMode( const SHAPE_LINE_CHAIN& aOutline ) const;
++
++    void                  showHostArea();
++
+     enum class STOP_CONDITION
+     {
+         STOP_AT_JUNCTION,   ///< Stop at the first junction, label, or pin reached
+@@ -483,10 +488,13 @@ public:
+     /// first update clears the selection unless the modifiers add or subtract.
+     const KIGFX::PREVIEW::SELECTION_AREA& AreaUpdate( const VECTOR2I& aOrigin, const VECTOR2I& aEnd );
+ 
+-    /// The button went up: select what the rectangle takes.
++    /// The lasso drawn so far (selectLasso()'s steps), in place of the rectangle.
++    const KIGFX::PREVIEW::SELECTION_AREA& LassoUpdate( const SHAPE_LINE_CHAIN& aOutline );
++
++    /// The button went up: select what the rectangle or the lasso takes.
+     void AreaEnd();
+ 
+-    /// The rectangle was cancelled.
++    /// The rectangle or the lasso was cancelled.
+     void AreaCancel();
+ 
+ private:

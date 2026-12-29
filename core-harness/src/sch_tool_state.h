@@ -85,6 +85,10 @@ struct SCH_TOOL_STATE
     nlohmann::json AreaMove( double aX, double aY );
     nlohmann::json AreaEnd( double aX, double aY );
     void           AreaCancel();
+
+    /// In place of the rectangle: the outline drawn so far ([x, y, ...] in nm), and at the end what it takes. Drawn
+    /// clockwise it is what is inside, else what it touches.
+    nlohmann::json Lasso( const nlohmann::json& aPoints, bool aEnd );
     nlohmann::json Cancel();
 };
 

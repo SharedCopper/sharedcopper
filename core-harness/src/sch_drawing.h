@@ -15,7 +15,7 @@
  * are SCH_DRAWING_TOOLS' (patch 0173). A finished text box or table waits for its properties ("needProps"): SchDrawProps().
  *
  * One tool is active at a time, as in eeschema: "wire" (W), "bus" (B), "lines" (I), "noConnect"
- * (Q), "junction" (J), "busEntry" (Z), "label" (L), "globalLabel" (Ctrl+L), "hierLabel" (H),
+ * (Q), "junction" (J), "busEntry" (Z), "label" (L), "globalLabel" (Ctrl+L), "hierLabel" (H), "ruleArea", "sheetPin",
  * "classLabel" (net class directive), "text" (T), or "" (the selection tool). Points are world
  * coordinates in nm; aSnap is false with Shift held, as eeschema's tools read the modifier.
  *
@@ -46,6 +46,10 @@ std::string SchDrawState( int aSch );
 /// without text answers {"needProps": true, "defaults": {...}} (the dialog to show) unless a label
 /// drives the wire under it, which names it. An image is {"image": its file as base64, "name": the file's}: it follows
 /// the pointer until a click; without it the answer is {"needProps": true} (the file to choose).
+/// For the "wire" tool, {"unfold": {"bus": KIID, "net"}} unfolds that member from the bus: a bus entry near the pointer,
+/// and the member's label, which the first click places ("unfolding" in the state until then); the tool ends with the
+/// wire. For "sheetPin", {"sheet": KIID}: the pins this sheet lacks for its hierarchical labels follow the pointer one
+/// after another, along the sheet's edge, until there are no more.
 std::string SchDrawBegin( int aSch, double aX, double aY, bool aSnap, const std::string& aProps );
 
 void SchDrawMotion( int aSch, double aX, double aY, bool aSnap );
@@ -81,6 +85,9 @@ std::string SchDrawSheetPlace( int aSch, const std::string& aProps );
 /// the click's answer has its "dialog"), or null to drop it. {"ok", "ops"}, or {"ok": false, "error"} with the table still
 /// waiting.
 std::string SchDrawProps( int aSch, const std::string& aProps );
+
+/// Edits were made, and what they removed is still there: a pin in hand whose sheet went is dropped (sch_collab.cpp).
+void SchDrawCheck( int aSch );
 
 /// A drawing tool is active.
 bool SchDrawActive( int aSch );

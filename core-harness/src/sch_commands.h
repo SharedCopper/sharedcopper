@@ -29,11 +29,16 @@ namespace SHAREDCOPPER
 ///   "unselectAll"; "copyAsText", "exportTableCsv": "text" in the reply;
 ///   "repeat": the last item drawn or placed once more, a label's number one higher. A symbol is to follow the pointer:
 ///   the reply is {"follow": true}, and "repeatSymbol" starts that move (as SchClipboardPaste()).
+///   "netPatterns": "patterns" in the reply, which take the selection's nets into a net class; "datasheet": the "link"
+///   (sch_links.h) of the symbol selected or under the pointer; "linkFile" {"name"}: the "file" a link names.
 /// The reply: the selection (sch_selection.h), "ops", and "message" where eeschema says why it did nothing.
 std::string SchCommand( int aSch, const std::string& aJson );
 
 /// Into @a aActions, for the selection: "commands": the ones that would do something, with "break" and "slice"
-/// (SchMoveBegin()); "justify": "left" | "center" | "right" | "" (mixed, or nothing to justify).
+/// (SchMoveBegin()), "placeSheetPin" (sch_drawing.h's tool), and "assignNetClass" ("netPatterns"); "justify": "left" |
+/// "center" | "right" | "" (mixed, or nothing to justify); "cells": how many "rows" and "cols" the selected cells span;
+/// "unfold": a bus's members, [{"net", "label"} | {"label", "members": [...]}]; "links": what one item leads to;
+/// "datasheet": whether one symbol has any.
 void SchCommandsOffered( int aSch, nlohmann::json& aActions );
 
 /// The tools were made: what they push, and what they keep for "repeat", comes here.

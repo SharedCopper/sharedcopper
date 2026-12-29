@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Core-level test of the schematic's menu commands (core-harness/src/sch_commands.cpp) under Node: align, justify, change
 // a text's type, lock, numbers, table rows and columns, select a connection, break and slice wires, Paste Special, text
-// for the clipboard, and repeat. Each edit goes through a server copy; the copies must save the same files after every
+// for the clipboard, repeat, rule areas, sheet pins, unfolding a bus, net patterns, the lasso, and links. Each edit goes through a server copy; the copies must save the same files after every
 // step, and an undo must bring back what was there.
 //
 //   node sch-commands-smoke.mjs <kicad-web-core.mjs> <project dir> <root.kicad_sch>
@@ -274,6 +274,11 @@ function loadsAgain(name) {
   const n = wires();
   select(k);
   check("a wire: break and slice are offered", offered("break", "slice"), offers());
+  const length = J(core.schItemProperties(A, k)).properties.find((p) => p.name === "Length");
+  check("a wire: its length is a distance (nm)", length.type === "distance" && Math.abs(length.value - 20.32 * MM) < 200, length);
+  const longer = share("a wire's length", J(core.schEditSetProps(A, k, JSON.stringify({ Length: Math.round((length.value + 2 * G) / 100) }))));
+  check("a wire: longer", Math.abs(item(k).bbox[2] - bbox[2] - 2 * G) < 200, { was: bbox, now: item(k).bbox });
+  share("undo a wire's length", inverse(longer));
   let r = J(core.schMoveBegin(A, "break", ...at));
   check("break: starts a move", r.ok, r);
   core.schMoveTo(A, at[0], at[1] + 2 * G, true);
@@ -385,6 +390,201 @@ function loadsAgain(name) {
     const placed = share("repeat a symbol", J(core.schMoveEnd(A)));
     check("repeat a symbol: one more, where the pointer was", begun.ok && added(placed, "SCH_SYMBOL").length === 1, { begun, kinds: kinds(placed) });
   } else check("repeat after a paste: what was drawn last", added(share("repeat after a paste", asked)).length >= 1, asked);
+}
+
+// ---- Rule areas
+{
+  const areas = () => items().filter((i) => i.class === "SCH_RULE_AREA").length;
+  const [x, y] = next();
+  const click = (dx, dy, double = false) => {
+    core.schDrawMotion(A, x + dx * G, y + dy * G, true);
+    return J(core.schDrawClick(A, x + dx * G, y + dy * G, true, double));
+  };
+  J(core.schDrawTool(A, "ruleArea"));
+  const one = J(core.schDrawBegin(A, x, y, true, ""));
+  check("rule area: the first click begins it", one.tool === "ruleArea" && one.drawing && !one.ops?.length, one);
+  click(4, 0);
+  click(4, 9);
+  const back = J(core.schDrawUndoSegment(A));
+  check("rule area: Backspace takes a corner back", back.undone && back.drawing, back);
+  click(4, 4);
+  const done = share("a rule area, by End", J(core.schDrawFinish(A)));
+  const [area] = added(done);
+  check("a rule area: one, the tool goes on", /^\(rule_area/.test(saved(area)) && areas() === 1 && done.tool === "ruleArea" && !done.drawing, { kinds: kinds(done), saved: saved(area) });
+  // The line that closes it follows the line mode
+  const corners = (kiid) => (saved(kiid).match(/\(xy /g) ?? []).length;
+  check("a rule area at 90°: three clicks make a rectangle", J(core.schDrawConfigure(A, "{}")).lineMode === "90" && corners(area) === 4, saved(area));
+  for (const [lineMode, n] of [["free", 3], ["45", 3]]) {
+    J(core.schDrawConfigure(A, JSON.stringify({ lineMode })));
+    J(core.schDrawBegin(A, x, y, true, ""));
+    click(4, 0);
+    click(4, 4);
+    const other = share(`a rule area, ${lineMode}`, J(core.schDrawFinish(A)));
+    check(`a rule area, ${lineMode}: three corners`, corners(added(other)[0]) === n, saved(added(other)[0]));
+    share(`undo a rule area, ${lineMode}`, inverse(other));
+  }
+  J(core.schDrawConfigure(A, JSON.stringify({ lineMode: "90" })));
+  J(core.schDrawBegin(A, x + 6 * G, y, true, ""));
+  click(9, 0);
+  click(9, 3);
+  const closed = share("a rule area closed on its first corner", click(6, 0));
+  check("a rule area closed on its first corner: the second one", areas() === 2, kinds(closed));
+  J(core.schDrawBegin(A, x, y + 6 * G, true, ""));
+  click(3, 6);
+  const dropped = J(core.schDrawCancel(A));
+  check("Esc drops a rule area, then the tool", dropped.tool === "ruleArea" && !dropped.drawing && J(core.schDrawCancel(A)).tool === "", dropped);
+  converge("a dropped rule area");
+  check("a dropped rule area: none more", areas() === 2);
+  share("undo a rule area", inverse(closed));
+  check("undo a rule area: gone", areas() === 1);
+}
+
+// ---- Sheet pins, one after another
+{
+  const [top, child] = J(core.schSheets(A)).map((s) => s.path);
+  const sheet = items().find((i) => i.class === "SCH_SHEET").kiid;
+  const names = () => [...saved(sheet).matchAll(/\(pin "([^"]*)"/g)].map((m) => m[1]);
+  const had = names().length;
+  core.schViewerShowSheet(view, child);
+  put("two hierarchical labels in the sheet", ["CLK", "RST"].map((s, i) => `(hierarchical_label "${s}" (shape input) (at 20.32 ${20.32 + 5.08 * i} 0) (effects ${FONT} (justify left)) ${uuid()})`).join("\n"));
+  core.schViewerShowSheet(view, top);
+  select(sheet);
+  check("two pins missing: offered", offered("placeSheetPin", "placeSheetPins"), offers());
+  const [, sx, sy, , h] = /\(at ([\d.]+) ([\d.]+)\) \(size ([\d.]+) ([\d.]+)\)/.exec(saved(sheet)).map(Number);
+  const edge = (f) => [sx * MM, (sy + h * f) * MM];
+  J(core.schDrawTool(A, "sheetPin"));
+  const begun = J(core.schDrawBegin(A, ...edge(0.3), true, JSON.stringify({ sheet })));
+  check("sheet pin: the first follows the pointer", begun.placing && begun.tool === "sheetPin", begun);
+  core.schDrawMotion(A, ...edge(0.3), true);
+  const first = share("a sheet pin", J(core.schDrawClick(A, ...edge(0.3), true, false)));
+  check("a sheet pin: placed, and the next is in hand", names().length === had + 1 && first.placing, { names: names(), first: first.tool });
+  core.schDrawMotion(A, ...edge(0.7), true);
+  const second = share("the last sheet pin", J(core.schDrawClick(A, ...edge(0.7), true, false)));
+  check("the last sheet pin: placed, and the tool ends", ["CLK", "RST"].every((n) => names().includes(n)) && !second.placing && second.tool === "" && !!second.message, { names: names(), second: second.tool, message: second.message });
+  J(core.schDrawTool(A, "sheetPin"));
+  const none = J(core.schDrawBegin(A, ...edge(0.5), true, JSON.stringify({ sheet })));
+  check("a sheet with all its pins: the tool says so and ends", !none.placing && !none.ops?.length && !!none.message, none);
+  J(core.schDrawTool(A, ""));
+  // A pin in hand, and its sheet goes
+  core.schViewerShowSheet(view, child);
+  put("one more label", `(hierarchical_label "HOLD" (shape input) (at 20.32 40.64 0) (effects ${FONT} (justify left)) ${uuid()})`);
+  core.schViewerShowSheet(view, top);
+  J(core.schDrawTool(A, "sheetPin"));
+  J(core.schDrawBegin(A, ...edge(0.5), true, JSON.stringify({ sheet })));
+  core.schDrawMotion(A, ...edge(0.5), true);
+  const esc = J(core.schDrawCancel(A));
+  check("Esc drops the pin in hand and ends the tool", esc.tool === "" && !esc.placing, esc);
+  converge("a pin that was dropped");
+}
+
+// ---- Unfold a bus; the nets' patterns
+{
+  const [x, y] = next();
+  const mm = (v) => v / MM;
+  const made = put("a bus", `(bus (pts (xy ${mm(x)} ${mm(y)}) (xy ${mm(x)} ${mm(y) + 25.4})) (stroke (width 0) (type default)) ${uuid()})\n${label("DATA[0..2]", mm(x), mm(y), 90)}`);
+  const bus = made.ops.find((o) => o.kind === "add" && o.type === "SCH_LINE").kiid;
+  select(bus);
+  const { unfold } = offers();
+  check("a bus: its members can be unfolded", unfold?.map((m) => m.label).join() === "DATA0,DATA1,DATA2" && unfold.every((m) => m.net), unfold);
+  const { patterns } = run("netPatterns");
+  check("a bus: one pattern for its nets", patterns?.length === 1 && /DATA\*$/.test(patterns[0]), patterns);
+  const [bx, by] = saved(bus).match(/\(xy ([\d.]+) ([\d.]+)\)/).slice(1).map((v) => Number(v) * MM);
+  const at = (dx, dy) => [bx + dx * G, by + dy * G];
+  const begin = () => {
+    J(core.schDrawTool(A, "wire"));
+    return J(core.schDrawBegin(A, ...at(0, 4), true, JSON.stringify({ unfold: { bus, net: unfold[1].net } })));
+  };
+  const begun = begin();
+  check("unfold: the member's label is in hand", begun.ok && begun.unfolding && begun.drawing, begun);
+  const step = (dx, dy, double = false) => {
+    core.schDrawMotion(A, ...at(dx, dy), true);
+    return J(core.schDrawClick(A, ...at(dx, dy), true, double));
+  };
+  const turned = J(core.schDrawTransform(A, true, true));
+  check("unfold: R turns the label", turned.ok && turned.unfolding, turned);
+  for (let i = 0; i < 3; i++) J(core.schDrawTransform(A, true, true));
+  const placed = step(3, 5);
+  check("unfold: the first click places the label, and the wire goes on", !placed.unfolding && placed.drawing && !placed.ops?.length, placed);
+  step(6, 5);
+  const done = share("unfold a bus member", J(core.schDrawFinish(A)));
+  const types = done.ops.filter((o) => o.kind === "add").map((o) => o.type);
+  check("unfold: an entry, a label, and a wire; the tool ends", types.includes("SCH_LABEL") && types.includes("SCH_LINE") && types.some((t) => /ENTRY/.test(t)) && done.tool === "", { types, tool: done.tool });
+  check("unfold: the label is the member's", /\(label "DATA1"/.test(saved(added(done, "SCH_LABEL")[0])), saved(added(done, "SCH_LABEL")[0]));
+  select(added(done, "SCH_LINE")[0]);
+  check("the member's wire: its net", offered("assignNetClass") && /DATA1$/.test(run("netPatterns").patterns?.join() ?? ""), run("netPatterns"));
+  share("undo the unfolded member", inverse(done));
+  const n = items().length;
+  begin();
+  const esc = J(core.schDrawCancel(A));
+  check("Esc while unfolding: the tool ends, nothing is left", esc.tool === "" && !esc.unfolding && items().length === n, esc);
+  converge("Esc while unfolding");
+  const bare = put("a wire without a label", wire(20, 20, 30.16, 20));
+  select(added(bare, "SCH_LINE")[0]);
+  const refused = run("netPatterns");
+  check("a net without a label: says so", !refused.patterns && /label/.test(refused.message ?? ""), refused);
+}
+
+// ---- The lasso
+{
+  const made = put("three texts", [0, 1, 2].map((i) => text(`LASSO${i}`, 20 + 15.24 * i, 20)).join("\n"));
+  const texts = added(made, "SCH_TEXT").sort((a, b) => pos(a)[0] - pos(b)[0]);
+  const boxes = texts.map((k) => { select(k); return J(core.schSelectionGet(A)).boxes[0]; });
+  J(core.schSelectionSet(A, "[]"));
+  const [x, y, w, h] = boxes[1];
+  const m = 0.4 * G;
+  // Around the middle one, with a dent; turned one way it takes what is inside, the other way what it touches
+  const around = [x - m, y - m, x + w / 2, y - 2 * m, x + w + m, y - m, x + w + m, y + h + m, x - m, y + h + m];
+  const reversed = (p) => p.reduce((out, v, i) => (i % 2 ? out : [[v, p[i + 1]], ...out]), []).flat();
+  const lasso = (points) => {
+    J(core.schSelectionSet(A, "[]"));
+    const start = J(core.schSelectionDragStart(A, points[0], points[1], 0));
+    if (start.action !== "area") return start;
+    J(core.schSelectionLasso(A, JSON.stringify(points.slice(0, 6)), false));
+    return J(core.schSelectionLasso(A, JSON.stringify(points), true));
+  };
+  const inside = [lasso(around), lasso(reversed(around))].map((r) => r.selection?.join());
+  check("lasso: what it goes around, either way", inside.every((s) => s === texts[1]), { inside, texts });
+  const through = [x + w / 2, y - m, x + w + m, y - m, x + w + m, y + h + m, x + w / 2, y + h + m];
+  const half = [lasso(through), lasso(reversed(through))].map((r) => r.selection?.length);
+  check("lasso through an item: clockwise leaves it, counterclockwise takes it", half.join() === "0,1", half);
+  check("lasso: a line takes nothing", lasso([x - m, y - m, x + w, y + h]).selection.length === 0);
+  check("lasso: nothing to undo", !J(core.schSelectionGet(A)).ops?.length);
+}
+
+// ---- Where items lead
+{
+  const [root0, child] = J(core.schSheets(A));
+  const made = put("texts with links", [
+    text("See https://example.com/a?b=1, or not", 20, 20),
+    `(text "page" (exclude_from_sim no) (at 20 30 0) (effects ${FONT} (justify left bottom) (href "#${child.page}")) ${uuid()})`,
+    `(text "gone" (exclude_from_sim no) (at 20 40 0) (effects ${FONT} (justify left bottom) (href "#99")) ${uuid()})`,
+    `(text "script" (exclude_from_sim no) (at 20 50 0) (effects ${FONT} (justify left bottom) (href "javascript:alert(1)")) ${uuid()})`,
+  ].join("\n"));
+  const linksOf = (s) => {
+    select(added(made, "SCH_TEXT").find((k) => saved(k).includes(s)));
+    return offers().links;
+  };
+  const [web] = linksOf("example.com");
+  check("a web address in a text: a link", web?.url === "https://example.com/a?b=1" && linksOf("example.com").length === 1, web);
+  const [page] = linksOf('"page"');
+  check("a page: the sheet's path", page?.page === child.path && page.page !== root0.path, page);
+  check("a page that isn't there: says so", !linksOf('"gone"')[0]?.page && /99/.test(linksOf('"gone"')[0]?.message ?? ""), linksOf('"gone"'));
+  check("anything but a web address isn't opened", !linksOf('"script"')[0]?.url && !!linksOf('"script"')[0]?.message, linksOf('"script"'));
+  const symbol = items().find((i) => i.class === "SCH_SYMBOL" && !i.power).kiid;
+  const sheetOf = (value) => {
+    const r = J(core.schEditSetField(A, symbol, JSON.stringify({ name: "Datasheet", text: value })));
+    share(`datasheet ${value || "none"}`, r);
+    select(symbol);
+    return [offers().datasheet, run("datasheet")];
+  };
+  const [has1, open] = sheetOf("https://example.com/part.pdf");
+  check("a datasheet: offered, and its address", has1 && open.link?.url === "https://example.com/part.pdf" && !open.ops.length, open);
+  const [has0, none] = sheetOf("");
+  check("no datasheet: not offered, and says so", !has0 && !none.link?.url && !!none.link?.message, none);
+  J(core.schSelectionSet(A, "[]"));
+  const under = run("datasheet", pos(symbol));
+  check("the symbol under the pointer: its datasheet, and nothing selected after", !!under.link && under.selection.length === 0, under);
+  check("a file that isn't embedded: none", run("linkFile").file === null, run("linkFile"));
 }
 
 // ---- What is refused

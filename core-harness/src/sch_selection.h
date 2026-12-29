@@ -98,13 +98,17 @@ std::string SchSelectionChoose( int aSch, const std::string& aJson );
 /// sheet to enter}.
 std::string SchSelectionDoubleClick( int aSch, double aX, double aY, int aMods );
 
-/// A left drag starts: {"action": "area"|"lasso"|"move"|"drag"|"tableCells"|"none"}; for "move"
+/// A left drag starts: {"action": "area"|"move"|"drag"|"tableCells"|"none"}; for "move"
 /// and "drag" the selection is what the move tool takes (pins promoted to their symbols).
 std::string SchSelectionDragStart( int aSch, double aX, double aY, int aMods );
 
 /// The selection rectangle from the drag start to (aX, aY): {"mode": "inside"|"touching", "box"}.
 std::string SchSelectionAreaMove( int aSch, double aX, double aY );
 std::string SchSelectionAreaEnd( int aSch, double aX, double aY );
+
+/// A lasso in place of the rectangle, after the same drag start: @a aPoints is the outline drawn so far (JSON [x, y, ...]).
+/// Clockwise it takes what is inside, else what it touches.
+std::string SchSelectionLasso( int aSch, const std::string& aPoints, bool aEnd );
 
 /// Esc: clears the selection, or with nothing selected leaves the entered group ({"cleared": "selection"|"group"|""}).
 std::string SchSelectionCancel( int aSch );

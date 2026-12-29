@@ -193,6 +193,7 @@ add_library( core_harness_sch STATIC
     src/sch_clipboard.cpp
     src/sch_collab.cpp
     src/sch_commands.cpp
+    src/sch_links.cpp
     src/sch_decoupling.cpp
     src/sch_design_blocks.cpp
     src/decoupling_common.cpp

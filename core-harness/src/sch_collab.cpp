@@ -27,6 +27,7 @@
 #include "sch_fields_table.h"
 #include "sch_symbol_edits.h"
 #include "sch_project_items.h"
+#include "sch_drawing.h"
 #include "sch_points.h"
 #include "sch_selection.h"
 #include "sch_setup.h"
@@ -1223,6 +1224,7 @@ json pushCaptured( int aSch, SCH_CAPTURE_COMMIT& aCommit, const wxString& aMessa
 
     json ops = aCommit.PushAndCapture( aMessage, aRemote );
     aCommit.ReleaseGroups();
+    SHAREDCOPPER::SchDrawCheck( aSch );
 
     for( SCH_ITEM* orphan : aCommit.m_orphans )
         delete orphan;

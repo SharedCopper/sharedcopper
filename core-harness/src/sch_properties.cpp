@@ -164,8 +164,9 @@ json propertyJson( SCH_ITEM* aItem, PROPERTY_BASE* aProp )
     {
         double v = 0;
         any.GetAs<double>( &v );
-        p["type"] = "double";
-        p["value"] = v;
+        const bool distance = aProp->Display() == PT_SIZE || aProp->Display() == PT_COORD;
+        p["type"] = distance ? "distance" : "double";
+        p["value"] = distance ? v * 100 : v;
     }
     else if( type == TYPE_HASH( EDA_ANGLE ) )
     {

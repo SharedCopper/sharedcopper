@@ -40,6 +40,7 @@
 #include <sch_symbol.h>
 #include <sch_screen.h>
 #include <sch_sheet_path.h>
+#include <sch_sheet_pin.h>
 #include <sch_text.h>
 #include <schematic.h>
 #include <settings/settings_manager.h>
@@ -100,8 +101,13 @@ enum class TOOL
     SHEET,
     TABLE,
     IMAGE,
+    RULE_AREA,
+    SHEET_PIN,
     SHAPE ///< one of EE_GRAPHIC_TOOL's: STATE::shape
 };
+
+
+constexpr const char* NO_PIN_MISSING = "All hierarchical labels in this sub-sheet have sheet pins.";
 
 
 const std::map<std::string, TOOL>& toolNames()
@@ -124,6 +130,8 @@ const std::map<std::string, TOOL>& toolNames()
         { "sheet", TOOL::SHEET },
         { "table", TOOL::TABLE },
         { "image", TOOL::IMAGE },
+        { "ruleArea", TOOL::RULE_AREA },
+        { "sheetPin", TOOL::SHEET_PIN },
     };
     return names;
 }
@@ -242,6 +250,9 @@ struct STATE
     std::string                 shape;          ///< TOOL::SHAPE's name
     json                        ops = json::array(); ///< what the shape tool pushed during an event
     std::unique_ptr<SCH_COMMIT> lineCommit;     ///< the line chain in progress
+    bool                        once = false;   ///< the tool ends with these lines (a bus member unfolded)
+    KIID                        sheet = NilUuid(); ///< TOOL::SHEET_PIN's
+    VECTOR2I                    pointer;        ///< where the sheet pin in hand last was
     bool                        placing = false;
 };
 
@@ -261,8 +272,19 @@ json stateJson( int aSch )
     json j;
     j["ok"] = t.wire != nullptr;
     j["tool"] = st.tool == TOOL::SHAPE ? st.shape : nameOf( st.tool );
-    j["drawing"] = t.wire && ( t.wire->HostDrawing() || t.graphics->HostInProgress() );
+    j["drawing"] = t.wire
+                   && ( t.wire->HostDrawing() || t.graphics->HostInProgress() || t.draw->HostRuleAreaPoints() > 0 );
     j["step"] = t.graphics ? t.graphics->HostStep() : 0;
+
+    if( t.wire && t.wire->HostUnfolding() )
+        j["unfolding"] = true;
+
+    if( t.draw && st.tool == TOOL::SHEET_PIN )
+    {
+        if( const SCH_SHEET_PIN* pin = dynamic_cast<const SCH_SHEET_PIN*>( t.draw->HostTwoClickItem() ) )
+            j["pin"] = utf8( UnescapeString( pin->GetText() ) );
+    }
+
     j["placing"] = t.draw && ( t.draw->HostTwoClickItem() != nullptr || t.draw->HostSymbol() != nullptr
                                || t.draw->HostSheet() != nullptr || t.draw->HostTable() != nullptr
                                || t.draw->HostImage() != nullptr );
@@ -513,6 +535,16 @@ bool dropInProgress( int aSch, STATE& st, const SHAREDCOPPER::SCH_TOOL_SET& t )
         dropped = true;
     }
 
+    if( t.draw && t.draw->HostRuleAreaPoints() > 0 )
+    {
+        t.draw->HostRuleAreaCancel();
+        dropped = true;
+    }
+
+    // The lines were for one thing: the tool goes with them
+    if( std::exchange( st.once, false ) )
+        st.tool = TOOL::NONE;
+
     if( dropped )
         SHAREDCOPPER::SchViewerRefresh( aSch );
 
@@ -525,6 +557,45 @@ void pointerAt( const SHAREDCOPPER::SCH_TOOL_SET& t, double aX, double aY )
 {
     if( t.controls )
         t.controls->SetCursorPosition( VECTOR2D( aX / 100.0, aY / 100.0 ), false );
+}
+
+
+/// The sheet whose pins are placed, if it is on the sheet shown.
+SCH_SHEET* pinSheet( int aSch, const STATE& st )
+{
+    return dynamic_cast<SCH_SHEET*>( SHAREDCOPPER::GetSchematic( aSch )->CurrentSheet().ResolveItem( st.sheet ) );
+}
+
+
+/// The next pin the sheet lacks in hand, or the tool ended: every label has one, or the sheet went.
+bool nextSheetPin( int aSch, STATE& st, const SHAREDCOPPER::SCH_TOOL_SET& t, bool aSnap )
+{
+    SCH_SHEET* sheet = pinSheet( aSch, st );
+
+    if( sheet && t.draw->HostSheetPinBegin( sheet, st.pointer, aSnap ) )
+        return true;
+
+    st.tool = TOOL::NONE;
+    return false;
+}
+
+
+/// What a click or the End key finished with the rule area tool: its ops and the state.
+std::string ruleAreaStep( int aSch, const std::function<bool( SCH_COMMIT* )>& aStep )
+{
+    std::unique_ptr<SCH_COMMIT> commit = SHAREDCOPPER::SchMakeCaptureCommit( aSch );
+    json                        ops = json::array();
+
+    if( aStep( commit.get() ) )
+    {
+        SHAREDCOPPER::SchSelectionSync( aSch );
+        ops = SHAREDCOPPER::SchPushCaptured( aSch, *commit, wxS( "Draw Rule Area" ) );
+    }
+
+    SHAREDCOPPER::SchViewerRefresh( aSch );
+    json j = stateJson( aSch );
+    j["ops"] = ops;
+    return j.dump();
 }
 
 
@@ -870,7 +941,27 @@ std::string SHAREDCOPPER::SchDrawBegin( int aSch, double aX, double aY, bool aSn
 
         st.lineCommit = SchMakeCaptureCommit( aSch );
 
-        if( !t.wire->HostDrawBegin( st.lineCommit.get(), layerOf( st.tool ), toIU( aX, aY ), aSnap, source ) )
+        bool begun = false;
+
+        // A member of a bus, unfolded from it: {"unfold": {"bus": KIID, "net"}}
+        if( props.is_object() && props.contains( "unfold" ) )
+        {
+            const json& unfold = props["unfold"];
+            KIID        id( wxString::FromUTF8( unfold.value( "bus", "" ) ) );
+            SCH_LINE*   bus = dynamic_cast<SCH_LINE*>( GetSchematic( aSch )->CurrentSheet().ResolveItem( id ) );
+
+            begun = st.tool == TOOL::WIRE && bus && bus->IsBus()
+                    && t.wire->HostUnfoldBegin( st.lineCommit.get(), bus,
+                                                wxString::FromUTF8( unfold.value( "net", "" ) ), toIU( aX, aY ),
+                                                aSnap );
+            st.once = begun;
+        }
+        else
+        {
+            begun = t.wire->HostDrawBegin( st.lineCommit.get(), layerOf( st.tool ), toIU( aX, aY ), aSnap, source );
+        }
+
+        if( !begun )
         {
             st.lineCommit.reset();
             json j = stateJson( aSch );
@@ -913,8 +1004,24 @@ std::string SHAREDCOPPER::SchDrawBegin( int aSch, double aX, double aY, bool aSn
         return j.dump();
     }
 
-    if( isSingle( st.tool ) )
+    if( isSingle( st.tool ) || st.tool == TOOL::RULE_AREA )
         return SchDrawClick( aSch, aX, aY, aSnap, false );
+
+    if( st.tool == TOOL::SHEET_PIN )
+    {
+        // {"sheet": KIID}: its first missing pin
+        st.sheet = KIID( wxString::FromUTF8( props.is_object() ? props.value( "sheet", "" ) : std::string() ) );
+        st.pointer = toIU( aX, aY );
+
+        const bool begun = nextSheetPin( aSch, st, t, aSnap );
+        SchViewerRefresh( aSch );
+        json j = stateJson( aSch );
+
+        if( !begun )
+            j["message"] = NO_PIN_MISSING;
+
+        return j.dump();
+    }
 
     if( isSymbol( st.tool ) )
     {
@@ -1029,6 +1136,10 @@ void SHAREDCOPPER::SchDrawMotion( int aSch, double aX, double aY, bool aSnap )
         t.wire->HostDrawMotion( toIU( aX, aY ), aSnap );
     else if( isTwoClick( st.tool ) && t.draw->HostTwoClickItem() )
         t.draw->HostTwoClickMotion( toIU( aX, aY ), aSnap );
+    else if( st.tool == TOOL::SHEET_PIN && t.draw->HostTwoClickItem() )
+        t.draw->HostTwoClickMotion( st.pointer = toIU( aX, aY ), aSnap );
+    else if( st.tool == TOOL::RULE_AREA && t.draw->HostRuleAreaPoints() > 0 )
+        t.draw->HostRuleAreaMotion( toIU( aX, aY ), aSnap );
     else if( isSingle( st.tool ) )
         t.draw->HostSingleMotion( toIU( aX, aY ), aSnap );
     else if( isSymbol( st.tool ) && t.draw->HostSymbol() )
@@ -1067,7 +1178,12 @@ std::string SHAREDCOPPER::SchDrawClick( int aSch, double aX, double aY, bool aSn
         json ops = json::array();
 
         if( t.wire->HostDrawClick( toIU( aX, aY ), aSnap, aDouble ) )
+        {
             ops = pushLines( aSch, st, wxS( "Draw Wires" ) );
+
+            if( std::exchange( st.once, false ) )
+                st.tool = TOOL::NONE;
+        }
 
         SchViewerRefresh( aSch );
         json j = stateJson( aSch );
@@ -1091,6 +1207,38 @@ std::string SHAREDCOPPER::SchDrawClick( int aSch, double aX, double aY, bool aSn
         json j = stateJson( aSch );
         j["ops"] = ops;
         return j.dump();
+    }
+
+    if( st.tool == TOOL::SHEET_PIN )
+    {
+        if( aDouble || !t.draw->HostTwoClickItem() )
+            return stateJson( aSch ).dump();
+
+        st.pointer = toIU( aX, aY );
+        t.draw->HostTwoClickMotion( st.pointer, aSnap );
+        std::unique_ptr<SCH_COMMIT> commit = SchMakeCaptureCommit( aSch );
+        t.draw->HostTwoClickPlace( commit.get() );
+        json ops = SchPushCaptured( aSch, *commit, wxS( "Add Sheet Pin" ) );
+
+        // The next one the sheet lacks follows at once
+        const bool more = nextSheetPin( aSch, st, t, aSnap );
+        SchViewerRefresh( aSch );
+        json j = stateJson( aSch );
+        j["ops"] = ops;
+
+        if( !more )
+            j["message"] = NO_PIN_MISSING;
+
+        return j.dump();
+    }
+
+    if( st.tool == TOOL::RULE_AREA )
+    {
+        return ruleAreaStep( aSch,
+                             [&]( SCH_COMMIT* aCommit )
+                             {
+                                 return t.draw->HostRuleAreaClick( aCommit, toIU( aX, aY ), aSnap, aDouble );
+                             } );
     }
 
     if( isSymbol( st.tool ) )
@@ -1223,8 +1371,22 @@ std::string SHAREDCOPPER::SchDrawFinish( int aSch )
     if( st.tool == TOOL::SHAPE )
         return shapeKeyStep( aSch, st, t, "finish" ).dump();
 
+    if( st.tool == TOOL::RULE_AREA )
+    {
+        return ruleAreaStep( aSch,
+                             [&]( SCH_COMMIT* aCommit )
+                             {
+                                 return t.draw->HostRuleAreaFinish( aCommit );
+                             } );
+    }
+
     if( t.wire->HostDrawFinish() )
+    {
         ops = pushLines( aSch, st, wxS( "Draw Wires" ) );
+
+        if( std::exchange( st.once, false ) )
+            st.tool = TOOL::NONE;
+    }
 
     SchViewerRefresh( aSch );
     json j = stateJson( aSch );
@@ -1248,8 +1410,10 @@ std::string SHAREDCOPPER::SchDrawUndoSegment( int aSch )
         return j.dump();
     }
 
-    json j = stateJson( aSch );
-    j["undone"] = t.wire->HostDrawUndoSegment();
+    const bool undone = g_states[aSch].tool == TOOL::RULE_AREA ? t.draw->HostRuleAreaUndoPoint()
+                                                               : t.wire->HostDrawUndoSegment();
+    json       j = stateJson( aSch );
+    j["undone"] = undone;
     SchViewerRefresh( aSch );
     return j.dump();
 }
@@ -1283,8 +1447,11 @@ std::string SHAREDCOPPER::SchDrawCancel( int aSch )
     if( st.tool == TOOL::SHAPE )
         return shapeKeyStep( aSch, st, t, "cancel" ).dump();
 
-    // Esc drops what is in progress; with nothing in progress it ends the tool
-    if( !dropInProgress( aSch, st, t ) )
+    // Esc drops what is in progress; with nothing in progress it ends the tool. (The sheet pins come by themselves:
+    // it ends that one at once.)
+    const bool pins = st.tool == TOOL::SHEET_PIN;
+
+    if( !dropInProgress( aSch, st, t ) || pins )
     {
         t.draw->HostSingleEnd();
         st.tool = TOOL::NONE;
@@ -1307,6 +1474,15 @@ std::string SHAREDCOPPER::SchDrawTransform( int aSch, bool aRotate, bool aCCWOrV
     if( isSingle( st.tool ) )
     {
         t.draw->HostSingleTransform( aRotate, aCCWOrVertical );
+    }
+    else if( st.tool == TOOL::SHEET_PIN )
+    {
+        // (The edge it is on turns it)
+    }
+    else if( t.wire->HostUnfolding() )
+    {
+        if( aRotate )
+            t.wire->HostUnfoldRotate( aCCWOrVertical );
     }
     else if( t.draw->HostTwoClickItem() || t.draw->HostSymbol() )
     {
@@ -1476,6 +1652,24 @@ std::string SHAREDCOPPER::SchDrawProps( int aSch, const std::string& aProps )
     json j = stateJson( aSch );
     j["ops"] = ops;
     return j.dump();
+}
+
+
+void SHAREDCOPPER::SchDrawCheck( int aSch )
+{
+    auto it = g_states.find( aSch );
+
+    if( it == g_states.end() || it->second.tool != TOOL::SHEET_PIN )
+        return;
+
+    SCH_TOOL_SET t = SchTools( aSch );
+    SCH_ITEM*    pin = t.draw ? t.draw->HostTwoClickItem() : nullptr;
+
+    if( !pin || pin->GetParent() == pinSheet( aSch, it->second ) )
+        return;
+
+    t.draw->HostTwoClickCancel();
+    nextSheetPin( aSch, it->second, t, true );
 }
 
 

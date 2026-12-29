@@ -75,7 +75,8 @@ bool SHAREDCOPPER::closedOutline( const EDA_ITEM& aItem )
 
 std::string SHAREDCOPPER::describeItem( const EDA_ITEM& aItem, bool aFull )
 {
-    if( const SCH_SHAPE* shape = dynamic_cast<const SCH_SHAPE*>( &aItem ) )
+    // (Text boxes and table cells are shapes, too)
+    if( const SCH_SHAPE* shape = aItem.Type() == SCH_SHAPE_T ? static_cast<const SCH_SHAPE*>( &aItem ) : nullptr )
     {
         if( shape->GetShape() == SHAPE_T::RECTANGLE )
         {
@@ -331,7 +332,7 @@ json SCH_TOOL_STATE::DragStart( double aX, double aY, int aMods )
     case SCH_SELECTION_TOOL::DRAG_START_ACTION::TABLE_CELLS: name = "tableCells"; break;
     case SCH_SELECTION_TOOL::DRAG_START_ACTION::LASSO:
     case SCH_SELECTION_TOOL::DRAG_START_ACTION::AREA:
-        // The lasso is drawn as a rectangle here (eeschema's default selection mode)
+        // (Whether it is a rectangle or a lasso: AreaMove() or LassoMove() next)
         areaOrigin = pos;
         areaActive = true;
         name = "area";
@@ -358,6 +359,37 @@ json SCH_TOOL_STATE::AreaMove( double aX, double aY )
     BOX2I box( area.GetOrigin(), area.GetEnd() - area.GetOrigin() );
     box.Normalize();
     j["box"] = boxNm( box );
+    return j;
+}
+
+
+json SCH_TOOL_STATE::Lasso( const json& aPoints, bool aEnd )
+{
+    if( !areaActive || !aPoints.is_array() )
+        return Reply();
+
+    SHAPE_LINE_CHAIN outline;
+
+    for( size_t ii = 0; ii + 1 < aPoints.size(); ii += 2 )
+        outline.Append( toIU( aPoints[ii].get<double>(), aPoints[ii + 1].get<double>() ) );
+
+    // (A line takes nothing: it was a click that slipped)
+    if( aEnd && outline.PointCount() < 3 )
+    {
+        AreaCancel();
+        return Reply();
+    }
+
+    const bool touching = sel->LassoUpdate( outline ).GetMode() == SELECTION_MODE::TOUCHING_LASSO;
+
+    if( aEnd )
+    {
+        sel->AreaEnd();
+        areaActive = false;
+    }
+
+    json j = Reply();
+    j["mode"] = touching ? "touching" : "inside";
     return j;
 }
 

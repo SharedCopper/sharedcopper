@@ -560,6 +560,13 @@ std::string SHAREDCOPPER::SchSelectionAreaEnd( int aSch, double aX, double aY )
 }
 
 
+std::string SHAREDCOPPER::SchSelectionLasso( int aSch, const std::string& aPoints, bool aEnd )
+{
+    STATE* s = stateOf( aSch );
+    return s ? s->Lasso( json::parse( aPoints, nullptr, false ), aEnd ).dump() : noViewer();
+}
+
+
 std::string SHAREDCOPPER::SchSelectionCancel( int aSch )
 {
     STATE* s = stateOf( aSch );

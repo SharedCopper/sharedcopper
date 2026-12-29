@@ -37,7 +37,7 @@
  * Schematic tools (sch_selection.h; eeschema's selection, move, edit and wire tools, one UI event per
  * call, on the sheet the schematic's viewer shows; points in nm, mods 1 Shift 2 Ctrl 4 Alt):
  *   schSelectionConfigure(sch, json), schSelectionClick/Disambiguate/DoubleClick/DragStart(sch, x, y,
- *   mods), schSelectionChoose(sch, json), schSelectionAreaMove/AreaEnd(sch, x, y),
+ *   mods), schSelectionChoose(sch, json), schSelectionAreaMove/AreaEnd(sch, x, y), schSelectionLasso(sch, points, end),
  *   schSelectionCancel(sch), schSelectionSet(sch, kiidsJson), schSelectionGet(sch),
  *   schSelectionEnterGroup(sch), schSelectionLeaveGroup(sch) -> JSON;
  *   schMoveBegin(sch, kind, x, y), schMoveChoose(sch, kind, x, y, choice, more) (after a "pending"),
@@ -353,6 +353,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_sch )
     emscripten::function( "schSelectionDragStart", &SHAREDCOPPER::SchSelectionDragStart );
     emscripten::function( "schSelectionAreaMove", &SHAREDCOPPER::SchSelectionAreaMove );
     emscripten::function( "schSelectionAreaEnd", &SHAREDCOPPER::SchSelectionAreaEnd );
+    emscripten::function( "schSelectionLasso", &SHAREDCOPPER::SchSelectionLasso );
     emscripten::function( "schSelectionCancel", &SHAREDCOPPER::SchSelectionCancel );
     emscripten::function( "schSelectionEnterGroup", &SHAREDCOPPER::SchSelectionEnterGroup );
     emscripten::function( "schSelectionLeaveGroup", &SHAREDCOPPER::SchSelectionLeaveGroup );

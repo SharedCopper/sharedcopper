@@ -333,6 +333,8 @@ void applyRenderSettings( SCH_VIEWER& aViewer )
         }
 
         rs->m_SymbolLineWidth = settings.m_DefaultLineWidth;
+        rs->m_ShowHiddenPins = cfg && cfg->m_Appearance.show_hidden_pins;
+        rs->m_ShowHiddenFields = cfg && cfg->m_Appearance.show_hidden_fields;
         rs->m_ShowPinAltIcons = cfg && cfg->m_Appearance.show_pin_alt_icons;
         rs->m_ShowRemappedPinNumbers = cfg && cfg->m_Appearance.show_remapped_pin_numbers;
     }
@@ -1441,6 +1443,23 @@ void SHAREDCOPPER::SchViewerConfigure( int aViewer, const std::string& aJson )
             applyRenderSettings( *v );
             redisplay = true;
         }
+    }
+
+    // (SCH_EDITOR_CONTROL::ToggleHiddenPins() and ToggleHiddenFields(): the painter and the selection read the settings)
+    if( EESCHEMA_SETTINGS* cfg = v->sch ? GetAppSettings<EESCHEMA_SETTINGS>( "eeschema" ) : nullptr )
+    {
+        auto show = [&]( const char* aKey, bool& aSetting )
+        {
+            if( !j.contains( aKey ) || !j[aKey].is_boolean() || j[aKey].get<bool>() == aSetting )
+                return;
+
+            aSetting = j[aKey].get<bool>();
+            applyRenderSettings( *v );
+            v->view->UpdateAllItems( KIGFX::ALL );
+        };
+
+        show( "hiddenPins", cfg->m_Appearance.show_hidden_pins );
+        show( "hiddenFields", cfg->m_Appearance.show_hidden_fields );
     }
 
     if( j.contains( "drawingSheet" ) && j["drawingSheet"].is_boolean() )

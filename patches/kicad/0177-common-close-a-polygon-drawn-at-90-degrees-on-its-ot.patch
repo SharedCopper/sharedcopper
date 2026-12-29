@@ -1,0 +1,61 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 29 Dec 2026 10:19:35 -0800
+Subject: [PATCH] common: close a polygon drawn at 90 degrees on its other side
+
+In the 90 degree mode, the lines from the cursor back to the first point had the same corner as the lines from the last
+point to the cursor.  With the first side drawn horizontally, they led back over the sides already drawn, so that the
+preview and the finished outline had no area.  They now leave the cursor across the direction it was reached in, and
+three clicks make a rectangle.
+
+Assisted-by: Claude Code
+---
+ common/preview_items/polygon_geom_manager.cpp | 28 ++++++++++++++++++-
+ 1 file changed, 27 insertions(+), 1 deletion(-)
+
+diff --git a/common/preview_items/polygon_geom_manager.cpp b/common/preview_items/polygon_geom_manager.cpp
+index f5b656659a558b1f6ec23a25f9ee306e4792f974..71eb154dcf18dfefff38598717d2beeb11abcfbd 100644
+--- a/common/preview_items/polygon_geom_manager.cpp
++++ b/common/preview_items/polygon_geom_manager.cpp
+@@ -239,6 +239,32 @@ static SHAPE_LINE_CHAIN build90DegLeader( const VECTOR2I& aEndPoint, const SHAPE
+ }
+ 
+ 
++/**
++ * The lines that close the polygon from the end of @a aLeader to the first of @a aLockedPoints.  They leave it across the
++ * direction it was reached in, as the leader's kind of corner could lead back over the polygon's own sides.
++ */
++static SHAPE_LINE_CHAIN build90DegLoop( const SHAPE_LINE_CHAIN& aLeader, const SHAPE_LINE_CHAIN& aLockedPoints )
++{
++    const VECTOR2I first = aLockedPoints.CPoint( 0 );
++    const VECTOR2I end = aLeader.CLastPoint();
++
++    if( first.x == end.x || first.y == end.y )
++        return SHAPE_LINE_CHAIN( std::vector<VECTOR2I>{ end, first } );
++
++    // The last point that isn't the end: the leader has no length where the last corner was clicked
++    std::vector<VECTOR2I> points = aLockedPoints.CPoints();
++    points.insert( points.end(), aLeader.CPoints().begin(), aLeader.CPoints().end() );
++
++    while( points.size() > 1 && points.back() == end )
++        points.pop_back();
++
++    const bool     horizontal = points.back().y == end.y;
++    const VECTOR2I mid = horizontal ? VECTOR2I( end.x, first.y ) : VECTOR2I( first.x, end.y );
++
++    return SHAPE_LINE_CHAIN( std::vector<VECTOR2I>{ end, mid, first } );
++}
++
++
+ void POLYGON_GEOM_MANAGER::updateTemporaryLines( const VECTOR2I& aEndPoint, LEADER_MODE aModifier )
+ {
+     wxCHECK( m_lockedPoints.PointCount() > 0, /*void*/ );
+@@ -257,7 +283,7 @@ void POLYGON_GEOM_MANAGER::updateTemporaryLines( const VECTOR2I& aEndPoint, LEAD
+         if( m_lockedPoints.PointCount() > 0 )
+         {
+             m_leaderPts = build90DegLeader( aEndPoint, m_lockedPoints );
+-            m_loopPts = build90DegLeader( aEndPoint, m_lockedPoints.Reverse() ).Reverse();
++            m_loopPts = build90DegLoop( m_leaderPts, m_lockedPoints );
+         }
+     }
+     else

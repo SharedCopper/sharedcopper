@@ -10,15 +10,19 @@
 
 #include "sch_commands.h"
 #include "sch_collab.h"
+#include "sch_links.h"
 #include "sch_selection.h"
 #include "sch_tool_state.h"
 #include "sch_viewer.h"
 #include "schematic.h"
 
 #include <annotate_ops.h>
+#include <connection_graph.h>
+#include <connectivity/conn_facade.h>
 #include <eeschema_settings.h>
 #include <increment.h>
 #include <pgm_base.h>
+#include <project/net_settings.h>
 #include <reporter.h>
 #include <sch_base_frame.h>
 #include <sch_collectors.h>
@@ -217,7 +221,7 @@ std::string placeSheetPins( int aSch, const SCH_TOOL_SET& t, SCHEMATIC& aSchemat
     std::vector<SCH_HIERLABEL*> labels = GetUnplacedSheetPinLabels( *sheet );
 
     if( labels.empty() )
-        return nothingDone( aSch, "Every hierarchical label in this sheet has its pin." );
+        return nothingDone( aSch, "All hierarchical labels in this sub-sheet have sheet pins." );
 
     std::unique_ptr<SCH_COMMIT> commit = SchMakeCaptureCommit( aSch );
     commit->Modify( sheet, aSchematic.CurrentSheet().LastScreen() );
@@ -388,6 +392,79 @@ std::string textOf( int aSch, const SCH_TOOL_SET& t, SCHEMATIC& aSchematic, bool
     return j.dump();
 }
 
+/// The nets of the selection as SCH_EDITOR_CONTROL::AssignNetclass() names them for a net class: a bus by its prefix.
+std::string netPatterns( int aSch, const SCH_TOOL_SET& t, SCHEMATIC& aSchematic )
+{
+    const SCH_SHEET_PATH& path = aSchematic.CurrentSheet();
+    std::set<wxString>    patterns;
+
+    for( EDA_ITEM* item : t.sel->GetSelection() )
+    {
+        const auto connection = aSchematic.Connectivity().Connection( item->m_Uuid, path.PathRef() );
+
+        if( !connection )
+            continue;
+
+        wxString name = connection->Name(), prefix;
+
+        if( connection->IsBus() )
+        {
+            if( NET_SETTINGS::ParseBusVector( name, &prefix, nullptr ) )
+                name = prefix + wxS( "*" );
+            else if( NET_SETTINGS::ParseBusGroup( name, &prefix, nullptr ) )
+                name = prefix + wxS( ".*" );
+        }
+        else if( !connection->Driver() || CONNECTION_SUBGRAPH::GetDriverPriority( connection->Driver() )
+                                                  < CONNECTION_SUBGRAPH::PRIORITY::SHEET_PIN )
+        {
+            return nothingDone( aSch, "All selected nets need a label before they can have a net class." );
+        }
+
+        patterns.insert( name );
+    }
+
+    if( patterns.empty() )
+        return nothingDone( aSch, "Select a wire, a label, or a pin on a net." );
+
+    json j = reply( aSch );
+    j["patterns"] = json::array();
+
+    for( const wxString& pattern : patterns )
+        j["patterns"].push_back( utf8( pattern ) );
+
+    return j.dump();
+}
+
+
+/// What can be unfolded from a bus: [{"net", "label"}, {"label", "members": [{"net", "label"}]}]
+json busMembers( const SCH_LINE& aBus )
+{
+    auto entry = []( const wxString& aName )
+    {
+        return json{ { "net", utf8( aName ) }, { "label", utf8( SCH_CONNECTION::PrintBusForUI( aName ) ) } };
+    };
+
+    json members = json::array();
+
+    for( const SCH_LINE_WIRE_BUS_TOOL::BUS_MEMBER& member : SCH_LINE_WIRE_BUS_TOOL::BusMembers( aBus ) )
+    {
+        json j = entry( member.name );
+
+        if( member.bus )
+        {
+            j.erase( "net" );
+            j["members"] = json::array();
+
+            for( const wxString& name : member.members )
+                j["members"].push_back( entry( name ) );
+        }
+
+        members.push_back( j );
+    }
+
+    return members;
+}
+
 } // namespace
 
 
@@ -452,6 +529,36 @@ std::string SHAREDCOPPER::SchCommand( int aSch, const std::string& aJson )
 
     if( name == "copyAsText" || name == "exportTableCsv" )
         return textOf( aSch, t, *sch, name == "exportTableCsv" );
+
+    if( name == "netPatterns" )
+        return netPatterns( aSch, t, *sch );
+
+    if( name == "datasheet" )
+    {
+        // (Of the symbol under the pointer when none is selected)
+        const SCH_SELECTION& selection = t.sel->RequestSelection( { SCH_SYMBOL_T } );
+        const SCH_SYMBOL*    symbol = selection.Empty() ? nullptr : static_cast<SCH_SYMBOL*>( selection.Front() );
+        const json           link = symbol ? SchDatasheet( *sch, *symbol ) : json();
+
+        if( selection.IsHover() )
+            t.sel->ClearSelection( true );
+
+        if( !symbol )
+            return nothingDone( aSch, "Select a symbol to open its datasheet." );
+
+        json j = reply( aSch );
+        j["link"] = link;
+        return j.dump();
+    }
+
+    if( name == "linkFile" )
+    {
+        const SCH_SELECTION& selection = t.sel->GetSelection();
+        json                 j = reply( aSch );
+        j["file"] = SchLinkFile( *sch, selection.Empty() ? nullptr : static_cast<SCH_ITEM*>( selection.Front() ),
+                                 in.value( "name", "" ) );
+        return j.dump();
+    }
 
     COMMAND command = commandOf( name );
 
@@ -588,7 +695,7 @@ void SHAREDCOPPER::SchCommandsOffered( int aSch, json& aActions )
     if( const SCH_SHEET* sheet = size == 1 ? dynamic_cast<const SCH_SHEET*>( selection.Front() ) : nullptr )
     {
         if( !GetUnplacedSheetPinLabels( *sheet ).empty() )
-            offer( { "placeSheetPins" } );
+            offer( { "placeSheetPins", "placeSheetPin" } );
 
         if( sheet->HasUndefinedPins() )
             offer( { "cleanupSheetPins" } );
@@ -613,6 +720,8 @@ void SHAREDCOPPER::SchCommandsOffered( int aSch, json& aActions )
             merged = merged || cell->GetColSpan() > 1 || cell->GetRowSpan() > 1;
         }
 
+        aActions["cells"] = { { "rows", rowMax - rowMin }, { "cols", colMax - colMin } };
+
         if( size > 1 && area == ( colMax - colMin ) * ( rowMax - rowMin ) )
             offer( { "mergeCells" } );
 
@@ -622,6 +731,29 @@ void SHAREDCOPPER::SchCommandsOffered( int aSch, json& aActions )
 
     if( size > 0 && selection.OnlyContains( { SCH_LINE_T } ) )
         offer( { "break", "slice" } );
+
+    SCHEMATIC* sch = GetSchematic( aSch );
+
+    if( const SCH_LINE* line = size == 1 ? dynamic_cast<const SCH_LINE*>( selection.Front() ) : nullptr )
+    {
+        if( json members = line->IsBus() ? busMembers( *line ) : json(); !members.empty() )
+            aActions["unfold"] = std::move( members );
+    }
+
+    if( size == 1 )
+        aActions["links"] = SchLinksOf( *sch, *static_cast<const SCH_ITEM*>( selection.Front() ) );
+
+    if( const SCH_SYMBOL* symbol = size == 1 ? dynamic_cast<const SCH_SYMBOL*>( selection.Front() ) : nullptr )
+        aActions["datasheet"] = SchDatasheet( *sch, *symbol )["label"] != "";
+
+    if( std::any_of( selection.begin(), selection.end(),
+                     [&]( EDA_ITEM* aItem )
+                     {
+                         return sch->Connectivity().Connection( aItem->m_Uuid, sch->CurrentSheet().PathRef() );
+                     } ) )
+    {
+        offer( { "assignNetClass" } );
+    }
 
     if( std::any_of( selection.begin(), selection.end(),
                      []( EDA_ITEM* aItem )

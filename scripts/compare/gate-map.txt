@@ -151,6 +151,7 @@ core-harness/src/fp_catalog.* -> library-tables cvpcb project-sync exchange
 core-harness/src/sch_find.* -> sch-find
 core-harness/src/sch_groups.* -> sch-groups-smoke sch-symbols
 core-harness/src/sch_commands.* -> sch-commands-smoke sheet-drawing
+core-harness/src/sch_links.* -> sch-commands-smoke sheet-drawing
 core-harness/src/sch_shape_events.* -> sch-shapes-smoke sheet-drawing library-editor
 core-harness/src/sch_points.* -> sch-shapes-smoke sheet-drawing sch-collab
 core-harness/src/sch_table_properties.* -> sch-shapes-smoke sheet-drawing

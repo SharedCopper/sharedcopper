@@ -39,6 +39,10 @@ Bugs a desktop user can hit, fixable on their own with no web code.
 - **0139** Picking the points of a Coincident, Midpoint, or other point constraint shows no marker on the point the
   click would take unless a badge is showing: `CONSTRAINT_BADGE_ITEM::ViewDraw()` returns early without badges, and
   badges show only on hover by default.
+- **0177** A zone drawn in the 90° mode has no area after its first corners: the lines from the pointer back to the first
+  point have the same corner as those to the pointer, so they lead back over the sides already drawn
+  (`POLYGON_GEOM_MANAGER::updateTemporaryLines()`). With it, eeschema's rule areas could offer the 90° mode too; now they
+  draw at 45° when it is set.
 - **0066** Assign Footprints hides an empty Footprint field before staging: undo doesn't show it again.
 - **0117** A via's and a pad's `operator=` leave out their zone layer overrides (conditional flashing, saved as
   `zone_layer_connections`): `CopyFrom()` and undo's `swapData()` keep the item's old flashing, and a pad's copy has
@@ -194,7 +198,8 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
   schematic's graphic tool and point editor ask the host for the commits they push), 0173 (a table's two clicks and an
   image's placement as host steps of the schematic's drawing tools), 0174 (which of a shape's points the graphic tools
   wait for, so that a host's hint can name it), 0175 (align, justify, change type, lock, the table commands, sheet pin
-  clean-up, Break and Slice, and what Repeat Last Item keeps, without a frame), 0099 (the 3D model export job,
+  clean-up, Break and Slice, and what Repeat Last Item keeps, without a frame), 0176 (rule areas, placing one sheet pin,
+  Unfold Bus, and the lasso as host steps of the schematic's drawing and selection tools), 0099 (the 3D model export job,
   STEP, STL, GLB and the others, joins them too, in a file beside the STEP exporter, so a build without
   OpenCASCADE leaves all of it out), 0109 (the length tuning tools' loop as begin / event / end steps, as the
   drawing tools', so a host drives Tune Length, Diff Pair Length and Skew one event at a time; their info bar
