@@ -1,0 +1,335 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 29 Dec 2026 04:37:57 -0800
+Subject: [PATCH] eeschema: other tools' schematic importers in an object
+ library of their own
+
+The web core left them out of SCH_IO_MGR::FindPlugin(), since every browser downloads it.  Now
+sch_io_mgr_importers.h has their factory, and a program that imports links eeschema_core_importers,
+which gives it to FindPlugin().  The desktop build is as before.
+
+OrCAD and PADS Logic are among them: ole_image.cpp compiles without libwmf and libemf2svg, whose
+pictures the importers then skip with their own warning.  Database libraries stay out.
+
+Assisted-by: Claude Code
+---
+ eeschema/CMakeLists.txt                | 20 +++++--
+ eeschema/sch_io/ole_image.cpp          | 19 +++++++
+ eeschema/sch_io/sch_io_mgr.cpp         | 52 ++++++-----------
+ eeschema/sch_io/sch_io_mgr.h           |  7 +++
+ eeschema/sch_io/sch_io_mgr_importers.h | 77 ++++++++++++++++++++++++++
+ eeschema/sch_io/sch_io_mgr_imports.cpp | 29 ++++++++++
+ 6 files changed, 165 insertions(+), 39 deletions(-)
+ create mode 100644 eeschema/sch_io/sch_io_mgr_importers.h
+ create mode 100644 eeschema/sch_io/sch_io_mgr_imports.cpp
+
+diff --git a/eeschema/CMakeLists.txt b/eeschema/CMakeLists.txt
+index a5da393c7bd61046ff7c09e91074bdeba6898b68..26a67ad02a1f7470dd1a1c7bdc160de53251f6cf 100644
+--- a/eeschema/CMakeLists.txt
++++ b/eeschema/CMakeLists.txt
+@@ -691,14 +691,14 @@ if( KICAD_WEB_CORE )
+     # SharedCopper headless core: eeschema's engine (schematic model, file I/O, connectivity, ERC,
+     # netlist exporters, tools) without the editor UI.  Dialogs, widgets, printing, the
+     # simulator's frames and its ngspice binding, diff/merge and the job handler are dropped; so
+-    # are the importers that need libraries the web core does not build (OrCAD and PADS embed
+-    # OLE images decoded by libwmf/libemf2svg; database libraries need ODBC/SQLite).  As for
++    # are database libraries, which need ODBC/SQLite, and the EMF renderer, which needs libemf2svg
++    # (ole_image.cpp stands in for it: an importer skips such a picture with a warning).  As for
+     # pcbnew, the final link keeps only what the core references.
+     set( EESCHEMA_PRINTING "" )
+     list( FILTER EESCHEMA_SRCS EXCLUDE REGEX
+           "^(dialogs|widgets|sync_sheet_pin|diff_merge)/" )
+     list( FILTER EESCHEMA_SRCS EXCLUDE REGEX
+-          "^sch_io/(database|orcad|pads)/|^sch_io/ole_|^api/api_handler" )
++          "^sch_io/database/|^sch_io/ole_emf|^api/api_handler" )
+     list( FILTER EESCHEMA_SRCS EXCLUDE REGEX
+           "^sim/(simulator_frame|sim_plot_tab|sim_tab|toolbars_simulator_frame|ngspice[.]cpp|spice_simulator[.]cpp)" )
+     list( REMOVE_ITEM EESCHEMA_SRCS
+@@ -762,7 +762,7 @@ target_include_directories( eeschema_kiface_objects
+ 
+ if( KICAD_WEB_CORE )
+     # No OLE image decoders, plugin manager or SpaceMouse in the web core (see the source set).
+-    target_link_libraries( eeschema_kiface_objects PUBLIC common )
++    target_link_libraries( eeschema_kiface_objects PUBLIC common pads_common )
+ 
+     # eeschema and pcbnew share one link image in the web core, and each face's code reaches
+     # its own KIFACE through the global Kiface().  Give eeschema's objects their own accessor
+@@ -772,7 +772,17 @@ if( KICAD_WEB_CORE )
+ 
+     # The headless core as a linkable archive: a program keeps only the objects it references.
+     add_library( eeschema_core STATIC $<TARGET_OBJECTS:eeschema_kiface_objects> )
+-    target_link_libraries( eeschema_core INTERFACE common core markdown_lib Boost::headers )
++    target_link_libraries( eeschema_core INTERFACE common core pads_common markdown_lib Boost::headers )
++
++    # Other tools' importers register here (sch_io_mgr.cpp leaves them out under KICAD_WEB_CORE): a
++    # program that imports schematics links this object library.
++    add_library( eeschema_core_importers OBJECT sch_io/sch_io_mgr_imports.cpp )
++    target_link_libraries( eeschema_core_importers PRIVATE common pads_common )
++    target_include_directories( eeschema_core_importers PRIVATE . netlist_exporters )
++    target_compile_definitions( eeschema_core_importers PRIVATE Kiface=KifaceSch )
++
++    # Generated headers (lexers) come from the main object library's build.
++    add_dependencies( eeschema_core_importers eeschema_kiface_objects )
+ else()
+     target_link_libraries( eeschema_kiface_objects
+         PUBLIC
+diff --git a/eeschema/sch_io/ole_image.cpp b/eeschema/sch_io/ole_image.cpp
+index 02ebbb526c7e6898bd4a515e7fc40b5d82e8aeec..ec055b713843a9a7b3e4b80265167d88bcfea1d8 100644
+--- a/eeschema/sch_io/ole_image.cpp
++++ b/eeschema/sch_io/ole_image.cpp
+@@ -32,8 +32,10 @@
+ #include <paths.h>
+ #include <trace_helpers.h>
+ 
++#ifndef KICAD_WEB_CORE
+ #include <libwmf/api.h>
+ #include <libwmf/gd.h>
++#endif
+ 
+ 
+ namespace
+@@ -579,6 +581,22 @@ VECTOR2I OleWmfRenderSize( int aNaturalWidth, int aNaturalHeight, int aMaxWidth,
+                      std::max( 1, KiROUND( aNaturalHeight * scale ) ) );
+ }
+ 
++#ifdef KICAD_WEB_CORE
++// The web core has no metafile renderers (libwmf, libemf2svg).  The importers warn about a picture that
++// could not be drawn, and go on without it.
++bool OleRenderWmf( const std::vector<uint8_t>& aWmf, int aMaxWidth, int aMaxHeight, wxImage& aImage,
++                     double aTargetAspect )
++{
++    return false;
++}
++
++
++bool OleRenderEmf( const std::vector<uint8_t>& aEmf, int aMaxWidth, int aMaxHeight, wxImage& aImage,
++                   double aTargetAspect )
++{
++    return false;
++}
++#else
+ bool OleRenderWmf( const std::vector<uint8_t>& aWmf, int aMaxWidth, int aMaxHeight, wxImage& aImage,
+                      double aTargetAspect )
+ {
+@@ -670,6 +688,7 @@ bool OleRenderWmf( const std::vector<uint8_t>& aWmf, int aMaxWidth, int aMaxHeig
+ 
+     return true;
+ }
++#endif
+ 
+ 
+ bool OleRenderMetafilePreview( const std::vector<uint8_t>& aWmf, int aMaxWidth, int aMaxHeight,
+diff --git a/eeschema/sch_io/sch_io_mgr.cpp b/eeschema/sch_io/sch_io_mgr.cpp
+index 4d96a52672ac918f42f51065f4e321157c039a27..6fdf5c03c0553a5b018da480bf55bdd60282b70c 100644
+--- a/eeschema/sch_io/sch_io_mgr.cpp
++++ b/eeschema/sch_io/sch_io_mgr.cpp
+@@ -31,21 +31,7 @@
+ #include <sch_io/http_lib/sch_io_http_lib.h>
+ 
+ #ifndef KICAD_WEB_CORE
+-#include <sch_io/eagle/sch_io_eagle.h>
+-#include <sch_io/altium/sch_io_altium.h>
+-#include <sch_io/cadstar/sch_io_cadstar_archive.h>
+-#include <sch_io/easyeda/sch_io_easyeda.h>
+-#include <sch_io/easyedapro/sch_io_easyedapro.h>
+-#include <sch_io/easyedapro/sch_io_easyedapro_v3.h>
+-#include <sch_io/geda/sch_io_geda.h>
+-#include <sch_io/database/sch_io_database.h>
+-#include <sch_io/ltspice/sch_io_ltspice.h>
+-#include <sch_io/pads/sch_io_pads.h>
+-#include <sch_io/diptrace/sch_io_diptrace.h>
+-#include <sch_io/pcad/sch_io_pcad.h>
+-#include <sch_io/orcad/sch_io_orcad.h>
+-#include <sch_io/easypc/sch_io_easypc.h>
+-#include <sch_io/target3001/sch_io_target3001.h>
++#include <sch_io/sch_io_mgr_importers.h>
+ #endif
+ #include <common.h>     // for ExpandEnvVarSubstitutions
+ #include <ki_exception.h>
+@@ -72,6 +58,19 @@
+ // plugins coexisting.
+ 
+ 
++#ifdef KICAD_WEB_CORE
++// The web core reads no other tool's schematics or symbol libraries (it is downloaded by every browser),
++// unless a program links the importers: sch_io_mgr_imports.cpp sets this.
++static SCH_IO* ( *s_newImporter )( SCH_IO_MGR::SCH_FILE_T aFileType ) = nullptr;
++
++
++void SCH_IO_MGR::SetImporters( SCH_IO* ( *aNewImporter )( SCH_FILE_T aFileType ) )
++{
++    s_newImporter = aNewImporter;
++}
++#endif
++
++
+ SCH_IO* SCH_IO_MGR::FindPlugin( SCH_FILE_T aFileType )
+ {
+     // This implementation is subject to change, any magic is allowed here.
+@@ -82,26 +81,11 @@ SCH_IO* SCH_IO_MGR::FindPlugin( SCH_FILE_T aFileType )
+     case SCH_KICAD:           return new SCH_IO_KICAD_SEXPR();
+     case SCH_LEGACY:          return new SCH_IO_KICAD_LEGACY();
+     case SCH_HTTP:            return new SCH_IO_HTTP_LIB();
+-#ifndef KICAD_WEB_CORE
+-    // The web core has no database backends and no OLE image decoders (libwmf, libemf2svg), and
+-    // reads no other tool's schematics or symbol libraries: it is downloaded by every browser.
+-    case SCH_ALTIUM:          return new SCH_IO_ALTIUM();
+-    case SCH_CADSTAR_ARCHIVE: return new SCH_IO_CADSTAR_ARCHIVE();
+-    case SCH_DATABASE:        return new SCH_IO_DATABASE();
+-    case SCH_EAGLE:           return new SCH_IO_EAGLE();
+-    case SCH_EASYEDA:         return new SCH_IO_EASYEDA();
+-    case SCH_EASYEDAPRO:      return new SCH_IO_EASYEDAPRO();
+-    case SCH_EASYEDAPRO_V3:   return new SCH_IO_EASYEDAPRO_V3();
+-    case SCH_GEDA:            return new SCH_IO_GEDA();
+-    case SCH_LTSPICE:         return new SCH_IO_LTSPICE();
+-    case SCH_PADS:            return new SCH_IO_PADS();
+-    case SCH_DIPTRACE:        return new SCH_IO_DIPTRACE();
+-    case SCH_PCAD:            return new SCH_IO_PCAD();
+-    case SCH_ORCAD:           return new SCH_IO_ORCAD();
+-    case SCH_EASYPC:          return new SCH_IO_EASYPC();
+-    case SCH_TARGET3001:      return new SCH_IO_TARGET3001();
++#ifdef KICAD_WEB_CORE
++    default:                  return s_newImporter ? s_newImporter( aFileType ) : nullptr;
++#else
++    default:                  return newSchImporter( aFileType );
+ #endif
+-    default:                  return nullptr;
+     }
+ }
+ 
+diff --git a/eeschema/sch_io/sch_io_mgr.h b/eeschema/sch_io/sch_io_mgr.h
+index 0d5a87607bd777a1f0fed382555a65c7626a5902..3579124a8b81b744f5d26b868bcbb0904729cc91 100644
+--- a/eeschema/sch_io/sch_io_mgr.h
++++ b/eeschema/sch_io/sch_io_mgr.h
+@@ -93,6 +93,13 @@ public:
+      */
+     APIEXPORT static SCH_IO* FindPlugin( SCH_FILE_T aFileType );
+ 
++#ifdef KICAD_WEB_CORE
++    /**
++     * Give #FindPlugin the plugins of other tools' formats, which are apart from the web core.
++     */
++    static void SetImporters( SCH_IO* ( *aNewImporter )( SCH_FILE_T aFileType ) );
++#endif
++
+     /**
+      * Return a brief name for a plugin, given \a aFileType enum.
+      */
+diff --git a/eeschema/sch_io/sch_io_mgr_importers.h b/eeschema/sch_io/sch_io_mgr_importers.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..0ba7077a1697dd44f273f84049c742a645ad135a
+--- /dev/null
++++ b/eeschema/sch_io/sch_io_mgr_importers.h
+@@ -0,0 +1,77 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software: you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License as published by the
++ * Free Software Foundation, either version 3 of the License, or (at your
++ * option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++/**
++ * @file
++ * The plugins that read other tools' schematics and symbol libraries, and database libraries.  Included
++ * once: by sch_io_mgr.cpp, after KiCad's own formats, or under KICAD_WEB_CORE by sch_io_mgr_imports.cpp,
++ * which only programs that import link.
++ */
++
++#ifndef SCH_IO_MGR_IMPORTERS_H
++#define SCH_IO_MGR_IMPORTERS_H
++
++#include <sch_io/sch_io_mgr.h>
++#include <sch_io/eagle/sch_io_eagle.h>
++#include <sch_io/altium/sch_io_altium.h>
++#include <sch_io/cadstar/sch_io_cadstar_archive.h>
++#include <sch_io/easyeda/sch_io_easyeda.h>
++#include <sch_io/easyedapro/sch_io_easyedapro.h>
++#include <sch_io/easyedapro/sch_io_easyedapro_v3.h>
++#include <sch_io/geda/sch_io_geda.h>
++#ifndef KICAD_WEB_CORE
++#include <sch_io/database/sch_io_database.h>
++#endif
++#include <sch_io/ltspice/sch_io_ltspice.h>
++#include <sch_io/pads/sch_io_pads.h>
++#include <sch_io/diptrace/sch_io_diptrace.h>
++#include <sch_io/pcad/sch_io_pcad.h>
++#include <sch_io/orcad/sch_io_orcad.h>
++#include <sch_io/easypc/sch_io_easypc.h>
++#include <sch_io/target3001/sch_io_target3001.h>
++
++
++/// The plugin for \a aFileType, one of the formats KiCad only reads, or nullptr.
++static SCH_IO* newSchImporter( SCH_IO_MGR::SCH_FILE_T aFileType )
++{
++    switch( aFileType )
++    {
++    case SCH_IO_MGR::SCH_ALTIUM:          return new SCH_IO_ALTIUM();
++    case SCH_IO_MGR::SCH_CADSTAR_ARCHIVE: return new SCH_IO_CADSTAR_ARCHIVE();
++#ifndef KICAD_WEB_CORE
++    // (The web core has no database backends)
++    case SCH_IO_MGR::SCH_DATABASE:        return new SCH_IO_DATABASE();
++#endif
++    case SCH_IO_MGR::SCH_EAGLE:           return new SCH_IO_EAGLE();
++    case SCH_IO_MGR::SCH_EASYEDA:         return new SCH_IO_EASYEDA();
++    case SCH_IO_MGR::SCH_EASYEDAPRO:      return new SCH_IO_EASYEDAPRO();
++    case SCH_IO_MGR::SCH_EASYEDAPRO_V3:   return new SCH_IO_EASYEDAPRO_V3();
++    case SCH_IO_MGR::SCH_GEDA:            return new SCH_IO_GEDA();
++    case SCH_IO_MGR::SCH_LTSPICE:         return new SCH_IO_LTSPICE();
++    case SCH_IO_MGR::SCH_PADS:            return new SCH_IO_PADS();
++    case SCH_IO_MGR::SCH_DIPTRACE:        return new SCH_IO_DIPTRACE();
++    case SCH_IO_MGR::SCH_PCAD:            return new SCH_IO_PCAD();
++    case SCH_IO_MGR::SCH_ORCAD:           return new SCH_IO_ORCAD();
++    case SCH_IO_MGR::SCH_EASYPC:          return new SCH_IO_EASYPC();
++    case SCH_IO_MGR::SCH_TARGET3001:      return new SCH_IO_TARGET3001();
++    default:                              return nullptr;
++    }
++}
++
++#endif
+diff --git a/eeschema/sch_io/sch_io_mgr_imports.cpp b/eeschema/sch_io/sch_io_mgr_imports.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..04d71ca8ff23240167d1a64321e8796187ba5815
+--- /dev/null
++++ b/eeschema/sch_io/sch_io_mgr_imports.cpp
+@@ -0,0 +1,29 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software: you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License as published by the
++ * Free Software Foundation, either version 3 of the License, or (at your
++ * option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++// SharedCopper headless core: other tools' importers, in an object library of their own
++// (eeschema_core_importers), so a program without it does not link them.
++
++#include <sch_io/sch_io_mgr_importers.h>
++
++
++static struct REGISTER_SCH_IMPORTERS
++{
++    REGISTER_SCH_IMPORTERS() { SCH_IO_MGR::SetImporters( &newSchImporter ); }
++} registerSchImporters;

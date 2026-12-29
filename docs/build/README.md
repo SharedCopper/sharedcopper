@@ -95,17 +95,19 @@ bash scripts/build-native.sh oracle-clipper   # kicad-cli with only the Clipper2
   boards load `kicad-web-core.mjs`, and `?core=full` forces the full core (used by the schematic tests' pages). Its
   link writes `kicad-web-board.why-extract.txt`, which should name no `libeeschema*` member. Building `kicad-web-core`
   builds it too.
-- **Other-tool board importer module** ([core-size.md](../../plans/core-size.md)): KiCad's importers for Altium, Eagle,
-  PADS, Allegro, CADSTAR, EasyEDA, and other formats (`kicad-cli`'s `pcb import` job, KiCad patches 0085–0086) build as
-  a separate module (`kicad-web-import.mjs`, `core-harness/src/import_board.cpp`) that the main core does not carry
-  (nor eeschema's other-tool importers: patch 0087). The list page runs it in its own Worker ("In this browser",
+- **Other-tool importer module** ([core-size.md](../../plans/core-size.md)): KiCad's importers for Altium, Eagle, PADS,
+  Allegro, CADSTAR, EasyEDA, and other formats, schematics and boards (`kicad-cli`'s `sch import` and `pcb import` jobs,
+  KiCad patches 0085, 0086, and 0168 to 0170) build as a separate module (`kicad-web-import.mjs`) that the main core
+  does not carry. `core-harness/src/import_sources.cpp` finds the designs among the files given, and
+  `core-harness/src/import_project.cpp` converts one into a KiCad project. The list page runs it in its own Worker ("In this browser",
   `app/src/convert.worker.ts`), and the server runs it in a worker thread per file (`server/src/convert.ts`,
   `POST /api/convert`). Building `kicad-web-core` builds it too.
 
   ```bash
   bash scripts/convert/suite.sh          # KiCad's own importer test files: kicad-cli `pcb import` (oracle), the native
                                          # and wasm harness (`core-harness import`) and the module, byte for byte (same
-                                         # UUID seed) and against kicad-cli in canonical form -> build/convert/
+                                         # UUID seed) and against kicad-cli in canonical form; whole projects open in
+                                         # the core with their parts linked -> build/convert/
   bash scripts/convert-test.sh           # headless Chromium: both ways from the list page, their boards the same,
                                          # a refused file, the module only fetched to convert, phone width
   ```

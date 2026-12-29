@@ -105,6 +105,12 @@ Bugs a desktop user can hit, fixable on their own with no web code.
   fit a limit.
 - **0166** `kicad-cli pcb export stpz` without `--output` fails with "Unknown export format": the switch that names the
   default file after the board has no case for it.
+- **0170** Importing another tool's project: the board's footprints aren't linked to their symbols, so the first Update
+  PCB from Schematic adds every part again (`LinkImportedFootprints()`; `kicad-cli import` calls it, and the project
+  manager's import could, in `PCB_EDIT_FRAME::KiwayMailIn()`); `kicad-cli import` doesn't do the rest of what the
+  project manager does (source libraries, names, and fields from the schematic); an EasyEDA Pro schematic of several
+  sheets saved to another folder names its sheets in the source's folder, so they open empty; and a gEDA block whose
+  schematic is missing is saved naming a file nothing writes.
 - **0104** `PACKED_RTREE`'s Hilbert bulk load sorts with `std::sort` and no tie-break, so items with equal Hilbert
   values are visited in an order that depends on the standard library: DRC places a marker on a different
   colliding piece on Linux (libstdc++) than with libc++ (macOS, wasm).
@@ -179,7 +185,8 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
   jobs handler, so a host runs them without `kicad-cli`), 0081 (the board export jobs, BOM to ODB++, out of
   the jobs handler as `PCB_EXPORT_JOBS`, on whatever board the host names, so a host runs `kicad-cli`'s own
   `pcb export` commands against a board it has), 0097 (`pcb render`'s 3D render job joins them in
-  `PCB_EXPORT_JOBS`, so a host renders a board it has with KiCad's raytracer), 0099 (the 3D model export job,
+  `PCB_EXPORT_JOBS`, so a host renders a board it has with KiCad's raytracer), 0169 (`kicad-cli sch import`'s job out of
+  the jobs handler as `RunSchImportJob()`, as `RunPcbImportJob()` is), 0099 (the 3D model export job,
   STEP, STL, GLB and the others, joins them too, in a file beside the STEP exporter, so a build without
   OpenCASCADE leaves all of it out), 0109 (the length tuning tools' loop as begin / event / end steps, as the
   drawing tools', so a host drives Tune Length, Diff Pair Length and Skew one event at a time; their info bar
@@ -272,7 +279,8 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
 - **Our build target:** 0003, 0014, 0015, 0017, 0018 (the 3D model math, `S3D_CACHE` and the 3D viewer
   settings in; its model loaders stay out), 0036, 0075 (`KICAD_WEB_CORE` source sets and archives), 0147
   (the symbol editor's tools without their dialogs), 0004 (our wasm wx port detection), 0005 (fonts from our web layer), 0006, 0007 (drop
-  EMF/WMF and database libraries from our core).
+  EMF/WMF and database libraries from our core), 0168 (other tools' schematic importers in an object library that only
+  a program that imports links).
 - **Our test tooling:** 0019 (zone-fill fingerprint trace for native vs. wasm comparisons).
 
 ## Other projects

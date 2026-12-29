@@ -1,0 +1,383 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 29 Dec 2026 05:03:03 -0800
+Subject: [PATCH] import: link the board's footprints to their symbols
+
+An imported board's footprints had no symbol, so the first Update PCB from Schematic wanted to add every
+part again.  LinkImportedFootprints() gives each its symbol's path, sheet, footprint filters, and units, as the
+updater would, by the reference the two share.
+
+`kicad-cli`'s import jobs also do what the project manager's import does for a project: the source project's
+libraries first, the schematic's importer told of the project file, footprint fields that name the library the
+board's import makes, and the board's nets, references, and fields reconciled with the schematic's netlist.
+
+The schematic job names each sheet's file beside the new root.  EasyEDA Pro's sheets were written there while
+the root still named them in the source's folder, so they opened empty.  A gEDA block whose schematic is
+missing gets the empty sheet its warning announces.
+
+Assisted-by: Claude Code
+---
+ eeschema/sch_import_job.cpp            | 76 ++++++++++++++++++++++++--
+ eeschema/sch_io/geda/sch_io_geda.cpp   |  7 +++
+ pcbnew/import_local_footprint_libs.cpp |  7 ++-
+ pcbnew/import_net_reconciler.cpp       | 46 ++++++++++++++++
+ pcbnew/import_net_reconciler.h         | 12 ++++
+ pcbnew/pcb_import_job.cpp              | 57 +++++++++++++++++--
+ 6 files changed, 191 insertions(+), 14 deletions(-)
+
+diff --git a/eeschema/sch_import_job.cpp b/eeschema/sch_import_job.cpp
+index 753f8a35ddd78314641daa435e3254af6adca457..f1dd645c1b1542df0c5f7728c342d1da7b8d2eb4 100644
+--- a/eeschema/sch_import_job.cpp
++++ b/eeschema/sch_import_job.cpp
+@@ -21,7 +21,10 @@
+ #include <cli/exit_codes.h>
+ #include <downgrade/sch_downgrade_job.h>
+ #include <drawing_sheet/ds_data_model.h>
++#include <embedded_files.h>
++#include <import_local_symbol_libs.h>
+ #include <import_net_map.h>
++#include <import_proj_properties.h>
+ #include <jobs/job_import_utils.h>
+ #include <jobs/job_sch_import.h>
+ #include <kiface_base.h>
+@@ -32,6 +35,7 @@
+ #include <reporter.h>
+ #include <save_project_utils.h>
+ #include <sch_commit.h>
++#include <sch_footprint_field_reconciler.h>
+ #include <sch_io/sch_io.h>
+ #include <sch_io/sch_io_mgr.h>
+ #include <sch_screen.h>
+@@ -149,6 +153,25 @@ int RunSchImportJob( JOB* aJob, REPORTER& aReporter )
+ 
+     LOCALE_IO dummy;
+ 
++    // As the project manager's import does: the source project's libraries first, so that the symbols
++    // found in them are linked to them, not to the cache
++    std::map<std::string, UTF8> properties = job->m_properties;
++
++    if( !job->m_localLibraries.empty() )
++    {
++        wxArrayString added;
++
++        for( const wxString& nickname : RegisterLocalSymbolLibraries( project, job->m_sourceProjectDir,
++                                                                      job->m_localLibraries, aReporter ) )
++        {
++            added.Add( nickname );
++        }
++
++        properties.emplace( IMPORT_PROJ_PROPS::SOURCE_SYM_LIBS, IMPORT_PROJ_PROPS::JoinList( added ) );
++    }
++
++    const std::map<std::string, UTF8>* importProperties = properties.empty() ? nullptr : &properties;
++
+     std::unique_ptr<SCHEMATIC> schematic = std::make_unique<SCHEMATIC>( &project );
+ 
+     wxString   formatName = SCH_IO_MGR::ShowType( fileType );
+@@ -177,7 +200,11 @@ int RunSchImportJob( JOB* aJob, REPORTER& aReporter )
+                                               inputFn.GetFullPath(), formatName ),
+                             RPT_SEVERITY_INFO );
+ 
+-        loadedSheet = pi->LoadSchematicFile( inputFn.GetFullPath(), schematic.get() );
++        // A project's sheets are named by the properties, and the importer is given no file
++        const bool     isProject = properties.count( IMPORT_PROJ_PROPS::PROJECT_FILE ) > 0;
++        const wxString source = isProject ? wxString() : inputFn.GetFullPath();
++
++        loadedSheet = pi->LoadSchematicFile( source, schematic.get(), nullptr, importProperties );
+ 
+         if( !loadedSheet )
+         {
+@@ -210,9 +237,19 @@ int RunSchImportJob( JOB* aJob, REPORTER& aReporter )
+ 
+         // Extract a project symbol library and re-link LIB_IDs, as importFile() does; without it
+         // the saved schematic references nicknames no library table row resolves.
+-        ReconcileImportedSymbols( *pi, *schematic, project, inputFn.GetFullPath(), nullptr,
++        ReconcileImportedSymbols( *pi, *schematic, project, inputFn.GetFullPath(), importProperties,
+                                   aReporter );
+ 
++        // The footprints the board's import will save to the project's library, by the nickname both know
++        if( properties.count( IMPORT_PROJ_PROPS::FP_CACHE_NICKNAME ) )
++        {
++            wxString              cacheNickname;
++            std::vector<wxString> sourceFpLibs;
++
++            IMPORT_PROJ_PROPS::ReadFootprintProps( &properties, cacheNickname, sourceFpLibs );
++            SCH_FOOTPRINT_FIELD_RECONCILER( cacheNickname, sourceFpLibs, &aReporter ).Reconcile( *schematic );
++        }
++
+         // Recompute connectivity so instance data is valid before saving, as importFile() does.
+         std::unique_ptr<TOOL_MANAGER> toolManager = std::make_unique<TOOL_MANAGER>();
+         toolManager->SetEnvironment( schematic.get(), nullptr, nullptr, Kiface().KifaceSettings(),
+@@ -227,9 +264,20 @@ int RunSchImportJob( JOB* aJob, REPORTER& aReporter )
+         schematic->SetSheetNumberAndCount();
+ 
+         // Imported schematics preserve their source page frame as schematic graphics.
+-        // Match the editor import path and suppress KiCad's default frame/title block.
+-        schematic->Settings().m_SchDrawingSheetFileName = wxS( "empty.kicad_wks" );
+-        DS_DATA_MODEL::GetTheInstance().SetEmptyLayout();
++        // Match the editor import path and suppress KiCad's default frame/title block, unless the
++        // importer made a drawing sheet of it.
++        const wxString embedded = wxS( "kicad-embed://" );
++        const wxString drawingSheet = schematic->Settings().m_SchDrawingSheetFileName;
++        const EMBEDDED_FILES::EMBEDDED_FILE* worksheet = nullptr;
++
++        if( drawingSheet.StartsWith( embedded ) )
++            worksheet = schematic->GetEmbeddedFiles()->GetEmbeddedFile( drawingSheet.Mid( embedded.length() ) );
++
++        if( !worksheet || worksheet->type != EMBEDDED_FILES::EMBEDDED_FILE::FILE_TYPE::WORKSHEET )
++        {
++            schematic->Settings().m_SchDrawingSheetFileName = wxS( "empty.kicad_wks" );
++            DS_DATA_MODEL::GetTheInstance().SetEmptyLayout();
++        }
+ 
+         if( SCH_SHEET* topSheet = schematic->GetTopLevelSheet() )
+             topSheet->SetFileName( outputFn.GetFullName() );
+@@ -251,6 +299,24 @@ int RunSchImportJob( JOB* aJob, REPORTER& aReporter )
+             return CLI::EXIT_CODES::ERR_UNKNOWN;
+         }
+ 
++        // An importer names its sheets' files beside the source.  They are written beside the root, so the
++        // sheets have to name them there.
++        for( const auto& [screen, path] : filenameMap )
++        {
++            if( path.IsEmpty() )
++                continue;
++
++            wxFileName fn( path );
++            fn.SetExt( FILEEXT::KiCadSchematicFileExtension );
++            screen->SetFileName( fn.GetFullPath() );
++        }
++
++        for( SCH_SHEET_PATH& sheetPath : schematic->Hierarchy() )
++        {
++            if( !sheetPath.Last()->IsTopLevelSheet() )
++                sheetPath.MakeFilePathRelativeToParentSheet();
++        }
++
+         // PrepareSaveAsFiles seeds an entry (empty for sheets it does not relocate) for every
+         // screen; empty paths are skipped.
+         IO_RELEASER<SCH_IO> kicadPi( SCH_IO_MGR::FindPlugin( SCH_IO_MGR::SCH_KICAD ) );
+diff --git a/eeschema/sch_io/geda/sch_io_geda.cpp b/eeschema/sch_io/geda/sch_io_geda.cpp
+index f32996c1aace84f14cf4129b185e95c0b19965aa..7a0cecc0b95a2c63eb8a8fd8e1218cc9c8ba455d 100644
+--- a/eeschema/sch_io/geda/sch_io_geda.cpp
++++ b/eeschema/sch_io/geda/sch_io_geda.cpp
+@@ -4122,6 +4122,13 @@ void SCH_IO_GEDA::importHierarchicalSheet( const wxString& aSourceFile )
+     {
+         m_deferredSheets.push_back( { sheetPtr, fullPath } );
+     }
++    else
++    {
++        // A sheet without a screen would be saved naming a file that nothing writes
++        SCH_SCREEN* emptyScreen = new SCH_SCREEN( m_schematic );
++        emptyScreen->SetFileName( fullPath );
++        sheetPtr->SetScreen( emptyScreen );
++    }
+ }
+ 
+ 
+diff --git a/pcbnew/import_local_footprint_libs.cpp b/pcbnew/import_local_footprint_libs.cpp
+index 36d63b7d982308ac4ded9bb7986c0fedbb0f3bc8..939058da2eba4691c600deed2358fcb8d213c0a6 100644
+--- a/pcbnew/import_local_footprint_libs.cpp
++++ b/pcbnew/import_local_footprint_libs.cpp
+@@ -82,11 +82,12 @@ std::vector<wxString> RegisterLocalFootprintLibraries( PROJECT& aProject, const
+         {
+             // Copy a project-local library into the KiCad project directory and reference it
+             // with a project-relative path so the fp-lib-table stays portable.
+-            if( !fn.FileExists() )
+-                continue;
+-
+             wxFileName projectFn( projectPath, fn.GetFullName() );
+ 
++            // A folder of footprints isn't copied, but one that is in the KiCad project already is a library of it
++            if( !fn.FileExists() && fn.GetFullPath() != projectFn.GetFullPath() )
++                continue;
++
+             if( fn.GetFullPath() != projectFn.GetFullPath() && !projectFn.FileExists()
+                 && !wxCopyFile( fn.GetFullPath(), projectFn.GetFullPath(), false ) )
+             {
+diff --git a/pcbnew/import_net_reconciler.cpp b/pcbnew/import_net_reconciler.cpp
+index 70f49eb9ad6dc956ffad7d291505d2d8d27df31d..c44d54f61e4e6474fff969ea4adcbd83df02ab30 100644
+--- a/pcbnew/import_net_reconciler.cpp
++++ b/pcbnew/import_net_reconciler.cpp
+@@ -133,6 +133,52 @@ int ReconcileImportedReferences( BOARD& aBoard, NETLIST& aNetlist )
+ }
+ 
+ 
++int LinkImportedFootprints( BOARD& aBoard, NETLIST& aNetlist )
++{
++    std::map<wxString, FOOTPRINT*> footprints = uniqueFootprints( aBoard );
++    int                            linked = 0;
++
++    for( unsigned i = 0; i < aNetlist.GetCount(); i++ )
++    {
++        COMPONENT* component = aNetlist.GetComponent( i );
++        auto       found = footprints.find( component->GetReference() );
++
++        if( found == footprints.end() || component->GetKIIDs().empty() )
++            continue;
++
++        FOOTPRINT* footprint = found->second;
++        KIID_PATH  path = component->GetPath();
++
++        path.push_back( component->GetKIIDs().front() );
++        footprint->SetPath( path );
++
++        const auto& properties = component->GetProperties();
++        wxString    sheetname = component->GetHumanReadablePath();
++
++        if( sheetname.IsEmpty() && properties.count( wxS( "Sheetname" ) ) )
++            sheetname = properties.at( wxS( "Sheetname" ) );
++
++        footprint->SetSheetname( sheetname );
++
++        if( properties.count( wxS( "Sheetfile" ) ) )
++            footprint->SetSheetfile( properties.at( wxS( "Sheetfile" ) ) );
++
++        if( properties.count( wxS( "ki_fp_filters" ) ) )
++            footprint->SetFilters( properties.at( wxS( "ki_fp_filters" ) ) );
++
++        std::vector<FOOTPRINT::FP_UNIT_INFO> units;
++
++        for( const COMPONENT::UNIT_INFO& unit : component->GetUnitInfo() )
++            units.push_back( { unit.m_unitName, unit.m_pins } );
++
++        footprint->SetUnitInfo( units );
++        linked++;
++    }
++
++    return linked;
++}
++
++
+ NET_RECONCILE_RESULT ReconcileImportedNetNames( BOARD& aBoard, NETLIST& aNetlist, REPORTER& aReporter )
+ {
+     NET_RECONCILE_RESULT result;
+diff --git a/pcbnew/import_net_reconciler.h b/pcbnew/import_net_reconciler.h
+index 08d50e1477da4540acae1a442fe2e55a778d2a7c..7455d34ed586bee7ec2d6afc3c997b21c2264a50 100644
+--- a/pcbnew/import_net_reconciler.h
++++ b/pcbnew/import_net_reconciler.h
+@@ -48,6 +48,18 @@ struct NET_RECONCILE_RESULT
+  */
+ int ReconcileImportedReferences( BOARD& aBoard, NETLIST& aNetlist );
+ 
++/**
++ * Link each footprint of an imported board to the schematic symbol with its reference.
++ *
++ * The importers place footprints without a symbol, so Update PCB from Schematic would add every part again.
++ * Run this after the references are reconciled.  A reference that two footprints share links neither.
++ *
++ * @param[in] aBoard is the imported board whose footprints are linked.
++ * @param[in] aNetlist is the netlist of the imported schematic.
++ * @return the number of footprints linked.
++ */
++int LinkImportedFootprints( BOARD& aBoard, NETLIST& aNetlist );
++
+ /**
+  * Give each net of an imported board the name its schematic uses.
+  *
+diff --git a/pcbnew/pcb_import_job.cpp b/pcbnew/pcb_import_job.cpp
+index 2b88630a08a2295562a23a1e847ea62cbaab6abe..0976c2021d62a86b6cd6ae190fd18f537d6d807b 100644
+--- a/pcbnew/pcb_import_job.cpp
++++ b/pcbnew/pcb_import_job.cpp
+@@ -22,15 +22,21 @@
+ #include <cli/exit_codes.h>
+ #include <footprint.h>
+ #include <footprint_import_reconciler.h>
++#include <import_local_footprint_libs.h>
+ #include <import_net_names.h>
++#include <import_net_reconciler.h>
++#include <import_proj_properties.h>
+ #include <jobs/job_import_utils.h>
+ #include <jobs/job_pcb_import.h>
+ #include <lset.h>
++#include <netlist_reader/netlist_reader.h>
++#include <netlist_reader/pcb_netlist.h>
+ #include <pcb_io/common/plugin_common_layer_mapping.h>
+ #include <pcb_io/pcb_io_mgr.h>
+ #include <pcb_track.h>
+ #include <pgm_base.h>
+ #include <reporter.h>
++#include <richio.h>
+ #include <settings/settings_manager.h>
+ #include <wildcards_and_files_ext.h>
+ #include <zone.h>
+@@ -306,6 +312,13 @@ int RunPcbImportJob( JOB* aJob, REPORTER& aReporter )
+                                    "layer remapping; it will be ignored" ) );
+         }
+ 
++        // The source project's footprint libraries, before what the importer finds in them
++        if( !job->m_localLibraries.empty() )
++        {
++            RegisterLocalFootprintLibraries( *projectPtr, job->m_sourceProjectDir, job->m_localLibraries,
++                                             aReporter );
++        }
++
+         aReporter.Report( wxString::Format( _( "Importing '%s' using %s format...\n" ),
+                                               job->m_inputFile, formatName ),
+                             RPT_SEVERITY_INFO );
+@@ -314,16 +327,19 @@ int RunPcbImportJob( JOB* aJob, REPORTER& aReporter )
+         try
+         {
+             // pcb_id selects a board only within an EasyEDA Pro project.  Other importers must
+-            // continue receiving no properties so their existing design-settings import paths remain
+-            // unchanged.
++            // continue receiving no properties, unless a project's import gives some, so their existing
++            // design-settings import paths remain unchanged.
+             const std::map<std::string, UTF8>* importProperties = nullptr;
+-            std::map<std::string, UTF8>        importPropertyStorage;
++            std::map<std::string, UTF8>        importPropertyStorage = job->m_properties;
++
++            if( !importPropertyStorage.empty() )
++                importProperties = &importPropertyStorage;
+ 
+             if( fileType == PCB_IO_MGR::EASYEDAPRO || fileType == PCB_IO_MGR::EASYEDAPRO_V3 )
+             {
+                 if( !job->m_importPcbId.empty() )
+                 {
+-                    importPropertyStorage.emplace( "pcb_id", std::string( job->m_importPcbId.ToUTF8() ) );
++                    importPropertyStorage["pcb_id"] = std::string( job->m_importPcbId.ToUTF8() );
+                     importProperties = &importPropertyStorage;
+                 }
+             }
+@@ -364,10 +380,39 @@ int RunPcbImportJob( JOB* aJob, REPORTER& aReporter )
+         // Extract a project footprint library and re-link FPIDs, as the board editor does.
+         // Each EasyEDA Pro project board needs a distinct cache; using the archive name makes
+         // every board compete to publish the same .pretty directory.
+-        if( PCB_IO_MGR::ImportGeneratesProjectLibrary( fileType ) )
++        // A project's schematic already names its footprints by the library, so there it is made for
++        // every format, of the placed footprints when the importer has no definitions.
++        if( PCB_IO_MGR::ImportGeneratesProjectLibrary( fileType )
++            || job->m_properties.count( IMPORT_PROJ_PROPS::FP_CACHE_NICKNAME ) )
+         {
+             const wxString reconciliationPath = job->m_importPcbId.empty() ? job->m_inputFile : outputPath;
+-            ReconcileImportedFootprints( *pi, *board, *projectPtr, reconciliationPath, nullptr, aReporter );
++            ReconcileImportedFootprints( *pi, *board, *projectPtr, reconciliationPath,
++                                         job->m_properties.empty() ? nullptr : &job->m_properties, aReporter );
++        }
++
++        job->m_footprintIds = ImportedFootprintIds( *board );
++
++        // The schematic's references and net names, as MAIL_PCB_RECONCILE_NETS gives the board editor's
++        if( !job->m_netlistFile.empty() )
++        {
++            try
++            {
++                NETLIST              netlist;
++                KICAD_NETLIST_READER reader( new FILE_LINE_READER( job->m_netlistFile ), &netlist );
++
++                reader.LoadNetlist();
++                ReconcileImportedReferences( *board, netlist );
++                LinkImportedFootprints( *board, netlist );
++                ReconcileImportedNetNames( *board, netlist, aReporter );
++                FillImportedFootprintFields( *board, netlist );
++            }
++            catch( const IO_ERROR& ioe )
++            {
++                aReporter.Report( wxString::Format( _( "The schematic netlist could not be read, so the board "
++                                                       "nets keep their names: %s\n" ),
++                                                    ioe.What() ),
++                                  RPT_SEVERITY_WARNING );
++            }
+         }
+ 
+         // Flag explicit map entries that never matched a source layer so typos do not pass silently.

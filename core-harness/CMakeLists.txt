@@ -5,7 +5,7 @@
 # Builds natively (oracle comparison) and with Emscripten:
 #   core-harness      command line (wasm: Node, real filesystem via NODERAWFS)
 #   kicad-web-core    wasm only: ES module with the Embind API (virtual filesystem)
-#   kicad-web-import  wasm only: the importers of other tools' boards, apart from the core
+#   kicad-web-import  wasm only: the importers of other tools' projects, apart from the core
 #   kicad-web-gerber  wasm only: gerbview's readers and painter, for the page for Gerber files (gerber_embind.cpp)
 #   kicad-web-models  wasm only: KiCad's 3D model loaders and OCCT, scenes for the core (model_scenes.h)
 #   kicad-web-core-mcad  wasm only: the core with OCCT and kicad-cli's 3D model exports (pcb_exports_3d.cpp)
@@ -173,14 +173,14 @@ add_library( core_harness_base STATIC
     ${SHAREDCOPPER_CLI_DIR}/command.cpp
     )
 
-# kicad-cli's `pcb import` (import_board.cpp): the command line and the importer module only. What
-# links it also links pcbnew_core_importers, where the importers register.
+# Other tools' projects and boards (import_project.cpp): the command line and the importer module only. What links it
+# also links pcbnew_core_importers and eeschema_core_importers, where the importers register.
 add_library( core_harness_import STATIC
-    src/import_board.cpp
+    src/import_project.cpp
+    src/import_sources.cpp
     # pcbnew's Import Graphics, its file half (the importer of common/import_gfx's plugins)
     src/import_graphics.cpp
     ${CMAKE_SOURCE_DIR}/pcbnew/import_gfx/graphics_importer_pcbnew.cpp
-    ${SHAREDCOPPER_CLI_DIR}/command_pcb_import.cpp
     )
 
 # eeschema's engine (KiCad patch "eeschema: build the schematic engine into the web core"). Its
@@ -198,8 +198,10 @@ add_library( core_harness_sch STATIC
     src/sch_drawing.cpp
     src/sch_edit_script.cpp
     src/sch_erc.cpp
+    src/sch_face.cpp
     src/sch_fields_table.cpp
     src/sch_hierarchy.cpp
+    src/sch_import.cpp
     src/sch_netlist.cpp
     src/sch_properties.cpp
     src/sch_selection.cpp
@@ -372,7 +374,7 @@ endforeach()
 
 # (with the 3D subset: the headless app registers the 3D viewer's settings, pcb render's defaults)
 target_link_libraries( core_harness_base PUBLIC argparse::argparse core_harness_3d ${SHAREDCOPPER_HARNESS_LIBS} )
-target_link_libraries( core_harness_import PUBLIC core_harness_base )
+target_link_libraries( core_harness_import PUBLIC core_harness_sch core_harness_base )
 target_link_libraries( core_harness_common PUBLIC core_harness_sch core_harness_base )
 
 if( EMSCRIPTEN )
@@ -387,7 +389,7 @@ endif()
 # the target that links them), so the self-registering DRC providers and generators are kept.
 add_executable( core-harness src/cli_main.cpp )
 target_link_libraries( core-harness PRIVATE core_harness_common core_harness_import pcbnew_core_registrars
-                       pcbnew_core_importers ${PCBNEW_IO_LIBRARIES} )
+                       pcbnew_core_importers eeschema_core_importers ${PCBNEW_IO_LIBRARIES} )
 
 if( NOT EMSCRIPTEN )
     # Link natively with lld too: it resolves archives the same way as wasm-ld (lazily, in any
@@ -456,7 +458,7 @@ if( EMSCRIPTEN )
     # The importer module: the browser loads it only to convert a file there, the server to convert
     # one for the browser.  Its memory starts smaller; one conversion per instance.
     add_executable( kicad-web-import src/import_embind.cpp )
-    target_link_libraries( kicad-web-import PRIVATE core_harness_import pcbnew_core_importers
+    target_link_libraries( kicad-web-import PRIVATE core_harness_import pcbnew_core_importers eeschema_core_importers
                            pcbnew_core_footprint_parity ${PCBNEW_IO_LIBRARIES} )
     target_link_options( kicad-web-import PRIVATE
         ${SHAREDCOPPER_LINK_COMMON}

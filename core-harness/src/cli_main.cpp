@@ -22,9 +22,9 @@
  *       = kicad-cli pcb export <command> (pcb_exports.h: its options as JSON), the files written into <out dir>
  *   core-harness scene <in.kicad_pcb> <options.json text> <out.scene>
  *       what a 3D view of the board draws (board_scene.h BoardScene)
- *   core-harness import <other tool's board> <out dir> [<format>]
- *       = kicad-cli pcb import [--format <format>] (import_board.h), the converted files written into
- *       the (empty) <out dir>
+ *   core-harness import <folder of another tool's files> <out dir> [<options.json text>]
+ *       the design in the folder as a KiCad project (import_project.h ImportProject), its files written into the
+ *       (empty) <out dir>; a board alone = kicad-cli pcb import
  *   core-harness import-graphics <file.dxf|svg> <settings.json text> <out.txt>
  *       pcbnew's Import Graphics' items (import_graphics.h ImportGraphics), pcbnew's clipboard text
  *       written to <out.txt>; with <out.txt> "-", what the dialog reads of the file (GraphicsInfo)
@@ -62,8 +62,8 @@
 #include "fp_catalog.h"
 #include "harness.h"
 #include "headless_app.h"
-#include "import_board.h"
 #include "import_graphics.h"
+#include "import_project.h"
 #include "mcad.h"
 #include "pcb_exports.h"
 #include "project_sync_script.h"
@@ -860,7 +860,7 @@ int main( int argc, char** argv )
     {
         namespace fs = std::filesystem;
         fs::create_directories( argv[3] );
-        nlohmann::json r = nlohmann::json::parse( SHAREDCOPPER::ImportBoard( argv[2], argc == 5 ? argv[4] : "auto", argv[3] ) );
+        nlohmann::json r = nlohmann::json::parse( SHAREDCOPPER::ImportProject( argv[2], argc == 5 ? argv[4] : "{}", argv[3] ) );
 
         for( nlohmann::json& f : r["files"] )
         {

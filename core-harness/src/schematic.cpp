@@ -5,9 +5,7 @@
  * byte for byte (eeschema/eeschema_jobs_handler.cpp: getSchematic, JobUpgrade, JobSchErc,
  * JobExportNetlist; eeschema/eeschema.cpp IFACE::OnKifaceStart).
  *
- * This file is compiled against eeschema's headers only (not pcbnew's): eeschema's objects call
- * KifaceSch() where pcbnew's call Kiface() (KiCad patch "eeschema: build the schematic engine into
- * the web core"), and this file defines it.
+ * This file is compiled against eeschema's headers only (not pcbnew's). eeschema's own face is in sch_face.cpp.
  * Derived from KiCad sources (Copyright The KiCad Developers, GPL-3.0-or-later).
  */
 
@@ -47,7 +45,6 @@
 #include <schematic.h>
 #include <settings/settings_manager.h>
 #include <string_utils.h>
-#include <symbol_editor/symbol_editor_settings.h>
 #include <tool/tool_manager.h>
 
 #include <wx/filename.h>
@@ -61,6 +58,10 @@
 #include <set>
 
 
+/// eeschema's face (sch_face.cpp)
+KIFACE_BASE& KifaceSch();
+
+
 namespace
 {
 using CLOCK = std::chrono::steady_clock;
@@ -69,37 +70,6 @@ double msSince( CLOCK::time_point aStart )
 {
     return std::chrono::duration<double, std::milli>( CLOCK::now() - aStart ).count();
 }
-
-
-/// eeschema's IFACE::OnKifaceStart (eeschema/eeschema.cpp) minus the job handler, the API
-/// handlers and the git merge drivers.
-struct HEADLESS_SCH_KIFACE : public KIFACE_BASE
-{
-    HEADLESS_SCH_KIFACE() :
-            KIFACE_BASE( "eeschema", KIWAY::FACE_SCH )
-    {
-    }
-
-    bool OnKifaceStart( PGM_BASE* aProgram, int aCtlBits, KIWAY* aKiway ) override
-    {
-        InitSettings( new EESCHEMA_SETTINGS );
-
-        // Symbol editor settings before the kiface's own, as eeschema does (legacy-config migration
-        // moves values into them).
-        aProgram->GetSettingsManager().RegisterSettings( new SYMBOL_EDITOR_SETTINGS );
-        aProgram->GetSettingsManager().RegisterSettings( KifaceSettings() );
-
-        return start_common( aCtlBits );
-    }
-
-    wxWindow* CreateKiWindow( wxWindow* aParent, int aClassId, KIWAY* aKiway,
-                              int aCtlBits = 0 ) override
-    {
-        return nullptr;
-    }
-
-    void* IfaceOrAddress( int aDataId ) override { return nullptr; }
-};
 
 
 /// cvpcb's KIFACE as ERC sees it: the footprint link test and the pad-number lookup
@@ -139,7 +109,6 @@ struct HEADLESS_CVPCB_KIFACE : public KIFACE_BASE
 };
 
 
-HEADLESS_SCH_KIFACE   g_schKiface;
 HEADLESS_CVPCB_KIFACE g_cvpcbKiface;
 
 
@@ -278,19 +247,6 @@ DS_PROXY_VIEW_ITEM* SHAREDCOPPER::SchDrawingSheetProxy( SCHEMATIC* aSch )
 }
 
 
-/// eeschema's objects reach their KIFACE through this (they are compiled with Kiface=KifaceSch).
-KIFACE_BASE& KifaceSch()
-{
-    return g_schKiface;
-}
-
-
-KIFACE* SHAREDCOPPER::SchKiface()
-{
-    return &g_schKiface;
-}
-
-
 KIFACE* SHAREDCOPPER::CvpcbKiface()
 {
     return &g_cvpcbKiface;
@@ -326,7 +282,7 @@ int SHAREDCOPPER::SchLoad( const wxString& aPath, bool aRequireRoot, wxString* a
     s->schematic.reset( sch );
     s->path = fn.GetFullPath();
     s->tools = std::make_unique<TOOL_MANAGER>();
-    s->tools->SetEnvironment( sch, nullptr, nullptr, g_schKiface.KifaceSettings(), nullptr );
+    s->tools->SetEnvironment( sch, nullptr, nullptr, KifaceSch().KifaceSettings(), nullptr );
     s->timings["load"] = msSince( start );
 
     int handle = g_nextHandle++;
@@ -516,7 +472,7 @@ std::string SHAREDCOPPER::SchSelfCheck()
     // The eeschema face started with its settings, and the KiCad and legacy schematic plugins.
     IO_RELEASER<SCH_IO> kicad( SCH_IO_MGR::FindPlugin( SCH_IO_MGR::SCH_KICAD ) );
     IO_RELEASER<SCH_IO> legacy( SCH_IO_MGR::FindPlugin( SCH_IO_MGR::SCH_LEGACY ) );
-    bool settings = dynamic_cast<EESCHEMA_SETTINGS*>( g_schKiface.KifaceSettings() ) != nullptr;
+    bool settings = dynamic_cast<EESCHEMA_SETTINGS*>( KifaceSch().KifaceSettings() ) != nullptr;
     bool ok = settings && kicad && legacy;
 
     nlohmann::json out = { { "eeschema_settings", settings },

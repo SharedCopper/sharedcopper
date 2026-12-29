@@ -102,7 +102,7 @@ harness/registrars 2.11, wx base 0.90, system 0.27.
   native harness, built the same way, loses them too). A project's library table naming a non-KiCad
   library (Eagle, Altium, gEDA, ...) no longer resolves in the core. IPC-2581 and ODB++ stay (they
   are exporters; their importer classes are export-only).
-- Module `kicad-web-import` (`import_embind.cpp`, `import_board.cpp`): kicad-cli's command object and
+- Module `kicad-web-import` (`import_embind.cpp`, then `import_board.cpp`, since M17 `import_sources.cpp` and `import_project.cpp`): kicad-cli's command object and
   `pcb import` job (0086, `RunPcbImportJob`) through a KIWAY of its own; also writes the
   `.kicad_pro` (kicad-cli doesn't: net classes and design settings would be lost). It links
   `drc_test_provider_library_parity.cpp` alone for `FOOTPRINT::FootprintNeedsUpdate()`. Building

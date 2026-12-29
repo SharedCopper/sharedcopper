@@ -2,15 +2,17 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * Embind API of the importer module (kicad-web-import.mjs): KiCad's importers of other tools'
- * boards, apart from the core every browser downloads. The browser loads it in its own Worker when
- * someone converts a file there; the server, in a worker thread when someone has it convert one.
- * One conversion per instance is the intended use (import_board.h).
+ * projects, apart from the core every browser downloads. The browser loads it in its own Worker when
+ * someone converts a design there; the server, in a worker thread when someone has it convert one.
+ * One conversion per instance is the intended use (import_project.h).
  *
  *   setEnv(name, value)           process environment (KICAD_WEB_FONT_DIRS), before init()
  *   init()                        -> 0 on success (idempotent)
- *   importBoard(name, data, format) -> JSON (import_board.h's ImportBoard): data is the other tool's
- *                                 file as a Uint8Array, name its file name, format "auto" or
- *                                 kicad-cli's --format value
+ *   addFile(path, data)           one of the other tool's files (a Uint8Array) at its place in the
+ *                                 design's folder
+ *   importProject(options)        -> JSON (import_project.h's ImportProject) of the files added:
+ *                                 the converted project, or the designs to choose from, and then the
+ *                                 same call with options {"choice"} converts that one
  *   graphicsInfo(name, data, settings) -> JSON (import_graphics.h's GraphicsInfo): what pcbnew's
  *                                 Import Graphics dialog reads of a DXF or SVG file
  *   importGraphics(name, data, settings) -> JSON (ImportGraphics): its items, as pcbnew's clipboard
@@ -18,8 +20,9 @@
  */
 
 #include "headless_app.h"
-#include "import_board.h"
 #include "import_graphics.h"
+#include "import_project.h"
+#include "schematic.h"
 
 #include <build_version.h>
 #include <kiface_base.h>
@@ -30,24 +33,23 @@
 
 #include <cstdio>
 #include <cstdlib>
-#include <dirent.h>
+#include <filesystem>
 #include <fstream>
 #include <stdexcept>
 #include <string>
 #include <sys/stat.h>
-#include <unistd.h>
 #include <vector>
 
 using emscripten::val;
 
 
-// The importer module has pcbnew's face only, and no jobs but the import, which runs through
-// import_board.cpp's own KIWAY.
+// The importer module has pcbnew's and eeschema's faces, and no jobs but the imports, which import_project.cpp runs
+// itself.
 const SHAREDCOPPER::HEADLESS_FACES& SHAREDCOPPER::HeadlessFaces()
 {
     static const HEADLESS_FACES faces = {
-        []( KIWAY::FACE_T ) -> KIFACE* { return nullptr; },
-        []( PGM_BASE&, KIWAY& ) { return true; },
+        []( KIWAY::FACE_T aFace ) -> KIFACE* { return aFace == KIWAY::FACE_SCH ? SchKiface() : nullptr; },
+        []( PGM_BASE& aProgram, KIWAY& aKiway ) { return SchKiface()->OnKifaceStart( &aProgram, KFCTL_CLI, &aKiway ); },
         []( JOB*, REPORTER*, PROGRESS_REPORTER* ) { return int( CLI::EXIT_CODES::ERR_UNKNOWN ); },
         nullptr,
         nullptr,
@@ -82,28 +84,43 @@ int init()
 }
 
 
-std::string importBoard( std::string aName, val aData, std::string aFormat )
+/// The design's folder, and the converted project's: one of each per instance
+const std::string IN_DIR = "/import/in";
+const std::string OUT_DIR = "/import/out";
+
+
+void writeFile( const std::string& aPath, const val& aData )
 {
-    // the file's own name (the importers name the project and its library after it), nothing above it
-    size_t slash = aName.find_last_of( "/\\" );
-
-    if( slash != std::string::npos )
-        aName = aName.substr( slash + 1 );
-
-    if( aName.empty() || aName == "." || aName == ".." )
-        aName = "board";
-
-    std::string dir = "/import-" + std::to_string( ++g_serial );
-    std::string in = dir + "/in", out = dir + "/out";
-
-    for( const std::string& d : { dir, in, out } )
-        mkdir( d.c_str(), 0755 );
-
     std::vector<uint8_t> bytes = emscripten::convertJSArrayToNumberVector<uint8_t>( aData );
-    std::string          path = in + "/" + aName;
-    std::ofstream( path, std::ios::binary ).write( reinterpret_cast<const char*>( bytes.data() ), bytes.size() );
+    std::ofstream( aPath, std::ios::binary ).write( reinterpret_cast<const char*>( bytes.data() ), bytes.size() );
+}
 
-    return SHAREDCOPPER::ImportBoard( path, aFormat, out );
+
+void addFile( std::string aPath, val aData )
+{
+    // (nothing above the folder)
+    std::filesystem::path path;
+
+    for( const std::filesystem::path& part : std::filesystem::path( aPath ).relative_path() )
+    {
+        if( part != ".." && part != "." )
+            path /= part;
+    }
+
+    if( path.empty() )
+        throw std::runtime_error( "addFile: a file needs a name" );
+
+    path = std::filesystem::path( IN_DIR ) / path;
+    std::filesystem::create_directories( path.parent_path() );
+    writeFile( path.string(), aData );
+}
+
+
+std::string importProject( std::string aOptions )
+{
+    std::filesystem::create_directories( IN_DIR );
+    std::filesystem::create_directories( OUT_DIR );
+    return SHAREDCOPPER::ImportProject( IN_DIR, aOptions, OUT_DIR );
 }
 
 
@@ -121,10 +138,8 @@ std::string graphicsFile( std::string aName, const val& aData )
     std::string dir = "/graphics-" + std::to_string( ++g_serial );
     mkdir( dir.c_str(), 0755 );
 
-    std::vector<uint8_t> bytes = emscripten::convertJSArrayToNumberVector<uint8_t>( aData );
-    std::string          path = dir + "/" + aName;
-    std::ofstream( path, std::ios::binary ).write( reinterpret_cast<const char*>( bytes.data() ), bytes.size() );
-    return path;
+    writeFile( dir + "/" + aName, aData );
+    return dir + "/" + aName;
 }
 
 
@@ -152,7 +167,8 @@ EMSCRIPTEN_BINDINGS( kicad_web_import )
 {
     emscripten::function( "setEnv", &setEnv );
     emscripten::function( "init", &init );
-    emscripten::function( "importBoard", &importBoard );
+    emscripten::function( "addFile", &addFile );
+    emscripten::function( "importProject", &importProject );
     emscripten::function( "graphicsInfo", &graphicsInfo );
     emscripten::function( "importGraphics", &importGraphics );
     emscripten::function( "version", &version );

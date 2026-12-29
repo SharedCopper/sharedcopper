@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Other tools' boards converted by KiCad's importers, on KiCad's own test data (in the fetched source,
-# build/src/kicad/qa/data/pcbnew/plugins; nothing of it is in this repository):
+# Other tools' designs converted by KiCad's importers, on KiCad's own test data (in the fetched source,
+# build/src/kicad/qa/data; nothing of it is in this repository). Boards first, one file each:
 #   oracle   the pinned commit's `kicad-cli pcb import`
 #   native   core-harness import (native, patched tree)
 #   wasm     core-harness import (wasm, Node)
@@ -13,9 +13,12 @@
 # doesn't, the board must equal that of kicad-cli with our determinism patches (oracle-det in the
 # table: build-native.sh oracle-det, built the first time it is needed).
 #
-#   scripts/convert/suite.sh [file ...]    (default: the list below; paths under qa/data/pcbnew/plugins)
+# Then whole projects (schematic and board): ours must agree in the same way, and the result opens in the editors'
+# core, where Update PCB from Schematic finds every part on the board already (core-harness/test/import-check.mjs).
 #
-# Needs the native oracle and harness and the wasm build (core-harness, kicad-web-import).
+#   scripts/convert/suite.sh [file ...]    (default: the lists below; paths under qa/data/pcbnew/plugins, boards only)
+#
+# Needs the native oracle and harness and the wasm build (core-harness, kicad-web-import, kicad-web-core).
 # -> build/convert/summary.txt; exit 1 on any difference or failure.
 set -uo pipefail
 . "$(dirname "$0")/../lib/common.sh"
@@ -30,7 +33,21 @@ DET_PREFIX=$BUILD/native/det-oracle-install
 NATIVE=$BUILD/native/core/extra/core-harness/core-harness
 WASM=$BUILD/wasm/kicad/extra/core-harness/core-harness.js
 MODULE=$BUILD/wasm/kicad/extra/core-harness/kicad-web-import.mjs
-for f in "$ORACLE" "$NATIVE" "$WASM" "$MODULE"; do [ -e "$f" ] || die "missing $f"; done
+CORE=$BUILD/wasm/kicad/extra/core-harness/kicad-web-core.mjs
+for f in "$ORACLE" "$NATIVE" "$WASM" "$MODULE" "$CORE"; do [ -e "$f" ] || die "missing $f"; done
+
+# name | options | files or folders under qa/data (a folder's files keep their places in it), one per ";"
+projects=(
+  'altium|{}|pcbnew/plugins/altium/eDP_adapter_dvt1_source'
+  'altium-folder|{}|eeschema/plugins/altium/issue22943'
+  'eagle|{}|eeschema/io/eagle/eagle-import-testfile.sch;eeschema/io/eagle/eagle-import-testfile.brd'
+  'eagle-spaces|{}|pcbnew/plugins/eagle/Adafruit-AHT20-PCB'
+  'diptrace|{}|eeschema/plugins/diptrace/z80_board.dch;pcbnew/plugins/diptrace/z80_board.dip'
+  'easyedapro|{"choice":"0"}|pcbnew/plugins/easyedapro/ProProject_Yuzuki Chameleon_2023-09-02.epro'
+  'easyedapro-v3|{"choice":"0"}|pcbnew/plugins/easyedapro/ProProject_LS2K0300Core_2025-11-14.epro2'
+  'geda|{}|eeschema/io/geda/hierarchy_test.sch;eeschema/io/geda/hierarchy_sub.sch'
+)
+[ $# -eq 0 ] || projects=()
 
 files=("$@")
 [ ${#files[@]} -gt 0 ] || files=(
@@ -51,8 +68,6 @@ files=("$@")
   "eagle/Adafruit-AHT20-PCB/Adafruit AHT20 Temperature & Humidity.brd"
   "eagle_binary/blink1_v1a.brd"
   "easyeda/PCB_PCB_ESP32-PICO-D4 smart watch_2023-09-02.json"
-  "easyedapro/ProProject_Yuzuki Chameleon_2023-09-02.epro"
-  "easyedapro/ProProject_LS2K0300Core_2025-11-14.epro2"
   "fabmaster/cds2f_only_2_comp.txt"
   "geda/powermeter.pcb"
   "pads/ClaySight_MK1/ClaySight_MK1.asc"
@@ -109,10 +124,10 @@ for file in "${files[@]}"; do
   kicad_cli_import "$ORACLE_PREFIX" "$n-oracle" "$in" "$d/oracle/$stem.kicad_pcb" >"$d/oracle.log" 2>&1
   ok[oracle]=$?
   KICAD_CONFIG_HOME=$(config_dir "$n-native") in_image native env KICAD_WEB_SEED=$SEED \
-    "$NATIVE" import "$in" "$d/native" >"$d/native.log" 2>&1
+    "$NATIVE" import "$d/in" "$d/native" >"$d/native.log" 2>&1
   ok[native]=$?
   KICAD_CONFIG_HOME=$(config_dir "$n-wasm") in_image emsdk env KICAD_WEB_SEED=$SEED \
-    node "$WASM" import "$in" "$d/wasm" >"$d/wasm.log" 2>&1
+    node "$WASM" import "$d/in" "$d/wasm" >"$d/wasm.log" 2>&1
   ok[wasm]=$?
   t0=$(now_ms)
   in_image emsdk env KICAD_WEB_SEED=$SEED THREADS="$THREADS" \
@@ -160,7 +175,7 @@ for file in "${files[@]}"; do
 import json, sys
 for line in open(sys.argv[1], errors="replace"):
     if line.startswith("{"):
-        s = (json.loads(line).get("report") or {}).get("statistics", {})
+        s = ((json.loads(line).get("board") or {}).get("report") or {}).get("statistics", {})
         print(s.get("footprints", "-"), s.get("tracks", "-"), s.get("zones", "-"))
         break
 else:
@@ -179,9 +194,66 @@ else:
   fi
 done
 
+printf 'project\tnative\twasm\tmodule\tnative=wasm=module\topens\tsheets\tsymbols\n' >"$C/projects.tsv"
+for project in "${projects[@]}"; do
+  IFS='|' read -r label options paths <<<"$project"
+  d=$C/projects/$label
+  mkdir -p "$d/in" "$d/native" "$d/wasm" "$d/module"
+  log "convert the $label project"
+  IFS=';' read -ra sources <<<"$paths"
+  for path in "${sources[@]}"; do
+    src=$BUILD/src/kicad/qa/data/$path
+    [ -e "$src" ] || die "missing $src"
+    if [ -d "$src" ]; then cp -r "$src/." "$d/in/"; else cp "$src" "$d/in/"; fi
+  done
+
+  KICAD_CONFIG_HOME=$(config_dir "$label-native") in_image native env KICAD_WEB_SEED=$SEED \
+    "$NATIVE" import "$d/in" "$d/native" "$options" >"$d/native.log" 2>&1
+  native=$?
+  KICAD_CONFIG_HOME=$(config_dir "$label-wasm") in_image emsdk env KICAD_WEB_SEED=$SEED \
+    node "$WASM" import "$d/in" "$d/wasm" "$options" >"$d/wasm.log" 2>&1
+  wasm=$?
+  in_image emsdk env KICAD_WEB_SEED=$SEED THREADS="$THREADS" \
+    node "$ROOT/core-harness/test/import-smoke.mjs" "$MODULE" "$d/in" "$d/module" "$options" >"$d/module.log" 2>&1
+  module=$?
+  find "$d/native" "$d/wasm" "$d/module" -name '*.kicad_prl' -delete
+
+  same=yes
+  if ! diff -r "$d/native" "$d/wasm" >"$d/native-wasm.diff" 2>&1 ||
+     ! diff -r "$d/native" "$d/module" >"$d/native-module.diff" 2>&1; then
+    same=order
+    for side in native wasm module; do
+      for board in "$d/$side"/*.kicad_pcb; do
+        [ ! -e "$board" ] || python3 -I "$ROOT/scripts/convert/canon.py" "$board" "$d/$side.canon"
+      done
+      diff -rq -x '*.kicad_pcb' "$d/native" "$d/$side" >>"$d/files.diff" 2>&1 || same=NO
+      [ ! -e "$d/native.canon" ] || cmp -s "$d/native.canon" "$d/$side.canon" || same=NO
+    done
+  fi
+
+  opens=yes
+  stem=$(basename "$(find "$d/module" -maxdepth 1 -name '*.kicad_pro')" .kicad_pro)
+  in_image emsdk node "$ROOT/core-harness/test/import-check.mjs" "$CORE" "$d/module" "$stem" \
+    >"$d/check.json" 2>"$d/check.log" || opens=NO
+  counts=$(python3 -I -c '
+import json, sys
+try:
+    r = json.load(open(sys.argv[1]))
+except ValueError:
+    r = {}
+print(r.get("sheets", "-"), r.get("symbols", "-"))' "$d/check.json")
+  read -r sheets symbols <<<"$counts"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$label" "$native" "$wasm" "$module" "$same" "$opens" "$sheets" \
+    "$symbols" >>"$C/projects.tsv"
+  echo "  native $native wasm $wasm module $module ours=$same opens=$opens" >&2
+  [ "$native$wasm$module" = 000 ] && [ "$same" != NO ] && [ "$opens" = yes ] || failures=$((failures + 1))
+done
+
 {
   column -t -s $'\t' "$C/results.tsv"
   echo
-  echo "files: $n, failures: $failures"
+  column -t -s $'\t' "$C/projects.tsv"
+  echo
+  echo "boards: $n, projects: ${#projects[@]}, failures: $failures"
 } | tee "$C/summary.txt"
 [ "$failures" = 0 ]

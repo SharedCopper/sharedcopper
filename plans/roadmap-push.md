@@ -177,7 +177,7 @@ A shared organization has library tables and libraries of its own, for every pro
 
 ### Steps
 
-- [ ] a. Patches 0168 to 0170 (importers apart; the schematic import job on its own; both jobs take a source project's libraries and netlist), the driver, `importProject()` in the module, `core-harness import-project`
+- [x] a. Patches 0168 to 0170 (importers apart; the schematic import job on its own; both jobs take a source project's libraries and netlist, and the footprints are linked to their symbols), the driver, `importProject()` in the module, `core-harness import`
 - [ ] b. The home page and the server: files, folders, and zips; which board; the report of what didn't come along
 - [ ] c. Older KiCad projects
 - [ ] The guide, tests (against `kicad-cli import`), a step in the gate, and a Gemini review
