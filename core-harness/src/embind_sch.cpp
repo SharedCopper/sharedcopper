@@ -40,11 +40,12 @@
  *   mods), schSelectionChoose(sch, json), schSelectionAreaMove/AreaEnd(sch, x, y),
  *   schSelectionCancel(sch), schSelectionSet(sch, kiidsJson), schSelectionGet(sch),
  *   schSelectionEnterGroup(sch), schSelectionLeaveGroup(sch) -> JSON;
- *   schMoveBegin(sch, drag, x, y), schMoveChoose(sch, drag, x, y, choice, more) (after a "pending"),
+ *   schMoveBegin(sch, kind, x, y), schMoveChoose(sch, kind, x, y, choice, more) (after a "pending"),
  *   schMoveTo(sch, x, y, snap), schMoveEnd(sch) -> ops,
  *   schMoveCancel(sch); schEditRotate(sch, clockwise, x, y), schEditMirror(sch, vertical, x, y),
  *   schEditDeleteSelection(sch, x, y) -> ops; schEditSwap(sch, kind, x, y), schEditToggleAttribute(sch,
- *   name, x, y) -> ops; schSelectionActions(sch) -> what the context menus offer
+ *   name, x, y) -> ops; schSelectionActions(sch) -> what the context menus offer; schCommand(sch, json) -> ops
+ *   (align, justify, table rows, ...: sch_commands.h)
  *   schEditGroup(sch, action, kiidsJson, name) -> ops ("group", "ungroup", "add", "remove", "block"; sch_groups.h)
  *
  * Design blocks (sch_design_blocks.h): schBlockText(sch, kiidsJson) -> a block's schematic from a selection or the
@@ -117,6 +118,7 @@
 #include "project_sync.h"
 #include "sch_clipboard.h"
 #include "sch_collab.h"
+#include "sch_commands.h"
 #include "sch_design_blocks.h"
 #include "sch_drawing.h"
 #include "sch_erc.h"
@@ -372,6 +374,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_sch )
     emscripten::function( "schEditSwap", &SHAREDCOPPER::SchEditSwap );
     emscripten::function( "schEditToggleAttribute", &SHAREDCOPPER::SchEditToggleAttribute );
     emscripten::function( "schSelectionActions", &SHAREDCOPPER::SchSelectionActions );
+    emscripten::function( "schCommand", &SHAREDCOPPER::SchCommand );
     emscripten::function( "schChangeSymbolsInfo", &SHAREDCOPPER::SchChangeSymbolsInfo );
     emscripten::function( "schChangeSymbols", &SHAREDCOPPER::SchChangeSymbols );
     emscripten::function( "schEditSetPinAlt", &SHAREDCOPPER::SchEditSetPinAlt );

@@ -32,8 +32,9 @@ std::string SchClipboardCut( int aSch, double aX, double aY );
 
 /// Paste (Ctrl+V) @a aText (KiCad's clipboard format; other text becomes a text item, as eeschema):
 /// the pasted items follow the pointer from (aX, aY) as a move: {"ok", "items", "selection", ...,
-/// "messages"?} or {"ok": false, "error"}.
-std::string SchClipboardPaste( int aSch, const std::string& aText, double aX, double aY );
+/// "messages"?} or {"ok": false, "error"}. @a aAnnotations (Paste Special): "unique", "keep", or "remove" the symbols'
+/// reference designators; "": as eeschema's Paste, by its automatic annotation.
+std::string SchClipboardPaste( int aSch, const std::string& aText, double aX, double aY, const std::string& aAnnotations );
 
 /// Import Graphics (import_graphics.h): @a aText pasted, and held by the drawing's origin as it follows the pointer; or
 /// where its items say they are, to be dropped there at once.

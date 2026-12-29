@@ -22,7 +22,7 @@
  * modifier bits (aMods): 1 Shift (no snapping to items), 2 Ctrl (off the grid, and pcbnew's angle
  * snap override), 4 Alt.
  *
- * Every call returns {"ok", "tool", "inProgress" (a shape's first point is placed), "layer",
+ * Every call returns {"ok", "tool", "inProgress" (a shape's first point is placed), "step" (how many are), "layer",
  * "layerName", "width" (the line width the next shape gets), "arcMode", "preview"?: {"lines":
  * [[[x, y], ...], ...]} (the shape or outline being drawn), "ops"? (what the call committed: one
  * op group, as collab.h's), "retract"? (true: "ops" undo this person's last group, as pcbnew's

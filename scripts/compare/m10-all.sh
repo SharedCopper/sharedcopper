@@ -151,6 +151,7 @@ step org-libraries bash "$S/org-libraries-test.sh" cairo webgpu
 step design-blocks bash "$S/design-blocks-test.sh" cairo webgpu
 step sch-groups-smoke bash "$S/sch-groups/smoke.sh"
 step sch-shapes-smoke bash "$S/sch-shapes/smoke.sh"
+step sch-commands-smoke bash "$S/sch-commands/smoke.sh"
 step sheet-drawing bash "$S/sheet-drawing-test.sh" cairo webgpu
 step design-blocks-smoke bash "$S/design-blocks/smoke.sh"
 # M10

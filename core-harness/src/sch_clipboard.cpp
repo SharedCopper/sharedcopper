@@ -133,7 +133,6 @@ struct BLOCK_PLACE
 {
     SHAREDCOPPER::DESIGN_BLOCK_REF ref;
     bool                           group = false;
-    bool                           keepAnnotations = false;
 };
 
 
@@ -206,7 +205,7 @@ void takeBlock( SCHEMATIC& aSch, const SHAREDCOPPER::SCH_TOOL_SET& t, KIGFX::VIE
 
 /// Paste(): the content loaded, then the move of what was pasted.
 std::string doPaste( int aSch, const SHAREDCOPPER::SCH_TOOL_SET& t, const std::string& aContent, bool aDuplicate,
-                     double aX, double aY, const BLOCK_PLACE* aBlock = nullptr,
+                     double aX, double aY, const std::optional<PASTE_MODE>& aMode, const BLOCK_PLACE* aBlock = nullptr,
                      const std::function<VECTOR2I()>& aHeldAt = nullptr )
 {
     SCHEMATIC*         sch = SHAREDCOPPER::GetSchematic( aSch );
@@ -281,11 +280,11 @@ std::string doPaste( int aSch, const SHAREDCOPPER::SCH_TOOL_SET& t, const std::s
                        return true;
                    };
 
-    if( aBlock && aBlock->keepAnnotations )
+    if( aMode )
     {
-        host.pasteSpecial = []( PASTE_MODE& aMode )
+        host.pasteSpecial = [&]( PASTE_MODE& aChosen )
                             {
-                                aMode = PASTE_MODE::KEEP_ANNOTATIONS;
+                                aChosen = *aMode;
                                 return true;
                             };
     }
@@ -373,14 +372,24 @@ std::string SHAREDCOPPER::SchClipboardCut( int aSch, double aX, double aY )
 }
 
 
-std::string SHAREDCOPPER::SchClipboardPaste( int aSch, const std::string& aText, double aX, double aY )
+std::string SHAREDCOPPER::SchClipboardPaste( int aSch, const std::string& aText, double aX, double aY,
+                                             const std::string& aAnnotations )
 {
     SCH_TOOL_SET t = SchTools( aSch );
 
     if( !t.sel || !t.move )
         return R"({"ok":false,"error":"the schematic's tools need its viewer","ops":[]})";
 
-    return doPaste( aSch, t, aText, false, aX, aY );
+    std::optional<PASTE_MODE> mode;
+
+    if( aAnnotations == "unique" )
+        mode = PASTE_MODE::UNIQUE_ANNOTATIONS;
+    else if( aAnnotations == "keep" )
+        mode = PASTE_MODE::KEEP_ANNOTATIONS;
+    else if( aAnnotations == "remove" )
+        mode = PASTE_MODE::REMOVE_ANNOTATIONS;
+
+    return doPaste( aSch, t, aText, false, aX, aY, mode );
 }
 
 
@@ -392,7 +401,7 @@ std::string SHAREDCOPPER::SchGraphicsPlace( int aSch, const std::string& aText, 
         return R"({"ok":false,"error":"the schematic's tools need its viewer","ops":[]})";
 
     // (The move takes the items from their reference point to the cursor: held by the cursor, they stay)
-    return doPaste( aSch, t, aText, false, aX, aY, nullptr,
+    return doPaste( aSch, t, aText, false, aX, aY, std::nullopt, nullptr,
                     [&]() -> VECTOR2I { return aByOrigin ? VECTOR2D() : t.controls->GetCursorPosition( true ); } );
 }
 
@@ -411,7 +420,7 @@ std::string SHAREDCOPPER::SchClipboardDuplicate( int aSch, double aX, double aY 
         return R"({"ok":false,"error":"nothing to duplicate","ops":[]})";
 
     g_clipboards[aSch].duplicate = text;
-    return doPaste( aSch, t, text, true, aX, aY );
+    return doPaste( aSch, t, text, true, aX, aY, std::nullopt );
 }
 
 
@@ -434,8 +443,11 @@ std::string SHAREDCOPPER::SchBlockPlace( int aSch, const std::string& aJson, dou
         return json{ { "ok", false }, { "error", err }, { "ops", json::array() } }.dump();
 
     block.group = in.value( "group", false );
-    block.keepAnnotations = in.value( "keepAnnotations", false );
-    return doPaste( aSch, t, text, false, aX, aY, &block );
+
+    const std::optional<PASTE_MODE> mode =
+            in.value( "keepAnnotations", false ) ? std::optional( PASTE_MODE::KEEP_ANNOTATIONS ) : std::nullopt;
+
+    return doPaste( aSch, t, text, false, aX, aY, mode, &block );
 }
 
 

@@ -114,7 +114,7 @@ edit("add again", "add", [g, s3]);
   const [x, y] = pos(s3);
   // What is pasted inside joins the group
   const text = J(core.schClipboardCopy(A, x, y)).text;
-  core.schClipboardPaste(A, text, x + 5080000, y);
+  core.schClipboardPaste(A, text, x + 5080000, y, "");
   core.schMoveTo(A, x + 7620000, y + 2540000, true);
   const pasted = share("inside: paste", J(core.schMoveEnd(A)));
   const joined = pasted.ops?.find((o) => o.kind === "add" && o.type === "SCH_SYMBOL")?.kiid;
@@ -140,7 +140,7 @@ edit("add again", "add", [g, s3]);
   core.schSelectionSet(A, ids(g));
   const before = [s1, s2, s3].map(pos);
   const [x, y] = before[0];
-  core.schMoveBegin(A, false, x, y);
+  core.schMoveBegin(A, "move", x, y);
   core.schMoveTo(A, x, y - 5080000, true);
   const moved = share("move a group", J(core.schMoveEnd(A)));
   const d = [s1, s2, s3].map((k, i) => pos(k).map((v, j) => v - before[i][j]));
@@ -150,7 +150,7 @@ edit("add again", "add", [g, s3]);
 
   core.schSelectionSet(A, ids(g));
   const text = J(core.schClipboardCopy(A, x, y)).text;
-  core.schClipboardPaste(A, text, x + 25400000, y);
+  core.schClipboardPaste(A, text, x + 25400000, y, "");
   core.schMoveTo(A, x + 50800000, y, true);
   const pasted = share("paste a group", J(core.schMoveEnd(A)));
   const copy = pasted.ops?.find((o) => o.type === "SCH_GROUP" && o.kind === "add")?.kiid;

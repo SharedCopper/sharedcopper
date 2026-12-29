@@ -1,0 +1,126 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 29 Dec 2026 09:03:20 -0800
+Subject: [PATCH] eeschema, pcbnew: tell a host how many points of a shape are
+ placed
+
+An arc, an elliptical arc and a curve take three or four clicks.  HostStep() says which one the tool waits for, so that
+a host's hint can name it.
+
+Assisted-by: Claude Code
+---
+ eeschema/tools/ee_graphic_tool.cpp | 10 ++++++++++
+ eeschema/tools/ee_graphic_tool.h   |  3 +++
+ pcbnew/tools/drawing_tool.cpp      | 14 ++++++++++++++
+ pcbnew/tools/drawing_tool.h        |  3 +++
+ 4 files changed, 30 insertions(+)
+
+diff --git a/eeschema/tools/ee_graphic_tool.cpp b/eeschema/tools/ee_graphic_tool.cpp
+index e772291b2faf99ffd3eec767ec72be02befe398e..49d159895c7305d3d2afe3bd553206f3c16b2159 100644
+--- a/eeschema/tools/ee_graphic_tool.cpp
++++ b/eeschema/tools/ee_graphic_tool.cpp
+@@ -199,6 +199,9 @@ public:
+ 
+     virtual bool InProgress() const = 0;
+ 
++    /// How many of its points are placed.
++    virtual int Step() const { return InProgress() ? 1 : 0; }
++
+     /// The view was emptied under a host's run.
+     virtual void Redrawn() {}
+ 
+@@ -617,6 +620,7 @@ public:
+     }
+ 
+     bool InProgress() const override { return m_session && m_started; }
++    int  Step() const override { return InProgress() ? m_behavior->GetStep() : 0; }
+ 
+     void Redrawn() override
+     {
+@@ -1164,6 +1168,12 @@ bool EE_GRAPHIC_TOOL::HostInProgress() const
+ }
+ 
+ 
++int EE_GRAPHIC_TOOL::HostStep() const
++{
++    return m_hostRun ? m_hostRun->Step() : 0;
++}
++
++
+ void EE_GRAPHIC_TOOL::HostRedrawn()
+ {
+     if( m_hostRun )
+diff --git a/eeschema/tools/ee_graphic_tool.h b/eeschema/tools/ee_graphic_tool.h
+index 7ae159ea179857800a1ead50096db281dc371ae2..e8407289e32ae99042cf4829b0824254f0078dd4 100644
+--- a/eeschema/tools/ee_graphic_tool.h
++++ b/eeschema/tools/ee_graphic_tool.h
+@@ -80,6 +80,9 @@ public:
+     /// A shape is being drawn (its first point is placed).
+     bool HostInProgress() const;
+ 
++    /// How many points of the shape are placed: which click it waits for.
++    int HostStep() const;
++
+     /// The view was emptied and filled again: what is being drawn goes back on it.
+     void HostRedrawn();
+ 
+diff --git a/pcbnew/tools/drawing_tool.cpp b/pcbnew/tools/drawing_tool.cpp
+index c800ad9be4ac5a56f2864538819e31e89ce6ca69..0f0dc06b831e4bebde97e17e736c1c976504af64 100644
+--- a/pcbnew/tools/drawing_tool.cpp
++++ b/pcbnew/tools/drawing_tool.cpp
+@@ -628,6 +628,7 @@ public:
+     virtual bool End( bool aShutdown ) = 0;
+ 
+     virtual bool                        InProgress() const = 0;
++    virtual int                         Step() const { return InProgress() ? 1 : 0; }
+     virtual const PCB_SHAPE*            Shape() const { return nullptr; }
+     virtual const POLYGON_GEOM_MANAGER* Polygon() const { return nullptr; }
+     virtual const BOARD_ITEM*           Item() const { return nullptr; }
+@@ -965,6 +966,7 @@ public:
+     }
+ 
+     bool InProgress() const override;
++    int  Step() const override;
+     const PCB_SHAPE* Shape() const override { return InProgress() ? m_graphic.get() : nullptr; }
+     std::optional<VECTOR2D> Primed() const override { return std::nullopt; }
+ 
+@@ -2019,6 +2021,12 @@ bool DRAWING_TOOL::HostInProgress() const
+ }
+ 
+ 
++int DRAWING_TOOL::HostStep() const
++{
++    return m_hostRun ? m_hostRun->Step() : 0;
++}
++
++
+ const PCB_SHAPE* DRAWING_TOOL::HostShape() const
+ {
+     return m_hostRun ? m_hostRun->Shape() : nullptr;
+@@ -2257,6 +2265,12 @@ bool DRAWING_TOOL::MANAGED_RUN::InProgress() const
+ }
+ 
+ 
++int DRAWING_TOOL::MANAGED_RUN::Step() const
++{
++    return InProgress() ? m_loop->behavior.GetStep() : 0;
++}
++
++
+ bool DRAWING_TOOL::ZONE_RUN::InProgress() const
+ {
+     return m_loop && m_loop->started;
+diff --git a/pcbnew/tools/drawing_tool.h b/pcbnew/tools/drawing_tool.h
+index d8bb6c6524e0c1d8bff231a355b37fc31bee4735..672195c9fe59088c3f2339bb3ecc00257f4e4402 100644
+--- a/pcbnew/tools/drawing_tool.h
++++ b/pcbnew/tools/drawing_tool.h
+@@ -348,6 +348,9 @@ public:
+     /// A shape is being drawn (its first point is placed).
+     bool HostInProgress() const;
+ 
++    /// How many points of the shape are placed: which click it waits for.
++    int HostStep() const;
++
+     /// The shape being drawn (what the preview shows), or nullptr.
+     const PCB_SHAPE* HostShape() const;
+ 

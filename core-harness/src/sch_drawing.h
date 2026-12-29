@@ -19,7 +19,7 @@
  * "classLabel" (net class directive), "text" (T), or "" (the selection tool). Points are world
  * coordinates in nm; aSnap is false with Shift held, as eeschema's tools read the modifier.
  *
- * Every call returns {"ok", "tool", "drawing" (a line in progress), "placing" (a label or text
+ * Every call returns {"ok", "tool", "drawing" (a line or shape in progress), "step" (how many of a shape's points are placed), "placing" (a label or text
  * following the pointer), "lineMode", "arcMode"? (the arc tool's), "ops"? (a commit was pushed: its ops, as sch_collab.h's),
  * "message"? (eeschema's status text, e.g. why a junction was refused)}.
  */

@@ -684,6 +684,7 @@ json stateJson( int aBoard, STATE& st )
     j["ok"] = true;
     j["tool"] = tool && tool->HostRunning() ? st.name : "";
     j["inProgress"] = tool && tool->HostInProgress();
+    j["step"] = tool ? tool->HostStep() : 0;
 
     PCB_LAYER_ID layer = F_SilkS;
 

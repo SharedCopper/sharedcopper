@@ -630,7 +630,7 @@ std::string SHAREDCOPPER::RunSchEditScript( int aA, int aS, int aB, const std::s
         if( what == "drag" || what == "move" )
         {
             stage = "moveBegin";
-            result = json::parse( SchMoveBegin( me, what == "drag", x, y ) );
+            result = json::parse( SchMoveBegin( me, what, x, y ) );
 
             if( result.value( "ok", false ) )
             {
@@ -657,9 +657,9 @@ std::string SHAREDCOPPER::RunSchEditScript( int aA, int aS, int aB, const std::s
             // item position (in the list's order) where the move tool asks eeschema's clarification
             // menu, then the move of the candidate the step names
             stage = "moveChoose";
-            const bool drag = step.value( "drag", false );
-            json       found;
-            int        tried = 0;
+            const std::string kind = step.value( "drag", false ) ? "drag" : "move";
+            json              found;
+            int               tried = 0;
 
             for( const json& item : json::parse( SchListItems( me, "", 0 ) ) )
             {
@@ -671,7 +671,7 @@ std::string SHAREDCOPPER::RunSchEditScript( int aA, int aS, int aB, const std::s
 
                 double px = item["x"].get<double>(), py = item["y"].get<double>();
                 SchSelectionCancel( me );
-                json r = json::parse( SchMoveBegin( me, drag, px, py ) );
+                json r = json::parse( SchMoveBegin( me, kind, px, py ) );
 
                 if( r.value( "ok", false ) )
                 {
@@ -700,7 +700,7 @@ std::string SHAREDCOPPER::RunSchEditScript( int aA, int aS, int aB, const std::s
             const json& cands = found["candidates"];
             size_t      index = std::min<size_t>( step.value( "choose", 0 ), cands.size() - 1 );
             double      x = found["x"].get<double>(), y = found["y"].get<double>();
-            result = json::parse( SchMoveChoose( me, drag, x, y, cands[index].value( "kiid", "" ), false ) );
+            result = json::parse( SchMoveChoose( me, kind, x, y, cands[index].value( "kiid", "" ), false ) );
             out["chosen"] = result["selection"];
 
             if( result.value( "ok", false ) )
@@ -752,7 +752,7 @@ std::string SHAREDCOPPER::RunSchEditScript( int aA, int aS, int aB, const std::s
                 std::tie( px, py ) = showPoint( me, viewers[by], step.value( "toSheet", -1 ) );
 
             stage = "paste";
-            json begun = json::parse( SchClipboardPaste( me, text, px, py ) );
+            json begun = json::parse( SchClipboardPaste( me, text, px, py, "" ) );
             result = finishPaste( me, begun, px, py, step.value( "dx", 0.0 ), step.value( "dy", 0.0 ) );
 
             if( begun.contains( "messages" ) )

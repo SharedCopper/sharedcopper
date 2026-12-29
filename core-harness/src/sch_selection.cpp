@@ -13,6 +13,7 @@
 
 #include "sch_selection.h"
 #include "sch_collab.h"
+#include "sch_commands.h"
 #include "sch_drawing.h"
 #include "sch_points.h"
 #include "sch_tool_state.h"
@@ -33,7 +34,9 @@
 #include <tool/tool_manager.h>
 #include <tools/ee_graphic_tool.h>
 #include <tools/sch_actions.h>
+#include <tools/sch_align_tool.h>
 #include <tools/sch_drawing_tools.h>
+#include <tools/sch_edit_table_tool.h>
 #include <tools/sch_edit_tool.h>
 #include <tools/sch_line_wire_bus_tool.h>
 #include <tools/sch_move_tool.h>
@@ -63,6 +66,8 @@ struct STATE : SHAREDCOPPER::SCH_TOOL_STATE
     SCH_DRAWING_TOOLS*          draw = nullptr;
     EE_GRAPHIC_TOOL*            graphics = nullptr;
     SCH_POINT_EDITOR*           points = nullptr;
+    SCH_ALIGN_TOOL*             align = nullptr;
+    SCH_EDIT_TABLE_TOOL*        table = nullptr;
     bool                        editPoints = false;
     json                        autostart;
     std::unique_ptr<SCH_COMMIT> moveCommit;
@@ -215,6 +220,8 @@ void SHAREDCOPPER::SchToolsViewAttached( int aSch, KIGFX::VIEW* aView )
         s->draw = new SCH_DRAWING_TOOLS;
         s->graphics = new EE_GRAPHIC_TOOL;
         s->points = new SCH_POINT_EDITOR;
+        s->align = new SCH_ALIGN_TOOL;
+        s->table = new SCH_EDIT_TABLE_TOOL;
         tools->RegisterTool( s->sel );
         tools->RegisterTool( s->move );
         tools->RegisterTool( s->edit );
@@ -222,6 +229,8 @@ void SHAREDCOPPER::SchToolsViewAttached( int aSch, KIGFX::VIEW* aView )
         tools->RegisterTool( s->draw );
         tools->RegisterTool( s->graphics );
         tools->RegisterTool( s->points );
+        tools->RegisterTool( s->align );
+        tools->RegisterTool( s->table );
 
         // eeschema loads the project's selection filter over the tool's defaults; a project
         // without a .kicad_prl gets SCH_SELECTION_FILTER_OPTIONS() (everything, locked too)
@@ -232,6 +241,7 @@ void SHAREDCOPPER::SchToolsViewAttached( int aSch, KIGFX::VIEW* aView )
         // (What these two draw or drag they push themselves)
         SchDrawAttach( aSch );
         SchPointsAttach( aSch );
+        SchCommandsAttach( aSch );
     }
     else
     {
@@ -244,6 +254,8 @@ void SHAREDCOPPER::SchToolsViewAttached( int aSch, KIGFX::VIEW* aView )
     s->draw->HostAttach();
     s->graphics->HostAttach();
     s->points->HostAttach();
+    s->align->HostAttach();
+    s->table->HostAttach();
 }
 
 
@@ -252,7 +264,8 @@ SHAREDCOPPER::SCH_TOOL_SET SHAREDCOPPER::SchTools( int aSch )
     SCH_TOOL_SET out;
 
     if( STATE* s = stateOf( aSch ) )
-        out = { s->sel, s->move, s->edit, s->wire, s->draw, s->graphics, s->points, s->controls.get(), s };
+        out = { s->sel, s->move, s->edit, s->wire, s->draw, s->graphics, s->points, s->align, s->table,
+                s->controls.get(), s };
 
     return out;
 }
@@ -622,7 +635,25 @@ std::string SHAREDCOPPER::SchSelectionGet( int aSch )
 }
 
 
-std::string SHAREDCOPPER::SchMoveBegin( int aSch, bool aDrag, double aX, double aY )
+namespace
+{
+
+SCH_MOVE_TOOL::MOVE_MODE moveMode( const std::string& aKind )
+{
+    if( aKind == "drag" )
+        return SCH_MOVE_TOOL::DRAG;
+    else if( aKind == "break" )
+        return SCH_MOVE_TOOL::BREAK;
+    else if( aKind == "slice" )
+        return SCH_MOVE_TOOL::SLICE;
+
+    return SCH_MOVE_TOOL::MOVE;
+}
+
+} // namespace
+
+
+std::string SHAREDCOPPER::SchMoveBegin( int aSch, const std::string& aKind, double aX, double aY )
 {
     STATE* s = stateOf( aSch );
 
@@ -636,8 +667,11 @@ std::string SHAREDCOPPER::SchMoveBegin( int aSch, bool aDrag, double aX, double 
 
     // The move tool's RequestSelection() asks the clarify handler where the item under the pointer
     // is ambiguous: without a choice it notes the candidates ("pending") and nothing moves
-    if( !s->move->HostBegin( s->moveCommit.get(), aDrag ) )
+    if( !s->move->HostBegin( s->moveCommit.get(), moveMode( aKind ) ) )
     {
+        if( !s->moveCommit->Empty() )
+            s->moveCommit->Revert();
+
         s->moveCommit.reset();
         json j = reply( *s );
         j["ok"] = false;
@@ -651,8 +685,8 @@ std::string SHAREDCOPPER::SchMoveBegin( int aSch, bool aDrag, double aX, double 
 }
 
 
-std::string SHAREDCOPPER::SchMoveChoose( int aSch, bool aDrag, double aX, double aY, const std::string& aChoice,
-                                         bool aMore )
+std::string SHAREDCOPPER::SchMoveChoose( int aSch, const std::string& aKind, double aX, double aY,
+                                         const std::string& aChoice, bool aMore )
 {
     STATE* s = stateOf( aSch );
 
@@ -661,7 +695,7 @@ std::string SHAREDCOPPER::SchMoveChoose( int aSch, bool aDrag, double aX, double
 
     SchMoveCancel( aSch );
     s->choice = SCH_TOOL_CHOICE{ aChoice, aMore };
-    std::string r = SchMoveBegin( aSch, aDrag, aX, aY );
+    std::string r = SchMoveBegin( aSch, aKind, aX, aY );
     s->choice.reset();
     return r;
 }
@@ -682,7 +716,7 @@ std::string SHAREDCOPPER::SchMoveBeginCommit( int aSch, std::unique_ptr<SCH_COMM
     s->moveCommit = std::move( aCommit );
 
     // Paste(): SCH_ACTIONS::move on the paste's commit
-    if( !s->move->HostBegin( s->moveCommit.get(), false ) )
+    if( !s->move->HostBegin( s->moveCommit.get(), SCH_MOVE_TOOL::MOVE ) )
     {
         s->moveCommit->Revert();
         s->moveCommit.reset();
@@ -1013,5 +1047,6 @@ std::string SHAREDCOPPER::SchSelectionActions( int aSch )
 
     // Change / Update Symbol(s): offered for a selection of symbols only
     j["symbols"] = sel.OnlyContains( { SCH_SYMBOL_T } ) ? (int) sel.CountType( SCH_SYMBOL_T ) : 0;
+    SchCommandsOffered( aSch, j );
     return j.dump();
 }

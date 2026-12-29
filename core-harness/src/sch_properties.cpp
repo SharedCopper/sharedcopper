@@ -10,6 +10,7 @@
 
 #include "sch_properties.h"
 #include "sch_collab.h"
+#include "sch_tool_state.h"
 #include "schematic.h"
 
 #include <base_units.h>
@@ -51,13 +52,6 @@ std::string utf8( const wxString& aStr )
 std::string err( const std::string& aMsg )
 {
     return json{ { "ok", false }, { "error", aMsg } }.dump();
-}
-
-
-UNITS_PROVIDER& unitsProvider()
-{
-    static UNITS_PROVIDER units( schIUScale, EDA_UNITS::MM );
-    return units;
 }
 
 
@@ -205,7 +199,7 @@ json SHAREDCOPPER::SchPropertiesOf( SCH_ITEM* aItem, bool aInLibrary )
     json              j;
 
     j["class"] = utf8( aItem->GetClass() );
-    j["description"] = utf8( aItem->GetItemDescription( &unitsProvider(), true ) );
+    j["description"] = describeItem( *aItem, true );
     j["properties"] = json::array();
 
     // In the panel's order: KiCad's group display order, then each property's display order (the
@@ -215,15 +209,24 @@ json SHAREDCOPPER::SchPropertiesOf( SCH_ITEM* aItem, bool aInLibrary )
     const std::vector<wxString>&         groupOrder = pm.GetGroupDisplayOrder( type );
     std::vector<PROPERTY_BASE*>          props;
 
+    // (A table's cell is a text and a shape, and gets what both have twice)
+    std::set<wxString> names;
+    const bool         closed = closedOutline( *aItem );
+
     for( PROPERTY_BASE* prop : pm.GetProperties( type ) )
     {
+        // (A closed outline has no ends for arrowheads)
+        if( closed && ( prop->Name().StartsWith( wxS( "Start " ) ) || prop->Name().StartsWith( wxS( "End " ) ) ) )
+            continue;
+
         if( prop->IsHiddenFromPropertiesManager() || !prop->Available( aItem ) )
             continue;
 
         if( aInLibrary ? prop->IsHiddenFromLibraryEditors() : prop->IsHiddenFromDesignEditors() )
             continue;
 
-        props.push_back( prop );
+        if( names.insert( prop->Name() ).second )
+            props.push_back( prop );
     }
 
     auto rank = [&]( PROPERTY_BASE* p )

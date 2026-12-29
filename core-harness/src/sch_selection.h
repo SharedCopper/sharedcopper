@@ -46,6 +46,8 @@ class SCH_LINE_WIRE_BUS_TOOL;
 class SCH_DRAWING_TOOLS;
 class EE_GRAPHIC_TOOL;
 class SCH_POINT_EDITOR;
+class SCH_ALIGN_TOOL;
+class SCH_EDIT_TABLE_TOOL;
 
 namespace SHAREDCOPPER
 {
@@ -62,6 +64,8 @@ struct SCH_TOOL_SET
     SCH_DRAWING_TOOLS*      draw = nullptr;
     EE_GRAPHIC_TOOL*        graphics = nullptr;
     SCH_POINT_EDITOR*       points = nullptr;
+    SCH_ALIGN_TOOL*         align = nullptr;
+    SCH_EDIT_TABLE_TOOL*    table = nullptr;
     KIGFX::VIEW_CONTROLS*   controls = nullptr;
     SCH_TOOL_STATE*         state = nullptr;
 };
@@ -115,16 +119,18 @@ std::string SchSelectionLeaveGroup( int aSch );
 std::string SchSelectionSet( int aSch, const std::string& aKiidsJson );
 std::string SchSelectionGet( int aSch );
 
-/// eeschema's Move (M; @a aDrag false) or Drag (G; true: wires follow and bend) of the selection or
-/// the item under (aX, aY): {"ok", "items"} or {"ok": false} when there is nothing to move. Then the
+/// eeschema's Move (M; @a aKind "move") or Drag (G; "drag": wires follow and bend) of the selection or
+/// the item under (aX, aY), or its Break ("break") or Slice ("slice") of the selected wires, where the wire is split at
+/// (aX, aY) and the new end moves: {"ok", "items"} or {"ok": false} when there is nothing to move. Then the
 /// pointer moves (snapped to the grid unless @a aSnap is false), and the move ends (one commit, its
 /// ops: what moved, the wires that followed or were added, junctions, clean-up) or is cancelled.
-std::string SchMoveBegin( int aSch, bool aDrag, double aX, double aY );
+std::string SchMoveBegin( int aSch, const std::string& aKind, double aX, double aY );
 
 /// SchMoveBegin() where what is under the pointer was ambiguous (its reply had "pending": eeschema's
 /// clarification menu): again, with the user's choice (a candidate's KIID, "all", or "" with @a aMore
 /// for the full list, which replies "pending" again). The item chosen is selected and moves.
-std::string SchMoveChoose( int aSch, bool aDrag, double aX, double aY, const std::string& aChoice, bool aMore );
+std::string SchMoveChoose( int aSch, const std::string& aKind, double aX, double aY, const std::string& aChoice,
+                           bool aMore );
 
 /// A move of new items @a aCommit holds and the selection tool has selected, with the selection's
 /// reference point set (a paste: sch_clipboard.h): they jump to the pointer and follow it; the
@@ -159,7 +165,7 @@ std::string SchEditToggleAttribute( int aSch, const std::string& aName, double a
 /// What the selection's context menus offer: {"ok", "swap", "swapPins", "swapPinLabels",
 /// "swapUnitLabels", "image" (one image: Convert to Outlines): bool, "table" (the table Table Properties is for: its
 /// KIID, or ""), "attributes": {"<name>": checked} (only when the Attributes menu shows),
-/// "symbols": n (a selection of symbols only: Change / Update Symbol(s))}.
+/// "symbols": n (a selection of symbols only: Change / Update Symbol(s)), "commands", "justify" (sch_commands.h)}.
 std::string SchSelectionActions( int aSch );
 
 /// After a commit on the schematic: items it replaced are selected again by KIID, items that went

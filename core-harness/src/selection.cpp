@@ -22,6 +22,7 @@
 #include <collectors.h>
 #include <footprint.h>
 #include <layer_ids.h>
+#include <pcb_generator.h>
 #include <pcb_group.h>
 #include <pcb_track.h>
 #include <pcbnew_settings.h>
@@ -1083,9 +1084,16 @@ std::string SHAREDCOPPER::SelectionCandidates( int aBoard, double aX, double aY 
     {
         json j = itemJson( board, item );
 
-        // What a click there selects in its place (FilterCollectorForHierarchy())
-        if( EDA_GROUP* group = PCB_GROUP::TopLevelGroup( *item, s->tool->GetEnteredGroup(), footprintEditor ) )
+        // What a click there selects in its place (FilterCollectorForHierarchy(): not for a stitching's vias)
+        EDA_GROUP* parent = item->GetParentGroup();
+        const bool itself = parent && parent->AsEdaItem()->Type() == PCB_GENERATOR_T
+                            && static_cast<PCB_GENERATOR*>( parent->AsEdaItem() )->ChildrenAreIndividuallySelectable();
+
+        if( EDA_GROUP* group = itself ? nullptr
+                                      : PCB_GROUP::TopLevelGroup( *item, s->tool->GetEnteredGroup(), footprintEditor ) )
+        {
             j["group"] = kiidStr( group->AsEdaItem()->m_Uuid );
+        }
 
         out.push_back( j );
     }

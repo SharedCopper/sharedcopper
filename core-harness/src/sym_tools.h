@@ -25,7 +25,7 @@ class VIEW;
 namespace SHAREDCOPPER
 {
 /// One UI event, @a aJson: {"op": ..., and its own keys}. Every reply has "ok", SchSelectionReply()'s keys, "tool" (the
-/// drawing tool in use, or ""; with "drawing", "needsText" and, for arcs, "arcMode") and, when what is selected has edit
+/// drawing tool in use, or ""; with "drawing", "step" (how many points are placed), "needsText" and, for arcs, "arcMode") and, when what is selected has edit
 /// points, "points": {"at": [[x, y]], "hovered", "dragging", "corners": {"add", "remove": KiCad would offer it here},
 /// "arcEditMode"?}. (Not "moveTo", "placeTo" and "drawMotion", which only follow the pointer.)
 ///

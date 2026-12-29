@@ -1,0 +1,854 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 29 Dec 2026 09:32:11 -0800
+Subject: [PATCH] eeschema: run the edit commands without a frame
+
+Align, justify, change type, increment, lock, the table's row and column commands, clean up sheet pins, and select
+connection work for a program that has the tools but no SCH_EDIT_FRAME: they ask the tool base for the screen, the grid
+and the commit.  SCH_MOVE_TOOL::HostBegin() takes the move's mode, so that Break and Slice start as Move and Drag do.
+
+What a tool keeps for Repeat Last Item goes through SCH_TOOL_BASE::toolKeepForRepeat(), to the frame or to the host.
+
+The table tool's CSV text is made by TableCSV(), apart from its file dialog.
+
+Assisted-by: Claude Code
+---
+ eeschema/tools/sch_align_tool.cpp         | 26 +++++++----
+ eeschema/tools/sch_drawing_tools.cpp      | 11 ++---
+ eeschema/tools/sch_edit_table_tool.cpp    | 45 ++++++++++++------
+ eeschema/tools/sch_edit_table_tool.h      |  9 +++-
+ eeschema/tools/sch_edit_tool.cpp          | 57 +++++++++++++----------
+ eeschema/tools/sch_line_wire_bus_tool.cpp | 18 ++++---
+ eeschema/tools/sch_move_tool.cpp          | 26 +++++++----
+ eeschema/tools/sch_move_tool.h            |  9 ++--
+ eeschema/tools/sch_selection_tool.cpp     | 10 ++--
+ eeschema/tools/sch_tool_base.cpp          | 30 ++++++++++++
+ eeschema/tools/sch_tool_base.h            |  9 ++++
+ include/tool/edit_table_tool_base.h       | 28 +++++++----
+ 12 files changed, 185 insertions(+), 93 deletions(-)
+
+diff --git a/eeschema/tools/sch_align_tool.cpp b/eeschema/tools/sch_align_tool.cpp
+index 7d45cc8a79e292e273d73523e8645eb6acaf6888..4494415b895148c44b4fc66de13721a1e029fa1b 100644
+--- a/eeschema/tools/sch_align_tool.cpp
++++ b/eeschema/tools/sch_align_tool.cpp
+@@ -149,7 +149,7 @@ void SCH_ALIGN_TOOL::moveItem( SCH_ITEM* aItem, const VECTOR2I& aDelta, SCH_COMM
+     if( delta == VECTOR2I( 0, 0 ) )
+         return;
+ 
+-    aCommit.Modify( aItem, m_frame->GetScreen(), RECURSE_MODE::RECURSE );
++    aCommit.Modify( aItem, toolScreen(), RECURSE_MODE::RECURSE );
+     aItem->Move( delta );
+     aItem->ClearFlags( IS_MOVING );
+     updateItem( aItem, true );
+@@ -199,7 +199,8 @@ int SCH_ALIGN_TOOL::AlignTop( const TOOL_EVENT& aEvent )
+         return 0;
+     }
+ 
+-    SCH_COMMIT commit( m_toolMgr );
++    const std::unique_ptr<SCH_COMMIT> made = toolCommit();
++    SCH_COMMIT& commit = *made;
+ 
+     int targetTop = selectTarget( itemsToAlign, lockedItems,
+             []( const ITEM_BOX& item )
+@@ -234,7 +235,8 @@ int SCH_ALIGN_TOOL::AlignBottom( const TOOL_EVENT& aEvent )
+         return 0;
+     }
+ 
+-    SCH_COMMIT commit( m_toolMgr );
++    const std::unique_ptr<SCH_COMMIT> made = toolCommit();
++    SCH_COMMIT& commit = *made;
+ 
+     int targetBottom = selectTarget( itemsToAlign, lockedItems,
+             []( const ITEM_BOX& item )
+@@ -269,7 +271,8 @@ int SCH_ALIGN_TOOL::AlignLeft( const TOOL_EVENT& aEvent )
+         return 0;
+     }
+ 
+-    SCH_COMMIT commit( m_toolMgr );
++    const std::unique_ptr<SCH_COMMIT> made = toolCommit();
++    SCH_COMMIT& commit = *made;
+ 
+     int targetLeft = selectTarget( itemsToAlign, lockedItems,
+             []( const ITEM_BOX& item )
+@@ -304,7 +307,8 @@ int SCH_ALIGN_TOOL::AlignRight( const TOOL_EVENT& aEvent )
+         return 0;
+     }
+ 
+-    SCH_COMMIT commit( m_toolMgr );
++    const std::unique_ptr<SCH_COMMIT> made = toolCommit();
++    SCH_COMMIT& commit = *made;
+ 
+     int targetRight = selectTarget( itemsToAlign, lockedItems,
+             []( const ITEM_BOX& item )
+@@ -339,7 +343,8 @@ int SCH_ALIGN_TOOL::AlignCenterX( const TOOL_EVENT& aEvent )
+         return 0;
+     }
+ 
+-    SCH_COMMIT commit( m_toolMgr );
++    const std::unique_ptr<SCH_COMMIT> made = toolCommit();
++    SCH_COMMIT& commit = *made;
+ 
+     int targetX = selectTarget( itemsToAlign, lockedItems,
+             []( const ITEM_BOX& item )
+@@ -374,7 +379,8 @@ int SCH_ALIGN_TOOL::AlignCenterY( const TOOL_EVENT& aEvent )
+         return 0;
+     }
+ 
+-    SCH_COMMIT commit( m_toolMgr );
++    const std::unique_ptr<SCH_COMMIT> made = toolCommit();
++    SCH_COMMIT& commit = *made;
+ 
+     int targetY = selectTarget( itemsToAlign, lockedItems,
+             []( const ITEM_BOX& item )
+@@ -407,11 +413,11 @@ void SCH_ALIGN_TOOL::doAlignCleanup( SCH_COMMIT& aCommit, std::vector<ITEM_BOX>&
+     lwbTool->TrimOverLappingWires( &aCommit, &alignedItems );
+     lwbTool->AddJunctionsIfNeeded( &aCommit, &alignedItems );
+ 
+-    for( EDA_ITEM* item : m_frame->GetScreen()->Items() )
++    for( EDA_ITEM* item : toolScreen()->Items() )
+         item->ClearTempFlags();
+ 
+-    m_frame->Schematic().CleanUp( &aCommit );
++    toolSchematic().CleanUp( &aCommit );
+ 
+-    for( EDA_ITEM* item : m_frame->GetScreen()->Items() )
++    for( EDA_ITEM* item : toolScreen()->Items() )
+         item->ClearEditFlags();
+ }
+diff --git a/eeschema/tools/sch_drawing_tools.cpp b/eeschema/tools/sch_drawing_tools.cpp
+index 64f749534227b744a1ee043cc619661dcca6e428..3dc8cd93d72623d4423365a03ae133bb060c4ce5 100644
+--- a/eeschema/tools/sch_drawing_tools.cpp
++++ b/eeschema/tools/sch_drawing_tools.cpp
+@@ -3442,8 +3442,8 @@ SCH_DRAWING_TOOLS::SINGLE_CLICK SCH_DRAWING_TOOLS::singleClickPlace( SCH_COMMIT&
+         newItem->SetFlags( IS_NEW );
+         toolAddToScreen( newItem, screen );
+ 
+-        if( aAllowRepeat && m_frame )
+-            m_frame->SaveCopyForRepeatItem( newItem );
++        if( aAllowRepeat )
++            toolKeepForRepeat( newItem );
+ 
+         aCommit.Added( newItem, screen );
+ 
+@@ -3672,8 +3672,7 @@ bool SCH_DRAWING_TOOLS::HostTwoClickPlace( SCH_COMMIT* aCommit )
+     if( item->IsConnectable() )
+         toolAutoRotateItem( screen, item );
+ 
+-    if( m_frame )
+-        m_frame->SaveCopyForRepeatItem( item );
++    toolKeepForRepeat( item );
+ 
+     toolAddToScreen( item, screen );
+     aCommit->Added( item, screen );
+@@ -3856,8 +3855,7 @@ SCH_SYMBOL* SCH_DRAWING_TOOLS::HostSymbolPlace( SCH_COMMIT* aCommit )
+     if( toolSettings()->m_AutoplaceFields.enable )
+         symbol->AutoplaceFields( screen, AUTOPLACE_AUTO );
+ 
+-    if( m_frame )
+-        m_frame->SaveCopyForRepeatItem( symbol );
++    toolKeepForRepeat( symbol );
+ 
+     aCommit->Added( symbol, screen );
+ 
+@@ -4207,6 +4205,7 @@ bool SCH_DRAWING_TOOLS::HostImagePlace( SCH_COMMIT* aCommit )
+ 
+     HostImageCancel();
+     image->ClearEditFlags();
++    toolKeepForRepeat( image );
+     aCommit->Add( image, toolScreen() );
+     m_selectionTool->AddItemToSel( image );
+     return true;
+diff --git a/eeschema/tools/sch_edit_table_tool.cpp b/eeschema/tools/sch_edit_table_tool.cpp
+index 0ccadccebebaa34290459985154814c33883e6c1..aa44985ebb79ef102f296ceae93377ba5e344620 100644
+--- a/eeschema/tools/sch_edit_table_tool.cpp
++++ b/eeschema/tools/sch_edit_table_tool.cpp
+@@ -22,10 +22,14 @@
+ #include <tools/sch_selection_tool.h>
+ #include <sch_actions.h>
+ #include <tools/sch_edit_table_tool.h>
++#include <sch_table.h>
++#include <sch_tablecell.h>
++#ifndef KICAD_WEB_CORE
+ #include <dialogs/dialog_table_properties.h>
+ #include <wx/filedlg.h>
+ #include <fstream>
+ #include <kiplatform/ui.h>
++#endif
+ #include <sch_sheet_path.h>
+ #include <wx/msgdlg.h>
+ 
+@@ -45,6 +49,7 @@ bool SCH_EDIT_TABLE_TOOL::Init()
+ }
+ 
+ 
++#ifndef KICAD_WEB_CORE  // (their dialogs aren't there)
+ int SCH_EDIT_TABLE_TOOL::EditTable( const TOOL_EVENT& aEvent )
+ {
+     SCH_SELECTION& selection = m_selectionTool->RequestSelection( SCH_COLLECTOR::EditableItems );
+@@ -149,6 +154,21 @@ int SCH_EDIT_TABLE_TOOL::ExportTableToCSV( const TOOL_EVENT& aEvent )
+         return 0;
+     }
+ 
++    outFile << TableCSV( *parentTable, currentSheet );
++    outFile.close();
++
++    if( clearSelection )
++        m_toolMgr->RunAction( ACTIONS::selectionClear );
++
++    return 0;
++}
++#endif
++
++
++std::string SCH_EDIT_TABLE_TOOL::TableCSV( const SCH_TABLE& aTable, const SCH_SHEET_PATH& aSheet )
++{
++    std::string out;
++
+     // Helper function to escape CSV fields
+     auto escapeCSV =
+             []( const wxString& field ) -> wxString
+@@ -166,33 +186,28 @@ int SCH_EDIT_TABLE_TOOL::ExportTableToCSV( const TOOL_EVENT& aEvent )
+             };
+ 
+     // Export table data
+-    for( int row = 0; row < parentTable->GetRowCount(); ++row )
++    for( int row = 0; row < aTable.GetRowCount(); ++row )
+     {
+-        for( int col = 0; col < parentTable->GetColCount(); ++col )
++        for( int col = 0; col < aTable.GetColCount(); ++col )
+         {
+-            SCH_TABLECELL* cell = parentTable->GetCell( row, col );
++            SCH_TABLECELL* cell = aTable.GetCell( row, col );
+ 
+             // Get resolved text (with variables expanded)
+-            wxString cellText = cell->GetShownText( nullptr, &currentSheet, FOR_CANVAS, 0 );
++            wxString cellText = cell->GetShownText( nullptr, &aSheet, FOR_CANVAS, 0 );
+ 
+             // Write escaped cell text
+-            outFile << escapeCSV( cellText ).ToStdString();
++            out += escapeCSV( cellText ).ToStdString( wxConvUTF8 );
+ 
+             // Add comma separator unless it's the last column
+-            if( col < parentTable->GetColCount() - 1 )
+-                outFile << ',';
++            if( col < aTable.GetColCount() - 1 )
++                out += ',';
+         }
+ 
+         // End of row
+-        outFile << '\n';
++        out += '\n';
+     }
+ 
+-    outFile.close();
+-
+-    if( clearSelection )
+-        m_toolMgr->RunAction( ACTIONS::selectionClear );
+-
+-    return 0;
++    return out;
+ }
+ 
+ 
+@@ -235,6 +250,8 @@ void SCH_EDIT_TABLE_TOOL::setTransitions()
+     Go( &SCH_EDIT_TABLE_TOOL::MergeCells, ACTIONS::mergeCells.MakeEvent() );
+     Go( &SCH_EDIT_TABLE_TOOL::UnmergeCells, ACTIONS::unmergeCells.MakeEvent() );
+ 
++#ifndef KICAD_WEB_CORE
+     Go( &SCH_EDIT_TABLE_TOOL::EditTable, ACTIONS::editTable.MakeEvent() );
+     Go( &SCH_EDIT_TABLE_TOOL::ExportTableToCSV, ACTIONS::exportTableCSV.MakeEvent() );
++#endif
+ }
+diff --git a/eeschema/tools/sch_edit_table_tool.h b/eeschema/tools/sch_edit_table_tool.h
+index b57b6cb7e575771932b5fe1f68e0aaa47b22c47c..d95e7317ba758166c1089f6209b233b51345bb97 100644
+--- a/eeschema/tools/sch_edit_table_tool.h
++++ b/eeschema/tools/sch_edit_table_tool.h
+@@ -53,16 +53,21 @@ public:
+     int EditTable( const TOOL_EVENT& aEvent );
+     int ExportTableToCSV( const TOOL_EVENT& aEvent );
+ 
++    /// The table's texts as they are shown on @a aSheet, as a CSV file (UTF-8).
++    static std::string TableCSV( const SCH_TABLE& aTable, const SCH_SHEET_PATH& aSheet );
++
+ private:
+     /// Set up handlers for various events.
+     void setTransitions() override;
+ 
+ private:
+     TOOL_MANAGER* getToolMgr() override { return m_toolMgr; }
+-    BASE_SCREEN* getScreen() override { return m_frame->GetScreen(); }
++    BASE_SCREEN* getScreen() override { return toolScreen(); }
++
++    std::unique_ptr<SCH_COMMIT> makeCommit() override { return toolCommit(); }
+ 
+     const SELECTION& getTableCellSelection() override;
+-    void             clearSelection() override { m_toolMgr->RunAction( ACTIONS::selectionClear ); };
++    void             clearSelection() override { toolClearSelection(); };
+ 
+     SCH_TABLECELL* copyCell( SCH_TABLECELL* aSource ) override;
+ };
+diff --git a/eeschema/tools/sch_edit_tool.cpp b/eeschema/tools/sch_edit_tool.cpp
+index 5f4311f3388d62f736f0888a26d3a5104ccd565f..8626361d22c6d2001be921a0c6c0b784007fd5db 100644
+--- a/eeschema/tools/sch_edit_tool.cpp
++++ b/eeschema/tools/sch_edit_tool.cpp
+@@ -2693,13 +2693,15 @@ int SCH_EDIT_TOOL::EditField( const TOOL_EVENT& aEvent )
+ int SCH_EDIT_TOOL::AutoplaceFields( const TOOL_EVENT& aEvent )
+ {
+     SCH_SELECTION& selection = m_selectionTool->RequestSelection( RotatableItems );
+-    SCH_COMMIT     commit( m_toolMgr );
+     SCH_ITEM*      head = static_cast<SCH_ITEM*>( selection.Front() );
+     bool           moving = head && head->IsMoving();
+ 
+     if( selection.Empty() )
+         return 0;
+ 
++    const std::unique_ptr<SCH_COMMIT> made = toolCommit();
++    SCH_COMMIT& commit = *made;
++
+     std::vector<SCH_ITEM*> autoplaceItems;
+ 
+     for( unsigned ii = 0; ii < selection.GetSize(); ii++ )
+@@ -2718,9 +2720,9 @@ int SCH_EDIT_TOOL::AutoplaceFields( const TOOL_EVENT& aEvent )
+             continue;
+ 
+         if( !moving && !sch_item->IsNew() )
+-            commit.Modify( sch_item, m_frame->GetScreen() );
++            commit.Modify( sch_item, toolScreen() );
+ 
+-        sch_item->AutoplaceFields( m_frame->GetScreen(), AUTOPLACE_MANUAL );
++        sch_item->AutoplaceFields( toolScreen(), AUTOPLACE_MANUAL );
+ 
+         updateItem( sch_item, true );
+     }
+@@ -2735,7 +2737,7 @@ int SCH_EDIT_TOOL::AutoplaceFields( const TOOL_EVENT& aEvent )
+             commit.Push( _( "Autoplace Fields" ) );
+ 
+         if( selection.IsHover() )
+-            m_toolMgr->RunAction( ACTIONS::selectionClear );
++            toolClearSelection();
+     }
+ 
+     return 0;
+@@ -3489,7 +3491,7 @@ int SCH_EDIT_TOOL::ChangeTextType( const TOOL_EVENT& aEvent )
+                     }
+                 }
+ 
+-                position = m_frame->GetNearestGridPosition( position );
++                position = toolNearestGridPosition( position );
+                 href = textbox->GetHyperlink();
+                 break;
+             }
+@@ -3701,7 +3703,7 @@ int SCH_EDIT_TOOL::ChangeTextType( const TOOL_EVENT& aEvent )
+             new_eda_text->SetBold( eda_text->IsBold() );
+             new_eda_text->SetItalic( eda_text->IsItalic() );
+ 
+-            newtext->AutoplaceFields( m_frame->GetScreen(), AUTOPLACE_AUTO );
++            newtext->AutoplaceFields( toolScreen(), AUTOPLACE_AUTO );
+ 
+             SCH_LABEL_BASE* label = dynamic_cast<SCH_LABEL_BASE*>( item );
+             SCH_LABEL_BASE* new_label = dynamic_cast<SCH_LABEL_BASE*>( newtext );
+@@ -3721,20 +3723,20 @@ int SCH_EDIT_TOOL::ChangeTextType( const TOOL_EVENT& aEvent )
+             }
+ 
+             if( selected )
+-                m_toolMgr->RunAction<EDA_ITEM*>( ACTIONS::unselectItem, item );
++                m_selectionTool->RemoveItemFromSel( item );
+ 
+-            m_frame->RemoveFromScreen( item, m_frame->GetScreen() );
++            toolRemoveFromScreen( item, toolScreen() );
+ 
+-            if( commit->GetStatus( item, m_frame->GetScreen() ) == CHT_ADD )
+-                commit->Unstage( item, m_frame->GetScreen() );
++            if( commit->GetStatus( item, toolScreen() ) == CHT_ADD )
++                commit->Unstage( item, toolScreen() );
+             else
+-                commit->Removed( item, m_frame->GetScreen() );
++                commit->Removed( item, toolScreen() );
+ 
+-            m_frame->AddToScreen( newtext, m_frame->GetScreen() );
+-            commit->Added( newtext, m_frame->GetScreen() );
++            toolAddToScreen( newtext, toolScreen() );
++            commit->Added( newtext, toolScreen() );
+ 
+             if( selected )
+-                m_toolMgr->RunAction<EDA_ITEM*>( ACTIONS::selectItem, newtext );
++                m_selectionTool->AddItemToSel( newtext );
+         }
+     }
+ 
+@@ -3742,7 +3744,7 @@ int SCH_EDIT_TOOL::ChangeTextType( const TOOL_EVENT& aEvent )
+         localCommit.Push( _( "Change To" ) );
+ 
+     if( selection.IsHover() )
+-        m_toolMgr->RunAction( ACTIONS::selectionClear );
++        toolClearSelection();
+ 
+     return 0;
+ }
+@@ -3781,7 +3783,7 @@ int SCH_EDIT_TOOL::JustifyText( const TOOL_EVENT& aEvent )
+         item = static_cast<SCH_ITEM*>( edaItem );
+ 
+         if( !moving )
+-            commit->Modify( item, m_frame->GetScreen() );
++            commit->Modify( item, toolScreen() );
+ 
+         if( item->Type() == SCH_FIELD_T )
+         {
+@@ -3806,7 +3808,7 @@ int SCH_EDIT_TOOL::JustifyText( const TOOL_EVENT& aEvent )
+                 setJustify( label );
+         }
+ 
+-        m_frame->UpdateItem( item, false, true );
++        toolUpdateItem( item, false, true );
+     }
+ 
+     // Update R-Tree for modified items
+@@ -3822,7 +3824,7 @@ int SCH_EDIT_TOOL::JustifyText( const TOOL_EVENT& aEvent )
+         SCH_SELECTION selectionCopy = selection;
+ 
+         if( selection.IsHover() )
+-            m_toolMgr->RunAction( ACTIONS::selectionClear );
++            toolClearSelection();
+ 
+         if( !localCommit.Empty() )
+         {
+@@ -3843,15 +3845,18 @@ int SCH_EDIT_TOOL::CleanupSheetPins( const TOOL_EVENT& aEvent )
+ {
+     SCH_SELECTION& selection = m_selectionTool->RequestSelection( { SCH_SHEET_T } );
+     SCH_SHEET*     sheet = (SCH_SHEET*) selection.Front();
+-    SCH_COMMIT     commit( m_toolMgr );
+ 
+     if( !sheet || !sheet->HasUndefinedPins() )
+         return 0;
+ 
+-    if( !IsOK( m_frame, _( "Do you wish to delete the unreferenced pins from this sheet?" ) ) )
++    // (A host asks before)
++    if( m_frame && !IsOK( m_frame, _( "Do you wish to delete the unreferenced pins from this sheet?" ) ) )
+         return 0;
+ 
+-    commit.Modify( sheet, m_frame->GetScreen() );
++    const std::unique_ptr<SCH_COMMIT> made = toolCommit();
++    SCH_COMMIT& commit = *made;
++
++    commit.Modify( sheet, toolScreen() );
+ 
+     sheet->CleanupSheet();
+ 
+@@ -3860,7 +3865,7 @@ int SCH_EDIT_TOOL::CleanupSheetPins( const TOOL_EVENT& aEvent )
+     commit.Push( _( "Cleanup Sheet Pins" ) );
+ 
+     if( selection.IsHover() )
+-        m_toolMgr->RunAction( ACTIONS::selectionClear );
++        toolClearSelection();
+ 
+     return 0;
+ }
+@@ -4289,8 +4294,10 @@ int SCH_EDIT_TOOL::modifyLockSelected( MODIFY_MODE aMode )
+         }
+     }
+ 
+-    wxString   commitMsg = ( aMode == ON ) ? _( "Lock" ) : _( "Unlock" );
+-    SCH_COMMIT commit( m_toolMgr );
++    wxString commitMsg = ( aMode == ON ) ? _( "Lock" ) : _( "Unlock" );
++
++    const std::unique_ptr<SCH_COMMIT> made = toolCommit();
++    SCH_COMMIT& commit = *made;
+ 
+     for( EDA_ITEM* item : selection )
+     {
+@@ -4301,7 +4308,7 @@ int SCH_EDIT_TOOL::modifyLockSelected( MODIFY_MODE aMode )
+                     || schItem->Type() == SCH_SHEET_PIN_T )
+                 continue;
+ 
+-            commit.Modify( schItem, m_frame->GetScreen() );
++            commit.Modify( schItem, toolScreen() );
+             schItem->SetLocked( aMode == ON );
+         }
+     }
+diff --git a/eeschema/tools/sch_line_wire_bus_tool.cpp b/eeschema/tools/sch_line_wire_bus_tool.cpp
+index c21c66280a3881ebab98002afea5948215972a17..222bc38386ec2c1ffea22f308193bef7dc630030 100644
+--- a/eeschema/tools/sch_line_wire_bus_tool.cpp
++++ b/eeschema/tools/sch_line_wire_bus_tool.cpp
+@@ -1525,26 +1525,24 @@ void SCH_LINE_WIRE_BUS_TOOL::finishSegments( SCH_COMMIT& aCommit )
+ 
+         aCommit.Added( m_busUnfold.entry, screen );
+ 
+-        if( m_frame )
+-            m_frame->SaveCopyForRepeatItem( m_busUnfold.entry );
++        toolKeepForRepeat( m_busUnfold.entry );
+ 
+         aCommit.Added( m_busUnfold.label, screen );
+ 
+-        if( m_frame )
+-            m_frame->AddCopyForRepeatItem( m_busUnfold.label );
++        toolKeepForRepeat( m_busUnfold.label, true );
+ 
+         m_busUnfold.label->ClearEditFlags();
+ 
+-        if( m_frame && !m_wires.empty() )
+-            m_frame->AddCopyForRepeatItem( m_wires[0] );
++        if( !m_wires.empty() )
++            toolKeepForRepeat( m_wires[0], true );
+     }
+-    else if( m_frame && !m_wires.empty() )
++    else if( !m_wires.empty() )
+     {
+-        m_frame->SaveCopyForRepeatItem( m_wires[0] );
++        toolKeepForRepeat( m_wires[0] );
+     }
+ 
+-    for( size_t ii = 1; m_frame && ii < m_wires.size(); ++ii )
+-        m_frame->AddCopyForRepeatItem( m_wires[ii] );
++    for( size_t ii = 1; ii < m_wires.size(); ++ii )
++        toolKeepForRepeat( m_wires[ii], true );
+ 
+     // Add the new wires
+     for( SCH_LINE* wire : m_wires )
+diff --git a/eeschema/tools/sch_move_tool.cpp b/eeschema/tools/sch_move_tool.cpp
+index ca1ad10e735f05ee698f987b2feb9aaf9d93a6f7..2b4ab139921a02998e2e26559383f4bd6057b6ed 100644
+--- a/eeschema/tools/sch_move_tool.cpp
++++ b/eeschema/tools/sch_move_tool.cpp
+@@ -612,7 +612,7 @@ int SCH_MOVE_TOOL::Main( const TOOL_EVENT& aEvent )
+ }
+ 
+ 
+-void SCH_MOVE_TOOL::preprocessBreakOrSliceSelection( SCH_COMMIT* aCommit, const TOOL_EVENT& aEvent )
++void SCH_MOVE_TOOL::preprocessBreakOrSliceSelection( SCH_COMMIT* aCommit, bool aSnap )
+ {
+     if( m_mode != BREAK && m_mode != SLICE )
+         return;
+@@ -652,7 +652,7 @@ void SCH_MOVE_TOOL::preprocessBreakOrSliceSelection( SCH_COMMIT* aCommit, const
+ 
+     KIGFX::VIEW_CONTROLS* controls = getViewControls();
+     SCH_SCREEN*           screen = toolScreen();
+-    VECTOR2I              cursorPos = controls->GetCursorPosition( !aEvent.DisableGridSnapping() );
++    VECTOR2I              cursorPos = controls->GetCursorPosition( aSnap );
+ 
+     bool useCursorForSingleLine = false;
+ 
+@@ -704,7 +704,7 @@ bool SCH_MOVE_TOOL::doMoveSelection( const TOOL_EVENT& aEvent, SCH_COMMIT* aComm
+ 
+     REENTRANCY_GUARD guard( &m_inMoveTool );
+ 
+-    preprocessBreakOrSliceSelection( aCommit, aEvent );
++    preprocessBreakOrSliceSelection( aCommit, !aEvent.DisableGridSnapping() );
+ 
+     // Prepare selection (promote pins to symbols, request selection)
+     bool           unselect = false;
+@@ -1049,7 +1049,7 @@ bool SCH_MOVE_TOOL::doMoveSelection( const TOOL_EVENT& aEvent, SCH_COMMIT* aComm
+             else
+             {
+                 didAtLeastOneBreak = true;
+-                preprocessBreakOrSliceSelection( aCommit, *evt );
++                preprocessBreakOrSliceSelection( aCommit, !evt->DisableGridSnapping() );
+                 selection = m_selectionTool->RequestSelection( SCH_COLLECTOR::MovableItems, true );
+ 
+                 if( m_breakPos )
+@@ -1154,13 +1154,17 @@ bool SCH_MOVE_TOOL::doMoveSelection( const TOOL_EVENT& aEvent, SCH_COMMIT* aComm
+ }
+ 
+ 
+-bool SCH_MOVE_TOOL::HostBegin( SCH_COMMIT* aCommit, bool aDrag )
++bool SCH_MOVE_TOOL::HostBegin( SCH_COMMIT* aCommit, MOVE_MODE aMode )
+ {
+     if( m_host || m_inMoveTool )
+         return false;
+ 
+-    m_mode = aDrag ? DRAG : MOVE;
++    if( ( aMode == BREAK || aMode == SLICE ) && !m_selectionTool->GetSelection().HasType( SCH_LINE_T ) )
++        return false;
++
++    m_mode = aMode;
+     m_anchorPos.reset();
++    preprocessBreakOrSliceSelection( aCommit, true );
+ 
+     auto host = std::make_unique<HOST_MOVE>();
+     host->commit = aCommit;
+@@ -1448,7 +1452,7 @@ void SCH_MOVE_TOOL::restartMoveOperation( const TOOL_EVENT& aEvent, SCH_SELECTIO
+     m_moveInProgress = false;
+     getViewControls()->SetAutoPan( false );
+ 
+-    preprocessBreakOrSliceSelection( aCommit, aEvent );
++    preprocessBreakOrSliceSelection( aCommit, !aEvent.DisableGridSnapping() );
+     prepareMoveOperation( aSelection, aCommit, aInternalPoints, aSnapLayer );
+ 
+     if( m_mode == BREAK && m_breakPos )
+@@ -2274,8 +2278,8 @@ void SCH_MOVE_TOOL::finalizeMoveOperation( SCH_SELECTION& aSelection, SCH_COMMIT
+             sch_item->SetConnectivityDirty( true );
+     }
+ 
+-    if( m_frame && aSelection.GetSize() == 1 && aSelection.Front()->IsNew() )
+-        m_frame->SaveCopyForRepeatItem( static_cast<SCH_ITEM*>( aSelection.Front() ) );
++    if( aSelection.GetSize() == 1 && aSelection.Front()->IsNew() )
++        toolKeepForRepeat( static_cast<SCH_ITEM*>( aSelection.Front() ) );
+ 
+     m_selectionTool->RemoveItemsFromSel( &m_dragAdditions, QUIET_MODE );
+ 
+@@ -3105,7 +3109,9 @@ int SCH_MOVE_TOOL::AlignToGrid( const TOOL_EVENT& aEvent )
+     m_selectionTool->FilterSelectionForLockedItems();
+ 
+     GRID_HELPER_GRIDS selectionGrid = grid.GetSelectionGrid( selection );
+-    SCH_COMMIT        commit( m_toolMgr );
++
++    const std::unique_ptr<SCH_COMMIT> made = toolCommit();
++    SCH_COMMIT&                       commit = *made;
+ 
+     auto doMoveItem =
+             [&]( EDA_ITEM* item, const VECTOR2I& delta )
+diff --git a/eeschema/tools/sch_move_tool.h b/eeschema/tools/sch_move_tool.h
+index 0b3cca64194e1c3921fceee9eaa9e3612eddf03a..bf9deeefd3df6a57032f22cd3c19a8d99189e504 100644
+--- a/eeschema/tools/sch_move_tool.h
++++ b/eeschema/tools/sch_move_tool.h
+@@ -95,9 +95,10 @@ public:
+      * host pushes after HostEnd() or reverts after HostCancel().
+      */
+ 
+-    /// Start moving (@a aDrag false: eeschema's Move, M) or dragging (true: Drag, G, wires follow)
+-    /// the selection, or the item under the cursor; false if there is nothing to move.
+-    bool HostBegin( SCH_COMMIT* aCommit, bool aDrag );
++    /// Start moving (MOVE: eeschema's Move, M) or dragging (DRAG: G, wires follow) the selection, or
++    /// the item under the cursor; false if there is nothing to move. BREAK and SLICE split the
++    /// selected wire at the cursor first, and move the new end (or ends) from there.
++    bool HostBegin( SCH_COMMIT* aCommit, MOVE_MODE aMode );
+ 
+     /// The pointer is at @a aCursor (world coordinates): the items follow, snapped to the grid
+     /// unless @a aSnap is false (Shift), as the move loop does for a motion event.
+@@ -142,7 +143,7 @@ private:
+     void trimDanglingLines( SCH_COMMIT* aCommit );
+ 
+     /// Break or slice the current selection before initiating a move, if required
+-    void preprocessBreakOrSliceSelection( SCH_COMMIT* aCommit, const TOOL_EVENT& aEvent );
++    void preprocessBreakOrSliceSelection( SCH_COMMIT* aCommit, bool aSnap );
+ 
+     // Helper methods for doMoveSelection refactoring
+     /// Promote pin selections to parent symbols and request final selection
+diff --git a/eeschema/tools/sch_selection_tool.cpp b/eeschema/tools/sch_selection_tool.cpp
+index a230d76d008a0bf4b6c4fabee5d5bf8d0a082e64..54db1e4eb6acd119a38989e895b5fc75cd329dee 100644
+--- a/eeschema/tools/sch_selection_tool.cpp
++++ b/eeschema/tools/sch_selection_tool.cpp
+@@ -3592,12 +3592,14 @@ SCH_SELECTION_TOOL::expandConnectionWithGraph( const SCH_SELECTION& aItems,
+                                                STOP_CONDITION aStopCondition )
+ {
+     SCH_EDIT_FRAME* editFrame = dynamic_cast<SCH_EDIT_FRAME*>( m_frame );
++    SCHEMATIC*      schematic = editFrame ? &editFrame->Schematic()
++                                          : m_frame ? nullptr : dynamic_cast<SCHEMATIC*>( m_toolMgr->GetModel() );
+ 
+-    if( m_isSymbolEditor || m_isSymbolViewer || !editFrame )
++    if( m_isSymbolEditor || m_isSymbolViewer || !schematic )
+         return {};
+ 
+     SCH_SCREEN*            screen = currentScreen();
+-    SCH_SHEET_PATH&        currentSheet = editFrame->GetCurrentSheet();
++    SCH_SHEET_PATH         currentSheet = SCH_SELECTION_TOOL::currentSheet();
+     std::vector<SCH_ITEM*> startItems;
+     std::set<SCH_ITEM*>    added;
+ 
+@@ -3712,7 +3714,7 @@ SCH_SELECTION_TOOL::expandConnectionWithGraph( const SCH_SELECTION& aItems,
+ 
+     if( aStopCondition == STOP_CONDITION::STOP_NEVER )
+     {
+-        SCH_CONNECTIVITY::NAVIGATION_QUERY query( editFrame->Schematic() );
++        SCH_CONNECTIVITY::NAVIGATION_QUERY query( *schematic );
+ 
+         for( SCH_ITEM* item : query.WholeNetItems( startItems, currentSheet ) )
+             enqueue( item );
+@@ -3725,7 +3727,7 @@ SCH_SELECTION_TOOL::expandConnectionWithGraph( const SCH_SELECTION& aItems,
+         if( !usePublished )
+             return aItem->ConnectedItems( currentSheet );
+ 
+-        const auto connection = editFrame->Schematic().Connectivity().Connection(
++        const auto connection = schematic->Connectivity().Connection(
+                 aItem->m_Uuid, currentSheet.PathRef() );
+         publishedNeighbors = connection ? connection->ConnectedItems() : std::vector<SCH_ITEM*>();
+         return publishedNeighbors;
+diff --git a/eeschema/tools/sch_tool_base.cpp b/eeschema/tools/sch_tool_base.cpp
+index 839113f8b0f86c5af472c9be70916f33189540e9..a500c65a27324237a3c83791d9c16d63000fdc2f 100644
+--- a/eeschema/tools/sch_tool_base.cpp
++++ b/eeschema/tools/sch_tool_base.cpp
+@@ -395,6 +395,23 @@ std::unique_ptr<SCH_COMMIT> SCH_TOOL_BASE<T>::toolCommit() const
+ }
+ 
+ 
++template <class T>
++void SCH_TOOL_BASE<T>::toolKeepForRepeat( const SCH_ITEM* aItem, bool aAdd ) const
++{
++    if( SCH_EDIT_FRAME* editFrame = dynamic_cast<SCH_EDIT_FRAME*>( static_cast<SCH_BASE_FRAME*>( m_frame ) ) )
++    {
++        if( aAdd )
++            editFrame->AddCopyForRepeatItem( aItem );
++        else
++            editFrame->SaveCopyForRepeatItem( aItem );
++    }
++    else if( m_hostRepeat && aItem )
++    {
++        m_hostRepeat( aItem, aAdd );
++    }
++}
++
++
+ template <class T>
+ void SCH_TOOL_BASE<T>::toolOnModify() const
+ {
+@@ -458,6 +475,19 @@ EESCHEMA_SETTINGS* SCH_TOOL_BASE<T>::toolSettings() const
+ }
+ 
+ 
++template <class T>
++VECTOR2I SCH_TOOL_BASE<T>::toolNearestGridPosition( const VECTOR2I& aPosition ) const
++{
++    if( m_frame )
++        return m_frame->GetNearestGridPosition( aPosition );
++
++    // EDA_DRAW_FRAME::GetNearestGridPosition() with the view's grid (origin at 0, 0)
++    VECTOR2D gridSize = getView()->GetGAL()->GetGridSize();
++    return KiROUND( KiROUND( aPosition.x / gridSize.x ) * gridSize.x,
++                    KiROUND( aPosition.y / gridSize.y ) * gridSize.y );
++}
++
++
+ template <class T>
+ VECTOR2I SCH_TOOL_BASE<T>::toolNearestHalfGridPosition( const VECTOR2I& aPosition ) const
+ {
+diff --git a/eeschema/tools/sch_tool_base.h b/eeschema/tools/sch_tool_base.h
+index 047b3d593683080bc537da7ce6e915cce5ec38cc..d55e080f99978de3a9daf62470c16a0f7498c96a 100644
+--- a/eeschema/tools/sch_tool_base.h
++++ b/eeschema/tools/sch_tool_base.h
+@@ -90,6 +90,10 @@ public:
+      */
+     void HostSetCommits( std::function<std::unique_ptr<SCH_COMMIT>()> aMake ) { m_hostCommits = std::move( aMake ); }
+ 
++    /// What the edit frame would keep for Repeat Last Item goes to @a aKeep: an item to copy, and whether it is one more
++    /// of the last ones (or the first of new ones).
++    void HostSetRepeat( std::function<void( const SCH_ITEM*, bool )> aKeep ) { m_hostRepeat = std::move( aKeep ); }
++
+ protected:
+     template <class F = SCH_BASE_FRAME>
+     F* frame() const
+@@ -119,6 +123,7 @@ protected:
+     SCH_SHEET_PATH     toolSheet() const;
+     SCHEMATIC&         toolSchematic() const;
+     EESCHEMA_SETTINGS* toolSettings() const;
++    VECTOR2I           toolNearestGridPosition( const VECTOR2I& aPosition ) const;
+     VECTOR2I           toolNearestHalfGridPosition( const VECTOR2I& aPosition ) const;
+     void               toolUpdateItem( EDA_ITEM* aItem, bool aIsAddOrDelete = false, bool aUpdateRtree = false ) const;
+     void               toolAddToScreen( EDA_ITEM* aItem, SCH_SCREEN* aScreen ) const;
+@@ -139,6 +144,9 @@ protected:
+     /// A new commit for an edit the tool pushes itself: the host's (HostSetCommits()), or a plain one.
+     std::unique_ptr<SCH_COMMIT> toolCommit() const;
+ 
++    /// The edit frame's SaveCopyForRepeatItem(), or AddCopyForRepeatItem() with @a aAdd.
++    void toolKeepForRepeat( const SCH_ITEM* aItem, bool aAdd = false ) const;
++
+     /// The frame's OnModify(); a host without a frame follows the commits and edits itself.
+     void               toolOnModify() const;
+ 
+@@ -166,6 +174,7 @@ protected:
+     mutable wxString    m_hostMessage;
+ 
+     std::function<std::unique_ptr<SCH_COMMIT>()> m_hostCommits;
++    std::function<void( const SCH_ITEM*, bool )> m_hostRepeat;
+ };
+ 
+ extern template class SCH_TOOL_BASE<SCH_BASE_FRAME>;
+diff --git a/include/tool/edit_table_tool_base.h b/include/tool/edit_table_tool_base.h
+index 9a67ffd3236a3d329a9787e9841e581714aa9b4e..0ef27385a3e0749314c32a3dad9cbf362bfc4f19 100644
+--- a/include/tool/edit_table_tool_base.h
++++ b/include/tool/edit_table_tool_base.h
+@@ -25,6 +25,8 @@
+ #include <tool/actions.h>
+ #include <wx/translation.h>
+ 
++#include <memory>
++
+ class BASE_SCREEN;
+ 
+ 
+@@ -138,7 +140,8 @@ protected:
+ 
+         int      row = topmost->GetRow();
+         T_TABLE* table = static_cast<T_TABLE*>( topmost->GetParent() );
+-        T_COMMIT commit( getToolMgr() );
++        const std::unique_ptr<T_COMMIT> made = makeCommit();
++        T_COMMIT&                       commit = *made;
+         VECTOR2I pos = table->GetPosition();
+ 
+         // Make a copy of the source row before things start moving around
+@@ -193,7 +196,8 @@ protected:
+ 
+         int      row = bottommost->GetRow();
+         T_TABLE* table = static_cast<T_TABLE*>( bottommost->GetParent() );
+-        T_COMMIT commit( getToolMgr() );
++        const std::unique_ptr<T_COMMIT> made = makeCommit();
++        T_COMMIT&                       commit = *made;
+         VECTOR2I pos = table->GetPosition();
+ 
+         // Make a copy of the source row before things start moving around
+@@ -246,7 +250,8 @@ protected:
+         int      col = leftmost->GetColumn();
+         T_TABLE* table = static_cast<T_TABLE*>( leftmost->GetParent() );
+         int      rowCount = table->GetRowCount();
+-        T_COMMIT commit( getToolMgr() );
++        const std::unique_ptr<T_COMMIT> made = makeCommit();
++        T_COMMIT&                       commit = *made;
+         VECTOR2I pos = table->GetPosition();
+ 
+         // Make a copy of the source column before things start moving around
+@@ -300,7 +305,8 @@ protected:
+         int      col = rightmost->GetColumn();
+         T_TABLE* table = static_cast<T_TABLE*>( rightmost->GetParent() );
+         int      rowCount = table->GetRowCount();
+-        T_COMMIT commit( getToolMgr() );
++        const std::unique_ptr<T_COMMIT> made = makeCommit();
++        T_COMMIT&                       commit = *made;
+         VECTOR2I pos = table->GetPosition();
+ 
+         // Make a copy of the source column before things start moving around
+@@ -370,7 +376,8 @@ protected:
+             }
+         }
+ 
+-        T_COMMIT commit( getToolMgr() );
++        const std::unique_ptr<T_COMMIT> made = makeCommit();
++        T_COMMIT&                       commit = *made;
+ 
+         if( deleted.size() == (unsigned) table->GetRowCount() )
+         {
+@@ -457,7 +464,8 @@ protected:
+             }
+         }
+ 
+-        T_COMMIT commit( getToolMgr() );
++        const std::unique_ptr<T_COMMIT> made = makeCommit();
++        T_COMMIT&                       commit = *made;
+ 
+         if( deleted.size() == (unsigned) table->GetColCount() )
+         {
+@@ -515,7 +523,8 @@ protected:
+         int rowMin = std::numeric_limits<int>::max();
+         int rowMax = 0;
+ 
+-        T_COMMIT commit( getToolMgr() );
++        const std::unique_ptr<T_COMMIT> made = makeCommit();
++        T_COMMIT&                       commit = *made;
+         T_TABLE* table = static_cast<T_TABLE*>( sel[0]->GetParent() );
+ 
+         for( EDA_ITEM* item : sel )
+@@ -582,7 +591,8 @@ protected:
+         if( sel.Empty() )
+             return 0;
+ 
+-        T_COMMIT commit( getToolMgr() );
++        const std::unique_ptr<T_COMMIT> made = makeCommit();
++        T_COMMIT&                       commit = *made;
+         T_TABLE* table = static_cast<T_TABLE*>( sel[0]->GetParent() );
+ 
+         for( EDA_ITEM* item : sel )
+@@ -862,6 +872,8 @@ public:
+     virtual TOOL_MANAGER* getToolMgr() = 0;
+     virtual BASE_SCREEN*  getScreen() = 0;
+ 
++    virtual std::unique_ptr<T_COMMIT> makeCommit() { return std::make_unique<T_COMMIT>( getToolMgr() ); }
++
+     virtual const SELECTION& getTableCellSelection() = 0;
+     virtual void             clearSelection() = 0;
+ 

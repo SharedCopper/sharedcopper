@@ -24,6 +24,7 @@
 #include <string>
 #include <vector>
 
+class EDA_ITEM;
 class SCH_SELECTION_TOOL;
 class UNITS_PROVIDER;
 class wxString;
@@ -44,6 +45,14 @@ struct SCH_TOOL_PENDING
     nlohmann::json candidates = nlohmann::json::array();
     bool           more = false;
 };
+
+
+/// What an item is, in the page's words: KiCad's description but for a closed polygon and a rectangle, whose own count the
+/// corner that closes it, or lack a comma.
+std::string describeItem( const EDA_ITEM& aItem, bool aFull );
+
+/// Whether a shape ends where it starts (a drawn polygon repeats its first corner, which KiCad's IsClosed() leaves out).
+bool closedOutline( const EDA_ITEM& aItem );
 
 
 struct SCH_TOOL_STATE

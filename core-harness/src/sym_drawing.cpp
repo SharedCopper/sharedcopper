@@ -526,6 +526,7 @@ void SYM_TOOL::drawSettle( TOOLS& s, json& aReply )
     if( !s.drawTool.empty() )
     {
         aReply["drawing"] = s.graphics->HostInProgress();
+        aReply["step"] = s.graphics->HostStep();
         aReply["needsText"] = s.graphics->HostDialogItem() != nullptr;
 
         if( s.drawTool == "arc" )

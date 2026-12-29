@@ -155,7 +155,7 @@ json runTools( int aLib, CANVAS& aCanvas, const json& aStep, json& aRow )
         json heard = { { "op", event["op"] }, { "ok", reply["ok"] } };
 
         for( const char* key : { "error", "message", "question", "action", "description", "properties", "synchronized", "tool",
-                                 "drawing", "needsText", "arcMode", "points" } )
+                                 "drawing", "step", "needsText", "arcMode", "points" } )
         {
             if( reply.contains( key ) )
                 heard[key] = reply[key];

@@ -14,6 +14,7 @@
 #include "headless_app.h"
 #include "sch_viewer.h"
 #include "sch_clipboard.h"
+#include "sch_commands.h"
 #include "sch_fields_table.h"
 
 #include <advanced_config.h>
@@ -526,6 +527,7 @@ void SHAREDCOPPER::SchFree( int aHandle )
     // Its viewers hold its items; what was copied from it points into it
     SchViewerFreeAllOf( aHandle );
     SchClipboardForget( aHandle );
+    SchCommandsForget( aHandle );
     SchFieldsTableForget( aHandle );   // (it listens to the schematic)
     ForgetDrawingSheet( GetSchematic( aHandle ) );
     g_sessions.erase( aHandle );

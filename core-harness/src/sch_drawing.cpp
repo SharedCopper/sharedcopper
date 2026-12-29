@@ -262,6 +262,7 @@ json stateJson( int aSch )
     j["ok"] = t.wire != nullptr;
     j["tool"] = st.tool == TOOL::SHAPE ? st.shape : nameOf( st.tool );
     j["drawing"] = t.wire && ( t.wire->HostDrawing() || t.graphics->HostInProgress() );
+    j["step"] = t.graphics ? t.graphics->HostStep() : 0;
     j["placing"] = t.draw && ( t.draw->HostTwoClickItem() != nullptr || t.draw->HostSymbol() != nullptr
                                || t.draw->HostSheet() != nullptr || t.draw->HostTable() != nullptr
                                || t.draw->HostImage() != nullptr );

@@ -12,6 +12,7 @@
 #include <preview_items/selection_area.h>
 #include <sch_collectors.h>
 #include <sch_group.h>
+#include <sch_shape.h>
 #include <tools/sch_selection_tool.h>
 #include <units_provider.h>
 
@@ -51,6 +52,48 @@ UNITS_PROVIDER& SCH_TOOL::unitsProvider()
 {
     static UNITS_PROVIDER units( schIUScale, EDA_UNITS::MM );
     return units;
+}
+
+
+bool SHAREDCOPPER::closedOutline( const EDA_ITEM& aItem )
+{
+    const SCH_SHAPE* shape = dynamic_cast<const SCH_SHAPE*>( &aItem );
+
+    if( !shape )
+        return false;
+
+    if( shape->GetShape() != SHAPE_T::POLY )
+        return shape->IsClosed();
+
+    if( shape->GetPolyShape().IsEmpty() )
+        return false;
+
+    const SHAPE_LINE_CHAIN& outline = shape->GetPolyShape().COutline( 0 );
+    return outline.IsClosed() || ( outline.PointCount() > 3 && outline.CPoint( 0 ) == outline.CLastPoint() );
+}
+
+
+std::string SHAREDCOPPER::describeItem( const EDA_ITEM& aItem, bool aFull )
+{
+    if( const SCH_SHAPE* shape = dynamic_cast<const SCH_SHAPE*>( &aItem ) )
+    {
+        if( shape->GetShape() == SHAPE_T::RECTANGLE )
+        {
+            return utf8( wxString::Format( wxS( "Rectangle, width %s, height %s" ),
+                                           unitsProvider().MessageTextFromValue( std::abs( shape->GetRectangleWidth() ) ),
+                                           unitsProvider().MessageTextFromValue( std::abs( shape->GetRectangleHeight() ) ) ) );
+        }
+
+        if( shape->GetShape() == SHAPE_T::POLY && closedOutline( aItem ) )
+        {
+            const SHAPE_LINE_CHAIN& outline = shape->GetPolyShape().COutline( 0 );
+            const bool              repeats = outline.CPoint( 0 ) == outline.CLastPoint();
+
+            return utf8( wxString::Format( wxS( "Polygon, %d corners" ), outline.PointCount() - ( repeats ? 1 : 0 ) ) );
+        }
+    }
+
+    return utf8( aItem.GetItemDescription( &unitsProvider(), aFull ) );
 }
 
 
@@ -117,7 +160,7 @@ SCH_TOOL_PENDING menuOf( SCH_COLLECTOR& aCollector )
     {
         EDA_ITEM* item = aCollector[i];
         p.candidates.push_back( { { "kiid", kiidStr( item->m_Uuid ) },
-                                  { "text", utf8( item->GetItemDescription( &unitsProvider(), false ) ) },
+                                  { "text", SHAREDCOPPER::describeItem( *item, false ) },
                                   { "class", utf8( item->GetClass() ) } } );
     }
 
@@ -218,7 +261,7 @@ json SCH_TOOL_STATE::Reply()
         j["boxes"].push_back( boxNm( item->GetBoundingBox() ) );
 
     if( sel->GetSelection().GetSize() == 1 )
-        j["description"] = utf8( sel->GetSelection().Front()->GetItemDescription( &unitsProvider(), true ) );
+        j["description"] = describeItem( *sel->GetSelection().Front(), true );
 
     if( SCH_GROUP* group = sel->GetEnteredGroup() )
         j["group"] = { { "kiid", kiidStr( group->m_Uuid ) }, { "name", utf8( group->GetName() ) } };

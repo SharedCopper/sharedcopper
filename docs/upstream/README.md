@@ -192,7 +192,9 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
   the jobs handler as `RunSchImportJob()`, as `RunPcbImportJob()` is), 0171 (Convert to Outlines' tracing of a placed
   image out of the board's and the schematic's tools, which each had a copy, as `TraceReferenceImage()`), 0172 (the
   schematic's graphic tool and point editor ask the host for the commits they push), 0173 (a table's two clicks and an
-  image's placement as host steps of the schematic's drawing tools), 0099 (the 3D model export job,
+  image's placement as host steps of the schematic's drawing tools), 0174 (which of a shape's points the graphic tools
+  wait for, so that a host's hint can name it), 0175 (align, justify, change type, lock, the table commands, sheet pin
+  clean-up, Break and Slice, and what Repeat Last Item keeps, without a frame), 0099 (the 3D model export job,
   STEP, STL, GLB and the others, joins them too, in a file beside the STEP exporter, so a build without
   OpenCASCADE leaves all of it out), 0109 (the length tuning tools' loop as begin / event / end steps, as the
   drawing tools', so a host drives Tune Length, Diff Pair Length and Skew one event at a time; their info bar
