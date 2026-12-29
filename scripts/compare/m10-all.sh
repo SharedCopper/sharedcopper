@@ -140,6 +140,7 @@ step library-editor-smoke bash "$S/library-editor/smoke.sh"
 step library-editor bash "$S/library-editor-test.sh" cairo webgpu
 step footprint-editor-smoke bash "$S/library-editor/smoke.sh" footprints
 step footprint-editor bash "$S/footprint-editor-test.sh" cairo webgpu
+step library-loop bash "$S/library-loop-test.sh" cairo webgpu
 # M10
 step project-sync-smoke bash "$S/project-sync/smoke.sh"
 step project-sync-oracle bash "$S/project-sync/oracle.sh" "$BUILD/project-sync/fplib"

@@ -71,7 +71,8 @@ before you open it.
 - KiCad's official libraries are under **All My Projects**, in **KiCad's libraries**. They open read-only.
 
 You can also open a library from **Add Symbol** or **Add Footprint**: pick a symbol or footprint, and click **Open in
-Symbol Editor** or **Open in Footprint Editor** under its preview.
+Symbol Editor** or **Open in Footprint Editor** under its preview. For a part already on a sheet or a board, select it
+and press `Ctrl+Shift+E`.
 
 ### Edit a table together
 
@@ -203,7 +204,8 @@ while your table is open, their changes stay, except in cells you changed too.
 - **General** has the symbol's name and keywords, how its pin numbers and names are drawn, whether it's a power symbol,
   and what to exclude it from: simulation, the bill of materials, the board, and position files.
 - **Fields** lists the fields with their values. Add your own, such as a part number, and choose which ones show on the
-  schematic.
+  schematic. The magnifying glass in the **Footprint** field lists the footprints that
+  fit the symbol.
 - **Units** sets how many units the symbol has, their names, whether they're interchangeable, and its body styles. A new
   unit starts as a copy of unit A. A lower number deletes the last units and everything in them.
 - **Footprints** has the footprint filters, which decide what footprints are offered for the symbol, and jumper groups:

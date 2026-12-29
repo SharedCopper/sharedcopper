@@ -16,7 +16,7 @@
 
 import type { CoreClient } from "../client";
 import { Segmented, Switch } from "../collab/controls";
-import { scopeTag } from "../collab/footprints";
+import { LISTED, PartList } from "../collab/part-list";
 import { LibraryList, type LibraryPages } from "../libraries";
 import type { LibraryScope, SchSymbolPick, SymbolPreview, SymIndex } from "../protocol";
 
@@ -55,7 +55,7 @@ export class SymbolLibrary extends LibraryList<SymRow, SymIndex> {
     return this.core.request("sharedcopper.symlib.v1.Ensure", { url, lib });
   }
 
-  search(query: string, power: boolean, limit = 200): SymbolHit[] {
+  search(query: string, power: boolean, limit = LISTED): SymbolHit[] {
     return this.match(query, limit, (r) => !power || r[5]).map(({ row: [lib, name, descr, keywords, units, isPower], scope, score }) => ({ lib, name, descr, keywords, units, power: isPower, scope, score }));
   }
 
@@ -72,8 +72,8 @@ export class SymbolChooser {
   readonly dialog: HTMLDialogElement;
   readonly search: HTMLInputElement;
   readonly list: HTMLDivElement;
+  private readonly parts: PartList<SymbolHit>;
   private readonly title: HTMLHeadingElement;
-  private readonly count: HTMLSpanElement;
   private readonly image: HTMLImageElement;
   private readonly info: HTMLDivElement;
   private readonly unitRow: HTMLDivElement;
@@ -82,14 +82,13 @@ export class SymbolChooser {
   private readonly error: HTMLDivElement;
   private readonly keep: Switch;
   private readonly allUnits: Switch;
-  private hits: SymbolHit[] = [];
-  private active = -1;
   private preview: SymbolPreview | null = null;
   private unit = 1;
   private bodyStyle = 1;
   private power = false;
   private imageUrl = "";
-  private searchTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The preview asked for last. */
+  private loading: Promise<void> = Promise.resolve();
   private resolve: ((pick: SchSymbolPick | null) => void) | null = null;
 
   /** @a pages: the symbol editor's, to open the symbol in. */
@@ -108,26 +107,23 @@ export class SymbolChooser {
     head.className = "dialog-head";
     this.title = document.createElement("h3");
     this.title.id = `${id}-title`;
-    this.count = Object.assign(document.createElement("span"), { className: "fp-count" });
-    head.append(this.title, this.count);
+    this.parts = new PartList<SymbolHit>({
+      searchId: `${id}-search`,
+      listId: `${id}-list`,
+      label: "Symbols",
+      find: (query) => this.library.search(query, this.power),
+      total: () => this.library.total((s) => !this.power || s[5]),
+      onPick: (h) => this.select(h),
+      onChoose: () => void this.commit(),
+    });
+    this.parts.empty = () => [document.createTextNode(`No ${this.power ? "power symbol" : "symbol"} matches “${this.search.value.trim()}”.`)];
+    ({ search: this.search, list: this.list } = this.parts);
+    head.append(this.title, this.parts.count);
     const searchRow = document.createElement("div");
     searchRow.className = "fp-head";
-    this.search = document.createElement("input");
-    this.search.type = "search";
-    this.search.id = `${id}-search`;
-    this.search.spellcheck = false;
-    this.search.autocomplete = "off";
-    this.search.setAttribute("aria-label", "Search symbols");
-    this.search.setAttribute("aria-controls", `${id}-list`);
     searchRow.append(this.search);
     const body = document.createElement("div");
     body.className = "fp-body";
-    this.list = document.createElement("div");
-    this.list.id = `${id}-list`;
-    this.list.className = "sym-list";
-    this.list.setAttribute("role", "listbox");
-    this.list.setAttribute("aria-label", "Symbols");
-    this.list.tabIndex = 0;
     const side = document.createElement("div");
     side.className = "fp-side sym-side";
     this.image = document.createElement("img");
@@ -154,34 +150,13 @@ export class SymbolChooser {
     form.append(head, searchRow, body, this.error, foot);
     form.addEventListener("submit", (e) => {
       e.preventDefault();
-      if (!this.preview?.ok) {
-        this.error.textContent = this.power ? "Choose a power symbol first" : "Choose a symbol first";
-        return;
-      }
-      d.close("place");
+      void this.commit();
     });
     d.append(form);
     d.addEventListener("keydown", (e) => e.stopPropagation());
     d.addEventListener("close", () => this.finish());
     document.body.append(d);
 
-    this.search.addEventListener("input", () => {
-      if (this.searchTimer) clearTimeout(this.searchTimer);
-      this.searchTimer = setTimeout(() => this.fill(), 120);
-    });
-    const nav = (e: KeyboardEvent) => {
-      const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : e.key === "PageDown" ? 10 : e.key === "PageUp" ? -10 : 0;
-      if (!step || !this.hits.length) return;
-      e.preventDefault();
-      void this.select(Math.max(0, Math.min(this.hits.length - 1, (this.active < 0 ? -1 : this.active) + step)));
-    };
-    this.search.addEventListener("keydown", nav);
-    this.list.addEventListener("keydown", (e) => {
-      if (e.key === "Home" || e.key === "End") {
-        e.preventDefault();
-        void this.select(e.key === "Home" ? 0 : this.hits.length - 1);
-      } else nav(e);
-    });
   }
 
   /** Open it (@a power: power symbols only, eeschema's P); the pick, or null (cancelled). */
@@ -193,7 +168,6 @@ export class SymbolChooser {
     this.search.placeholder = power
       ? "Search power symbols: name, description, or keywords (e.g. GND, +3V3)"
       : "Search symbols: name, description, or keywords (e.g. resistor, op amp)";
-    this.error.textContent = problems.join("\n");
     // A fresh search each time, as eeschema's chooser opens
     this.search.value = "";
     const release = Object.assign(document.createElement("a"), { href: idx.source, target: "_blank", rel: "noopener", textContent: `KiCad symbol libraries ${idx.version}` });
@@ -205,7 +179,8 @@ export class SymbolChooser {
       textContent: "CC-BY-SA 4.0 with the KiCad libraries exception",
     });
     this.license.replaceChildren(release, document.createTextNode(", "), terms);
-    this.fill();
+    this.parts.fill();
+    this.error.textContent = problems.join("\n");
     this.dialog.showModal();
     this.search.focus();
     this.search.select();
@@ -215,63 +190,44 @@ export class SymbolChooser {
   /** Pick a symbol by library and name, as a click in the list would (tests). */
   async pick(lib: string, name: string) {
     this.search.value = `${lib}:${name}`;
-    this.fill();
-    const i = this.hits.findIndex((h) => h.lib === lib && h.name === name);
-    if (i < 0) throw new Error(`no ${lib}:${name}`);
-    await this.select(i);
+    this.parts.fill();
+    const option = [...this.list.children].find((o) => (o as HTMLElement).dataset.id === `${lib}:${name}`) as HTMLElement | undefined;
+    if (!option) throw new Error(`no ${lib}:${name}`);
+    option.click();
+    await this.loading;
   }
 
-  private fill() {
-    this.hits = this.library.search(this.search.value, this.power);
-    this.active = -1;
-    const total = this.library.total((s) => !this.power || s[5]);
-    this.count.textContent = `${this.hits.length}${this.hits.length === 200 ? "+" : ""} of ${total.toLocaleString("en-US")}`;
-    this.list.replaceChildren(
-      ...this.hits.map((h, i) => {
-        const o = document.createElement("div");
-        o.className = "sym-option";
-        o.id = `${this.list.id}-${i}`;
-        o.setAttribute("role", "option");
-        o.setAttribute("aria-selected", "false");
-        const name = Object.assign(document.createElement("span"), { className: "sym-name", textContent: `${h.lib}:${h.name}${scopeTag(h.scope)}` });
-        const descr = Object.assign(document.createElement("span"), { className: "sym-descr", textContent: h.descr });
-        o.append(name, descr);
-        o.addEventListener("click", () => void this.select(i));
-        o.addEventListener("dblclick", () => {
-          void this.select(i).then(() => this.preview?.ok && this.dialog.close("place"));
-        });
-        return o;
-      }),
-    );
-    if (this.hits.length) void this.select(0);
-    else this.showPreview(null);
+  /** The symbol picked is the choice (what was typed last counts, though its search or preview is still to come). */
+  private async commit() {
+    this.parts.settle();
+    const { loading } = this;
+    await loading;
+    if (this.loading !== loading || !this.dialog.open) return;
+    if (this.preview?.ok) this.dialog.close("place");
+    else this.error.textContent = this.power ? "Choose a power symbol first" : "Choose a symbol first";
   }
 
-  private async select(i: number) {
-    this.active = i;
-    for (const [j, o] of [...this.list.children].entries()) o.setAttribute("aria-selected", String(j === i));
-    const el = this.list.children[i] as HTMLElement | undefined;
-    if (el) {
-      this.list.setAttribute("aria-activedescendant", el.id);
-      el.scrollIntoView({ block: "nearest" });
-    }
-    const h = this.hits[i];
-    if (!h) return;
+  private select(h: SymbolHit | null) {
+    this.error.textContent = "";
     this.unit = 1;
     this.bodyStyle = 1;
-    await this.load(h.lib, h.name);
+    if (h) return this.load(h.lib, h.name);
+    this.loading = Promise.resolve();
+    this.showPreview(null);
   }
 
-  private async load(lib: string, name: string) {
-    try {
-      const p = await this.library.preview(lib, name, this.unit, this.bodyStyle);
-      const h = this.hits[this.active];
-      if (!h || h.lib !== lib || h.name !== name) return; // another one picked meanwhile
-      this.showPreview(p);
-    } catch (e) {
-      this.showPreview(null);
-      this.info.textContent = String(e);
-    }
+  private load(lib: string, name: string) {
+    const loading: Promise<void> = this.library.preview(lib, name, this.unit, this.bodyStyle).then(
+      (p) => {
+        if (this.loading === loading) this.showPreview(p); // (else another one was picked meanwhile)
+      },
+      (e) => {
+        if (this.loading !== loading) return;
+        this.showPreview(null);
+        this.info.textContent = e instanceof Error ? e.message : String(e);
+      },
+    );
+    this.loading = loading;
   }
 
   private showPreview(p: SymbolPreview | null) {

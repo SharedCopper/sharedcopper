@@ -41,9 +41,9 @@ import { icon } from "./icons";
 import type { Me } from "./account-types";
 import { resolveName } from "./collab/identity";
 import { startCollab, type CollabPage } from "./collab/ui";
-import type { LibraryPages } from "./libraries";
+import { libraryPagesOf } from "./libraries";
 import { openProject, type BoardSide, type ProjectInfo } from "./schematic/project";
-import { kicadLibraryUrl, libraryUrl, pageTargetOf, parseRepoPage, userLibraryUrl, type LibraryPageKind, type PageTarget, type RepoInfo } from "./repo-urls";
+import { pageTargetOf, parseRepoPage, type LibraryPageKind, type PageTarget, type RepoInfo } from "./repo-urls";
 import { ShortcutsOverlay, typing } from "./shortcuts-overlay";
 import { setFeedbackPage, type Box, type FeedbackSurface } from "./feedback/hooks";
 import { editorFeedbackButton } from "./feedback/button";
@@ -749,16 +749,8 @@ async function fetchJson<T>(url: string): Promise<T> {
   return body;
 }
 
-/** Where the libraries of @a kind that project @a id uses open (null: a board that is in no project). */
-function libraryPages(kind: LibraryPageKind, id: string | undefined): LibraryPages {
-  const repo = repoInfo;
-  const dirPath = repo?.projects.find((p) => p.id === id)?.dirPath;
-  return {
-    project: (path, part) => (repo && dirPath !== undefined ? libraryUrl(repo.url, kind, dirPath, path, part) : null),
-    user: (path, part) => userLibraryUrl(kind, path, part),
-    kicad: (name, part) => repo && kicadLibraryUrl(repo.url, kind, name, part),
-  };
-}
+/** Where the libraries of @a kind that project @a id uses open (undefined: a board that is in no project). */
+const libraryPages = (kind: LibraryPageKind, id: string | undefined) => libraryPagesOf(kind, repoInfo, repoInfo?.projects.find((p) => p.id === id)?.dirPath);
 
 async function showProject(info: ProjectInfo, user: string, board: BoardSide | null) {
   pageUser = user;

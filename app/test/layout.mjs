@@ -1036,12 +1036,12 @@ try {
     await A.page.keyboard.press("a");
     await waitIn(A, () => document.getElementById("fp-chooser").open, null, 30000);
     await A.page.fill("#fp-search", "R_0603_1608Metric resistor");
-    await waitIn(A, () => [...document.getElementById("fp-results").options].some((o) => o.value === "Resistor_SMD:R_0603_1608Metric"), null, 5000);
-    await A.page.selectOption("#fp-results", "Resistor_SMD:R_0603_1608Metric");
+    await waitIn(A, () => !!document.querySelector('#fp-results [data-id="Resistor_SMD:R_0603_1608Metric"]'), null, 5000);
+    await A.page.click('#fp-results [data-id="Resistor_SMD:R_0603_1608Metric"]');
     await waitIn(A, () => document.getElementById("fp-info").textContent.includes("pads"), null, 30000);
     const info = await ev(A, () => document.getElementById("fp-info").textContent);
     await shot(A, "f1-chooser");
-    await A.page.click("#fp-place");
+    await A.page.click("#fp-ok");
     await waitIn(A, () => !!window.sharedcopper.collab.placeTool.pending);
     const st = await A.page.evaluate(() => document.getElementById("stage").getBoundingClientRect());
     const target = { x: st.left + st.width * 0.7, y: st.top + st.height * 0.3 };

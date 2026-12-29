@@ -14,6 +14,8 @@
 
 #include <base_units.h>
 #include <geometry/eda_angle.h>
+#include <lib_id.h>
+#include <lib_symbol.h>
 #include <properties/property.h>
 #include <properties/property_mgr.h>
 #include <sch_commit.h>
@@ -25,12 +27,14 @@
 #include <sch_sheet_pin.h>
 #include <sch_symbol.h>
 #include <schematic.h>
+#include <string_utils.h>
 #include <units_provider.h>
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <climits>
+#include <set>
 #include <tuple>
 
 using json = nlohmann::json;
@@ -54,6 +58,38 @@ UNITS_PROVIDER& unitsProvider()
 {
     static UNITS_PROVIDER units( schIUScale, EDA_UNITS::MM );
     return units;
+}
+
+
+/// What a footprint for @a aSymbol is picked by, as KiCad's footprint chooser has it from the field's editor
+/// (GRID_CELL_FPID_EDITOR): its footprint filters, and how many pins it has over all its units (pins of one number are
+/// one, and a stacked pin is as many as it stands for). And where it is in the libraries.
+json librarySymbol( const SCH_SYMBOL& aSymbol )
+{
+    json j = { { "lib", utf8( aSymbol.GetLibId().GetUniStringLibNickname() ) },
+               { "name", utf8( UnescapeString( aSymbol.GetLibId().GetUniStringLibItemName() ) ) },
+               { "filters", json::array() },
+               { "pins", 0 } };
+
+    if( const std::unique_ptr<LIB_SYMBOL>& lib = aSymbol.GetLibSymbolRef() )
+    {
+        for( const wxString& filter : lib->GetFPFilters() )
+            j["filters"].push_back( utf8( filter ) );
+
+        std::set<wxString> numbers;
+
+        for( SCH_PIN* pin : lib->GetGraphicalPins( 0, 1 ) )
+        {
+            bool valid = false;
+
+            for( const wxString& number : pin->GetStackedPinNumbers( &valid ) )
+                numbers.insert( number );
+        }
+
+        j["pins"] = numbers.size();
+    }
+
+    return j;
 }
 
 
@@ -298,9 +334,14 @@ std::string SHAREDCOPPER::SchItemProperties( int aSch, const std::string& aKiid 
     std::vector<SCH_FIELD>* fields = nullptr;
 
     if( SCH_SYMBOL* symbol = dynamic_cast<SCH_SYMBOL*>( item ) )
+    {
         fields = &symbol->GetFields();
+        j["symbol"] = librarySymbol( *symbol );
+    }
     else if( SCH_SHEET* sheet = dynamic_cast<SCH_SHEET*>( item ) )
+    {
         fields = &sheet->GetFields();
+    }
 
     if( fields )
     {

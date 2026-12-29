@@ -211,6 +211,8 @@ SHAREDCOPPER::LIBRARIES::LIBRARIES( LIB_KIND aKind, const PROJECT* aProject, con
 
     if( aProject && !aProject->GetProjectPath().IsEmpty() )
         m_projectDir = utf8( normalized( aProject->GetProjectPath() ) );
+    else if( const char* dir = std::getenv( "SHAREDCOPPER_PROJECT_LIBS" ); !aProject && dir && *dir && exists( dir ) )
+        m_projectDir = utf8( normalized( wx( dir ) ) );
 
     if( const char* dir = std::getenv( "SHAREDCOPPER_USER_LIBS" ); dir && *dir )
         m_userDir = utf8( normalized( wx( dir ) ) );
@@ -745,6 +747,7 @@ std::string SHAREDCOPPER::LibFind( const std::string& aKind, int aSch, const std
 
     json j = { { "ok", true },
                { "path", path },
+               { "uri", utf8( entry.uri ) },
                { "scope", entry.stock ? "official" : entry.scope == LIB_SCOPE::PROJECT ? "project" : "user" } };
 
     if( !entry.official.empty() )

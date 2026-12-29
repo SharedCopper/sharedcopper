@@ -281,8 +281,9 @@
                 <div id="prop-libid" class="lib-id mono"></div>
                 <div class="lib-actions">
                   <button id="prop-change" type="button">Change…</button>
-                  <button id="prop-update" type="button" title="Replace with latest version from library">Update</button>
+                  <button id="prop-update" type="button" data-tip="Replace with the library's version">Update</button>
                 </div>
+                <a id="prop-open-lib" class="sym-open" target="_blank" rel="noopener" hidden>Open in Footprint Editor</a>
               </div>
               <div id="prop-fp-details" class="fp-details"></div>
             </div>
@@ -592,65 +593,6 @@
       <span id="tool-hints" class="tool-hints"></span>
       <a class="status-source" href="/source" target="_blank" rel="noopener">Source (AGPL-3.0)</a>
     </footer>
-
-    <!-- Add Footprint Dialog -->
-    <dialog id="fp-chooser" class="fp-chooser">
-      <form method="dialog">
-        <div class="dialog-head">
-          <h3>Add Footprint</h3>
-          <span id="fp-count" class="fp-count"></span>
-        </div>
-        <div class="fp-head">
-          <input id="fp-search" type="search" placeholder="Search footprints: name, description, keywords (e.g. 0402 resistor)" spellcheck="false" autocomplete="off" />
-        </div>
-        <div class="fp-body">
-          <select id="fp-results" size="16" aria-label="Footprints"></select>
-          <div class="fp-side">
-            <canvas id="fp-preview" width="320" height="240"></canvas>
-            <div id="fp-info" class="fp-info"></div>
-            <a id="fp-open" class="sym-open" target="_blank" rel="noopener" hidden>Open in Footprint Editor</a>
-          </div>
-        </div>
-        <div class="fp-foot">
-          <span id="fp-license" class="fp-license"></span>
-          <button value="cancel" type="submit">Cancel</button>
-          <button id="fp-place" class="primary-btn" value="place" type="submit">Place</button>
-        </div>
-      </form>
-    </dialog>
-
-    <!-- Change Footprint Dialog -->
-    <dialog id="fp-exchange-dialog" class="fp-chooser">
-      <form method="dialog">
-        <div class="dialog-head">
-          <h3 id="fpx-title">Change Footprint</h3>
-          <span id="fpx-count" class="fp-count"></span>
-        </div>
-        <div class="fpx-controls">
-          <label class="fpx-scope-label">
-            <span>Apply to</span>
-            <select id="fpx-scope"></select>
-          </label>
-          <input id="fpx-search" type="search" placeholder="Search replacement footprint (e.g. 0201 resistor, SOIC-8)" spellcheck="false" autocomplete="off" />
-        </div>
-        <div class="fp-body">
-          <select id="fpx-results" size="14" aria-label="Replacement footprints"></select>
-          <div class="fp-side">
-            <canvas id="fpx-preview" width="320" height="240"></canvas>
-            <div id="fpx-info" class="fp-info"></div>
-          </div>
-        </div>
-        <div class="fpx-options">
-          <label><input id="fpx-keep-text" type="checkbox" checked /> Keep existing Reference/Value text layers, sizes &amp; positions</label>
-          <label><input id="fpx-match-pads" type="checkbox" checked /> Match pad positions when origin shifts</label>
-        </div>
-        <div class="fp-foot">
-          <span class="fp-license">Applied as one undoable step for all collaborators</span>
-          <button value="cancel" type="submit">Cancel</button>
-          <button id="fpx-apply" class="primary-btn" value="apply" type="submit" disabled>Change Footprint</button>
-        </div>
-      </form>
-    </dialog>
 
     <dialog id="decoupling-dialog" class="fp-chooser">
       <form method="dialog">

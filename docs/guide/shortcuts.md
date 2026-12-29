@@ -57,6 +57,7 @@ This reference lists the keyboard shortcuts supported in SharedCopper. On macOS,
 | `Shift+M` or `Ctrl+M` | Open Move Exactly dialog |
 | `Shift+P` | Open Position Relative To dialog |
 | `Ctrl+T` or `Alt+T` | Open Create Array dialog |
+| `Ctrl+Shift+E` | Open the selected footprint in the footprint editor, in a new tab |
 
 ### Routing
 
@@ -170,6 +171,7 @@ This reference lists the keyboard shortcuts supported in SharedCopper. On macOS,
 | `Ctrl+X` | Cut selection or item under pointer |
 | `Ctrl+V` | Paste at pointer |
 | `Ctrl+D` | Duplicate selection or item under pointer |
+| `Ctrl+Shift+E` | Open the selected symbol in the symbol editor, in a new tab |
 
 ### Drawing and placement
 

@@ -54,7 +54,8 @@ import { shownKey } from "../shortcut-key";
 import { DrawingHint, toolMenuItems } from "./drawing-bar";
 import { TuningSettingsDialog } from "./tuning-dialog";
 import { ChangeFootprintDialog } from "./exchange-dialog";
-import { drawPreview, FootprintLibrary, matchCount, matchOptions, PlaceTool } from "./footprints";
+import { FootprintChooser } from "./footprint-chooser";
+import { FootprintLibrary, PlaceTool } from "./footprints";
 import { HistoryPanel } from "./history-panel";
 import { McadPanel } from "./mcad-panel";
 import { ProposalsPanel } from "./proposals-panel";
@@ -920,6 +921,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     client: page.client,
     session,
     fplib,
+    pages: page.footprintLibraryPages,
     status: page.status,
   });
   const decouplingDialog = new DecouplingDialog({ client: page.client, session, status: page.status });
@@ -950,6 +952,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     highlightNetByName,
     openChangeFootprint: (target) => void exchangeDialog.open(target),
     updateFootprint: (kiid) => void updateFootprintById(kiid),
+    libraryPage: (lib, name) => fplib.pageOf(page.footprintLibraryPages(), lib, name).catch(() => null),
     onZoneSelected: (kiid) => zoneSelectedHook(kiid),
     focusZoneField: () => {
       zoneFormWrap.open = true;
@@ -957,88 +960,19 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     },
   });
 
-  // Add Footprint chooser dialog
-  const chooser = $<HTMLDialogElement>("fp-chooser");
-  const fpSearch = $<HTMLInputElement>("fp-search");
-  const fpResults = $<HTMLSelectElement>("fp-results");
-  const fpPreview = $<HTMLCanvasElement>("fp-preview");
-  let previewed: Awaited<ReturnType<typeof fplib.preview>> | null = null;
-  const fillResults = () => {
-    const found = fplib.search(fpSearch.value);
-    fpResults.replaceChildren(...matchOptions(found));
-    $("fp-count").textContent = matchCount(fplib, found);
-  };
-  const fpEditor = $<HTMLAnchorElement>("fp-open");
-  /** The link to the footprint shown in its library's editor (a new tab: the pick isn't lost). */
-  const linkEditor = async (p: typeof previewed) => {
-    const href = p?.ok ? await fplib.pageOf(page.footprintLibraryPages(), p.lib, p.name).catch(() => null) : null;
-    if (previewed !== p || !href) return;
-    fpEditor.href = href;
-    fpEditor.setAttribute("aria-label", `Open ${p!.lib}:${p!.name} in the footprint editor (new tab)`);
-    fpEditor.hidden = false;
-  };
-  const showPreview = async () => {
-    const [lib, fpName] = fpResults.value.split(":");
-    if (!lib || !fpName) return;
-    fpEditor.hidden = true;
-    try {
-      previewed = await fplib.preview(lib, fpName);
-      drawPreview(fpPreview, previewed);
-      void linkEditor(previewed);
-      $("fp-info").textContent = previewed.ok ? `${previewed.descr} · ${previewed.pads} pads · ${previewed.tags}` : `${previewed.error}`;
-    } catch (e) {
-      $("fp-info").textContent = String(e);
-    }
-  };
+  // Add Footprint: the chooser, then the footprint follows the pointer
+  const chooser = new FootprintChooser(fplib, page.footprintLibraryPages, "fp-chooser", "fp");
   const openChooser = async () => {
     try {
-      const idx = await fplib.load();
-      $("fp-license").innerHTML = "";
-      const a = Object.assign(document.createElement("a"), {
-        href: idx.source,
-        target: "_blank",
-        rel: "noopener",
-        textContent: `KiCad footprint libraries ${idx.version}`,
-      });
-      // CC-BY-SA 4.0 §3(a): credit, and the licence text (the release's LICENSE.md, served beside it)
-      const license = Object.assign(document.createElement("a"), {
-        href: new URL("LICENSE.md", fplib.base).href,
-        target: "_blank",
-        rel: "noopener",
-        textContent: "CC-BY-SA 4.0 with the KiCad libraries exception",
-      });
-      $("fp-license").append(a, document.createTextNode(", "), license);
-      const missing = await fplib.refresh();
-      if (missing.length) page.status(missing.join(" "));
+      const f = await chooser.choose({ title: "Add Footprint", ok: "Place" });
+      if (!f) return;
+      placeTool.start(f.lib, f.name, f);
+      setTool("place");
+      page.status(`Placing ${f.lib}:${f.name}: click to place (R rotate, F flip, Esc cancel)`);
     } catch (e) {
-      page.status(String(e));
-      return;
+      page.status(e instanceof Error ? e.message : String(e));
     }
-    fillResults();
-    chooser.showModal();
-    fpSearch.focus();
   };
-  let searchTimer: ReturnType<typeof setTimeout> | null = null;
-  fpSearch.addEventListener("input", () => {
-    if (searchTimer) clearTimeout(searchTimer);
-    searchTimer = setTimeout(fillResults, 120);
-  });
-  fpSearch.addEventListener("keydown", (e) => {
-    if (e.key === "ArrowDown" && fpResults.options.length) {
-      e.preventDefault();
-      fpResults.focus();
-      fpResults.selectedIndex = 0;
-      void showPreview();
-    }
-  });
-  fpResults.addEventListener("change", () => void showPreview());
-  fpResults.addEventListener("dblclick", () => chooser.close("place"));
-  chooser.addEventListener("close", () => {
-    if (chooser.returnValue !== "place" || !previewed?.ok) return;
-    placeTool.start(previewed.lib, previewed.name, previewed);
-    setTool("place");
-    page.status(`Placing ${previewed.lib}:${previewed.name}: click to place (R rotate, F flip, Esc cancel)`);
-  });
   $("add-footprint").addEventListener("click", () => void openChooser());
 
   // ---- pcbnew's drawing tools (lines, arcs, rectangles, circles, polygons, curves): the toolbar's
@@ -1360,6 +1294,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     openAddFootprint: () => void openChooser(),
     openChangeFootprint: (target) => void exchangeDialog.open(target),
     updateFootprint: (kiid) => void updateFootprintById(kiid),
+    libraryPage: () => inspector.libraryPage,
     fillZones: (unfill) => void fillAll(unfill),
     zones: {
       properties: (kiid) => void openZoneProperties(kiid),
@@ -1954,6 +1889,13 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     if (k === "a" && !mod && !e.shiftKey && toolName === "select") {
       e.preventDefault();
       void openChooser();
+      return;
+    }
+    // pcbnew's Edit Library Footprint (Ctrl+Shift+E): the selected footprint in its library, in a new tab
+    if (k === "e" && mod && e.shiftKey && !e.altKey && toolName === "select") {
+      e.preventDefault();
+      if (inspector.libraryPage) inspector.libraryPage.click();
+      else page.status(inspector.shownFootprint ? "This footprint isn't in a library here" : "Select one footprint to open it in the Footprint Editor");
       return;
     }
     // pcbnew's Draw Rule Area (Ctrl+Shift+K): the zone tool, drawing rule areas

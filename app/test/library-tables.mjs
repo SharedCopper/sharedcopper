@@ -274,11 +274,11 @@ try {
     await ev(bob, () => document.getElementById("add-footprint").click());
     await bob.page.waitForFunction(() => document.getElementById("fp-chooser").open, null, { timeout: 60000 });
     await bob.page.fill("#fp-search", "Parts:X");
-    await bob.page.waitForFunction(() => [...document.getElementById("fp-results").options].some((o) => o.value === "Parts:X"), null, { timeout: 5000 });
-    const text = await ev(bob, () => [...document.getElementById("fp-results").options].find((o) => o.value === "Parts:X").textContent);
-    await bob.page.selectOption("#fp-results", "Parts:X");
+    await bob.page.waitForFunction(() => !!document.querySelector('#fp-results [data-id="Parts:X"]'), null, { timeout: 5000 });
+    const text = await ev(bob, () => document.querySelector('#fp-results [data-id="Parts:X"] .sym-name').textContent);
+    await bob.page.click('#fp-results [data-id="Parts:X"]');
     await bob.page.waitForFunction(() => document.getElementById("fp-info").textContent.includes("library test part 3"), null, { timeout: 30000 });
-    await bob.page.click("#fp-place");
+    await bob.page.click("#fp-ok");
     await bob.page.waitForFunction(() => !!window.sharedcopper.collab.placeTool.pending);
     const placed = await ev(bob, () => window.sharedcopper.collab.placeTool.placeAt({ x: 250e6, y: 40e6 }).then((r) => r?.ok));
     const converged = await converge([alice, bob]);
@@ -572,14 +572,14 @@ try {
     await page.waitForFunction(() => document.getElementById("fp-chooser").open, null, { timeout: 30000 });
     const find = async (query, value) => {
       await page.fill("#fp-search", query);
-      await page.waitForFunction((v) => [...document.getElementById("fp-results").options].some((o) => o.value === v), value, { timeout: 10000 });
-      return ev(a, (v) => [...document.getElementById("fp-results").options].find((o) => o.value === v).textContent, value);
+      await page.waitForFunction((v) => !!document.querySelector(`#fp-results [data-id="${v}"]`), value, { timeout: 10000 });
+      return ev(a, (v) => document.querySelector(`#fp-results [data-id="${v}"] .sym-name`).textContent, value);
     };
     const official = await find("R_0603_1608Metric resistor", "Resistor_SMD:R_0603_1608Metric");
     const own = await find("Own:X", "Own:X");
-    await page.selectOption("#fp-results", "Own:X");
+    await page.click('#fp-results [data-id="Own:X"]');
     await page.waitForFunction(() => document.getElementById("fp-info").textContent.includes("library test part 9"), null, { timeout: 30000 });
-    await page.click("#fp-place");
+    await page.click("#fp-ok");
     await page.waitForFunction(() => !!window.sharedcopper.collab.placeTool.pending);
     const placed = await ev(a, () => window.sharedcopper.collab.placeTool.placeAt({ x: 250e6, y: 40e6 }).then((r) => r?.ok));
     const libId = await ev(a, () => window.sharedcopper.collab.footprintInfo("REF**").then((f) => f?.libId));

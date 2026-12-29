@@ -27,8 +27,9 @@ std::string SchSetProperties( SCH_ITEM* aItem, const nlohmann::json& aValues );
 
 /// {"ok", "kiid", "class", "description", "properties": [{"name", "group", "type": "string"|"int"|
 /// "double"|"bool"|"enum"|"distance"|"angle", "value" (distances in nm), "writeable", "choices"?:
-/// [{"label", "value"}]}], "fields"?: [{"name", "text", "visible", "mandatory"}]} of an item on the
-/// sheet shown (a top-level item, or a symbol's or sheet's field or pin, or a sheet pin).
+/// [{"label", "value"}]}], "fields"?: [{"name", "text", "visible", "mandatory"}], "symbol"?: {"lib", "name",
+/// "filters": [footprint filters], "pins": how many it has}} of an item on the sheet shown (a top-level item, or a
+/// symbol's or sheet's field or pin, or a sheet pin).
 std::string SchItemProperties( int aSch, const std::string& aKiid );
 
 /// Set a field of a symbol or sheet (@a aKiid the symbol or sheet): {"name", "text"?, "visible"?}; a

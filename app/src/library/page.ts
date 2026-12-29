@@ -4,6 +4,7 @@
 // (editor.ts PartKind), and its canvas's tools. symbol-page.ts and footprint-page.ts are the two.
 
 import type { CoreClient } from "../client";
+import type { ChooseFootprint } from "../collab/footprint-chooser";
 import type { CollabSession } from "../collab/session";
 import type { LibraryPageKind } from "../repo-urls";
 import type { Editor } from "../shortcuts-overlay";
@@ -23,6 +24,8 @@ export interface PageParts<Row extends PartRow> extends PageDeps {
   session: CollabSession | null;
   stage: HTMLElement;
   themes: ThemeController;
+  /** Picks a symbol's footprint, from the libraries the library's project and user have. */
+  chooseFootprint: ChooseFootprint;
   /** What is drawn over the canvas (other people's pointers and selections, and the painters), drawn again. */
   redraw(): void;
   /** What the canvas's tools draw over it, besides. */

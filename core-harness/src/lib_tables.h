@@ -65,7 +65,8 @@ struct LIBRARY_ENTRY
 class LIBRARIES
 {
 public:
-    /// @a aProject: nullptr without one. @a aOfficialRoot holds the official libraries the page fetched
+    /// @a aProject: nullptr without one, or for the project whose library files are in $SHAREDCOPPER_PROJECT_LIBS.
+    /// @a aOfficialRoot holds the official libraries the page fetched
     /// (<root>/<name>.pretty or .kicad_symdir) and KiCad's table of them, if it fetched that.
     LIBRARIES( LIB_KIND aKind, const PROJECT* aProject, const std::string& aOfficialRoot );
 
@@ -153,7 +154,8 @@ std::string LibCheck( const std::string& aKind, const std::string& aPath );
 /// The row the dialogs add for a library file or folder at @a aUri: {"ok", "row"}.
 std::string LibTableRowFor( const std::string& aKind, const std::string& aUri );
 
-/// What a nickname means now: {"ok", "path", "official"?, "scope": "project" | "user" | "official"} or {"ok":
+/// What a nickname means now: {"ok", "path", "uri" (as its row has it), "official"?, "scope": "project" | "user" |
+/// "official"} or {"ok":
 /// false, "error"}.
 std::string LibFind( const std::string& aKind, int aSch, const std::string& aOfficialRoot,
                      const std::string& aNickname );

@@ -7,7 +7,9 @@
 
 import { Segmented, Switch, mmValue, parseLength } from "../collab/controls";
 import type { PopupMenu } from "../collab/menu";
+import { iconSvg } from "../icons";
 import type { SchProperty } from "../protocol";
+import { attachTooltip } from "../tooltip";
 
 let ids = 0;
 
@@ -51,6 +53,19 @@ export function entry(value: string, apply: (text: string) => Promise<unknown>, 
   box.append(input);
   if (opts.unit) box.append(Object.assign(document.createElement("span"), { className: "unit", textContent: opts.unit }));
   return { box, input };
+}
+
+/** In @a box, beside a footprint's name: the button that opens the footprint chooser. */
+export function addChooseButton(box: HTMLElement, open: () => void, label = "Choose Footprint") {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "icon-btn choose-btn";
+  b.setAttribute("aria-label", label);
+  b.setAttribute("aria-haspopup", "dialog");
+  b.innerHTML = iconSvg("search");
+  b.addEventListener("click", open);
+  box.append(b);
+  attachTooltip(b, "Choose Footprint", box);
 }
 
 export class PropertyRows {

@@ -2404,6 +2404,14 @@ body.project:not(.showing-board) #selection-panel {
   border-color: var(--danger);
 }
 
+.entry-box:has(.choose-btn) {
+  position: relative;
+}
+
+.entry-box .choose-btn {
+  flex: none;
+}
+
 .entry-box .unit {
   min-width: 1.6em;
 }
@@ -2740,40 +2748,32 @@ dialog::backdrop {
   padding: 6px 10px;
 }
 
-.fpx-controls {
-  display: grid;
-  gap: 8px;
-}
-
-.fpx-scope-label {
+/* What a use of the footprint chooser adds to it: which footprints to change, and how */
+.fp-extra {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  color: var(--muted);
+  flex-wrap: wrap;
+  gap: 6px 14px;
 }
 
-.fpx-scope-label select {
-  flex: 1;
+.fp-extra:empty {
+  display: none;
 }
 
-.fpx-options {
-  display: grid;
-  gap: 5px;
-  margin: 0 0 12px;
-  padding: 8px 10px;
-  background: var(--panel-elev);
-  border: 1px solid var(--border-subtle);
-  border-radius: 6px;
-  font-size: 12px;
-  color: var(--muted);
+.fp-extra:not(:empty) + .fp-head {
+  margin-top: 10px;
 }
 
-.fpx-options label {
+/* Only the footprints that fit the symbol */
+.fp-filters {
   display: flex;
-  align-items: center;
-  gap: 7px;
-  cursor: pointer;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-top: 8px;
+}
+
+.fp-filters[hidden],
+.fp-filters [hidden] {
+  display: none;
 }
 
 .dcp-intro {
@@ -2858,12 +2858,6 @@ dialog::backdrop {
   display: flex;
   gap: 12px;
   margin: 10px 0;
-}
-
-.fp-body select {
-  flex: 1;
-  min-width: 0;
-  font: 12px ui-monospace, monospace;
 }
 
 .fp-side {
@@ -3943,6 +3937,19 @@ dialog::backdrop {
 
 .sym-option[aria-selected="true"] {
   background: var(--accent-soft);
+}
+
+.sym-none {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 28px 16px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.sym-none p {
+  margin: 0;
 }
 
 .sym-name {

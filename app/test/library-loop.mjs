@@ -1,0 +1,274 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// M12 d end to end: between a design and its libraries, with the document server (data dir) and headless Chromium pages of
+// Alice and Bob, in a project of KiCad's complex_hierarchy demo (it has libraries of its own).
+//   F1  Add Footprint: typing and Enter at once places what was typed; the arrow keys move the pick
+//   F2  a symbol's footprint, chosen in the schematic: the one it has first, what fits the symbol, one undo
+//   F3  nothing fits: the way to see the rest
+//   F4  a footprint chosen in Symbol Properties, in the symbol editor, from the project's footprint library
+//   F5  Change Footprint: the footprint it has first; this one, or all with its value
+//   E1  from the board: the selected footprint in the footprint editor, by the link, the menu, and the key
+//   E2  from the schematic: the selected symbol in the symbol editor, by the link and the key
+//   P1  phone width (390 px)
+//
+//   node library-loop.mjs <library-editor.mjs's arguments>
+import { join } from "node:path";
+import { base, context, crashed, createProject, ev, finish, openLibrary, out, pageErrors, renderer, row, runs, site, step, until, watch } from "./library-harness.mjs";
+
+const OWN = "complex_hierarchy";
+const shot = (p, name) => p.page.screenshot({ path: join(out, `${name}.png`) });
+
+async function openProject(name, o = {}) {
+  const p = watch(name, await (o.ctx ?? (await context(name, o.context))).newPage());
+  await p.page.goto(`${base}${site.projectUrl}?name=${name}&renderer=${renderer}`);
+  await p.page.waitForFunction(() => window.sharedcopper?.project?.pane?.view?.camera && window.sharedcopper.project.session && window.sharedcopper.collab?.session, null, { timeout: 180000 });
+  return p;
+}
+
+// ---- The footprint chooser
+const opened = (p, id) => p.page.waitForSelector(`${id}[open]`, { timeout: 60000 });
+const gone = (p, id) => p.page.waitForSelector(`${id}:not([open])`, { state: "attached", timeout: 30000 });
+/** What the chooser @a id shows, once the footprint picked is drawn. */
+async function chooser(p, id) {
+  await p.page.waitForFunction((d) => document.querySelector(d).getAttribute("aria-busy") === "false", id, { timeout: 30000 });
+  return ev(p, (d) => {
+    const dialog = document.querySelector(d);
+    const options = [...dialog.querySelectorAll("[role=option]")];
+    return {
+      ids: options.map((o) => o.dataset.id),
+      picked: options.find((o) => o.getAttribute("aria-selected") === "true")?.dataset.id ?? null,
+      drawn: dialog.querySelector("canvas").getAttribute("aria-label"),
+      count: dialog.querySelector(".fp-count").textContent,
+      info: dialog.querySelector(".fp-info").textContent,
+      none: dialog.querySelector(".sym-none")?.textContent ?? null,
+      filters: Object.fromEntries([...dialog.querySelectorAll("[data-filter]")].filter((s) => !s.hidden).map((s) => [s.dataset.filter, `${s.textContent}: ${s.getAttribute("aria-checked")}`])),
+    };
+  }, id);
+}
+/** Search, and what the list has once it is that search's. */
+async function find(p, id, query) {
+  await p.page.fill(`${id} input[type=search]`, query);
+  await p.page.waitForTimeout(250); // (the search runs after a pause in typing)
+  return chooser(p, id);
+}
+const FIELD = "#fp-field-chooser";
+const fieldOf = (p, ref, name = "Footprint") => ev(p, async ([r, n]) => {
+  const { project } = window.sharedcopper;
+  await window.sharedcopper.project.inspector.show(r);
+  return project.inspector.shown?.fields?.find((f) => f.name === n)?.text ?? null;
+}, [ref, name]);
+
+/** A symbol of the sheet shown whose footprint is @a like: selected, with its panel up. */
+async function selectSymbol(p, like) {
+  await ev(p, () => window.sharedcopper.project.setMode("sch"));
+  const kiid = await ev(p, async (src) => {
+    const { project } = window.sharedcopper;
+    const { items } = await window.sharedcopper.client.request("sharedcopper.schcollab.v1.List", {});
+    const { file } = project.pane.current;
+    for (const i of items.filter((x) => x.parent === file)) {
+      await project.inspector.show(i.kiid);
+      const f = project.inspector.shown?.fields?.find((x) => x.name === "Footprint");
+      if (f && new RegExp(src).test(f.text)) return i.kiid;
+    }
+    return null;
+  }, like.source);
+  if (!kiid) throw new Error(`no symbol with a footprint like ${like}`);
+  await ev(p, (k) => window.sharedcopper.project.inspector.select([k]), kiid);
+  return kiid;
+}
+/** The page a new tab opened by @a act shows, once it's the library editor's. */
+async function newTab(p, act) {
+  const [page] = await Promise.all([p.page.context().waitForEvent("page", { timeout: 15000 }), act()]);
+  await page.waitForFunction(() => window.sharedcopperLibrary?.editor.current, null, { timeout: 120000 });
+  const at = { url: decodeURIComponent(page.url().replace(base, "")), name: await page.evaluate(() => window.sharedcopperLibrary.editor.current.name) };
+  await page.close();
+  return at;
+}
+
+try {
+  await createProject(`${OWN}.kicad_sym`, {}, "sharedcopper.symlibdoc.v1");
+  const alice = await openProject("Alice");
+  const collab = (p, fn, arg) => ev(p, fn, arg);
+
+  if (runs("F1")) {
+    await ev(alice, () => window.sharedcopper.project.setMode("board"));
+    await alice.page.click("#add-footprint");
+    await opened(alice, "#fp-chooser");
+    const first = await chooser(alice, "#fp-chooser");
+    await alice.page.keyboard.press("ArrowDown");
+    await alice.page.keyboard.press("ArrowDown");
+    const third = await chooser(alice, "#fp-chooser");
+    const focused = await ev(alice, () => document.activeElement.id);
+    await shot(alice, "f1-add-footprint");
+    // (No pause between the last letter and Enter)
+    await alice.page.keyboard.type("Resistor_SMD:R_0603_1608Metric");
+    await alice.page.keyboard.press("Enter");
+    await gone(alice, "#fp-chooser");
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.placeTool.pending, null, { timeout: 15000 });
+    const pending = await collab(alice, () => {
+      const { lib, name } = window.sharedcopper.collab.placeTool.pending;
+      window.sharedcopper.collab.placeTool.cancel();
+      return `${lib}:${name}`;
+    });
+    step("F1 Add Footprint: the arrow keys move the pick; typing and Enter at once places what was typed", {
+      first: first.picked === first.ids[0] && first.drawn === first.picked,
+      own: first.ids[0].startsWith(`${OWN}:`),
+      moved: third.picked === first.ids[2] && third.drawn === third.picked,
+      stillTyping: focused === "fp-search",
+      noFilters: Object.keys(first.filters).length === 0,
+      placed: pending === "Resistor_SMD:R_0603_1608Metric",
+    }, { picked: first.picked, third: third.picked, pending });
+  }
+
+  if (runs("F2") || runs("F3")) {
+    const kiid = await selectSymbol(alice, /DIP-8/);
+    const { symbol } = await ev(alice, () => window.sharedcopper.project.inspector.shown);
+    const was = await fieldOf(alice, kiid);
+    await alice.page.click("#sch-props .choose-btn");
+    await opened(alice, FIELD);
+    const now = await chooser(alice, FIELD);
+    await shot(alice, "f2-choose-footprint");
+    await alice.page.click(`${FIELD} [data-filter=pins]`);
+    const anyPads = await chooser(alice, FIELD);
+    await alice.page.click(`${FIELD} [data-filter=pins]`);
+    const dip = await find(alice, FIELD, "DIP-8_W7.62mm_Socket");
+    if (runs("F2")) {
+      const target = "Package_DIP:DIP-8_W7.62mm_Socket";
+      await alice.page.click(`${FIELD} [data-id="${target}"]`);
+      await alice.page.click(`${FIELD} button[type=submit]`);
+      await gone(alice, FIELD);
+      const changed = await until(async () => (await fieldOf(alice, kiid)) === target, 10000);
+      await ev(alice, () => window.sharedcopper.project.session.undo());
+      const undone = await until(async () => (await fieldOf(alice, kiid)) === was, 10000);
+      step("F2 a symbol's footprint: the one it has first, then what fits the symbol; one undo", {
+        needs: symbol.pins === 8 && symbol.filters.length > 0,
+        first: now.ids[0] === was && now.picked === was,
+        filters: now.filters.pins === "8 pads: true" && now.filters.filters?.endsWith("true") === true,
+        fewer: Number(now.count.split(" of ")[1].replace(/,/g, "")) < Number(anyPads.count.split(" of ")[1].replace(/,/g, "")),
+        kept: anyPads.picked === was,
+        listed: dip.ids.includes(target),
+        changed,
+        undone,
+      }, { symbol, was, ids: now.ids.slice(0, 5), counts: [now.count, anyPads.count] });
+    }
+    if (runs("F3")) {
+      if (runs("F2")) {
+        await selectSymbol(alice, /DIP-8/);
+        await alice.page.click("#sch-props .choose-btn");
+        await opened(alice, FIELD);
+      }
+      const nothing = await find(alice, FIELD, "R_0603_1608Metric");
+      await shot(alice, "f3-nothing-fits");
+      await alice.page.click(`${FIELD} .sym-none button`);
+      const all = await chooser(alice, FIELD);
+      await alice.page.click(`${FIELD} button:text-is("Cancel")`);
+      await gone(alice, FIELD);
+      // (What the user set for the filters stays)
+      await alice.page.click("#sch-props .choose-btn");
+      await opened(alice, FIELD);
+      const again = await chooser(alice, FIELD);
+      await alice.page.click(`${FIELD} button:text-is("Cancel")`);
+      await gone(alice, FIELD);
+      step("F3 nothing fits the symbol: the way to see the rest, for this time", {
+        nothing: nothing.ids.length === 0 && /No matching footprint/.test(nothing.none ?? ""),
+        all: all.ids.includes("Resistor_SMD:R_0603_1608Metric") && all.filters.pins === "8 pads: false",
+        again: again.filters.pins === "8 pads: true",
+      }, { nothing: nothing.none, all: all.ids.length });
+    }
+  }
+
+  if (runs("F4")) {
+    const lib = await openLibrary("Alice", { ctx: alice.page.context(), url: `${site.projectUrl}/-/symbols/${OWN}.kicad_sym` });
+    const names = await ev(lib, () => [...document.querySelectorAll("#parts [role=option] .lib-part-name")].map((e) => e.textContent));
+    await row(lib, names[0]).click();
+    await lib.page.click('#part-info .lib-actions button:text-is("Symbol Properties…")');
+    await lib.page.waitForSelector("#symbol-properties[open]");
+    await lib.page.click('#symbol-properties [role=radio]:text-is("Fields")');
+    await lib.page.click("#symbol-properties .symbol-fields .choose-btn");
+    await opened(lib, FIELD);
+    for (const name of ["filters", "pins"]) if (await lib.page.locator(`${FIELD} [data-filter=${name}][aria-checked=true]`).isVisible()) await lib.page.click(`${FIELD} [data-filter=${name}]`);
+    const own = await find(lib, FIELD, `${OWN}:`);
+    await shot(lib, "f4-symbol-properties");
+    const target = own.ids[0];
+    await lib.page.click(`${FIELD} button[type=submit]`);
+    await gone(lib, FIELD);
+    const typed = await lib.page.inputValue('#symbol-properties input[aria-label="Footprint: value"]');
+    await lib.page.click("#symbol-properties button[type=submit]");
+    await lib.page.waitForSelector("#symbol-properties", { state: "detached", timeout: 30000 });
+    const saved = await ev(lib, async () => {
+      const { client, editor } = window.sharedcopperLibrary;
+      const r = await client.request("sharedcopper.symlibdoc.v1.Properties", { op: "get", kiid: editor.current.kiid });
+      return r.fields.find((f) => f.name === "Footprint").text;
+    });
+    await lib.page.close();
+    step("F4 Symbol Properties: a footprint from the project's own library", { own: !!target?.startsWith(`${OWN}:`), typed: typed === target, saved: saved === target }, { target, typed, saved, names: names.slice(0, 5) });
+  }
+
+  // A footprint of the board that is in the project's own library
+  const placed = await ev(alice, async (own) => {
+    const { collab, client } = window.sharedcopper;
+    for (const f of await collab.list("FOOTPRINT")) {
+      const { id } = await client.request("sharedcopper.edit.v1.FootprintLibId", { kiid: f.kiid });
+      if (id?.lib === own) return { kiid: f.kiid, id: `${id.lib}:${id.name}`, name: id.name };
+    }
+    return null;
+  }, OWN);
+
+  if (runs("F5")) {
+    await ev(alice, () => window.sharedcopper.project.setMode("board"));
+    await ev(alice, (k) => window.sharedcopper.collab.select([k]), placed.kiid);
+    await alice.page.click("#prop-change");
+    await opened(alice, "#fp-exchange-dialog");
+    const c = await chooser(alice, "#fp-exchange-dialog");
+    const scopes = await alice.page.locator("#fp-exchange-dialog .fp-extra [role=radio]").allTextContents();
+    await shot(alice, "f5-change-footprint");
+    await alice.page.click('#fp-exchange-dialog button:text-is("Cancel")');
+    await gone(alice, "#fp-exchange-dialog");
+    step("F5 Change Footprint: the footprint it has first; this one, or all like it", { first: c.ids[0] === placed.id && c.picked === placed.id, scopes: scopes.length === 3 }, { placed, scopes, first: c.ids[0] });
+  }
+
+  if (runs("E1")) {
+    await ev(alice, () => window.sharedcopper.project.setMode("board"));
+    await ev(alice, (k) => window.sharedcopper.collab.select([k]), placed.kiid);
+    const link = alice.page.locator("#prop-open-lib");
+    await link.waitFor({ state: "visible", timeout: 15000 });
+    const byLink = await newTab(alice, () => link.click());
+    await alice.page.evaluate(() => document.activeElement?.blur());
+    const byKey = await newTab(alice, () => alice.page.keyboard.press("Control+Shift+E"));
+    const right = (t) => t.name === placed.name && t.url.includes(`/-/footprints/${OWN}.pretty?footprint=${placed.name}`);
+    step("E1 the selected footprint opens in the footprint editor, by the link and Ctrl+Shift+E", { byLink: right(byLink), byKey: right(byKey) }, { byLink, byKey });
+  }
+
+  if (runs("E2")) {
+    await selectSymbol(alice, /DIP-8/);
+    const { symbol } = await ev(alice, () => window.sharedcopper.project.inspector.shown);
+    const link = alice.page.locator("#sch-props a.sym-open");
+    await link.waitFor({ state: "visible", timeout: 15000 });
+    const byLink = await newTab(alice, () => link.click());
+    await alice.page.evaluate(() => document.activeElement?.blur());
+    const byKey = await newTab(alice, () => alice.page.keyboard.press("Control+Shift+E"));
+    step("E2 the selected symbol opens in the symbol editor, by the link and Ctrl+Shift+E", { byLink: byLink.name === symbol.name && byLink.url.includes("/-/symbols"), byKey: byKey.name === symbol.name }, { symbol, byLink, byKey });
+  }
+
+  if (runs("P1")) {
+    const phone = await openProject("Bob", { context: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true } });
+    await ev(phone, () => document.getElementById("add-footprint").click());
+    await opened(phone, "#fp-chooser");
+    await find(phone, "#fp-chooser", "R_0603_1608Metric");
+    const fits = await ev(phone, () => {
+      const d = document.querySelector("#fp-chooser");
+      const inside = (e) => {
+        const r = e.getBoundingClientRect();
+        return r.left >= 0 && r.right <= innerWidth + 0.5 && r.bottom <= innerHeight + 0.5;
+      };
+      return { dialog: inside(d), place: inside(d.querySelector("button[type=submit]")), wide: d.scrollWidth <= d.clientWidth + 1 };
+    });
+    await shot(phone, "p1-phone");
+    await phone.page.context().close();
+    step("P1 phone width: the chooser fits, with its buttons on the screen", fits);
+  }
+
+  step("no page errors", { none: pageErrors.length === 0 }, { pageErrors });
+} catch (e) {
+  await crashed(e);
+}
+await finish();

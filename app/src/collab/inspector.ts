@@ -7,6 +7,7 @@
 
 import type { CoreClient } from "../client";
 import type { DecouplingLink, FootprintDetails, ItemInfo } from "../protocol";
+import { tooltipsOf } from "../tooltip";
 import { DECOUPLES_FIELD } from "./decoupling-dialog";
 import { onRotationAngle, rotationAngle } from "./rotation";
 import type { CollabSession } from "./session";
@@ -29,6 +30,8 @@ export interface InspectorDeps {
   highlightNetByName(name: string): Promise<void>;
   openChangeFootprint(target: ItemInfo | ItemInfo[]): void;
   updateFootprint(kiid: string): void;
+  /** Its page in the footprint editor, or null: its library isn't here. */
+  libraryPage(lib: string, name: string): Promise<string | null>;
   onZoneSelected(kiid: string | null): Promise<void>;
   focusZoneField(): void;
   /** The Properties section's selection (item-properties.ts). */
@@ -62,6 +65,7 @@ export class PropertiesInspector {
   private readonly fpSideFront = $<HTMLButtonElement>("prop-side-front");
   private readonly fpSideBack = $<HTMLButtonElement>("prop-side-back");
   private readonly fpLibIdEl = $("prop-libid");
+  private readonly fpOpenEl = $<HTMLAnchorElement>("prop-open-lib");
   private readonly fpDetailsEl = $("prop-fp-details");
 
   // Track / Via fields
@@ -90,7 +94,13 @@ export class PropertiesInspector {
   private readonly zoneLockBtn = $<HTMLButtonElement>("zone-lock");
 
   constructor(private readonly deps: InspectorDeps) {
+    tooltipsOf(this.fpBox);
     this.bindEvents();
+  }
+
+  /** The link to the footprint shown in its library's editor, if it has one. */
+  get libraryPage(): HTMLAnchorElement | null {
+    return this.shownFootprint && !this.fpOpenEl.hidden ? this.fpOpenEl : null;
   }
 
   get shownFootprint(): ItemInfo | null {
@@ -177,10 +187,15 @@ export class PropertiesInspector {
 
     const reqId = ++this.fpReqSeq;
     const kiid = info.kiid;
-    void this.deps.client.request("sharedcopper.edit.v1.FootprintLibId", { kiid }).then(({ id }) => {
+    void this.deps.client.request("sharedcopper.edit.v1.FootprintLibId", { kiid }).then(async ({ id }) => {
       if (reqId !== this.fpReqSeq) return;
-      this.fpLibIdEl.textContent = id ? `${id.lib}:${id.name}` : "";
-      this.fpLibIdEl.title = id ? `${id.lib}:${id.name}` : "No library link";
+      const libId = id ? `${id.lib}:${id.name}` : "";
+      if (this.fpLibIdEl.textContent !== libId) this.fpOpenEl.hidden = true;
+      this.fpLibIdEl.textContent = libId;
+      const href = id && (await this.deps.libraryPage(id.lib, id.name));
+      if (reqId !== this.fpReqSeq) return;
+      this.fpOpenEl.hidden = !href;
+      if (href) this.fpOpenEl.href = href;
     });
     void this.deps.client
       .request("sharedcopper.edit.v1.FootprintInfo", { kiid })

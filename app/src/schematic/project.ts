@@ -34,6 +34,7 @@ import { FieldsPanel } from "./fields-panel";
 import { UpdatePcbPanel, UpdateSchematicPanel } from "./update-panel";
 import { SchematicFilterPanel } from "./filter-panel";
 import { SchematicInspector } from "./inspector";
+import { footprintFieldChooser } from "../collab/footprint-chooser";
 import { FootprintLibrary } from "../collab/footprints";
 import { LibraryTablesDialog } from "../collab/library-tables-dialog";
 import { isLibraryFile, PageLibraries, type LibraryPages } from "../libraries";
@@ -261,12 +262,15 @@ export async function openProject(opts: {
   const symbols = new SymbolLibrary(client, new URL("/symlib/", location.href).href);
   const chooser = new SymbolChooser(symbols, opts.libraryEditor.symbol);
   tools.drawing.chooseSymbol = (power) => chooser.choose(power);
+  const footprintLibrary = new FootprintLibrary(client, new URL("/fplib/", location.href).href);
   // The Properties panel (eeschema's, in place of its properties dialogs), read again after every op
   let changeSymbols: ChangeSymbolsPanel | null = null;
   inspector = new SchematicInspector(client, session, $("sch-props"), document.body, opts.status, {
     swap: (kind) => tools.swap(kind),
     toggleAttribute: (name) => tools.toggleAttribute(name),
     changeSymbols: (mode) => void changeSymbols?.show(mode),
+    chooseFootprint: footprintFieldChooser(footprintLibrary, () => opts.libraryEditor.footprint),
+    symbolPage: (lib, name) => symbols.pageOf(opts.libraryEditor.symbol, lib, name),
     allowPinSwaps: async (on) => {
       try {
         localStorage.setItem(PIN_SWAPS_KEY, on ? "1" : "0");
@@ -394,7 +398,7 @@ export async function openProject(opts: {
   const manageLibraries = (kind: LibraryKind) => {
     let d = manage.get(kind);
     if (!d) {
-      const official = { symbol: symbols, footprint: new FootprintLibrary(client, new URL("/fplib/", location.href).href) };
+      const official = { symbol: symbols, footprint: footprintLibrary };
       d = new LibraryTablesDialog({ core: client, project: { id: project.id, readOnly: () => session.readOnly }, editor: opts.libraryEditor[kind], official, user: () => opts.user, status: opts.status }, kind);
       manage.set(kind, d);
     }
@@ -569,6 +573,13 @@ export async function openProject(opts: {
         e.stopImmediatePropagation();
         if (findPanel.find) void findPanel.next();
         else findPanel.show();
+        return;
+      }
+      // Ctrl+Shift+E: Edit Library Symbol (eeschema's key)
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "e") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        inspector?.openInLibrary();
         return;
       }
       // F8: Update PCB from Schematic (eeschema's and pcbnew's key)

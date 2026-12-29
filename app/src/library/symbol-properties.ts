@@ -8,8 +8,10 @@ import type { CoreClient } from "../client";
 import { Combo } from "../collab/combo";
 import { Entry, Segmented, Switch } from "../collab/controls";
 import { DialogShell } from "../collab/dialog-shell";
+import type { ChooseFootprint } from "../collab/footprint-chooser";
 import { h } from "../pages/ui";
 import type { EditResult, LibSymbolRow, SymPinMap, SymProperties, SymPropertyChanges, SymPropertyField } from "../protocol";
+import { addChooseButton } from "../schematic/property-rows";
 import type { LibraryEditor } from "./editor";
 import { field, FilesPage, group, iconButton, note, plural, same, TextList, textInput } from "./properties-parts";
 
@@ -18,6 +20,16 @@ export interface PropertiesDeps {
   editor: LibraryEditor<LibSymbolRow>;
   row: LibSymbolRow;
   status(text: string): void;
+  chooseFootprint: ChooseFootprint;
+}
+
+/** Picks a footprint for @a input, which gets it as if it was typed. */
+type PickFootprint = (input: HTMLInputElement) => void;
+
+function withChooser(input: HTMLInputElement, pick: PickFootprint, label?: string) {
+  const box = h("div", { className: "entry-box" }, input);
+  addChooseButton(box, () => pick(input), label);
+  return box;
 }
 
 const PAGES = [
@@ -47,7 +59,10 @@ class FieldsPage {
   private removed: string[] = [];
   private readonly body = h("tbody");
 
-  constructor(private readonly before: SymPropertyField[]) {
+  constructor(
+    private readonly before: SymPropertyField[],
+    private readonly pickFootprint: PickFootprint,
+  ) {
     const fields = before;
     this.rows = fields.map((f) => ({ ...f, was: f }));
     const head = ["Name", "Value", "Show", "Show Name", ""].map((t) => h("th", { scope: "col", text: t }));
@@ -108,7 +123,7 @@ class FieldsPage {
           remove.disabled = !!r.inheritedFrom;
           buttons.push(up, down, remove);
         }
-        tr.append(h("td", {}, name, from), h("td", {}, text), h("td", {}, toggle("Show", "visible")), h("td", {}, toggle("Show the name of", "nameShown")), h("td", {}, h("div", { className: "symbol-row-buttons" }, ...buttons)));
+        tr.append(h("td", {}, name, from), h("td", {}, r.mandatory && r.name === "Footprint" ? withChooser(text, this.pickFootprint) : text), h("td", {}, toggle("Show", "visible")), h("td", {}, toggle("Show the name of", "nameShown")), h("td", {}, h("div", { className: "symbol-row-buttons" }, ...buttons)));
         sync();
         return tr;
       }),
@@ -151,6 +166,7 @@ class PinMapPage {
   constructor(
     private readonly p: SymProperties,
     symbol: string,
+    private readonly pickFootprint: PickFootprint,
   ) {
     this.maps = structuredClone(p.pinMaps);
     this.el.append(
@@ -188,7 +204,7 @@ class PinMapPage {
             h("th", { scope: "col" }, h("div", { className: "symbol-map-head" }, cell("Pin map name", m.name, (v) => (m.name = v)), iconButton(`Remove ${m.name}`, "remove", () => (this.maps.splice(i, 1), this.render())))),
           ),
         ),
-        h("tr", {}, h("th", { scope: "row", colspan: 2, text: "Footprint" }), ...this.maps.map((m) => h("td", {}, cell(`${m.name}: footprint`, m.footprint, (v) => (m.footprint = v), "Library:Footprint")))),
+        h("tr", {}, h("th", { scope: "row", colspan: 2, text: "Footprint" }), ...this.maps.map((m) => h("td", {}, withChooser(cell(`${m.name}: footprint`, m.footprint, (v) => (m.footprint = v), "Library:Footprint"), this.pickFootprint, `Choose the footprint of ${m.name}`)))),
         h("tr", {}, h("th", { scope: "col", text: "Pin" }), h("th", { scope: "col", text: "Name" }), ...this.maps.map(() => h("th", { scope: "col", text: "Pad" }))),
       ),
       h(
@@ -216,7 +232,7 @@ class PinMapPage {
 }
 
 /** Show @a row's properties, and change them if the library can be edited. */
-export async function symbolProperties({ client, editor, row, status }: PropertiesDeps) {
+export async function symbolProperties({ client, editor, row, status, chooseFootprint }: PropertiesDeps) {
   const request = (step: Parameters<typeof client.request<"sharedcopper.symlibdoc.v1.Properties">>[1]) => client.request("sharedcopper.symlibdoc.v1.Properties", step);
   const r = await request({ op: "get", kiid: row.kiid });
   if (!r.ok) throw new Error(r.error);
@@ -267,7 +283,17 @@ export async function symbolProperties({ client, editor, row, status }: Properti
         ]),
   );
 
-  const fields = new FieldsPage(p.fields);
+  // (The filters as they are in this dialog now)
+  const pickFootprint: PickFootprint = (input) =>
+    void chooseFootprint(input.value.trim(), { filters: filters.get(), pins: new Set(p.pins.map((pin) => pin.number)).size }).then(
+      (id) => {
+        if (!id) return;
+        input.value = id;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      },
+      (e) => (shell.error.textContent = e instanceof Error ? e.message : String(e)),
+    );
+  const fields = new FieldsPage(p.fields, pickFootprint);
 
   // ---- Units and body styles
   const count = new Entry("Number of units", "count", p.units);
@@ -327,7 +353,7 @@ export async function symbolProperties({ client, editor, row, status }: Properti
     !derived && group("Pin connections", duplicates.el, note("A jumper group lists pins that are connected inside the part, such as 1, 2."), jumpers.el),
   );
 
-  const pinMap = new PinMapPage(p, row.name);
+  const pinMap = new PinMapPage(p, row.name, pickFootprint);
   const files = new FilesPage(p.embedded, async (file) => {
     const f = await request({ op: "file", kiid: row.kiid, name: file });
     if (f.data === undefined) throw new Error(f.error);

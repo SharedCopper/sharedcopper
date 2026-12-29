@@ -1641,10 +1641,10 @@ try {
       await project.page.click("#add-footprint");
       await project.page.waitForSelector("#fp-chooser[open]", { timeout: 60000 });
       await project.page.fill("#fp-search", query);
-      const there = await project.page.waitForFunction((q) => document.querySelector("#fp-results option")?.value === q, query, { timeout: 3000 }).then(() => true, () => false);
+      const there = await project.page.waitForFunction((q) => document.querySelector("#fp-results [role=option]")?.dataset.id === q, query, { timeout: 3000 }).then(() => true, () => false);
       let goes = null;
       if (there) {
-        await project.page.selectOption("#fp-results", query);
+        await project.page.click(`#fp-results [data-id="${query}"]`);
         const open = project.page.locator(`#fp-open[aria-label*="${query}"]`);
         goes = await open.waitFor({ state: "visible", timeout: 20000 }).then(() => open.getAttribute("href"), () => null);
         await project.page.locator("#fp-chooser").screenshot({ path: join(out, `chooser-${query.replace(/\W/g, "-")}.png`) });

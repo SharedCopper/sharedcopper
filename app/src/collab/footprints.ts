@@ -3,8 +3,8 @@
 // Footprints from KiCad's official libraries (M4 increment 3). The server serves a pinned release
 // of the libraries (scripts/fplib/): a search index, and one bundle per library that the core Worker
 // writes into the core's virtual filesystem on first use (never the whole set). The chooser (A, or
-// the toolbar) searches names, descriptions and keywords, previews the footprint with the core's
-// own shapes, and places it: it follows the pointer (R rotates, F flips to the back, Esc cancels)
+// the toolbar; footprint-chooser.ts) searches names, descriptions and keywords, previews the footprint
+// with the core's own shapes, and places it: it follows the pointer (R rotates, F flips to the back, Esc cancels)
 // and a click adds it, one commit, so one op group carrying the whole footprint (collaborators need
 // no library). "Update from library" replaces a board footprint with its library version, as
 // pcbnew's Update Footprint from Library does.
@@ -39,6 +39,8 @@ export interface FootprintMatch {
   score: number;
 }
 
+export type FootprintId = Pick<FootprintMatch, "lib" | "name" | "pads">;
+
 /** The footprint libraries a chooser lists and a command names (libraries.ts). */
 export class FootprintLibrary extends LibraryList<FpRow, FpIndex> {
   constructor(core: CoreClient, base: string) {
@@ -59,8 +61,13 @@ export class FootprintLibrary extends LibraryList<FpRow, FpIndex> {
     return this.core.request("sharedcopper.fplib.v1.Ensure", { url, lib });
   }
 
-  search(query: string, limit = 200): FootprintMatch[] {
-    return this.match(query, limit).map(({ row: [lib, name, descr, tags, pads, kind], scope, score }) => ({ lib, name, descr, tags, pads, kind, scope, score }));
+  /** @a keep: only the footprints it says yes to. */
+  search(query: string, limit = 200, keep: (f: FootprintId) => boolean = () => true): FootprintMatch[] {
+    return this.match(query, limit, ([lib, name, , , pads]) => keep({ lib, name, pads })).map(({ row: [lib, name, descr, tags, pads, kind], scope, score }) => ({ lib, name, descr, tags, pads, kind, scope, score }));
+  }
+
+  count(keep: (f: FootprintId) => boolean) {
+    return this.total(([lib, name, , , pads]) => keep({ lib, name, pads }));
   }
 
   async preview(lib: string, name: string): Promise<FootprintPreview> {
@@ -86,24 +93,6 @@ const PREVIEW_COLORS_LIGHT: Record<string, string> = {
 };
 
 const previewLight = () => document.getElementById("stage")?.dataset.theme === "light";
-
-/** How a list marks a library that isn't an official one. */
-export const scopeTag = (scope: LibraryScope) => (scope === "project" ? " · project" : scope === "user" ? " · yours" : "");
-
-/** The chooser's and Change Footprint's list: one option per match (one from the project's or the user's own library says so). */
-export function matchOptions(found: FootprintMatch[]) {
-  return found.map((f) =>
-    Object.assign(document.createElement("option"), {
-      value: `${f.lib}:${f.name}`,
-      textContent: `${f.lib}:${f.name}${scopeTag(f.scope)}`,
-    }),
-  );
-}
-
-/** "12 of 14,000" (200+ when the list is cut). */
-export function matchCount(lib: FootprintLibrary, found: FootprintMatch[]) {
-  return `${found.length}${found.length === 200 ? "+" : ""} of ${lib.total()}`;
-}
 
 /** Draw a footprint preview (polygons per layer class, nm) into a canvas, fitted. */
 export function drawPreview(canvas: HTMLCanvasElement, p: FootprintPreview | null) {

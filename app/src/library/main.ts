@@ -9,6 +9,8 @@
 import "../feedback/errors";
 import "./library.css";
 import { CoreClient } from "../client";
+import { footprintFieldChooser } from "../collab/footprint-chooser";
+import { FootprintLibrary } from "../collab/footprints";
 import { plural } from "../collab/history-panel";
 import { colorFor, resolveName } from "../collab/identity";
 import { Overlay } from "../collab/overlay";
@@ -17,7 +19,7 @@ import { followViewOnly } from "../collab/view-only";
 import { savedRenderer, startCore } from "../core-start";
 import { LoadingScreen } from "../loading";
 import { api, h } from "../pages/ui";
-import { userLibrariesChanged } from "../libraries";
+import { libraryPagesOf, PageLibraries, userLibrariesChanged } from "../libraries";
 import { libraryProjects, parseLibraryPage, parseUserLibraryPage, type LibraryPageUrl, type RepoInfo } from "../repo-urls";
 import { ShortcutsOverlay, typing } from "../shortcuts-overlay";
 import { ThemeController } from "../theme";
@@ -224,8 +226,12 @@ async function openLibrary<Row extends PartRow>(lib: LibraryPage<Row>, own: stri
     toolKey: (e) => tools?.key(e) ?? false,
     toolPaste: async (text) => (await tools?.paste(text)) ?? false,
   });
+  const project = "project" in found ? found.project : null;
+  if (project) PageLibraries.of(client).useProject(project, "footprint");
+  const footprintPages = libraryPagesOf("footprints", repo, repo?.projects.find((p) => p.id === project)?.dirPath);
+  const chooseFootprint = footprintFieldChooser(new FootprintLibrary(client, new URL("/fplib/", location.href).href), () => footprintPages);
   const over = (overlay = new Overlay($("canvas"), view, session ?? { peers: new Map() }, (p) => !!editor.current && p.sheet === editor.current.kiid && p.drawing === kind.drawing));
-  tools = await lib.tools({ client, status, editor, view, session, stage, themes, redraw: () => over.draw(), painters: over.painters });
+  tools = await lib.tools({ client, status, editor, view, session, stage, themes, chooseFootprint, redraw: () => over.draw(), painters: over.painters });
 
   $<HTMLButtonElement>("fit").addEventListener("click", () => view.fit());
   let shortcuts: ShortcutsOverlay | null = null;

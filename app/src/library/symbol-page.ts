@@ -42,9 +42,9 @@ export function symbolPage({ client, status }: PageDeps): LibraryPage<LibSymbolR
   };
 }
 
-function symbolTools(kind: SymbolKind, { client, editor, view, session, stage, themes, status, redraw }: PageParts<LibSymbolRow>): PageTools {
+function symbolTools(kind: SymbolKind, { client, editor, view, session, stage, themes, status, redraw, chooseFootprint }: PageParts<LibSymbolRow>): PageTools {
   kind.dialogs = {
-    properties: (row) => symbolProperties({ client, editor, row, status }).catch((e) => status(String(e))),
+    properties: (row) => symbolProperties({ client, editor, row, status, chooseFootprint }).catch((e) => status(String(e))),
     check: (row) => checkSymbol(client, row, tools.grid).catch((e) => status(String(e))),
     derive: (row) => editor.derive(row),
     updateFields: (row) => updateSymbolFields(client, editor, row).catch((e) => status(String(e))),

@@ -447,6 +447,8 @@ const symlibs = new Map<string, number>();
 const fplibs = new Map<string, number>();
 /** The user's own library tables and libraries (libraries.ts), as core-harness/src/lib_tables.h looks for them. */
 const USER_LIBS = "/userlibs";
+/** The same for a project whose schematic isn't open here (the library editor's page). */
+const PROJECT_LIBS = "/projectlibs";
 /** Footprints of the official libraries' info the core has (Assign Footprints), once loaded. */
 let fpInfoCount: number | null = null;
 
@@ -856,6 +858,7 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
     if (loseGpuAt) c.setEnv("KICAD_RHI_LOSE_DEVICE", String(loseGpuAt));
     c.FS.mkdirTree(USER_LIBS);
     c.setEnv("SHAREDCOPPER_USER_LIBS", USER_LIBS);
+    c.setEnv("SHAREDCOPPER_PROJECT_LIBS", PROJECT_LIBS);
     c.init("{}");
     core = c;
     return {
@@ -1737,7 +1740,7 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
   "sharedcopper.libs.v1.Files"({ scope, files, remove }) {
     const c = need();
-    const root = scope === "user" ? USER_LIBS : scope === "project" ? c.schProjectDir(needSch()) : LIB_ROOT[scope];
+    const root = scope === "user" ? USER_LIBS : scope === "project" ? (sch ? c.schProjectDir(sch) : PROJECT_LIBS) : LIB_ROOT[scope];
     putFiles(root, files, remove);
     c.libFilesChanged?.();
     return {};

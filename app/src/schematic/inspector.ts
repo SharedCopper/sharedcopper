@@ -12,10 +12,11 @@
 
 import type { CoreClient } from "../client";
 import { Segmented, Switch } from "../collab/controls";
+import type { ChooseFootprint } from "../collab/footprint-chooser";
 import { PopupMenu } from "../collab/menu";
 import type { CollabSession } from "../collab/session";
 import type { EditResult, SchAttribute, SchProperties, SchSelectionActions, SchSwapKind } from "../protocol";
-import { PropertyRows, entry, labelled } from "./property-rows";
+import { PropertyRows, addChooseButton, entry, labelled } from "./property-rows";
 
 /** What the selection's actions run (the page's tools and panels). */
 export interface InspectorActions {
@@ -23,6 +24,10 @@ export interface InspectorActions {
   toggleAttribute(name: SchAttribute): Promise<unknown>;
   /** eeschema's Change Symbol… / Update Symbol… (the dialog on the selection). */
   changeSymbols(mode: "change" | "update"): void;
+  /** A symbol's footprint, picked in the chooser. */
+  chooseFootprint: ChooseFootprint;
+  /** The page of a library's symbol in the symbol editor, or null: the library isn't here. */
+  symbolPage(lib: string, name: string): Promise<string | null>;
   /** eeschema's "allow unconstrained pin swaps" preference (this browser's). */
   allowPinSwaps(on: boolean): Promise<unknown>;
 }
@@ -52,6 +57,7 @@ export class SchematicInspector {
   private selection: string[] = [];
   private readonly menu: PopupMenu;
   private readonly props: PropertyRows;
+  private readonly editorLink = Object.assign(document.createElement("a"), { className: "sym-open", target: "_blank", rel: "noopener", textContent: "Open in Symbol Editor", hidden: true });
 
   constructor(
     private readonly core: CoreClient,
@@ -87,6 +93,21 @@ export class SchematicInspector {
     if (this.kiid !== kiid) return;
     this.shown = p.ok ? p : null;
     this.render();
+    void this.linkEditor(this.shown);
+  }
+
+  /** The link to the symbol @a p in its library's editor. */
+  private async linkEditor(p: SchProperties | null) {
+    const href = p?.symbol && this.run ? await this.run.symbolPage(p.symbol.lib, p.symbol.name).catch(() => null) : null;
+    if (this.shown !== p) return;
+    this.editorLink.hidden = !href;
+    if (href) this.editorLink.href = href;
+  }
+
+  /** eeschema's Edit Library Symbol (Ctrl+Shift+E): the symbol shown in its library, in a new tab. */
+  openInLibrary() {
+    if (this.shown?.symbol && !this.editorLink.hidden) this.editorLink.click();
+    else this.status(this.shown?.symbol ? "This symbol isn't in a library here" : "Select one symbol to open it in the Symbol Editor");
   }
 
   /** The item changed (an edit, someone else's ops): read it again. */
@@ -208,7 +229,7 @@ export class SchematicInspector {
     }
     const out: HTMLElement[] = [];
     const head = Object.assign(document.createElement("div"), { className: "props-title", textContent: p.description });
-    out.push(head, ...actions);
+    out.push(head, ...(p.symbol ? [this.editorLink] : []), ...actions);
     if (p.pin) out.push(...this.pinRows(p.pin));
     out.push(...this.props.rows(p.properties));
     if (p.fields) {
@@ -223,6 +244,8 @@ export class SchematicInspector {
     const row = document.createElement("div");
     row.className = "props-row props-field";
     const { box, input } = entry(f.text, (text) => this.setField(f.name, { text }));
+    const { symbol } = this.shown!;
+    if (symbol && f.mandatory && f.name === "Footprint" && this.run) addChooseButton(box, () => void this.chooseFootprint(f.text, symbol));
     const label = Object.assign(document.createElement("label"), { className: "props-label", textContent: f.name });
     label.htmlFor = input.id;
     const shown = new Switch("Show", f.visible, (on) => void this.setField(f.name, { visible: on }));
@@ -230,6 +253,17 @@ export class SchematicInspector {
     shown.el.setAttribute("aria-label", `Show ${f.name}`);
     row.append(label, box, shown.el);
     return row;
+  }
+
+  private async chooseFootprint(value: string, symbol: NonNullable<SchProperties["symbol"]>) {
+    const { kiid } = this.shown!;
+    try {
+      const text = await this.run!.chooseFootprint(value, symbol);
+      // (Someone else's edit can have changed what is shown meanwhile, not which symbol this is for)
+      if (text && text !== value) await this.apply(() => this.core.request("sharedcopper.schedit.v1.SetField", { kiid, field: { name: "Footprint", text } }));
+    } catch (e) {
+      this.status(e instanceof Error ? e.message : String(e));
+    }
   }
 
   private addFieldRow() {

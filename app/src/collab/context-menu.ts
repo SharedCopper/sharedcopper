@@ -68,6 +68,8 @@ export interface ContextMenuDeps {
   openAddFootprint(): void;
   openChangeFootprint(target: ItemInfo | ItemInfo[]): void;
   updateFootprint(kiid: string): void;
+  /** The link to the selected footprint in its library's editor, or null. */
+  libraryPage(): HTMLAnchorElement | null;
   fillZones(unfill?: boolean): void;
   /** pcbnew's Zones and Zone Priority menus. */
   zones: {
@@ -251,6 +253,7 @@ export class BoardContextMenu {
         "separator",
         { id: "change-fp", label: "Change Footprint…", icon: "swap", disabled: item.locked },
         { id: "update-fp", label: "Update from Library", icon: "refresh", disabled: item.locked },
+        { id: "open-lib-fp", label: "Open in Footprint Editor", key: "Ctrl+Shift+E", accel: "", icon: "edit", disabled: !this.deps.libraryPage() },
         { id: "courtyard-outline", label: "Copy Courtyard to Edge.Cuts", icon: "outline" },
       );
     }
@@ -682,6 +685,9 @@ export class BoardContextMenu {
         return;
       case "update-fp":
         if (target && !Array.isArray(target)) this.deps.updateFootprint(target.kiid);
+        return;
+      case "open-lib-fp":
+        this.deps.libraryPage()?.click();
         return;
       case "courtyard-outline":
         if (target && !Array.isArray(target)) this.deps.outlineFromCourtyards([target.kiid]);

@@ -332,6 +332,13 @@ bash scripts/footprint-editor-test.sh cairo webgpu   # two browsers: as the symb
                                        # app/test/library-harness.mjs), and files nobody changed keep every byte
 ```
 
+**Between a design and its libraries** (M12 d): the footprint chooser (`app/src/collab/footprint-chooser.ts`) from the
+board, a symbol's fields, and the symbol editor, and a placed part opened in its library's editor:
+
+```bash
+bash scripts/library-loop-test.sh cairo webgpu   # app/test/library-loop.mjs, on the library editors' harness
+```
+
 **Decoupling links** ([plan](../../plans/decoupling-links.md)): the "Decouples" field drawn as a line from each bypass
 capacitor to its part's pin (`core-harness/src/decoupling.h`), and the schematic suggester
 (`app/src/collab/schematic.ts`, `decoupling.ts`):

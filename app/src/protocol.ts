@@ -2279,6 +2279,8 @@ export interface SchProperties {
   description: string;
   properties: SchProperty[];
   fields?: { name: string; text: string; visible: boolean; mandatory: boolean }[];
+  /** A symbol: which of a library's it is, its footprint filters, and how many pins it has. */
+  symbol?: { lib: string; name: string; filters: string[]; pins: number };
   /** A symbol pin was asked for: its function and the functions it offers (its own name first). */
   pin?: { kiid: string; number: string; name: string; alt: string; functions: string[] };
 }
@@ -3557,7 +3559,7 @@ export interface Requests {
   "sharedcopper.libs.v1.Status": [{ kind: LibraryKind; rows: LibraryTableRow[] }, { ok: boolean; error?: string; rows?: LibraryRowStatus[] }];
   "sharedcopper.libs.v1.Check": [{ kind: LibraryKind; files: Record<string, ArrayBuffer>; library: string }, { ok: boolean; error?: string }];
   "sharedcopper.libs.v1.RowFor": [{ kind: LibraryKind; uri: string }, { ok: boolean; error?: string; row: LibraryTableRow }];
-  "sharedcopper.libs.v1.Find": [{ kind: LibraryKind; nickname: string }, { ok: boolean; error?: string; path?: string; scope?: LibraryScope; official?: string }];
+  "sharedcopper.libs.v1.Find": [{ kind: LibraryKind; nickname: string }, { ok: boolean; error?: string; path?: string; uri?: string; scope?: LibraryScope; official?: string }];
   "sharedcopper.libs.v1.Footprints": [Record<string, never>, FootprintCatalog];
   "sharedcopper.libs.v1.Symbols": [Record<string, never>, SymbolCatalog];
   /** A footprint's preview, from the library its nickname means (an official one must be ensured). */

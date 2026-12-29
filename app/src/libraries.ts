@@ -11,6 +11,7 @@
 
 import type { CoreClient } from "./client";
 import type { FootprintCatalog, FpIndex, LibraryKind, LibraryScope, OfficialLibraries, SymbolCatalog, SymIndex } from "./protocol";
+import { kicadLibraryUrl, libraryUrl, userLibraryUrl, type LibraryPageKind, type RepoInfo } from "./repo-urls";
 
 /** A library table's file name. */
 export const TABLE_FILE: Record<LibraryKind, string> = { symbol: "sym-lib-table", footprint: "fp-lib-table" };
@@ -30,6 +31,15 @@ export interface LibraryPages {
   project(path: string, part?: string): string | null;
   user(path: string, part?: string): string;
   kicad(name: string, part?: string): string | null;
+}
+
+/** The pages of the libraries of @a kind that a project in @a repo uses, its directory @a dirPath (undefined: no project). */
+export function libraryPagesOf(kind: LibraryPageKind, repo: RepoInfo | null, dirPath: string | undefined): LibraryPages {
+  return {
+    project: (path, part) => (repo && dirPath !== undefined ? libraryUrl(repo.url, kind, dirPath, path, part) : null),
+    user: (path, part) => userLibraryUrl(kind, path, part),
+    kicad: (name, part) => repo && kicadLibraryUrl(repo.url, kind, name, part),
+  };
 }
 
 /** The channel a user's pages in this browser tell each other on that their own libraries changed. */
@@ -87,6 +97,8 @@ export class PageLibraries {
   /** The user's library tables and switches as text (library-tables-dialog.ts edits them). */
   readonly text = new Map<string, string>();
   private loading: Promise<void> | null = null;
+  /** A project without its schematic in the core, whose libraries of a kind are used here (the library editor's page). */
+  private project: { id: string; kind: LibraryKind } | null = null;
   private readonly listeners = new Set<() => void>();
   /** The imports taken in (a project's schematic and board both tell the page of each). */
   private readonly imports = new Map<string, Promise<void>>();
@@ -110,9 +122,24 @@ export class PageLibraries {
     for (const l of this.listeners) l();
   }
 
+  /** Use the libraries of @a kind of the project @a id, whose schematic isn't open here (call it before any library is used). */
+  useProject(id: string, kind: LibraryKind) {
+    this.project = { id, kind };
+  }
+
+  private async loadProject() {
+    if (!this.project) return;
+    const { id, kind } = this.project;
+    const res = await fetch(`/api/projects/${encodeURIComponent(id)}`);
+    if (!res.ok) throw new Error(`the project's libraries: HTTP ${res.status}`);
+    const { files } = (await res.json()) as { files: { path: string }[] };
+    const wanted = kind === "footprint" ? /^fp-lib-table$|\.kicad_mod$/i : /^sym-lib-table$|\.kicad_sym$/i;
+    await this.takeProject(id, files.map((f) => f.path).filter((p) => wanted.test(p)));
+  }
+
   /** KiCad's tables and the user's libraries in the core, before anything reads a library. */
   ready(): Promise<void> {
-    this.loading ??= this.loadStock().then(() => this.refreshUser()).catch((e) => {
+    this.loading ??= this.loadStock().then(() => this.refreshUser()).then(() => this.loadProject()).catch((e) => {
       this.loading = null;
       throw e;
     });
@@ -293,13 +320,13 @@ export abstract class LibraryList<Row extends LibraryRow, Index extends FpIndex 
 
   /** The editor's page for the part @a name of the library @a nickname means here, or null. */
   async pageOf(pages: LibraryPages, nickname: string, name: string): Promise<string | null> {
-    const own = this.own.get(nickname);
-    if (own) {
-      const path = pathOf(own.scope, own.uri);
-      return path && pages[own.scope](path, name);
-    }
+    await this.libraries.ready();
     const r = await this.core.request("sharedcopper.libs.v1.Find", { kind: this.kind, nickname });
-    return r.ok && r.official ? pages.kicad(r.official, name) : null;
+    if (!r.ok) return null;
+    if (r.official) return pages.kicad(r.official, name);
+    const scope = r.scope === "project" ? "project" : "user";
+    const path = pathOf(scope, r.uri!);
+    return path && pages[scope](path, name);
   }
 
   /** An official library's files in the core (fetched once). */

@@ -369,11 +369,11 @@ try {
     await alice.page.waitForFunction(() => document.getElementById("fp-chooser").open, null, { timeout: 30000 });
     await alice.page.fill("#fp-search", "DIP-8_W7.62mm_LongPads");
     // (the search runs after a short pause in typing: wait for its list, not the one before it)
-    await alice.page.waitForFunction(() => { const o = [...document.getElementById("fp-results").options]; return o.length > 0 && o.every((x) => x.value.includes("DIP-8_W7.62mm_LongPads")); }, null, { timeout: 5000 });
-    const listed = await ev(alice, () => [...document.getElementById("fp-results").options].map((o) => ({ value: o.value, text: o.textContent })));
-    await alice.page.selectOption("#fp-results", PROJ_FP);
+    await alice.page.waitForFunction(() => { const o = [...document.querySelectorAll("#fp-results [role=option]")]; return o.length > 0 && o.every((x) => x.dataset.id.includes("DIP-8_W7.62mm_LongPads")); }, null, { timeout: 5000 });
+    const listed = await ev(alice, () => [...document.querySelectorAll("#fp-results [role=option]")].map((o) => ({ value: o.dataset.id, text: o.querySelector(".sym-name").textContent })));
+    await alice.page.click(`#fp-results [data-id="${PROJ_FP}"]`);
     await alice.page.waitForFunction(() => document.getElementById("fp-info").textContent.includes("pads"), null, { timeout: 30000 });
-    await alice.page.click("#fp-place");
+    await alice.page.click("#fp-ok");
     await alice.page.waitForFunction(() => !!window.sharedcopper.collab.placeTool.pending);
     const pending = await ev(alice, () => ({ lib: window.sharedcopper.collab.placeTool.pending.lib, name: window.sharedcopper.collab.placeTool.pending.name }));
     const placedR = await ev(alice, () => window.sharedcopper.collab.placeTool.placeAt({ x: 250e6, y: 40e6 }).then((r) => ({ ok: r?.ok, error: r?.error })));
@@ -386,14 +386,14 @@ try {
     const ref = (await ev(bob, () => window.sharedcopper.collab.list("FOOTPRINT"))).map((x) => x.ref).filter((r) => /^R\d/.test(r)).sort()[0];
     const before = await fp(alice, ref);
     const TO = "complex_hierarchy:D_DO-35_SOD27_P7.62mm_Horizontal";
-    await ev(alice, (k) => window.sharedcopper.collab.info(k).then((i) => window.sharedcopper.collab.exchangeDialog.open(i)), before.kiid);
+    await ev(alice, (k) => window.sharedcopper.collab.info(k).then((i) => void window.sharedcopper.collab.exchangeDialog.open(i)), before.kiid);
     await alice.page.waitForFunction(() => document.getElementById("fp-exchange-dialog").open, null, { timeout: 30000 });
     await alice.page.fill("#fpx-search", "D_DO-35_SOD27");
-    await alice.page.waitForFunction((id) => [...document.getElementById("fpx-results").options].some((o) => o.value === id), TO, { timeout: 5000 });
-    await alice.page.selectOption("#fpx-results", TO);
-    await alice.page.waitForFunction(() => !document.getElementById("fpx-apply").disabled, null, { timeout: 30000 });
+    await alice.page.waitForFunction((id) => !!document.querySelector(`#fpx-results [data-id="${id}"]`), TO, { timeout: 5000 });
+    await alice.page.click(`#fpx-results [data-id="${TO}"]`);
+    await alice.page.waitForFunction(() => document.getElementById("fp-exchange-dialog").getAttribute("aria-busy") === "false", null, { timeout: 30000 });
     const seq0 = await boardSeq();
-    await alice.page.click("#fpx-apply");
+    await alice.page.click("#fpx-ok");
     const t0 = Date.now();
     while ((await boardSeq()) === seq0 && Date.now() - t0 < 20000) await new Promise((r) => setTimeout(r, 200));
     const c2 = await converge([alice, bob]);
