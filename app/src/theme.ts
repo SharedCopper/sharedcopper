@@ -37,7 +37,7 @@ export interface ResolvedThemes {
 export const DEFAULT_THEME_PREFS: Readonly<ThemePrefs> = Object.freeze({
   pcb: "dark",
   schematic: "light",
-  toolPointers: false,
+  toolPointers: true,
 });
 
 /** Stage CSS background colors matching core-harness/src/color_themes.cpp. */

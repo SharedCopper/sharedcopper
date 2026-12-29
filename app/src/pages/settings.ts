@@ -211,7 +211,7 @@ export async function settingsPage(main: HTMLElement, me: Me) {
   const syncBoth = toggle("Sync both editors to system light/dark mode", isSyncedToSystem(themePrefs), (on) => {
     void applyThemePrefs({ ...themePrefs, ...withSystemSync(on) });
   });
-  const pointers = toggle("Tool pointers: the pointer over a canvas shows the active tool", themePrefs.toolPointers, (on) => {
+  const pointers = toggle("Tool pointers: show the active tool on the pointer", themePrefs.toolPointers, (on) => {
     void applyThemePrefs({ ...themePrefs, toolPointers: on });
   });
   const pcbTheme = segmented<CanvasThemeMode>(

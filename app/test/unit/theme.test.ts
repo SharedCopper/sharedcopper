@@ -12,7 +12,7 @@ import { matchesOpacityPreset, OPAQUE_OPACITY, TRANSLUCENT_OPACITY } from "../..
 
 describe("editor themes", () => {
   test("traditional defaults: darkfield PCB and brightfield schematic", () => {
-    expect(DEFAULT_THEME_PREFS).toEqual({ pcb: "dark", schematic: "light", toolPointers: false });
+    expect(DEFAULT_THEME_PREFS).toEqual({ pcb: "dark", schematic: "light", toolPointers: true });
     expect(resolveThemes(DEFAULT_THEME_PREFS, false)).toEqual({ pcb: "dark", schematic: "light" });
     expect(resolveThemes(DEFAULT_THEME_PREFS, true)).toEqual({ pcb: "dark", schematic: "light" });
     expect(isSyncedToSystem(DEFAULT_THEME_PREFS)).toBe(false);
@@ -43,9 +43,9 @@ describe("editor themes", () => {
   test("normalizeThemePrefs falls back cleanly for missing or invalid stored data", () => {
     expect(normalizeThemePrefs(null)).toEqual(DEFAULT_THEME_PREFS);
     expect(normalizeThemePrefs({})).toEqual(DEFAULT_THEME_PREFS);
-    expect(normalizeThemePrefs({ pcb: "bogus", schematic: "dark" })).toEqual({ pcb: "dark", schematic: "dark", toolPointers: false });
-    expect(normalizeThemePrefs({ pcb: "light", schematic: 123, toolPointers: 1 })).toEqual({ pcb: "light", schematic: "light", toolPointers: false });
-    expect(normalizeThemePrefs({ toolPointers: true })).toEqual({ ...DEFAULT_THEME_PREFS, toolPointers: true });
+    expect(normalizeThemePrefs({ pcb: "bogus", schematic: "dark" })).toEqual({ pcb: "dark", schematic: "dark", toolPointers: true });
+    expect(normalizeThemePrefs({ pcb: "light", schematic: 123, toolPointers: 1 })).toEqual({ pcb: "light", schematic: "light", toolPointers: true });
+    expect(normalizeThemePrefs({ toolPointers: false })).toEqual({ ...DEFAULT_THEME_PREFS, toolPointers: false });
   });
 });
 

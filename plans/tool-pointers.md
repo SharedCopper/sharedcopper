@@ -4,7 +4,7 @@
 
 The pointer over a canvas shows what the active tool will do there, in the board and schematic editors. User (2026-12-28): "only if we can replace the native pointer... it's no good with both pointers I think. give users choice", "I like our distinct modern look", and "most important thing is that if feels "right". like a fancy modern web app. and we can do that better with our own UI layer".
 
-**Status: a working prototype on the branch `t3/tool-specific-pointers-in-the-editors`. It isn't landed or deployed: that waits for the user's yes.**
+**Status: on by default in the board and schematic editors.** User (2026-12-28): "Land it. On by default. Ours. Yes, keep going. Make it all visually consistent and optimal. Change a lot if you like." Next: the symbol and footprint editors, then one look for the pointers and all four editors' toolbars.
 
 ## Decisions
 
@@ -12,8 +12,8 @@ The pointer over a canvas shows what the active tool will do there, in the board
 - **Our own drawings**, not KiCad's images (`app/src/pointers/art.ts`). KiCad guides *when* a pointer appears. Two families, each with one hotspot, so the point aimed with never shifts: the toolbar's Select arrow with a small badge, and a crosshair with the tool's toolbar icon beside it. White on the dark canvas, dark on the light one, each with a halo.
 - **13 pointers.** A tool whose item is already in hand (a via, a part, a placed label) shows the plain crosshair: the item says the rest.
 - **The page picks the pointer** (`app/src/pointers/when.ts`), not the core. KiCad sets its pointers inside interactive loops that our one-event-at-a-time ports don't run, so using the core's choice needs more KiCad patches and a core rebuild. The page already knows the tool, what it holds, and the keys, and a trip through the Worker would delay a key's change. No KiCad patch changes.
-- **Drawn at build time** to PNGs at 1x, 1.5x, 2x, and 3x (`app/pointer-plugin.ts`), loaded only when the setting is on (114 kB compressed).
-- **The setting** is a switch, "Tool pointers", with the canvas themes: the settings popover's Appearance, and Appearance in /settings. It is saved with them, per account. Off is exactly what the editors did before.
+- **Drawn at build time** to PNGs at 1x, 1.5x, 2x, and 3x (`app/pointer-plugin.ts`), loaded after the editor, and only when the setting is on (114 kB compressed).
+- **The setting** is a switch, "Tool pointers", with the canvas themes: the settings popover's Appearance, and Appearance in /settings. It is saved with them, per account, and is on by default (also for accounts from before it). Off is exactly what the editors did before.
 
 ## When each appears
 
@@ -52,18 +52,18 @@ Where this leaves KiCad's choices, and why:
 
 1. [x] Drawings, build plugin, choice of pointer, setting, tests
 2. [x] Real pointer checked in three engines
-3. [ ] The user tries it and decides (below)
-4. [ ] Before landing: a review of the setting's wording and the guide's text as public-facing copy
-5. [ ] Land, then check on Windows and on a Mac (Chrome and Safari)
+3. [x] The user decided: land it, on by default, our own set, and go on
+4. [x] A review of the setting's wording and the guide's text
+5. [x] Land the board and schematic editors' pointers
+6. [ ] The symbol and footprint editors
+7. [ ] One look: pointers and toolbar icons from one source, in all four editors
+8. [ ] A look on Windows and on a Mac (Chrome and Safari)
 
 ## Open questions
 
-- **Land it?**
-- **Default on or off?** Recommended: on. The prototype has it off.
-- **The redrawn set or KiCad's images?** Recommended: the redrawn set.
-- **The symbol and footprint editors next?** They share these tools and still show the system's pointers. Recommended: yes, as a follow-up once this feels right.
+None.
 
 ## Not to do
 
 - No second pointer or crosshair of ours at the snapped point. Collaborators' arrows stay as they are.
-- No KiCad button icons, menu bar, or other restyling as part of this.
+- No KiCad button icons or menu bar.

@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Tool pointers end to end (app/src/pointers/, plans/tool-pointers.md), on a project (pic_programmer) in Split mode.
 // Every check reads the computed `cursor` of the element under the mouse: that is the pointer on screen, whole.
-//   P1  Off (the default): the crosshair on both canvases whatever the tool, `move` over a handle; no image is fetched.
-//   P2  Turned on in the settings popover: both canvases, each with its own theme's images, nothing else in the page.
+//   P1  On by default: both canvases, each with its own theme's images, fetched once, nothing else in the page.
+//   P2  Turned off in the settings popover: the crosshair on both canvases whatever the tool, `move` over a handle.
 //   P3  Shift, Ctrl and both with the mouse still: the arrow's badge changes in the key's own task.
 //   P4  The board's tools, and back to the arrow with Esc.
 //   P5  The board's gestures: selection boxes, a move by M and by the mouse, a handle, a pan.
 //   P6  The schematic's tools and gestures.
 //   P7  A theme change takes the other images at once.
-//   P8  The preference survives a reload; /settings turns it off, live in the open editor.
+//   P8  On after a reload; /settings turns it off, live in the open editor; off, a reload fetches no image.
 //   P9  A touch-only page isn't offered it (Chromium).
 //
 //   node tool-pointers.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist>
@@ -179,6 +179,33 @@ try {
   // P1
   {
     await to(BOARD);
+    const onBoard = await is("select");
+    const boardCss = await cursorNow();
+    await to(SCH);
+    const onSch = await is("select");
+    step("P1 on by default: both canvases show the drawn arrow, each its theme's", {
+      on: await page.evaluate(() => window.sharedcopper.themes.current.toolPointers === true),
+      onBoard, onSch,
+      themes: boardCss !== (await cursorNow()),
+      fetchedOnce: fetched.length === 1,
+    });
+  }
+
+  // P2
+  {
+    const nodes = () => page.evaluate(() => document.querySelectorAll("#stages *").length);
+    const flip = async () => {
+      await page.click("#settings-btn");
+      const sw = page.locator("#settings-popover").getByRole("switch", { name: "Tool pointers" });
+      const was = await sw.getAttribute("aria-checked");
+      await sw.click();
+      await page.screenshot({ path: join(out, `p2-setting-${was}.png`) });
+      await page.keyboard.press("Escape");
+      return was;
+    };
+    const before = await nodes();
+    const wasOn = (await flip()) === "true";
+    await to(BOARD);
     const select = await cursorNow();
     await page.keyboard.down("Shift");
     const shift = await cursorNow();
@@ -197,36 +224,17 @@ try {
     await page.waitForFunction(() => !window.sharedcopper.collab.pointEditor.hovered, null, { timeout: 10000 });
     const after = await cursorNow();
     await page.evaluate(() => window.sharedcopper.collab.tool.select([]));
-    step("P1 off by default: the system's pointers, as before, and nothing fetched", {
-      off: await page.evaluate(() => window.sharedcopper.themes.current.toolPointers === false),
+    const off = await nodes();
+    const wasOff = (await flip()) === "false";
+    await to(BOARD);
+    step("P2 off in the popover: the system's pointers; on again: the drawn ones, and none of the page's own", {
+      wasOn, wasOff,
       crosshair: [select, shift, route, schematic, after].every((c) => c === "crosshair"),
       handle: onHandle === "move",
-      notFetched: fetched.length === 0,
-    }, { select, shift, route, schematic, onHandle, after });
-  }
-
-  // P2
-  {
-    const nodes = () => page.evaluate(() => document.querySelectorAll("#stages *").length);
-    const before = await nodes();
-    await page.click("#settings-btn");
-    const sw = page.locator("#settings-popover").getByRole("switch", { name: "Tool pointers" });
-    const wasOff = (await sw.getAttribute("aria-checked")) === "false";
-    await sw.click();
-    await page.screenshot({ path: join(out, "p2-setting.png") });
-    await page.keyboard.press("Escape");
-    await to(BOARD);
-    const onBoard = await is("select");
-    const boardCss = await cursorNow();
-    await to(SCH);
-    const onSch = await is("select");
-    const schCss = await cursorNow();
-    step("P2 on: both canvases show the drawn arrow, each its theme's, and the page has no pointer of its own", {
-      wasOff, onBoard, onSch,
-      themes: boardCss !== schCss,
-      nothingAdded: (await nodes()) === before,
+      onAgain: await is("select"),
+      nothingAdded: (await nodes()) === before && off === before,
       fetchedOnce: fetched.length === 1,
-    });
+    }, { select, shift, route, schematic, onHandle, after });
   }
 
   // P3: read straight after each key, with no mouse move and no waiting
@@ -421,7 +429,16 @@ try {
     await settings.waitForTimeout(500);
     await settings.close();
     const off = await cursorNow();
-    step("P8 kept over a reload; turned off in /settings, live in the open editor", { reloaded, on, kept, off: off === "crosshair" }, { off });
+    const before = fetched.length;
+    await page.reload();
+    await page.waitForFunction(PROJECT_READY, null, { timeout: 120000 });
+    await to(BOARD);
+    step("P8 on after a reload; turned off in /settings, live in the open editor, and kept over a reload that fetches none", {
+      reloaded, on, kept,
+      off: off === "crosshair",
+      still: (await cursorNow()) === "crosshair",
+      notFetched: fetched.length === before,
+    }, { off });
   }
 
   // P9

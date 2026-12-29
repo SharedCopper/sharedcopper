@@ -15,9 +15,10 @@ Boards render using KiCad's GPU canvas on **WebGPU (GPU)** by default, falling b
 canvas (**Cairo (software)**) when the browser does not support WebGPU. To switch renderers or check frame timings,
 click the gear (**Settings**) button in the top-right toolbar and choose **Renderer** under **Display**.
 
-Turn on **Tool pointers** under **Appearance** there (or in your account settings) to have the pointer show the active
-tool in both editors, and what a click does to the selection while you hold `Shift` or `Ctrl`. It needs a mouse or
-trackpad, and isn't offered on phones, on tablets, or in browsers that can't show such pointers well.
+On the canvas, the pointer shows the active tool. While you hold `Shift` or `Ctrl`, it also shows whether a click adds
+items to the selection, removes them, or toggles them. To use your system's pointers instead, turn off **Tool
+pointers** under **Appearance** in **Settings** (or in your account settings). Phones, tablets, and browsers that don't
+support tool pointers always use the system's pointers.
 
 ## Navigating the canvas
 
