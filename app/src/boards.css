@@ -259,8 +259,26 @@
   gap: 8px 14px;
 }
 
-.convert-result {
-  margin-top: 14px;
+/* (The converted design is in its repository by then: only what KiCad said of it is left to read) */
+.upload-card.converted > :not(.convert-result) {
+  display: none;
+}
+
+.card .convert-result h2 {
+  margin: 0 0 8px;
+  font-size: 16px;
+}
+
+.card .convert-result h3 {
+  margin: 10px 0 0;
+  font-size: 13.5px;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--text);
+}
+
+.convert-result .btn {
+  margin-top: 10px;
 }
 
 .convert-result ul {

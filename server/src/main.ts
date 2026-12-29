@@ -103,9 +103,10 @@
 // GET /api/me, GET /api/orgs/<org>, POST /api/orgs/<org>/invitations {handle, role} (owners);
 // feedback (feedback.ts): GET|POST /api/feedback (signed in: the Send feedback dialog), /api/admin/feedback[/<id>[/...]]
 // (server admins: read it, set its status), and its page /admin/feedback;
-// POST /api/convert (multipart: file, title?, by?): another tool's board (Altium, Eagle, PADS, ...) converted
-// with KiCad's importers on the server (convert.ts) and added as a board: 201 {id, url, report}, KiCad's
-// refusal a 422 {error, report, messages};
+// POST /api/convert (multipart: files + paths? (JSON list), choice?, title?, org?, folder?): another tool's design
+// (Altium, Eagle, PADS, ...) converted with KiCad's importers on the server (convert.ts) and added, as a project when
+// it has a schematic, else as a board: 201 {id, url, converted}. Files that hold several designs: 200 {choices}, nothing
+// added; the same request with one's id as `choice` converts it. KiCad's refusal: 422 {error, converted, messages};
 // An upload goes into a new repo of the organization its `org` field names (default: the uploader's own), which
 // they must be an editor or owner of, and answers with the page's URL
 // (repo-urls.ts); the lists and each document's info give theirs (url; a project's board alone: boardUrl).
@@ -192,13 +193,13 @@ import { unzipSync, zipSync } from "fflate";
 import { ImportError, type ImportInput } from "./import.ts";
 import { decodeSheets } from "./model.ts";
 import { splitRules, withRules } from "./rules.ts";
-import { convertedBoard, importFailure } from "../../app/src/convert-formats.ts";
+import { convertedDesign, importFailure, summaryOf } from "../../app/src/convert-formats.ts";
 import { ConversionFailed, Converter, importerModule } from "./convert.ts";
 import { emptyProjectFiles, projectName } from "./new-project.ts";
 import { libraryDocId, libraryOf, ownedLibraryDocId, parseLibraryDoc, parseOwnedLibraryDoc, type OwnerKind } from "./library-docs.ts";
 import { OwnedLibraries } from "./owned-libs.ts";
 import { OwnedLibraryDocs, type OwnedLibraryDocsOptions } from "./owned-library-docs.ts";
-import { isModelFile, isProjectPath, MAX_MODEL_BYTES, SCH_DOC_PREFIX, selectProject } from "./projects.ts";
+import { cleanPath, isModelFile, isProjectPath, MAX_MODEL_BYTES, SCH_DOC_PREFIX, selectProject } from "./projects.ts";
 import { AccountsDb, agentIdentity, type Repo } from "./accounts-db.ts";
 import { Access, atLeast, cachePurgerFromEnv, publicReposPolicy, type AccessScope, type CachePurger, type Level, type Viewer } from "./access.ts";
 import { Auth, authSecret, oidcProviders, SetupCode, signInMethods, signupPolicy } from "./auth.ts";
@@ -1136,7 +1137,7 @@ function withUploadedRules<T extends { pro: Uint8Array | null; rules: string | n
   return { ...upload, pro: withRules(core, upload.pro ?? new TextEncoder().encode("{}"), upload.rules) };
 }
 
-/** POST /api/convert: another tool's board, converted with KiCad's importers and added. */
+/** POST /api/convert: another tool's design, converted with KiCad's importers and added as a project or a board. */
 async function convertApi(req: IncomingMessage, res: ServerResponse) {
   if (req.method !== "POST") return json(res, 405, { error: "method not allowed" });
   if (!store) return json(res, 400, { error: "this server has no data dir; uploads are off" });
@@ -1144,44 +1145,56 @@ async function convertApi(req: IncomingMessage, res: ServerResponse) {
   const viewer = await viewerOf(req);
   if (!viewer) return json(res, 401, { error: "sign in to upload" });
   const form = await readForm(req);
-  const file = form.get("file");
-  if (!(file instanceof File)) return json(res, 400, { error: "missing the file field" });
-  if (file.size > cfg.maxUploadBytes) return json(res, 413, { error: "upload too large" });
   const text = (k: string) => {
     const v = form.get(k);
     return typeof v === "string" ? v : undefined;
   };
+  // (as they came: the converter opens a zip itself, since an EasyEDA Pro project is one)
+  const files = [...(await readFormFiles(form, true))].flatMap(([raw, data]) => {
+    const path = cleanPath(raw);
+    return path ? [{ path, data }] : [];
+  });
+  if (!files.length) return json(res, 400, { error: "the upload has no files" });
+  const what = files.length === 1 ? files[0].path : `${files.length} files`;
   const t0 = performance.now();
   let reply;
   try {
-    reply = await converter.convert(file.name, new Uint8Array(await file.arrayBuffer()));
+    reply = await converter.convert(files, text("choice"));
   } catch (e) {
-    console.warn(`convert ${file.name} (${file.size} bytes): ${(e as Error).message}`);
+    console.warn(`convert ${what} (${uploadBytes(req)} bytes): ${(e as Error).message}`);
     return json(res, e instanceof ConversionFailed ? e.status : 500, { error: (e as Error).message });
   }
-  console.log(`converted ${file.name} (${file.size} bytes) in ${Math.round(performance.now() - t0)} ms: exit ${reply.exitCode}`);
-  if (!reply.ok) return json(res, 422, { error: importFailure(reply), report: reply.report, messages: reply.messages });
+  console.log(`converted ${what} (${uploadBytes(req)} bytes) in ${Math.round(performance.now() - t0)} ms: ${reply.ok ? "ok" : reply.choices ? `${reply.choices.length} designs` : "failed"}`);
+  // Several designs: the sender picks one, and sends the files again with it
+  if (reply.choices) return json(res, 200, { choices: reply.choices });
+  const converted = summaryOf(reply);
+  if (!reply.ok) return json(res, 422, { error: importFailure(reply), converted, messages: reply.messages });
+  const where = { org: text("org"), folder: text("folder") };
+  const title = text("title");
+  const bytes = async (f: File) => new Uint8Array(await f.arrayBuffer());
   try {
-    const out = convertedBoard(reply);
-    const bytes = async (f: File) => new Uint8Array(await f.arrayBuffer());
-    const meta = await inNewRepo(viewer, { org: text("org"), folder: text("folder") }, stemOf(out.pcb.name), uploadBytes(req), async (repo) =>
-      store!.create(
-        withUploadedRules({
-          pcb: await bytes(out.pcb),
-          pro: out.pro ? await bytes(out.pro) : null,
-          rules: out.dru ? await out.dru.text() : null,
-          fileName: out.pcb.name,
-          title: text("title"),
-          uploadedBy: viewer.name,
-          repo,
-        }),
-      ),
-    );
-    return json(res, 201, { ...(await boardsWithUrls([meta]))[0], report: reply.report });
+    const out = convertedDesign(reply);
+    if (out.kind === "project") {
+      const made = new Map<string, Uint8Array>();
+      for (const f of out.files) made.set(f.path, await bytes(f.file));
+      const size = [...made.values()].reduce((n, f) => n + f.length, 0);
+      const meta = await inNewRepo(viewer, where, selectProject(made).name, size, (repo) => projects!.create({ files: made, title, uploadedBy: viewer.name, repo }));
+      return json(res, 201, { ...(await projectsWithUrls([meta]))[0], converted });
+    }
+    const board = withUploadedRules({
+      pcb: await bytes(out.pcb),
+      pro: out.pro ? await bytes(out.pro) : null,
+      rules: out.dru ? await out.dru.text() : null,
+      fileName: out.pcb.name,
+      title,
+      uploadedBy: viewer.name,
+    });
+    const meta = await inNewRepo(viewer, where, stemOf(out.pcb.name), board.pcb.length, (repo) => store!.create({ ...board, repo }));
+    return json(res, 201, { ...(await boardsWithUrls([meta]))[0], converted });
   } catch (e) {
     const status = (e as { status?: number }).status;
-    if (status) return json(res, status, { error: (e as Error).message, report: reply.report });
-    return json(res, 422, { error: `KiCad's output could not be loaded (${(e as Error).message ?? e})`, report: reply.report });
+    if (status) return json(res, status, { error: (e as Error).message, converted });
+    return json(res, 422, { error: `KiCad's output could not be loaded (${(e as Error).message ?? e})`, converted });
   }
 }
 

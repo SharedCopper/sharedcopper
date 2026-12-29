@@ -5,14 +5,14 @@
 // Download menu), delete one (confirmed inline in its row; a project's board goes with its project). /new makes a
 // new repo in one of the user's orgs or folders (chips; ?org=<slug>[&folder=<path>] picks it), starting from an
 // empty KiCad project (?start=empty picks it) or an upload: a board or a whole KiCad project (a folder, or its zip),
-// or another tool's board (converted to KiCad in this browser or on the server).
+// or another tool's design (converted to KiCad in this browser or on the server).
 
 // (First: the feedback dialog's recent errors start here)
 import "./feedback/errors";
 
 import { deletedStatus, deleteDocument, deleteFailure, deletePrompt, type DeleteTarget } from "./collab/delete-doc";
-import { convertedBoard, importFailure, isOtherToolBoard, OTHER_TOOL_EXTENSIONS, type ImportReply } from "./convert-formats";
-import type { ConvertMessage, ConvertRequest } from "./convert.worker";
+import { conversionNotes, convertHere, hasNotes, zipNames, type DesignFile } from "./convert";
+import { convertedDesign, importFailure, isOtherToolDesign, OTHER_TOOL_EXTENSIONS, summaryOf, usedInConversion, type ImportChoice, type ImportSummary } from "./convert-formats";
 import type { InvitationForMe, Me, RepoList, RepoSummary } from "./account-types";
 import { icon } from "./icons";
 import { inDesignBlock } from "./libraries";
@@ -583,13 +583,20 @@ const folderInput = $<HTMLInputElement>("folder");
 const submit = $<HTMLButtonElement>("submit");
 const uploadStatus = $("upload-status");
 let chosen: Chosen[] = [];
+/** The files in the chosen zips, by the zip (choose()). */
+const zipped = new Map<File, string[]>();
 
 const lower = (c: Chosen) => c.file.name.toLowerCase();
 
-/** What the chosen files are: a project (zip or folder), a board, or nothing usable. */
+/** What the chosen files are: a project (zip or folder), a board, another tool's design, or nothing usable. */
 function kindOfChoice(list: Chosen[]) {
   const zip = list.find((c) => lower(c).endsWith(".zip"));
-  if (zip) return { kind: "zip" as const, zip: zip.file };
+  // (a folder's zips count as what the folder itself holds: a KiCad project's is an archive of something)
+  const names = list.flatMap((c) => zipped.get(c.file) ?? [c.path || c.file.name]);
+  if (isOtherToolDesign(names)) {
+    const files = list.map((c) => ({ path: c.path || c.file.name, file: c.file })).filter((f) => usedInConversion(f.path));
+    return { kind: "convert" as const, files };
+  }
   // (a design block's sheet and layout, in a library, are none of the project's own)
   const own = list.filter((c) => !inDesignBlock(c.path));
   const pro = own.find((c) => lower(c).endsWith(".kicad_pro"));
@@ -597,7 +604,7 @@ function kindOfChoice(list: Chosen[]) {
   const pcb = own.find((c) => lower(c).endsWith(".kicad_pcb"));
   if (pro && sch) return { kind: "project" as const, pro: pro.file };
   if (pcb) return { kind: "board" as const, pcb: pcb.file, pro: pro?.file };
-  if (list.length === 1 && isOtherToolBoard(list[0].file.name)) return { kind: "convert" as const, file: list[0].file };
+  if (zip) return { kind: "zip" as const, zip: zip.file };
   return { kind: "none" as const };
 }
 
@@ -613,12 +620,14 @@ function showSubmit() {
     submit.disabled = !nameInput.value.trim();
     submit.textContent = "Create and open";
     $("convert").hidden = true;
+    $("convert-design").hidden = true;
     return;
   }
   const k = kindOfChoice(chosen);
   submit.disabled = k.kind === "none";
   submit.textContent = k.kind === "convert" ? "Convert and open" : "Upload and open";
   $("convert").hidden = k.kind !== "convert";
+  $("convert-design").hidden = k.kind !== "convert" || !designs.length;
 }
 
 function showStart() {
@@ -653,8 +662,12 @@ $("start").setAttribute("aria-labelledby", "start-label");
 nameInput.addEventListener("input", showSubmit);
 showStart();
 
-function choose(list: Chosen[]) {
+async function choose(list: Chosen[]) {
   chosen = list;
+  designs = [];
+  const zips = list.filter((c) => lower(c).endsWith(".zip") && !zipped.has(c.file));
+  await Promise.all(zips.map(async (c) => zipped.set(c.file, await zipNames(c.file).catch(() => []))));
+  if (chosen !== list) return; // (others were chosen meanwhile)
   const k = kindOfChoice(list);
   showSubmit();
   $("drop").classList.toggle("chosen", k.kind !== "none");
@@ -668,11 +681,18 @@ function choose(list: Chosen[]) {
         : k.kind === "board"
           ? `Board ${k.pcb.name}${k.pro ? ` + ${k.pro.name}` : " (no .kicad_pro: default design rules)"}`
           : k.kind === "convert"
-            ? `${k.file.name}: board to convert`
-            : "That's not a KiCad project or board. Choose a project folder or .zip, a .kicad_pcb, or another tool's board file.";
+            ? `To convert: ${namesOf(k.files)}`
+            : "That's not a KiCad project or board, or another tool's design. Choose a project folder or .zip, a .kicad_pcb, or another tool's files.";
 }
 
-// ---- another tool's board: where it is converted (remembered in this browser)
+/** A folder's name with how many files, or the files' names. */
+function namesOf(files: DesignFile[]) {
+  const folder = files[0].path.includes("/") ? files[0].path.split("/")[0] : "";
+  if (folder && files.every((f) => f.path.startsWith(`${folder}/`))) return `${folder} (${plural(files.length, "file")})`;
+  return files.length > 3 ? `${files[0].file.name} and ${files.length - 1} more` : files.map((f) => f.file.name).join(", ");
+}
+
+// ---- another tool's design: where it is converted (remembered in this browser)
 
 type Where = "browser" | "server";
 const WHERE_KEY = "sharedcopper.convert";
@@ -694,8 +714,8 @@ function chooseWhere(next: Where, focus = false) {
   }
   $("convert-hint").textContent =
     next === "browser"
-      ? "Converted in this browser: the original file is not uploaded, only the converted KiCad board. First use downloads the converter and KiCad's fonts (about 12 MB)."
-      : "The original file is uploaded and converted in memory; only the converted KiCad board is kept.";
+      ? "Converted in this browser: the original files are not uploaded, only the converted KiCad files. First use downloads the converter and KiCad's fonts (about 12 MB)."
+      : "The original files are uploaded and converted in memory; only the converted KiCad files are kept.";
   try {
     localStorage.setItem(WHERE_KEY, next);
   } catch {
@@ -713,79 +733,100 @@ for (const b of whereButtons) {
 }
 filesInput.accept = `${filesInput.accept},${OTHER_TOOL_EXTENSIONS.join(",")}`;
 
-/** Convert @a file in a worker of this page (the importer module), which ends with the file. */
-function convertHere(file: File, progress: (text: string) => void): Promise<ImportReply> {
-  const worker = new Worker(new URL("./convert.worker.ts", import.meta.url), { type: "module" });
-  return new Promise<ImportReply>((resolve, reject) => {
-    worker.onmessage = (e: MessageEvent<ConvertMessage>) => {
-      const m = e.data;
-      if ("progress" in m) progress(m.progress === "loading" ? "Downloading KiCad's importers…" : "Converting in this browser…");
-      else if ("reply" in m) resolve(m.reply);
-      else reject(new Error(m.error));
-    };
-    worker.onerror = (e) => reject(new Error(e.message || "the converter stopped"));
-    void file.arrayBuffer().then((buffer) => {
-      const data = new Uint8Array(buffer);
-      const base = new URL(import.meta.env.BASE_URL, location.href).href;
-      worker.postMessage({ name: file.name, data, base } satisfies ConvertRequest, [buffer]);
-    }, reject);
-  }).finally(() => worker.terminate());
+// ---- which design, when the files hold several (an EasyEDA Pro project's boards): asked once the converter has looked
+
+/** The designs in the chosen files, and the one to convert; none until the converter says there are several. */
+let designs: ImportChoice[] = [];
+let design = "";
+
+function askDesign(found: ImportChoice[]) {
+  designs = found;
+  design = (found.find((d) => d.schematic && d.board) ?? found[0]).id;
+  const label = `${found.length} designs in these files. Choose one to convert.`;
+  $("convert-design-label").textContent = label;
+  const { el } = segmented(
+    label,
+    found.map((d) => {
+      const what = d.schematic && d.board ? "Schematic and board" : d.schematic ? "Schematic only" : "Board only";
+      // (the files say which is which only when each design has its own)
+      const own = found.some((x) => x.files.join() !== d.files.join());
+      return { value: d.id, label: d.name, detail: own ? `${what}: ${d.files.map((f) => f.slice(f.lastIndexOf("/") + 1)).join(", ")}` : what };
+    }),
+    design,
+    (v) => (design = v),
+  );
+  el.classList.add("stacked");
+  $("convert-designs").replaceChildren(el);
+  uploadStatus.textContent = "";
+  showSubmit();
+  el.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
 }
 
-async function post(url: string, form: FormData) {
+interface Added {
+  url?: string;
+  error?: string;
+  /** On the server: what it converted, or the designs to choose from. */
+  converted?: ImportSummary;
+  choices?: ImportChoice[];
+}
+
+async function post(url: string, form: FormData): Promise<Added> {
   const res = await fetch(url, { method: "POST", body: form });
-  const body = (await res.json()) as { url?: string; error?: string; report?: ImportReply["report"] };
-  if (!res.ok || !body.url) throw new Error(body.error ?? `HTTP ${res.status}`);
-  return { url: body.url, report: body.report ?? null };
+  const body = (await res.json()) as Added;
+  if (!res.ok || !(body.url || body.choices)) throw new Error(body.error ?? `HTTP ${res.status}`);
+  return body;
 }
 
-/** Convert and add the board; if KiCad had something to say, show it before opening. */
-async function convert(file: File, form: FormData) {
-  let added: { url: string; report: ImportReply["report"] };
+/** The files with their paths, as POST /api/projects and /api/convert take them. */
+function appendFiles(form: FormData, files: DesignFile[]) {
+  for (const f of files) form.append("files", f.file, f.file.name);
+  form.append("paths", JSON.stringify(files.map((f) => f.path)));
+}
+
+/** Convert and add the design; if KiCad had something to say, show it before opening. */
+async function convert(files: DesignFile[], form: FormData) {
+  const choice = designs.length ? design : undefined;
+  let added: Added;
   if (where === "server") {
-    form.append("file", file, file.name);
+    appendFiles(form, files);
+    if (choice !== undefined) form.append("choice", choice);
     uploadStatus.textContent = "Uploading and converting on the server…";
     added = await post("/api/convert", form);
   } else {
-    const reply = await convertHere(file, (text) => (uploadStatus.textContent = text));
+    const reply = await convertHere(files, choice, (text) => (uploadStatus.textContent = text));
+    if (reply.choices) return askDesign(reply.choices);
     if (!reply.ok) throw new Error(importFailure(reply));
-    const board = convertedBoard(reply);
-    form.append("pcb", board.pcb, board.pcb.name);
-    if (board.pro) form.append("pro", board.pro, board.pro.name);
-    if (board.dru) form.append("dru", board.dru, board.dru.name);
-    uploadStatus.textContent = "Uploading the converted board…";
-    added = { ...(await post("/api/boards", form)), report: reply.report };
+    const out = convertedDesign(reply);
+    if (out.kind === "project") {
+      appendFiles(form, out.files);
+    } else {
+      form.append("pcb", out.pcb, out.pcb.name);
+      if (out.pro) form.append("pro", out.pro, out.pro.name);
+      if (out.dru) form.append("dru", out.dru, out.dru.name);
+    }
+    uploadStatus.textContent = `Uploading the converted ${out.kind}…`;
+    added = { ...(await post(out.kind === "project" ? "/api/projects" : "/api/boards", form)), converted: summaryOf(reply) };
   }
-  const notes = [...(added.report?.errors ?? []), ...(added.report?.warnings ?? [])];
-  if (!notes.length) {
-    location.href = added.url;
+  if (added.choices) return askDesign(added.choices);
+  const { converted } = added;
+  if (!converted || !hasNotes(converted)) {
+    location.href = added.url!;
     return;
   }
-  const box = $("convert-result");
-  const head = document.createElement("p");
-  const s = added.report!.statistics;
-  const count = (n: number, word: string) => `${n.toLocaleString("en-US")} ${word}${n === 1 ? "" : "s"}`;
-  head.textContent = `Converted from ${added.report!.source_format}: ${count(s.footprints ?? 0, "footprint")}, ${count(s.tracks ?? 0, "track")}. KiCad reported:`;
-  const list = document.createElement("ul");
-  for (const n of notes) {
-    const li = document.createElement("li");
-    li.textContent = n;
-    list.append(li);
-  }
-  const open = document.createElement("a");
-  open.href = added.url;
-  open.textContent = "Open the board";
-  open.className = "btn primary";
-  box.replaceChildren(head, list, open);
-  box.hidden = false;
+  const open = h("a", { className: "btn primary", href: added.url!, text: converted.schematic?.ok ? "Open the project" : "Open the board" });
+  const result = $("convert-result");
+  result.replaceChildren(h("h2", { text: `${converted.name} is converted` }), ...conversionNotes(converted), open);
+  result.hidden = false;
+  $("upload-card").classList.add("converted");
   uploadStatus.textContent = "";
+  open.focus();
 }
 
 $("pick-files").addEventListener("click", () => filesInput.click());
 $("pick-folder").addEventListener("click", () => folderInput.click());
-filesInput.addEventListener("change", () => filesInput.files && choose([...filesInput.files].map((file) => ({ file, path: "" }))));
+filesInput.addEventListener("change", () => filesInput.files && void choose([...filesInput.files].map((file) => ({ file, path: "" }))));
 folderInput.addEventListener("change", () => {
-  if (folderInput.files) choose([...folderInput.files].map((file) => ({ file, path: file.webkitRelativePath || file.name })));
+  if (folderInput.files) void choose([...folderInput.files].map((file) => ({ file, path: file.webkitRelativePath || file.name })));
 });
 
 /** Every file under a dropped folder, with its path. */
@@ -821,7 +862,7 @@ drop.addEventListener("drop", (e) => {
       .then(() => choose(out))
       .catch((err) => (uploadStatus.textContent = `Couldn't read the folder: ${err}`));
   } else if (e.dataTransfer?.files.length) {
-    choose([...e.dataTransfer.files].map((file) => ({ file, path: "" })));
+    void choose([...e.dataTransfer.files].map((file) => ({ file, path: "" })));
   }
 });
 
@@ -861,7 +902,7 @@ $<HTMLFormElement>("upload").addEventListener("submit", async (e) => {
   submit.disabled = true;
   if (k.kind === "convert") {
     try {
-      await convert(k.file, form);
+      await convert(k.files, form);
     } catch (err) {
       uploadStatus.textContent = `Conversion failed: ${(err as Error).message}`;
       submit.disabled = false;
@@ -872,8 +913,7 @@ $<HTMLFormElement>("upload").addEventListener("submit", async (e) => {
   if (k.kind === "zip") {
     form.append("zip", k.zip, k.zip.name);
   } else if (k.kind === "project") {
-    for (const c of chosen) form.append("files", c.file, c.file.name);
-    form.append("paths", JSON.stringify(chosen.map((c) => c.path || c.file.name)));
+    appendFiles(form, chosen.map((c) => ({ path: c.path || c.file.name, file: c.file })));
   } else {
     url = "/api/boards";
     form.append("pcb", k.pcb, k.pcb.name);

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Another tool's board from the list page (app/src/boards.ts, convert.worker.ts; server/src/convert.ts),
+// Another tool's design from the list page (app/src/boards.ts, convert.worker.ts; server/src/convert.ts),
 // with the document server (data dir) and headless Chromium, on KiCad's own importer test data.
 //   C1  the list page and a KiCad upload never request the importer module
 //   C2  an Altium board chosen: "Convert to KiCad" with "In this browser" checked; converted in a
@@ -8,13 +8,17 @@
 //       the page; both boards download the same but for their UUIDs (compared by the caller)
 //   C4  an Eagle and a PADS board by each way: the same, and KiCad's notes listed before opening if any
 //   C5  a file no importer reads: KiCad's message in the page, in each way, and nothing is added
+//   C7  whole projects by each way: an Altium folder, an Eagle schematic with its board, and those in a zip are
+//       projects with their sheets, symbols, and board
+//   C8  an EasyEDA Pro project with several designs: which one is asked, with the complete one picked; nothing is
+//       added until it's answered; its custom rules come along
 //   C6  phone width (390 px): the choice fits, no horizontal scroll; nor on the home page at 320 px, header and all
 //
 //   node convert.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist>
-//                    --data <qa/data/pcbnew/plugins> --out <dir>
+//                    --data <qa/data> --out <dir> [--only <regex of C4, C5, C7, C8: the others always run>]
 import { spawn } from "node:child_process";
-import { mkdir, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { basename, join } from "node:path";
 import { createRequire } from "node:module";
 import { TEST_ORG, signedIn, withTestAccount } from "../../server/test/test-org.ts";
 
@@ -26,8 +30,10 @@ const opt = (name, dflt) => {
   return i < 0 ? dflt : args[i + 1];
 };
 const out = opt("out");
-const { unzipSync } = createRequire(opt("server"))("fflate");
+const { unzipSync, zipSync } = createRequire(opt("server"))("fflate");
 const data = opt("data");
+const boards = join(data, "pcbnew/plugins");
+const only = new RegExp(opt("only", "."));
 const port = Number(opt("port", "8783"));
 const base = `http://127.0.0.1:${port}`;
 
@@ -90,9 +96,14 @@ async function submit(page) {
         // (The upload is at /new; a board's page is its repo's, /<org>/<repo>)
         if (location.pathname !== "/new") return { url: location.pathname };
         const result = document.getElementById("convert-result");
-        if (result && !result.hidden) return { url: result.querySelector("a").getAttribute("href"), notes: result.innerText };
+        if (result && !result.hidden) return { url: result.querySelector("a.btn").getAttribute("href"), notes: result.innerText };
         const status = document.getElementById("upload-status")?.textContent ?? "";
         if (status.startsWith("Conversion failed")) return { error: status };
+        const design = document.getElementById("convert-design");
+        if (design && !design.hidden && !design.dataset.seen) {
+          design.dataset.seen = "1";
+          return { asked: design.innerText, picked: design.querySelector('[aria-checked="true"]').innerText };
+        }
         return null;
       },
       null,
@@ -102,24 +113,32 @@ async function submit(page) {
   return outcome;
 }
 
-async function convert(file, where) {
+/** Choose @a files (paths, or one folder's path with @a folder), and convert them. */
+async function convert(files, where, { folder = false } = {}) {
   const { page, requests } = await listPage();
   await page.click(`#into [data-org="${TEST_ORG}"]`);
-  await page.setInputFiles("#files", join(data, file));
-  if (where === "server") await page.click('#convert-where button[data-where="server"]');
-  else await page.click('#convert-where button[data-where="browser"]');
+  await page.setInputFiles(folder ? "#folder" : "#files", files);
+  await page.waitForSelector("#convert:not([hidden])");
+  await page.click(`#convert-where button[data-where="${where}"]`);
   const t0 = Date.now();
-  const outcome = await submit(page);
-  const ms = Date.now() - t0;
-  // A board alone: its repo's only document
-  const id = outcome.url ? (await (await fetch(`${base}/api/repos${outcome.url}`)).json()).boards?.[0]?.id : undefined;
-  let board = null;
-  if (id) {
-    const res = await fetch(`${base}/api/boards/${id}/download?format=native`);
-    board = Buffer.from(await res.arrayBuffer());
+  let outcome = await submit(page);
+  let asked = null;
+  if (outcome.asked) {
+    asked = { ...outcome, posted: posted(requests) };
+    await page.screenshot({ path: join(out, `designs-${where}.png`), fullPage: true });
+    outcome = await submit(page);
   }
+  const ms = Date.now() - t0;
+  if (outcome.notes) await page.screenshot({ path: join(out, `notes-${where}.png`), fullPage: true });
+  const repo = outcome.url ? await (await fetch(`${base}/api/repos${outcome.url}`)).json() : {};
+  // A project, or a board alone: its repo's only document
+  const inRepo = repo.projects?.[0]?.id;
+  const project = inRepo ? await (await fetch(`${base}/api/projects/${inRepo}`)).json() : null;
+  const id = project ? project.board : repo.boards?.[0]?.id;
+  let board = null;
+  if (id) board = Buffer.from(await (await fetch(`${base}/api/boards/${id}/download?format=native`)).arrayBuffer());
   await page.close();
-  return { outcome, requests, id, board, ms };
+  return { outcome, asked, requests, id, project, board, ms };
 }
 
 try {
@@ -127,7 +146,7 @@ try {
   {
     const { page, requests } = await listPage();
     await page.click(`#into [data-org="${TEST_ORG}"]`);
-    await page.setInputFiles("#files", join(data, "../../../../demos/ecc83/ecc83-pp.kicad_pcb"));
+    await page.setInputFiles("#files", join(data, "../../demos/ecc83/ecc83-pp.kicad_pcb"));
     check("C1 the choice is not shown for a KiCad board", await page.isHidden("#convert"));
     await page.click("#submit");
     await page.waitForURL((u) => u.pathname.startsWith(`/${TEST_ORG}/`), { timeout: 120000 });
@@ -139,15 +158,13 @@ try {
     ["altium", "altium/HiFive/HiFive1.B01.PcbDoc"],
     ["eagle", "eagle/test_eagle_23016/test_eagle.brd"],
     ["pads", "pads/ClaySight_MK1/ClaySight_MK1.asc"],
-    // has custom rules (a .kicad_dru), which the board keeps
-    ["easyedapro", "easyedapro/ProProject_LS2K0300Core_2025-11-14.epro2"],
   ];
 
   // C2: the choice's default
   {
     const { page } = await listPage();
     await page.click(`#into [data-org="${TEST_ORG}"]`);
-    await page.setInputFiles("#files", join(data, files[0][1]));
+    await page.setInputFiles("#files", join(boards, files[0][1]));
     check("C2 the choice is shown, In this browser checked",
       (await page.isVisible("#convert")) && (await page.getAttribute('#convert-where button[data-where="browser"]', "aria-checked")) === "true");
     check("C2 the button says Convert and open", (await page.textContent("#submit")) === "Convert and open");
@@ -159,23 +176,23 @@ try {
   {
     const { page } = await listPage();
     await page.click(`#into [data-org="${TEST_ORG}"]`);
-    await page.setInputFiles("#files", join(data, files[0][1]));
+    await page.setInputFiles("#files", join(boards, files[0][1]));
     await page.focus('#convert-where button[data-where="browser"]');
     await page.keyboard.press("ArrowRight");
     check("C3 the arrow keys choose On the server",
       (await page.getAttribute('#convert-where button[data-where="server"]', "aria-checked")) === "true");
     await page.reload();
     await page.click(`#into [data-org="${TEST_ORG}"]`);
-    await page.setInputFiles("#files", join(data, files[0][1]));
+    await page.setInputFiles("#files", join(boards, files[0][1]));
     check("C3 the choice is remembered after a reload",
       (await page.getAttribute('#convert-where button[data-where="server"]', "aria-checked")) === "true");
     await page.close();
   }
 
   // C2-C4: each file each way
-  for (const [name, file] of files) {
+  for (const [name, file] of only.test("C4") ? files : []) {
     for (const where of ["browser", "server"]) {
-      const r = await convert(file, where);
+      const r = await convert(join(boards, file), where);
       check(`C4 ${name} ${where}: converted and added`, !!r.board, r.outcome.error ?? `${r.ms} ms${r.outcome.notes ? ", with notes" : ""}`);
       if (where === "browser") {
         check(`C2 ${name}: the importer module ran in the page`, moduleRequested(r.requests));
@@ -187,21 +204,56 @@ try {
       if (r.board) {
         await writeFile(join(out, `${name}-${where}.kicad_pcb`), r.board);
         results.boards[`${name}-${where}`] = { ms: r.ms, notes: r.outcome.notes ?? null };
-        if (name === "easyedapro") {
-          const res = await fetch(`${base}/api/boards/${r.id}/project-file?format=native`);
-          const zip = res.ok ? unzipSync(new Uint8Array(await res.arrayBuffer())) : {};
-          const dru = Object.entries(zip).find(([n]) => n.endsWith(".kicad_dru"));
-          check(`C4 ${name} ${where}: the board has the imported custom rules`,
-            !!dru && new TextDecoder().decode(dru[1]).includes("EasyEDA safe spacing"), `${res.status} ${Object.keys(zip).join(", ")}`);
-        }
       }
     }
   }
 
+  // C7: whole projects
+  const eagle = ["sch", "brd"].map((x) => join(data, `eeschema/io/eagle/eagle-import-testfile.${x}`));
+  const zip = join(out, "eagle design.zip");
+  const zipped = await Promise.all(eagle.map(async (f) => [`design/${basename(f)}`, new Uint8Array(await readFile(f))]));
+  await writeFile(zip, zipSync(Object.fromEntries(zipped)));
+  const projects = [
+    ["altium-project", join(boards, "altium/eDP_adapter_dvt1_source"), { folder: true }, 2, 113],
+    ["eagle-project", eagle, {}, 2, 22],
+    ["eagle-zip", zip, {}, 2, 22],
+  ];
+  for (const [name, files, how, sheets, symbols] of only.test("C7") ? projects : []) {
+    for (const where of ["browser", "server"]) {
+      const r = await convert(files, where, how);
+      const found = r.project && { sheets: r.project.sheets.length, symbols: r.project.sheets.reduce((n, s) => n + s.symbols, 0) };
+      const notes = r.outcome.notes ? `, notes: ${r.outcome.notes.replace(/\s+/g, " ").slice(0, 400)}` : "";
+      check(`C7 ${name} ${where}: a project with its sheets, symbols, and board`,
+        found?.sheets === sheets && found.symbols === symbols && !!r.board, r.outcome.error ?? `${JSON.stringify(found)}, ${r.ms} ms${notes}`);
+      const to = where === "browser" ? "/api/projects" : "/api/convert";
+      check(`C7 ${name} ${where}: one request, ${to}`, posted(r.requests).join() === to, posted(r.requests).join());
+      if (r.board) await writeFile(join(out, `${name}-${where}.kicad_pcb`), r.board);
+    }
+  }
+
+  // C8: several designs in one file, and custom rules (a .kicad_dru)
+  for (const where of only.test("C8") ? ["browser", "server"] : []) {
+    const r = await convert(join(boards, "easyedapro/ProProject_LS2K0300Core_2025-11-14.epro2"), where);
+    check(`C8 ${where}: which design is asked, the complete one picked`,
+      /^2 designs/.test(r.asked?.asked ?? "") && /Board1\s+Schematic and board/.test(r.asked.picked),
+      r.asked ? r.asked.asked.replace(/\s+/g, " ") : JSON.stringify(r.outcome));
+    check(`C8 ${where}: nothing added before the answer`,
+      !!r.asked && r.asked.posted.join() === (where === "server" ? "/api/convert" : ""), r.asked?.posted.join());
+    check(`C8 ${where}: the project with its five sheets and its board`,
+      r.project?.sheets.length === 5 && r.project.name === "LS2K0300Core Board1" && !!r.board, r.outcome.error ?? r.project?.name);
+    if (!r.board) continue;
+    await writeFile(join(out, `easyedapro-${where}.kicad_pcb`), r.board);
+    const res = await fetch(`${base}/api/projects/${r.project.id}/download?format=native`);
+    const files = res.ok ? unzipSync(new Uint8Array(await res.arrayBuffer())) : {};
+    const dru = Object.entries(files).find(([n]) => n.endsWith(".kicad_dru"));
+    check(`C8 ${where}: the board has the imported custom rules`,
+      !!dru && new TextDecoder().decode(dru[1]).includes("EasyEDA safe spacing"), `${res.status} ${Object.keys(files).join(", ")}`);
+  }
+
   // C5: a file no importer reads
-  for (const where of ["browser", "server"]) {
+  for (const where of only.test("C5") ? ["browser", "server"] : []) {
     const before = await boardCount();
-    const r = await convert("fakeboard.brd", where);
+    const r = await convert(join(boards, "fakeboard.brd"), where);
     check(`C5 ${where}: KiCad's message naming the file, nothing added`,
       !!r.outcome.error?.includes("'fakeboard.brd'") && (await boardCount()) === before, r.outcome.error ?? JSON.stringify(r.outcome));
   }
@@ -210,13 +262,14 @@ try {
   {
     const { page } = await listPage({ width: 390, height: 800 });
     await page.click(`#into [data-org="${TEST_ORG}"]`);
-    await page.setInputFiles("#files", join(data, files[0][1]));
+    await page.setInputFiles("#files", join(boards, files[0][1]));
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     const box = await page.locator("#convert-where").boundingBox();
     check("C6 phone width: the choice fits", overflow <= 0 && box && box.x + box.width <= 390, `overflow ${overflow}`);
     await page.screenshot({ path: join(out, "choice-phone.png") });
     await page.setViewportSize({ width: 320, height: 800 });
-    await page.goto(base, { waitUntil: "networkidle" });
+    await page.goto(base, { waitUntil: "load" });
+    await page.waitForSelector(".account-button");
     const home = await page.evaluate(() => ({ over: document.documentElement.scrollWidth - window.innerWidth, account: document.querySelector(".account-button").getBoundingClientRect().right }));
     check("C6 a small phone: the whole header fits", home.over <= 0 && home.account <= 320, JSON.stringify(home));
     await page.close();

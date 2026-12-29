@@ -64,6 +64,8 @@ export function unwrap<T>(r: { data: T | null; error: { message?: string; status
 export interface Option<T extends string> {
   value: T;
   label: string;
+  /** More about it, on a line of its own (a list of them: `.segmented.stacked`). */
+  detail?: string;
   /** Why it can't be chosen (shown beside the control when it's focused or picked): disabled when set. */
   disabled?: string;
 }
@@ -76,7 +78,7 @@ export function segmented<T extends string>(label: string, options: Option<T>[],
   const group = h("div", { className: "segmented", role: "radiogroup", "aria-label": label });
   let current = value;
   const buttons = options.map((o) =>
-    h("button", { type: "button", role: "radio", "data-value": o.value, disabled: !!o.disabled, "aria-disabled": o.disabled ? "true" : null, text: o.label }),
+    h("button", { type: "button", role: "radio", "data-value": o.value, disabled: !!o.disabled, "aria-disabled": o.disabled ? "true" : null }, h("span", { text: o.label }), ...(o.detail ? [h("span", { className: "option-detail", text: o.detail })] : [])),
   );
   const set = (v: T, focus = false) => {
     current = v;

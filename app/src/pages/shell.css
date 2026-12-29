@@ -685,6 +685,28 @@ input.secret {
   outline-offset: 0;
 }
 
+/* A list of them, each with a line about it */
+.segmented.stacked {
+  display: flex;
+  flex-direction: column;
+  max-width: 560px;
+}
+
+.segmented.stacked button {
+  display: grid;
+  justify-content: start;
+  gap: 1px;
+  padding: 6px 12px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.option-detail {
+  font-weight: 400;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
 /* ---- Long-form articles: the user guide (docs.html) and the server's terms (pages/legal.ts) */
 
 .guide {

@@ -716,8 +716,11 @@ Core board and project endpoints (see the feature sections below for exports, au
   `GET|PATCH|DELETE /api/folders/<org>/<path>` (see [Access and visibility](#access-and-visibility))
 - `GET|PATCH|DELETE /api/repos/<repo path>` (`<org>[/<folder path>]/<repo>`), `GET /api/repos/<repo path>/-/access`
 - `GET /api/boards`, `POST /api/boards` (multipart: `pcb`, `pro`, `dru`, `title`, and `by`)
-- `POST /api/convert` (multipart: `file` for another tool's board, `title`, and `by`: returns `201 {id, url, report}`,
-  or `422 {error, report, messages}` when KiCad cannot import it; up to two conversions at once, 10 minutes each)
+- `POST /api/convert` (multipart: `files` for another tool's design, one or more, with `paths`, a JSON list of each
+  file's path, when they come from a folder; `title`). It returns `201 {id, url, converted}`: a project when the design
+  has a schematic, else a board. When the files hold several designs, it returns `200 {choices}` and adds nothing: send
+  them again with one's `id` as `choice`. `422 {error, converted, messages}` means KiCad could not import it. Up to two
+  conversions run at once, 10 minutes each.
 - `GET /api/boards/<id>`, `GET /api/boards/<id>/compat?target=10.0`
 - `GET /api/boards/<id>/download?format=kicad10|native[&force=1][&seq=N]`
 - `GET /api/boards/<id>/project-file?format=kicad10|native[&force=1][&seq=N]` (the `.kicad_pro`)

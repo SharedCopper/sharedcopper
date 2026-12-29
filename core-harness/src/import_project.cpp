@@ -108,15 +108,16 @@ struct LIBRARIES
 
 /// The source project's libraries as KiCad's own, so its tables need no other tool's reader. One that can't be converted
 /// is left out, and what the design uses of it comes with the design's own symbols and footprints.
-LIBRARIES convertLibraries( const IMPORT_DESIGN& aDesign, const wxString& aOutDir, REPORTER& aReporter )
+LIBRARIES convertLibraries( const IMPORT_DESIGN& aDesign, const wxString& aOutDir, REPORTER& aReporter,
+                            REPORTER& aNotes )
 {
     LIBRARIES out;
 
     auto failed = [&]( const wxString& aPath )
     {
-        aReporter.Report( wxString::Format( wxS( "The library '%s' could not be converted." ),
-                                            wxFileName( aPath ).GetFullName() ),
-                          RPT_SEVERITY_WARNING );
+        aNotes.Report( wxString::Format( wxS( "The library '%s' could not be converted." ),
+                                         wxFileName( aPath ).GetFullName() ),
+                       RPT_SEVERITY_WARNING );
     };
 
     for( const wxString& path : aDesign.symbolLibraries )
@@ -144,8 +145,9 @@ LIBRARIES convertLibraries( const IMPORT_DESIGN& aDesign, const wxString& aOutDi
 }
 
 
+/// @p aReporter takes what KiCad says, @p aNotes what didn't come along that its reports don't mention.
 void convert( const SHAREDCOPPER::IMPORT_SOURCES& aSources, const IMPORT_DESIGN& aDesign, const wxString& aOutDir,
-              REPORT_COLLECTOR& aReporter, json& aReply )
+              REPORT_COLLECTOR& aReporter, REPORTER& aNotes, json& aReply )
 {
     const wxString name = EscapeString( aDesign.name, CTX_FILENAME );
     wxFileName     pro( aOutDir, name, FILEEXT::ProjectFileExtension );
@@ -176,7 +178,7 @@ void convert( const SHAREDCOPPER::IMPORT_SOURCES& aSources, const IMPORT_DESIGN&
         ~UNLOAD() { mgr.UnloadProject( project, false ); }
     } unload{ mgr, project };
 
-    const LIBRARIES libraries = convertLibraries( aDesign, aOutDir, aReporter );
+    const LIBRARIES libraries = convertLibraries( aDesign, aOutDir, aReporter, aNotes );
 
     // IMPORT_PROJ_HELPER::setImportCacheNickname(): both halves know where the design's own symbols and footprints go.
     // The footprints come from the board, so without one the symbols keep the footprints' names as they are.
@@ -220,8 +222,8 @@ void convert( const SHAREDCOPPER::IMPORT_SOURCES& aSources, const IMPORT_DESIGN&
 
             if( !haveNetlist )
             {
-                aReporter.Report( wxString::Format( wxS( "The board keeps its own net names: %s" ), error ),
-                                  RPT_SEVERITY_WARNING );
+                aNotes.Report( wxString::Format( wxS( "The board keeps its own net names: %s" ), error ),
+                               RPT_SEVERITY_WARNING );
             }
         }
     }
@@ -269,7 +271,7 @@ void convert( const SHAREDCOPPER::IMPORT_SOURCES& aSources, const IMPORT_DESIGN&
     }
 
     if( !mgr.SaveProject( pro.GetFullPath(), project ) )
-        aReporter.Report( wxS( "The project file could not be saved." ), RPT_SEVERITY_WARNING );
+        aNotes.Report( wxS( "The project file could not be saved." ), RPT_SEVERITY_WARNING );
 
     aReply["ok"] = true;
 
@@ -299,6 +301,7 @@ std::string SHAREDCOPPER::ImportProject( const std::string& aInDir, const std::s
                                          const std::string& aOutDir )
 {
     REPORT_COLLECTOR reporter;
+    REPORT_COLLECTOR notes;
     const json       options = json::parse( aOptions, nullptr, false );
     json             reply = { { "ok", false },          { "name", "" },         { "sources", json::array() },
                                { "unused", json::array() }, { "schematic", nullptr }, { "board", nullptr },
@@ -315,7 +318,7 @@ std::string SHAREDCOPPER::ImportProject( const std::string& aInDir, const std::s
         in.MakeAbsolute();
         out.MakeAbsolute();
 
-        IMPORT_SOURCES                    sources( in.GetPath(), reporter );
+        IMPORT_SOURCES                    sources( in.GetPath(), notes );
         const std::vector<IMPORT_DESIGN>& designs = sources.Designs();
         size_t                            chosen = designs.size() == 1 ? 0 : designs.size();
 
@@ -332,7 +335,11 @@ std::string SHAREDCOPPER::ImportProject( const std::string& aInDir, const std::s
 
         if( designs.empty() )
         {
-            reply["error"] = "None of KiCad's importers recognizes these files.";
+            const std::vector<wxString>& files = sources.Files();
+
+            reply["error"] = files.size() == 1 ? "None of KiCad's importers recognizes '"
+                                                         + utf8( sources.Relative( files.front() ) ) + "'."
+                                               : "None of KiCad's importers recognizes these files.";
         }
         else if( chosen == designs.size() )
         {
@@ -354,7 +361,7 @@ std::string SHAREDCOPPER::ImportProject( const std::string& aInDir, const std::s
         }
         else
         {
-            convert( sources, designs[chosen], out.GetPath(), reporter, reply );
+            convert( sources, designs[chosen], out.GetPath(), reporter, notes, reply );
         }
     }
     catch( const IO_ERROR& ioe )
@@ -365,6 +372,11 @@ std::string SHAREDCOPPER::ImportProject( const std::string& aInDir, const std::s
     {
         reply["error"] = e.what();
     }
+
+    reply["notes"] = json::array();
+
+    for( const json& note : notes.Json() )
+        reply["notes"].push_back( note["text"] );
 
     reply["messages"] = reporter.Json();
     return reply.dump();

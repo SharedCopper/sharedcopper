@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Other tools' boards converted on the server (POST /api/convert): KiCad's importers in the importer
+// Other tools' designs converted on the server (POST /api/convert): KiCad's importers in the importer
 // module (kicad-web-import.mjs, the same one the page runs for "In this browser"), one fresh instance
-// in its own worker thread per file, so a bad file can end only its own conversion. The module's
-// filesystem is in memory: the file never reaches the server's disk unless the board is made.
+// in its own worker thread per design, so a bad file can end only its own conversion. The module's
+// filesystem is in memory: the files never reach the server's disk, only what they are converted to.
 
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
-import type { ImportReply } from "../../app/src/convert-formats.ts";
+import type { ImportReply, SourceFile } from "../../app/src/convert-formats.ts";
 import type { CoreOptions } from "./core.ts";
 
 /** The importer module next to the core, if this server has it. */
@@ -39,13 +39,13 @@ export class Converter {
     this.timeoutMs = timeoutMs;
   }
 
-  /** Convert the file @a data named @a name. Rejects with ConversionFailed if the module can't run it
+  /** Convert @a files (@a choice: which design, when they hold several). Rejects with ConversionFailed if the module can't run it
    *  (a crash, a timeout); KiCad's own refusals come back in the reply. */
-  async convert(name: string, data: Uint8Array): Promise<ImportReply> {
+  async convert(files: SourceFile[], choice?: string): Promise<ImportReply> {
     if (this.running >= this.slots) await new Promise<void>((resolve) => this.queue.push(resolve));
     else this.running++;
     try {
-      return await this.run(name, data);
+      return await this.run(files, choice);
     } finally {
       // the slot passes to the next in line
       const next = this.queue.shift();
@@ -54,9 +54,9 @@ export class Converter {
     }
   }
 
-  private run(name: string, data: Uint8Array): Promise<ImportReply> {
+  private run(files: SourceFile[], choice?: string): Promise<ImportReply> {
     const worker = new Worker(new URL("./convert-worker.ts", import.meta.url), {
-      workerData: { ...this.options, name, data },
+      workerData: { ...this.options, files, choice },
     });
     let timer: NodeJS.Timeout | undefined;
     return new Promise<ImportReply>((resolve, reject) => {

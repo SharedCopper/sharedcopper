@@ -51,6 +51,9 @@ public:
     /// Opens the zips, reads what each file is, and groups them. Throws IO_ERROR for a project that can't be read.
     const std::vector<IMPORT_DESIGN>& Designs();
 
+    /// Every file looked at (after Designs())
+    const std::vector<wxString>& Files() const { return m_files; }
+
     /// A path under the folder given, with "/".
     wxString Relative( const wxString& aPath ) const;
 
