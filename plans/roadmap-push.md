@@ -1,0 +1,76 @@
+# Roadmap push: build everything that's approved and not built
+
+Status (2026-12-28): **M12 d is being built.** Branch `t3/sharedcopper-build-out-the-rest-of-the`; each increment merges to `master` on its own.
+
+## Goal
+
+Cameron, 2026-12-28: "can we start a new one to push forward and not be settled until we've implemented all the things we want to implement". So this work goes on, one increment after another, until nothing in the scope is unbuilt. The scope is [parity.md](parity.md)'s ("Roadmap after M9", the P track, and the B track), whose decisions already approve every parity item (M10 to M18, P2, P5, P6). Items marked **needs yes** there aren't approved.
+
+This file says what is left, in what order, and what the code showed. The details of an item stay in its own plan.
+
+## Decisions (don't re-ask)
+
+- Feel comes first (Cameron, 2026-12-28): "most important thing is that if feels "right". like a fancy modern web app. and we can do that better with our own UI layer". KiCad guides behavior, not looks. New UI uses `app/src/icons.ts`, `app/src/tooltip.ts`, and the tool pointers.
+- The gate is parity.md's "Gate". `master` may be pushed without asking, after a fetch and rebase, never forced. Merged with a green build counts as done.
+- Not this thread's: autorouting, pin swaps, and board rules for the router; the router itself; bring-your-own inference (on hold); tool pointers and icons.
+
+## Order and state
+
+Checked against the code on 2026-12-28.
+
+1. **M12 d: library browsers, Save as copy, Edit in Library, the footprint chooser for symbols.** Not started before this thread. Steps below.
+2. **M12 e: design blocks.** Nothing here yet; the pinned KiCad has them (`common/design_block*.cpp`, and eeschema's and pcbnew's design block controls).
+3. **M12 f: organizations' libraries.** The resolver has project, user, and official scopes; an organization's is one more.
+4. **Issues that people using the site meet** ([ISSUES.md](../ISSUES.md)): the phone-width header, contrast, the focus outline, the page crash in the history test, and the wall of library warnings in a first DRC. Between the bigger items, each its own commit.
+5. **M13: the 3D viewer.** The models module, the pinned models, and the server's 3D exports exist. Left: the canvas in the page, and Export 3D there.
+6. **M14: the Gerber viewer.** Nothing yet.
+7. **M17: imports.** Boards of other tools convert (`server/src/convert.ts`, `app/src/convert-formats.ts`). Left: schematics and whole projects, and older formats KiCad reads.
+8. **M16: utilities.** Nothing yet: Image Converter, the drawing sheet editor, New from template, archive and unarchive. The PCB Calculator goes on M18.
+9. **KiCad's own tools that no milestone names.** For example: shapes, text boxes, tables, images, align, groups, and lock on sheets; barcodes, unroute, swap, fillet, and shape editing on boards. They come with "parity" and are cheap, since the code is KiCad's. The list is in the private checklist (`Tier: core`, `SC: gap`); read the code first, since some of its lines are stale (Zone Manager, courtyards, and board Cleanup Graphics exist).
+10. **P6: project lifecycle.** A new empty project, rename, move, and delete exist. Left: duplicate, a file browser, and adding or removing single files.
+11. **P2: sharing.** Public and private repositories, organization and folder roles, and inviting someone by handle exist. Left: invite links to a project (expiry, uses, list, revoke). The comment role goes with B2.
+12. **P5: browsers and devices.** Nothing in the canvas handles touch gestures yet. Safari and Firefox haven't been tried on a real machine.
+13. **M18: plugins.** The design of the sandbox and its limits needs Cameron's yes: write the design before it is next in line. Then M15 (the simulator) and M16's calculator as first-party plugins.
+14. **B track without "needs yes":** B6 continuous checks, B8 follow mode, soft locks, and offline editing, B9 remote compute, B10 more suggesters, and what's left of B1 (the schematic's History panel, per-item history, branching) and B3 (merging a push that isn't on the tip).
+
+Why M12 e and f come before M13: they build on the library documents while those are fresh.
+
+## M12 d
+
+### What people get
+
+- **d1. A footprint chooser wherever a footprint is named, and Edit in Library.** A symbol's Footprint field on a sheet, in Symbol Properties, and in a pin map gets a Choose button: the chooser's list and preview, narrowed by the symbol's footprint filters and pin count as KiCad's is. A placed symbol or footprint opens in its library's editor from the panel, the menu, and KiCad's Ctrl+Shift+E.
+- **d2. Save a Copy.** Any part in a library that is only for looking at, or any other, goes into a library of the project's or one's own, under a free name; or into a new library, which there was no way to make so far except by uploading one.
+- **d3. Update back.** From the library's editor, the sheet or the board it was opened from takes the changed part, for that item or all of its copies. After Save a Copy, the placed part can change to the copy.
+- **d4. The library browsers.** KiCad's symbol and footprint viewers: every library in one list, search over all of them, the part on the canvas, and from there Edit and Save a Copy.
+
+### Decisions in d
+
+- **The footprint chooser is one component**, used by Add Footprint, Change Footprint, and the fields.
+- **Save a Copy is an edit on the library's document, made by the server**, not a replaced file: it shows live to whoever has the library open, and it is in its history.
+- **The browser is the library page without a session.** KiCad separates viewing and editing the same way.
+- **Editing only the placed copy** (KiCad's Ctrl+E: the board's own footprint, or the sheet's own symbol, without its library) isn't in d. It needs the editor on a board's item instead of a library document. It is under item 9 above.
+
+### Steps
+
+- [ ] d1
+- [ ] d2
+- [ ] d3
+- [ ] d4
+- [ ] The guide, a Gemini review, the gate, merge
+
+## Findings
+
+- `parity.md` says M12 f needs P1; accounts, organizations, and folders are there.
+- `upstream/kicad` in this worktree starts at KiCad's own `master`, not at the patched branch. Patches go on a branch from `m12c-web` (0159 is the last patch).
+
+## Open questions for Cameron
+
+None yet. Collected here, and asked together:
+
+## Things not to do
+
+- Nothing on the build host from 2026-12-30 2:15 AM to 7:00 AM PST (10:15-15:00Z).
+- Don't switch the ops repo's Renovate workflow back on. If something should be live before that, ask.
+- No strategy, and nothing from the private checklist's comparisons, in this repo.
+- No comments or review tools (B2) without a yes: a new surface.

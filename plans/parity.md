@@ -2479,7 +2479,7 @@ Findings (increment h):
   0159). KiCad's own libraries open read-only. All of KiCad's footprint wizards are Python. What d still has to do is in
   the plan.
 - d. Library browsers (symbol and footprint viewers), "Save as copy" of a read-only official part
-  into a project or team library, Edit in Library from the schematic/board and update back.
+  into a project or team library, Edit in Library from the schematic/board and update back. — in progress, [roadmap-push.md](roadmap-push.md)
 - e. Design blocks (KiCad 9+), if they are in the pinned commit's model.
 - f. Team/org libraries: needs P1.
 
