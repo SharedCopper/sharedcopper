@@ -105,9 +105,10 @@ struct PAGE_PREVIEW
     int                pageCount = 1;
     bool               firstPage = true;
     double             iuPerMil = 254;
+    bool               asFile = false; ///< the drawing sheet's .kicad_wks text too
 };
 
-/// {"ok", "svg" (one color, "currentColor"), "problem" (why the sheet is KiCad's default instead)}.
+/// {"ok", "svg" (one color, "currentColor"), "problem" (why the sheet is KiCad's default instead), "file" (asFile)}.
 nlohmann::json PagePreview( const PAGE_PREVIEW& aPreview );
 } // namespace SHAREDCOPPER
 

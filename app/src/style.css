@@ -3930,6 +3930,21 @@ dialog::backdrop {
   gap: 8px;
 }
 
+.page-row [hidden],
+.page-new-sheet[hidden] {
+  display: none;
+}
+
+.page-new-sheet label {
+  flex: none;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.page-new-sheet input {
+  flex: 1 1 auto;
+}
+
 .page-everywhere {
   flex: none;
   margin-left: auto;

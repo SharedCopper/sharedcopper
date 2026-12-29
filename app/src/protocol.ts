@@ -2847,6 +2847,8 @@ export interface PagePreviewRequest {
   state: PageState;
   drawing_sheet: string;
   layout?: string;
+  /** The drawing sheet as a file too. */
+  file?: boolean;
 }
 export interface PagePreview {
   ok: boolean;
@@ -2855,6 +2857,8 @@ export interface PagePreview {
   svg?: string;
   /** Why it shows the default drawing sheet instead, or "". */
   problem?: string;
+  /** The drawing sheet's .kicad_wks text, when asked for. */
+  file?: string;
 }
 
 /** The corner of a drawing sheet's page (inside its margins) that a point is measured from, inwards. */

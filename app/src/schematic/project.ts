@@ -26,7 +26,7 @@ import { VariantsPanel } from "./variants-panel";
 import { SchematicNetlistPanel, SchematicPlotPanel } from "./export-panel";
 import { NetNavigatorPanel, SchematicFindPanel } from "./find-panel";
 import { SchematicSetupPanel } from "./setup-panel";
-import { PageSettingsDialog } from "../page-settings";
+import { PageSettingsDialog, type ProjectSheets } from "../page-settings";
 import { DecouplingPanel } from "./decoupling-panel";
 import { ErcPanel } from "./erc-panel";
 import { DrawingBar, EditBar } from "./drawing-bar";
@@ -117,6 +117,8 @@ export async function openProject(opts: {
   onRenderer(info: RendererInfo): void;
   /** An import changed the project's own 3D models. */
   onModelFiles?(): void;
+  /** The project's drawing sheets (null: this page is outside a repo). */
+  projectSheets(): ProjectSheets | null;
   /** The library editor's pages. */
   libraryEditor: Record<LibraryKind, LibraryPages>;
   /** The schematic arrived from the server, then the core opened it. */
@@ -486,7 +488,7 @@ export async function openProject(opts: {
     document.body,
   );
   // eeschema's Page Settings, of the sheet on the canvas
-  const pageSettings = new PageSettingsDialog("schematic", { client, session, status: opts.status, sheet: () => pane.current?.path ?? "" });
+  const pageSettings = new PageSettingsDialog("schematic", { client, session, status: opts.status, sheet: () => pane.current?.path ?? "", project: opts.projectSheets });
   // eeschema's Find and Replace and the net navigator
   const findDeps = { core: client, schematic: session, pane, tools, onMessage: opts.status };
   const findPanel = new SchematicFindPanel(findDeps, panelHost("sch-find"));

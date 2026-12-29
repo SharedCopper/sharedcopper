@@ -22,7 +22,7 @@ import { PopupMenu, type MenuItem } from "./collab/menu";
 import { DocumentDeletedError } from "./collab/session";
 import { DeleteDialog, type DeleteTarget } from "./collab/delete-doc";
 import type { BoardSetupPanel } from "./collab/board-setup";
-import type { PageSettingsDialog } from "./page-settings";
+import type { PageSettingsDialog, ProjectSheets } from "./page-settings";
 import type { McadPanel } from "./collab/mcad-panel";
 import type { FabOutputsDialog } from "./collab/fab-outputs";
 import type { TextGraphicsDialog } from "./collab/text-graphics-dialog";
@@ -44,7 +44,8 @@ import { resolveName } from "./collab/identity";
 import { startCollab, type CollabPage } from "./collab/ui";
 import { libraryOrg, libraryPagesOf, PageLibraries } from "./libraries";
 import { openProject, type BoardSide, type ProjectInfo } from "./schematic/project";
-import { browserUrl, pageTargetOf, parseRepoPage, type LibraryPageKind, type PageTarget, type RepoInfo } from "./repo-urls";
+import { rememberPage } from "./sheet/remembered-page";
+import { browserUrl, drawingSheetUrl, pageTargetOf, parseRepoPage, type LibraryPageKind, type PageTarget, type RepoInfo } from "./repo-urls";
 import { ShortcutsOverlay, typing } from "./shortcuts-overlay";
 import { setFeedbackPage, type Box, type FeedbackSurface } from "./feedback/hooks";
 import { editorFeedbackButton } from "./feedback/button";
@@ -896,6 +897,19 @@ async function fetchJson<T>(url: string): Promise<T> {
 /** Where the libraries of @a kind that project @a id uses open (undefined: a board that is in no project). */
 const libraryPages = (kind: LibraryPageKind, id: string | undefined) => libraryPagesOf(kind, repoInfo, repoInfo?.projects.find((p) => p.id === id)?.dirPath);
 
+/** The project's drawing sheets, for Page Settings (null: a board that is in no project). */
+const projectSheets = (): ProjectSheets | null => {
+  const at = repoInfo?.projects.find((p) => p.id === feedbackProject?.id);
+  if (!at) return null;
+  return {
+    edit: (path, page) => {
+      rememberPage(`lib:${at.id}/${path}`, page);
+      return drawingSheetUrl(repoInfo!.url, at.dirPath, path);
+    },
+    create: (path, text) => PageLibraries.of(client).saveProject(at.id, pageUser, new Map([[path, new TextEncoder().encode(text)]]), [], { [path]: null }),
+  };
+};
+
 /** The page with every library this page's project uses (null: a board of its own, outside a repo). */
 const browserAt = (kind: LibraryPageKind) => {
   const at = repoInfo?.projects.find((p) => p.id === feedbackProject?.id);
@@ -926,6 +940,7 @@ async function showProject(info: ProjectInfo, user: string, board: BoardSide | n
     deleted: deletedNotice,
     describe: (text) => ($("pick").textContent = text),
     onModelFiles: () => pane3d?.filesChanged(),
+    projectSheets,
     libraryEditor: { symbol: libraryPages("symbols", info.id), footprint: libraryPages("footprints", info.id) },
     onRenderer: (r) => {
       if (r.fallback) status("WebGPU unavailable, using software canvas");
@@ -959,6 +974,7 @@ const collabPage: CollabPage = {
   coords,
   footprintLibraryPages: () => libraryPages("footprints", feedbackProject?.id),
   projectId: () => feedbackProject?.id,
+  projectSheets,
   manageBlockLibraries: () => manageLibraries?.("block"),
   layerVisibility,
   applyLayerVisibility,

@@ -36,7 +36,8 @@ import { attachTooltip, tooltipsOf } from "../tooltip";
 import { boxAround, CORNERS, describe, pointAt, type Box } from "./geometry";
 import { SheetList } from "./list";
 import { SheetPanel } from "./panel";
-import { openPageDialog, pageFor, pageName, rememberPage } from "./preview-page";
+import { openPageDialog, pageName } from "./preview-page";
+import { pageFor, rememberPage } from "./remembered-page";
 import { GRIDS, SheetTools, type SheetTool } from "./tools";
 import { SheetView } from "./view";
 

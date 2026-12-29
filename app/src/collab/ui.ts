@@ -36,7 +36,7 @@ import { TrackSizeDialog } from "./track-size-dialog";
 import { TrackViaDialog } from "./track-via-dialog";
 import { CleanupDialog } from "./cleanup-dialog";
 import { TeardropsDialog } from "./teardrops-dialog";
-import { PageSettingsDialog } from "../page-settings";
+import { PageSettingsDialog, type ProjectSheets } from "../page-settings";
 import { PadActions, PadDialog } from "./pad-dialog";
 import { BoardContextMenu, DIMENSION_CLASSES, REFERENCE_IMAGE_CLASS, TEXT_CLASSES } from "./context-menu";
 import { DimensionPropertiesDialog } from "./dimension-dialog";
@@ -138,6 +138,8 @@ export interface CollabPage {
   footprintLibraryPages(): LibraryPages;
   /** The project the board is in. */
   projectId(): string | undefined;
+  /** Its drawing sheets (null: a board alone). */
+  projectSheets(): ProjectSheets | null;
   /** Manage Design Block Libraries (nothing on a board alone). */
   manageBlockLibraries(): void;
   /** Layer and object visibility by key (canonical layer name, or "object:<name>"). */
@@ -1519,7 +1521,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     fillAll: () => fillAll(),
   });
   // pcbnew's Page Settings (File menu; here the ⋯ menu): one op group
-  const pageSettings = new PageSettingsDialog("board", { client: page.client, session, status: page.status });
+  const pageSettings = new PageSettingsDialog("board", { client: page.client, session, status: page.status, project: page.projectSheets });
   // pcbnew's Edit Teardrops (Edit menu; here the ⋯ menu): one op group
   const teardrops = new TeardropsDialog({
     client: page.client,

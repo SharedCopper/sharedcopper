@@ -236,5 +236,6 @@ std::string SHAREDCOPPER::SchPagePreview( int aSch, const std::string& aJson )
     if( !layout.empty() )
         preview.layout = &layout;
 
+    preview.asFile = in.value( "file", false );
     return PagePreview( preview ).dump();
 }

@@ -4,6 +4,8 @@
 // drawing sheet, with the page as KiCad draws it beside them, which follows every change. OK is one edit. On a
 // schematic a field can go to every sheet, as with the dialog's "Export to other sheets".
 //
+// A project's own drawing sheet opens in its editor from here; any other can become one, as a copy to edit.
+//
 // A drawing sheet of KiCad's own, or a file from this computer, is embedded in the board or schematic (one edit with
 // the rest): it travels with the file, and everyone who opens it sees the same sheet.
 
@@ -21,6 +23,16 @@ export interface PageSettingsDeps {
   status(text: string): void;
   /** The schematic's sheet on the canvas, by its path. */
   sheet?(): string;
+  /** The project's drawing sheets (null: a board on its own). */
+  project(): ProjectSheets | null;
+}
+
+/** The files a project's drawing sheets are, and their editor (sheet/main.ts). */
+export interface ProjectSheets {
+  /** The editor's page for the one at @a path, shown on @a page. */
+  edit(path: string, page: PageState): string;
+  /** A new file in the project; false: there is one by that name. */
+  create(path: string, text: string): Promise<boolean>;
 }
 
 /** One of KiCad's drawing sheets (server/src/templates.ts). */
@@ -102,6 +114,10 @@ export class PageSettingsDialog {
   private custom!: { row: HTMLElement; width: Entry; height: Entry };
   private paperBtn!: HTMLButtonElement;
   private sheetBtn!: HTMLButtonElement;
+  private editBtn!: HTMLAnchorElement;
+  private copyBtn!: HTMLButtonElement;
+  /** The name of the copy to make. */
+  private naming!: { row: HTMLElement; input: HTMLInputElement; create: HTMLButtonElement };
   private drawing: "no" | "yes" | "again" = "no";
 
   constructor(
@@ -229,7 +245,90 @@ export class PageSettingsDialog {
 
   private drawingSheet() {
     this.sheetBtn = this.menuButton("drawing-sheet", () => this.sheetMenu());
-    return fieldset(this.severalPages ? "Drawing sheet (every sheet has the same)" : "Drawing sheet", this.sheetBtn, this.sheetNote, this.problem);
+    this.editBtn = Object.assign(document.createElement("a"), { className: "button", textContent: "Edit", target: "_blank", rel: "noopener" });
+    this.editBtn.dataset.control = "edit-sheet";
+    // (The page as it is here now: the editor shows the drawing sheet on it)
+    const address = () => (this.editBtn.href = this.deps.project()!.edit(this.sheet.name, this.state));
+    for (const type of ["pointerdown", "focus", "click"]) this.editBtn.addEventListener(type, address);
+    this.copyBtn = Object.assign(document.createElement("button"), { type: "button", textContent: "Edit a Copy…" });
+    this.copyBtn.dataset.control = "copy-sheet";
+    this.copyBtn.addEventListener("click", () => this.nameCopy());
+    const head = document.createElement("div");
+    head.className = "page-row";
+    head.append(this.sheetBtn, this.editBtn, this.copyBtn);
+
+    const id = `${this.shell.dialog.id}-new-sheet`;
+    const input = Object.assign(document.createElement("input"), { id, type: "text", autocomplete: "off", spellcheck: false });
+    input.dataset.control = "new-sheet";
+    const create = Object.assign(document.createElement("button"), { type: "button", textContent: "Create" });
+    create.dataset.control = "create-sheet";
+    create.addEventListener("click", () => void this.makeCopy());
+    const cancel = Object.assign(document.createElement("button"), { type: "button", textContent: "Cancel" });
+    const row = document.createElement("div");
+    row.className = "page-row page-new-sheet";
+    row.hidden = true;
+    row.append(Object.assign(document.createElement("label"), { htmlFor: id, textContent: "New file" }), input, create, cancel);
+    const close = () => {
+      row.hidden = true;
+      this.shell.error.textContent = "";
+      this.sync();
+      this.copyBtn.focus();
+    };
+    cancel.addEventListener("click", close);
+    input.addEventListener("input", () => (this.shell.error.textContent = ""));
+    // (Enter and Escape are this row's, not the dialog's)
+    input.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" && e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === "Enter") void this.makeCopy();
+      else close();
+    });
+    this.naming = { row, input, create };
+    return fieldset(this.severalPages ? "Drawing sheet (every sheet has the same)" : "Drawing sheet", head, row, this.sheetNote, this.problem);
+  }
+
+  /** Ask what the project's copy of the drawing sheet shown is called. */
+  private nameCopy() {
+    const { name } = this.sheet;
+    const from = !name || name === NO_SHEET ? "drawing-sheet" : name.split("/").pop()!.replace(/\.kicad_wks$/i, "");
+    const taken = new Set(this.choices.projectSheets.map((p) => p.toLowerCase()));
+    let as = from;
+    for (let n = 2; taken.has(`${as}.kicad_wks`.toLowerCase()); n++) as = `${from}-${n}`;
+    this.naming.row.hidden = false;
+    this.naming.input.value = `${as}.kicad_wks`;
+    this.naming.input.focus();
+    this.naming.input.setSelectionRange(0, as.length);
+    this.sync();
+  }
+
+  /** The drawing sheet shown as a new file of the project, which is chosen then. */
+  private async makeCopy() {
+    const { input, create, row } = this.naming;
+    const { error } = this.shell;
+    const typed = input.value.trim().replace(/\.kicad_wks$/i, "");
+    error.textContent = !typed ? "Enter a name for the new file." : /[\\/:*?"<>|]|^\./.test(typed) ? "A file name can't start with a dot or have any of these: \\ / : * ? \" < > |" : "";
+    if (error.textContent) return input.focus();
+    const path = `${typed}.kicad_wks`;
+    create.disabled = true;
+    try {
+      const { file } = await this.request(this.sheet, true);
+      if (!file) throw new Error("The drawing sheet could not be read.");
+      if (!(await this.deps.project()!.create(path, file))) {
+        error.textContent = `The project already has a file named ${path}.`;
+        return input.focus();
+      }
+      this.choices.projectSheets = [...new Set([...this.choices.projectSheets, path])].sort();
+      row.hidden = true;
+      this.choose({ name: path });
+      this.sheetNote.textContent = `Added ${path} to the project. Choose OK to use it here.`;
+      this.sheetNote.hidden = false;
+      this.editBtn.focus();
+    } catch (err) {
+      error.textContent = (err as Error).message;
+    } finally {
+      create.disabled = false;
+    }
   }
 
   private menuButton(control: string, open: () => void) {
@@ -298,6 +397,9 @@ export class PageSettingsDialog {
     }
     this.sheetBtn.textContent = this.sheetTitle(this.sheet);
     this.sheetBtn.setAttribute("aria-label", `Drawing sheet: ${this.sheetBtn.textContent}`);
+    const own = !!this.deps.project() && this.choices.projectSheets.includes(this.sheet.name);
+    this.editBtn.hidden = !own;
+    this.copyBtn.hidden = own || !this.deps.project() || !this.naming.row.hidden;
     this.sheetNote.textContent = this.sheet.layout !== undefined ? `Will be saved in the ${this.target}, so it goes where the file goes.` : "";
     this.sheetNote.hidden = !this.sheetNote.textContent;
   }
@@ -398,6 +500,7 @@ export class PageSettingsDialog {
   /** @a paper: what the drawing sheet is drawn for, so the page gets it too. */
   private choose(choice: SheetChoice, paper?: { type: string; portrait: boolean }) {
     this.shell.error.textContent = "";
+    this.naming.row.hidden = true;
     this.sheet = choice;
     this.hovered = null;
     if (paper) this.state.paper = { ...paper };
@@ -418,8 +521,8 @@ export class PageSettingsDialog {
 
   // ---- The preview
 
-  private request(sheet: SheetChoice): Promise<PagePreview> {
-    const request: PagePreviewRequest = { state: this.state, drawing_sheet: sheet.name, layout: sheet.layout };
+  private request(sheet: SheetChoice, file = false): Promise<PagePreview> {
+    const request: PagePreviewRequest = { state: this.state, drawing_sheet: sheet.name, layout: sheet.layout, file };
     return this.target === "board"
       ? this.deps.client.request("sharedcopper.page.v1.Preview", request)
       : this.deps.client.request("sharedcopper.schpage.v1.Preview", { ...request, sheet: this.path });

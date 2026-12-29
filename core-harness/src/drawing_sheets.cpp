@@ -13,6 +13,7 @@
 #include <drawing_sheet/ds_painter.h>
 #include <embedded_files.h>
 #include <filename_resolver.h>
+#include <io/kicad/kicad_io_utils.h>
 #include <locale_io.h>
 #include <page_info.h>
 #include <pgm_base.h>
@@ -507,5 +508,16 @@ json SHAREDCOPPER::PagePreview( const PAGE_PREVIEW& aPreview )
 
     // Black, as the color of what shows it
     svg.Replace( wxS( "#000000" ), wxS( "currentColor" ) );
-    return { { "ok", true }, { "svg", utf8( svg ) }, { "problem", problem } };
+    json reply = { { "ok", true }, { "svg", utf8( svg ) }, { "problem", problem } };
+
+    if( aPreview.asFile )
+    {
+        wxString text;
+        model.SaveInString( &text );
+        std::string saved = utf8( text );
+        KICAD_FORMAT::Prettify( saved );
+        reply["file"] = saved;
+    }
+
+    return reply;
 }

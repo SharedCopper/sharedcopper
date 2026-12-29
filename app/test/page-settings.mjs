@@ -13,6 +13,8 @@
 //   W6  a drawing sheet from the computer is embedded in the schematic; a file that isn't one is refused
 //   W7  the project's drawing sheet replaced (Update Files): the open pages draw the new one
 //   W8  watching only: everything shown, no OK
+//   W10 Edit a Copy: a drawing sheet becomes the project's own file, opens in its editor in a new tab, and what is
+//       edited there is on the schematic
 //   W9  phone width (390 px): the dialog fits
 //
 //   node page-settings.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --templates <dir>
@@ -427,6 +429,52 @@ try {
         projectFile: JSON.parse(text(files, "complex_hierarchy.kicad_pro")).schematic.page_layout_descr_file === "kicad-embed://ours.kicad_wks",
       },
       { refused, kept, state: after.state.drawing_sheet, embedded: after.embeddedSheets, problem: after.problem },
+    );
+  }
+
+  if (runs("W10")) {
+    const seq = (await seqs(carol)).sch;
+    await openDialog(carol, "schematic");
+    await control(carol, "schematic", "title").fill("House style");
+    const none = await control(carol, "schematic", "edit-sheet").isVisible();
+    await control(carol, "schematic", "copy-sheet").click();
+    const offered = await control(carol, "schematic", "new-sheet").inputValue();
+    await control(carol, "schematic", "new-sheet").fill("a/b");
+    await carol.page.keyboard.press("Enter");
+    const refused = await carol.page.textContent(`${DLG.schematic} .dlg-error`);
+    await control(carol, "schematic", "new-sheet").fill("house");
+    await carol.page.screenshot({ path: join(out, "new-sheet.png") });
+    await control(carol, "schematic", "create-sheet").click();
+    await control(carol, "schematic", "edit-sheet").waitFor({ timeout: 20000 });
+    await carol.page.screenshot({ path: join(out, "edit-sheet.png") });
+    const [page] = await Promise.all([carol.ctx.waitForEvent("page"), control(carol, "schematic", "edit-sheet").click()]);
+    await page.waitForFunction(() => window.sharedcopperSheet, null, { timeout: 60000 });
+    const editor = { page, name: "Carol's editor" };
+    const at = await ev(editor, () => ({ path: location.pathname, items: window.sharedcopperSheet.painted().items.length, label: document.querySelector('#canvas-tools [data-control="page"]').textContent }));
+    await page.screenshot({ path: join(out, "editor.png") });
+    await ok(carol, "schematic");
+    await settled(carol);
+    const named = (await schPage(carol)).state.drawing_sheet;
+    const had = await canvas(carol, "sch");
+    await ev(editor, async () => {
+      const { session, client, refresh } = window.sharedcopperSheet;
+      await session.edit(() => client.request("sharedcopper.sheetdoc.v1.Edit", { op: "edit", add: [{ type: "rect", start: { x: 40, y: 40, corner: "lt" }, end: { x: 40, y: 40, corner: "rb" }, lineWidth: 2 }] }));
+      await refresh();
+    });
+    // (Written to the project some 20 s after the last edit)
+    let pixels = 0;
+    for (let i = 0; i < 45 && pixels <= SAME * 4; i++) {
+      await carol.page.waitForTimeout(1000);
+      pixels = await differs(carol, had, await canvas(carol, "sch"));
+    }
+    await page.close();
+    await openDialog(carol, "schematic");
+    const again = await control(carol, "schematic", "edit-sheet").isVisible();
+    await cancel(carol, "schematic");
+    step(
+      "W10 Edit a Copy: the default drawing sheet as the project's own file, in its editor in a new tab; the schematic follows the edits",
+      { none: none === false, offered: offered === "drawing-sheet.kicad_wks", refused: /name/.test(refused), address: at.path.endsWith("/-/drawing-sheets/house.kicad_wks"), items: at.items > 10, label: /landscape/.test(at.label), named: named === "house.kicad_wks", one: (await seqs(carol)).sch === seq + 1, follows: pixels > SAME * 4, again },
+      { offered, refused, at, named, pixels },
     );
   }
 
