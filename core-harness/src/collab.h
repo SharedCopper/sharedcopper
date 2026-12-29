@@ -18,6 +18,7 @@
 #ifndef SHAREDCOPPER_COLLAB_H
 #define SHAREDCOPPER_COLLAB_H
 
+#include <functional>
 #include <string>
 
 namespace SHAREDCOPPER
@@ -85,6 +86,9 @@ void        EditDragCancel( int aBoard );
 /// EditDragEnd returns the paste and the move as one group (the items added where they landed);
 /// EditDragCancel takes the copy away. @a aMode as EditPaste()'s. {"ok", "kiids"} or an error.
 std::string EditPasteDrag( int aBoard, const std::string& aText, double aX, double aY, const std::string& aMode );
+
+/// The drag half of EditPasteDrag(), of what @a aPlace puts on the board (it answers as EditPaste()).
+std::string EditPlaceDrag( int aBoard, const std::function<std::string()>& aPlace );
 
 /// Delete items (JSON array of KIIDs) as EDIT_TOOL::DeleteItems() does: a footprint's field is
 /// hidden, its text removed; returns the ops.

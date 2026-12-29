@@ -483,37 +483,9 @@
   overflow-wrap: anywhere;
 }
 
-.save-copy-list {
-  max-height: min(34vh, 260px);
-}
-
-.save-copy-fresh {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.save-copy-plus {
-  display: inline-flex;
-}
-
-.save-copy-plus svg {
-  width: 13px;
-  height: 13px;
-}
-
-.save-copy-new {
-  display: grid;
-  gap: 10px;
-}
-
 /* (Away from what is safe to press) */
 .lib-actions > .danger-hover {
   margin-left: auto;
-}
-
-.field input[aria-invalid="true"] {
-  border-color: var(--danger);
 }
 
 @media (pointer: coarse) {

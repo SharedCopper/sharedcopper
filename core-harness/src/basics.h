@@ -10,6 +10,8 @@
 
 #include <core/mirror.h>
 
+#include "design_blocks.h"
+
 #include <string>
 
 namespace SHAREDCOPPER
@@ -34,6 +36,18 @@ std::string EditCopy( int aBoard, const std::string& aKiidsJson );
 /// name. In the footprint editor what is pasted goes into the footprint, and @a aMode says what it is: "" a paste,
 /// "duplicate", or "increment" (a duplicate whose pads get the next numbers). {"ok", "ops", "kiids"}.
 std::string EditPaste( int aBoard, const std::string& aText, double aX, double aY, const std::string& aMode );
+
+/// A design block's layout to place (pcb_design_blocks.h).
+struct BLOCK_PLACE
+{
+    DESIGN_BLOCK_REF ref;
+    bool             group = false; ///< as one group, named after the block and linked to it
+};
+
+/// EditPaste() of a design block's layout, a whole board file: its top left item under the point, and its automatic net
+/// names renamed where the board has a net of that name, which is another part's. {..., "notice"?: some items were on
+/// layers this board doesn't have}.
+std::string EditPasteBlock( int aBoard, const std::string& aText, double aX, double aY, const BLOCK_PLACE& aBlock );
 } // namespace SHAREDCOPPER
 
 #endif

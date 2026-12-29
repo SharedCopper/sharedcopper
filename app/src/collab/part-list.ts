@@ -97,6 +97,12 @@ export class PartList<P extends ListedPart> {
     return this.parts[this.at] ?? null;
   }
 
+  /** Pick the first part listed that @a is says yes to. */
+  pick(is: (p: P) => boolean) {
+    const i = this.parts.findIndex(is);
+    if (i >= 0) this.pickAt(i);
+  }
+
   /** Search for what was typed now, not after the pause in typing. */
   settle() {
     if (this.timer) this.fill();

@@ -13,6 +13,7 @@
 #include <board.h>
 #include <board_commit.h>
 #include <footprint.h>
+#include <lib_id.h>
 #include <pcb_group.h>
 
 #include <nlohmann/json.hpp>
@@ -94,6 +95,18 @@ json idsOf( const std::vector<BOARD_ITEM*>& aItems )
     return ids;
 }
 
+
+/// The design block a group is linked to, "library:block"
+LIB_ID blockLink( const std::string& aId )
+{
+    const size_t colon = aId.find( ':' );
+
+    if( colon == std::string::npos )
+        return LIB_ID();
+
+    return LIB_ID( wxString::FromUTF8( aId.substr( 0, colon ) ), wxString::FromUTF8( aId.substr( colon + 1 ) ) );
+}
+
 } // namespace
 
 
@@ -130,7 +143,31 @@ std::string SHAREDCOPPER::EditGroup( int aBoard, const std::string& aAction, con
             groups.push_back( static_cast<PCB_GROUP*>( item ) );
     }
 
-    if( aAction == "group" )
+    const LIB_ID link = aAction == "block" ? blockLink( aName ) : LIB_ID();
+
+    if( aAction == "block" && !link.IsValid() )
+        return errorText( "no design block " + aName );
+
+    // PCB_EDIT_FRAME::SaveSelectionAsDesignBlock(), once it is saved
+    if( aAction == "block" && items.size() == 1 && groups.size() == 1 )
+    {
+        PCB_GROUP* group = groups.front();
+
+        r = PushEdit(
+                aBoard,
+                [&]( BOARD_COMMIT& c )
+                {
+                    if( group->HasDesignBlockLink() )
+                        return;
+
+                    stageGroup( c, group );
+                    group->SetDesignBlockLibId( link );
+                },
+                wxS( "Set Group Design Block Link" ) );
+
+        select.push_back( group );
+    }
+    else if( aAction == "group" || aAction == "block" )
     {
         for( BOARD_ITEM* item : items )
         {
@@ -138,12 +175,13 @@ std::string SHAREDCOPPER::EditGroup( int aBoard, const std::string& aAction, con
                 loose.push_back( item );
         }
 
-        if( loose.size() < 2 )
+        if( loose.size() < ( aAction == "block" ? 1 : 2 ) )
             return errorText( notice.empty() ? "Select two or more items to group." : notice );
 
         PCB_GROUP* group = InFootprintEditor( loose.front() ) ? new PCB_GROUP( board->GetFirstFootprint() )
                                                               : new PCB_GROUP( board );
-        group->SetName( wxString::FromUTF8( aName ) );
+        group->SetName( link.IsValid() ? link.GetUniStringLibItemName() : wxString::FromUTF8( aName ) );
+        group->SetDesignBlockLibId( link );
 
         for( BOARD_ITEM* item : loose )
         {

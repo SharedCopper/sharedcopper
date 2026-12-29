@@ -42,8 +42,8 @@ a `.zip` containing them. SharedCopper keeps what KiCad opens:
 
 - The `.kicad_pro` project file and every `.kicad_sch` sheet in the hierarchy.
 - The matching `.kicad_pcb` board file, if present.
-- The project's own symbol and footprint libraries, library tables (`sym-lib-table`, `fp-lib-table`), settings,
-  `.kicad_dru` custom rules, and drawing sheets.
+- The project's own symbol, footprint, and design block libraries, library tables (`sym-lib-table`, `fp-lib-table`,
+  `design-block-lib-table`), settings, `.kicad_dru` custom rules, and drawing sheets.
 
 Backups, generated outputs, and 3D model files are skipped. On the home page, each project card displays its sheet
 count, symbol count, and an expandable sheet hierarchy where every sheet links straight into that sheet.

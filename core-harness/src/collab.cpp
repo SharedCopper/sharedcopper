@@ -2543,9 +2543,19 @@ void SHAREDCOPPER::EditDragCancel( int aBoard )
 std::string SHAREDCOPPER::EditPasteDrag( int aBoard, const std::string& aText, double aX, double aY,
                                          const std::string& aMode )
 {
+    return EditPlaceDrag( aBoard,
+                          [&]()
+                          {
+                              return EditPaste( aBoard, aText, aX, aY, aMode );
+                          } );
+}
+
+
+std::string SHAREDCOPPER::EditPlaceDrag( int aBoard, const std::function<std::string()>& aPlace )
+{
     EditDragCancel( aBoard );
 
-    json pasted = json::parse( EditPaste( aBoard, aText, aX, aY, aMode ), nullptr, false );
+    json pasted = json::parse( aPlace(), nullptr, false );
 
     if( !pasted.is_object() || !pasted.value( "ok", false ) )
         return pasted.is_object() ? pasted.dump() : errorJson( "paste: no answer" );
@@ -2563,6 +2573,10 @@ std::string SHAREDCOPPER::EditPasteDrag( int aBoard, const std::string& aText, d
     json j;
     j["ok"] = true;
     j["kiids"] = pasted["kiids"];
+
+    if( pasted.contains( "notice" ) )
+        j["notice"] = pasted["notice"];
+
     return j.dump();
 }
 

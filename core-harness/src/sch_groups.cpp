@@ -11,6 +11,7 @@
 #include "sch_collab.h"
 #include "schematic.h"
 
+#include <lib_id.h>
 #include <sch_commit.h>
 #include <sch_group.h>
 #include <sch_screen.h>
@@ -83,6 +84,18 @@ std::vector<SCH_ITEM*> dissolve( SCH_COMMIT& aCommit, SCH_GROUP& aGroup, SCH_SCR
     return members;
 }
 
+
+/// The design block a group is linked to, "library:block"
+LIB_ID blockLink( const std::string& aId )
+{
+    const size_t colon = aId.find( ':' );
+
+    if( colon == std::string::npos )
+        return LIB_ID();
+
+    return LIB_ID( wxString::FromUTF8( aId.substr( 0, colon ) ), wxString::FromUTF8( aId.substr( colon + 1 ) ) );
+}
+
 } // namespace
 
 
@@ -129,7 +142,29 @@ std::string SHAREDCOPPER::SchEditGroup( int aSch, const std::string& aAction, co
         ops = SchPushCaptured( aSch, *commit, aMessage );
     };
 
-    if( aAction == "group" )
+    const LIB_ID link = aAction == "block" ? blockLink( aName ) : LIB_ID();
+
+    if( aAction == "block" && !link.IsValid() )
+        return errorText( "no design block " + aName );
+
+    // SCH_EDIT_FRAME::SaveSelectionAsDesignBlock(), once it is saved
+    if( aAction == "block" && items.size() == 1 && groups.size() == 1 )
+    {
+        SCH_GROUP* group = groups.front();
+
+        push( wxS( "Set Group Design Block Link" ),
+              [&]( SCH_COMMIT& c )
+              {
+                  if( group->HasDesignBlockLink() )
+                      return;
+
+                  stageGroup( c, group, screen );
+                  group->SetDesignBlockLibId( link );
+              } );
+
+        select.push_back( group );
+    }
+    else if( aAction == "group" || aAction == "block" )
     {
         for( SCH_ITEM* item : items )
         {
@@ -137,11 +172,12 @@ std::string SHAREDCOPPER::SchEditGroup( int aSch, const std::string& aAction, co
                 loose.push_back( item );
         }
 
-        if( loose.size() < 2 )
+        if( loose.size() < ( aAction == "block" ? 1 : 2 ) )
             return errorText( notice.empty() ? "Select two or more items to group." : notice );
 
         SCH_GROUP* group = new SCH_GROUP( screen );
-        group->SetName( wxString::FromUTF8( aName ) );
+        group->SetName( link.IsValid() ? link.GetUniStringLibItemName() : wxString::FromUTF8( aName ) );
+        group->SetDesignBlockLibId( link );
 
         push( wxS( "Group Items" ),
               [&]( SCH_COMMIT& c )

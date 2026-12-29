@@ -80,7 +80,9 @@ const PREVIEW_COLORS_DARK: Record<string, string> = {
   courtyard: "#ff26e2",
   fab: "#afafaf",
   back: "#4d7fc4",
+  inner: "#7fc87f",
   copper: "#c83434",
+  edge: "#d0d2cd",
   silk: "#f2eda1",
 };
 
@@ -88,14 +90,16 @@ const PREVIEW_COLORS_LIGHT: Record<string, string> = {
   courtyard: "#a82094",
   fab: "#606670",
   back: "#265eb2",
+  inner: "#3f8a3f",
   copper: "#c22a2a",
+  edge: "#5c5f58",
   silk: "#84680c",
 };
 
 const previewLight = () => document.getElementById("stage")?.dataset.theme === "light";
 
-/** Draw a footprint preview (polygons per layer class, nm) into a canvas, fitted. */
-export function drawPreview(canvas: HTMLCanvasElement, p: FootprintPreview | null) {
+/** Draw the preview of a footprint or a design block's layout (polygons per layer class, nm) into a canvas, fitted. */
+export function drawPreview(canvas: HTMLCanvasElement, p: Pick<FootprintPreview, "ok" | "bbox" | "layers"> | null) {
   const ctx = canvas.getContext("2d")!;
   const light = previewLight();
   const colors = light ? PREVIEW_COLORS_LIGHT : PREVIEW_COLORS_DARK;
@@ -105,7 +109,7 @@ export function drawPreview(canvas: HTMLCanvasElement, p: FootprintPreview | nul
   const [bx, by, bw, bh] = p.bbox;
   const k = Math.min((canvas.width * 0.85) / Math.max(bw, 1), (canvas.height * 0.85) / Math.max(bh, 1));
   const ox = canvas.width / 2 - (bx + bw / 2) * k, oy = canvas.height / 2 - (by + bh / 2) * k;
-  for (const cls of ["back", "copper", "fab", "silk", "courtyard"]) {
+  for (const cls of ["back", "inner", "copper", "fab", "silk", "courtyard", "edge"]) {
     const polys = p.layers[cls] ?? [];
     ctx.fillStyle = colors[cls] + (cls === "courtyard" || cls === "fab" ? "60" : "d0");
     for (const pts of polys) {

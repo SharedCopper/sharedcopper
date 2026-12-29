@@ -142,12 +142,16 @@
  *   nickname) -> path; libFootprintCatalog(sch, libRoot), footprintInfoRows(libDir) (fp_catalog.h);
  *   libDesignBlockCatalog(sch) (design_blocks.h)
  *
+ * Design blocks (design_blocks.h, pcb_design_blocks.h; a block is {"lib", "name"}): designBlockMeta(json) -> the text of
+ *   its .json, boardBlockText(h, kiidsJson) -> a layout's text, boardBlockPreview(sch, json),
+ *   editBlockDrag(h, sch, json, x, y) (its layout placed, as editPasteDrag)
+ *
  * Footprints from libraries (footprints.h; libraries are .pretty directories in the virtual FS):
  *   footprintPreview(libDir, name), editAddFootprint(h, libDir, name, x, y, optsJson) -> ops,
  *   editExchangeFootprints(h, libRoot, requestJson) -> ops (Change/Update Footprints),
  *   footprintInfo(h, kiidOrRef), footprintLibId(h, kiid), boardOutlineFromCourtyards(h, json) -> ops
  *
- * Groups (groups.h): editGroup(h, action, kiidsJson, name) -> ops ("group", "ungroup", "add", "remove")
+ * Groups (groups.h): editGroup(h, action, kiidsJson, name) -> ops ("group", "ungroup", "add", "remove", "block")
  *
  * Basics (basics.h): editRotate(h, kiidsJson, degrees), editFlip(h, kiidsJson) -> ops,
  *   editCopy(h, kiidsJson) -> {text}, editPaste(h, text, x, y, mode), editPasteDrag(h, text, x, y, mode) -> {kiids}
@@ -197,6 +201,7 @@
 #include "pcb_inspect.h"
 #include "item_properties.h"
 #include "pad_properties.h"
+#include "pcb_design_blocks.h"
 #include "pcb_drawing.h"
 #include "pcb_constraints.h"
 #include "pcb_measure.h"
@@ -557,6 +562,10 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "libFind", &SHAREDCOPPER::LibFind );
     emscripten::function( "libFootprintCatalog", &SHAREDCOPPER::LibFootprintCatalog );
     emscripten::function( "libDesignBlockCatalog", &SHAREDCOPPER::LibDesignBlockCatalog );
+    emscripten::function( "designBlockMeta", &SHAREDCOPPER::DesignBlockMeta );
+    emscripten::function( "boardBlockText", &SHAREDCOPPER::BoardBlockText );
+    emscripten::function( "boardBlockPreview", &SHAREDCOPPER::BoardBlockPreview );
+    emscripten::function( "editBlockDrag", &SHAREDCOPPER::EditBlockDrag );
     emscripten::function( "footprintInfoRows", &SHAREDCOPPER::FootprintInfoRows );
     emscripten::function( "fontIndex", &fontIndex );
 

@@ -638,7 +638,8 @@ export class LibraryTablesDialog {
         files.set(OVERRIDES, new TextEncoder().encode(JSON.stringify(this.overrides, null, 2)));
         expect[OVERRIDES] = this.overridesSha;
       }
-      if (!(side === "project" ? await this.saveProject(files, remove, expect) : await this.libraries.saveUser(files, remove, expect))) {
+      const saved = side === "project" ? this.libraries.saveProject(this.deps.project!.id, this.deps.user(), files, remove, expect) : this.libraries.saveUser(files, remove, expect);
+      if (!(await saved)) {
         this.show(side);
         this.refused(side);
         return false;
@@ -655,25 +656,6 @@ export class LibraryTablesDialog {
     this.side = side;
     this.tabs?.set(side);
     this.render();
-  }
-
-  /** One import of the project's files; false if its table changed since it was read. */
-  private async saveProject(files: Map<string, Bytes>, remove: string[], expect: Record<string, string | null>) {
-    const { id } = this.deps.project!;
-    const form = new FormData();
-    for (const [path, data] of files) form.append("files", new Blob([data]), path.split("/").at(-1));
-    form.append("paths", JSON.stringify([...files.keys()]));
-    form.append("remove", JSON.stringify(remove));
-    form.append("expect", JSON.stringify(expect));
-    form.append("author", this.deps.user());
-    const res = await fetch(`/api/projects/${encodeURIComponent(id)}/files`, { method: "POST", body: form });
-    const body = (await res.json().catch(() => ({}))) as { import?: number | null; files?: { path: string; action: string }[]; changed?: string[]; error?: string };
-    if (res.status === 409 && body.changed) return false;
-    if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
-    // (this page is told of it too, as everyone: libraries.ts takes it in once)
-    const changed = (body.files ?? []).filter((f) => f.action !== "unchanged").map((f) => f.path);
-    if (body.import && changed.length) await this.libraries.projectFilesChanged(id, { import: body.import, files: changed });
-    return true;
   }
 
   /** The table changed since it was read: take the new one, or replace it. */

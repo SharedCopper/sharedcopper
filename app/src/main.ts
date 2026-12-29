@@ -813,6 +813,7 @@ const collabPage: CollabPage = {
   coords,
   footprintLibraryPages: () => libraryPages("footprints", feedbackProject?.id),
   projectId: () => feedbackProject?.id,
+  manageBlockLibraries: () => manageLibraries?.("block"),
   layerVisibility,
   applyLayerVisibility,
   setLayersListener: (fn) => (onLayersChanged = fn),

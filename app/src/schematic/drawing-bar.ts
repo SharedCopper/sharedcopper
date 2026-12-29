@@ -40,6 +40,7 @@ const EDIT_ICONS: Record<keyof EditActions, IconName> = {
   copy: "copy",
   paste: "paste",
   duplicate: "duplicate",
+  designBlock: "designBlock",
   annotate: "annotate",
   syncPins: "syncPins",
   erc: "rulesCheck",
@@ -62,6 +63,7 @@ export interface EditActions {
   copy(): void;
   paste(): void;
   duplicate(): void;
+  designBlock(): void;
   annotate(): void;
   syncPins(): void;
   erc(): void;
@@ -81,7 +83,7 @@ export interface EditActions {
 
 /**
  * eeschema's edit actions next to the drawing tools (its top toolbar's): Cut, Copy, Paste and
- * Duplicate (with their keys), Annotate Schematic and Sync Sheet Pins. The phone's way to them.
+ * Duplicate (with their keys), Place Design Block, Annotate Schematic and Sync Sheet Pins. The phone's way to them.
  */
 export class EditBar {
   readonly el: HTMLDivElement;
@@ -97,6 +99,7 @@ export class EditBar {
       ["copy", "Copy", "Ctrl+C"],
       ["paste", "Paste", "Ctrl+V"],
       ["duplicate", "Duplicate", "Ctrl+D"],
+      ["designBlock", "Place Design Block", ""],
       ["annotate", "Annotate Schematic", ""],
       ["syncPins", "Sync Sheet Pins", ""],
       ["erc", "Electrical Rules Checker", ""],

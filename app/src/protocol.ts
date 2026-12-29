@@ -674,6 +674,8 @@ export interface SchSheetProps {
   file: string;
   link?: boolean;
   page?: string;
+  /** A new sheet that starts as a design block's. */
+  block?: DesignBlockPlacement;
 }
 
 /** The sheet dialog as it opens: the new sheet's name, file and page, and the sheet files the hierarchy has. */
@@ -1042,7 +1044,8 @@ export interface ActionItems {
   promoted?: boolean;
 }
 
-export type GroupAction = "group" | "ungroup" | "add" | "remove";
+/** "block": the items were saved as a design block, whose "library:name" is the group's name: they are linked to it. */
+export type GroupAction = "group" | "ungroup" | "add" | "remove" | "block";
 
 export type SelectionAction =
   | "move"
@@ -2860,6 +2863,51 @@ export interface DesignBlockCatalog {
 }
 export type DesignBlockRow = [string, string, string, boolean, boolean, Record<string, string>];
 
+/** A design block of the project's or the user's own libraries. */
+export interface DesignBlockRef {
+  lib: string;
+  name: string;
+}
+
+/** How a design block goes in (core-harness/src/design_blocks.h). */
+export interface DesignBlockPlacement extends DesignBlockRef {
+  /** As one group, linked to the block. */
+  group: boolean;
+  /** Its symbols keep their references, even where the schematic has them already. */
+  keepAnnotations?: boolean;
+}
+
+/** What a design block says about itself: the fields go on the sheet it is placed as, in this order. */
+export interface DesignBlockInfo {
+  name: string;
+  description: string;
+  keywords: string;
+  fields: [string, string][];
+}
+
+/** The text of a block's file made from a selection (or everything), the name it suggests, and the block a group that
+ *  was saved is linked to. */
+export type DesignBlockText = { ok: boolean; error?: string; text?: string; name?: string; block?: DesignBlockRef; fields?: [string, string][] };
+
+/** What a block's layout looks like (nm), as FootprintPreview's shapes. */
+export interface LayoutPreview {
+  ok: boolean;
+  error?: string;
+  bbox: [number, number, number, number];
+  layers: Record<string, number[][]>;
+  footprints: number;
+  copperLayers: number;
+}
+
+/** What a block's sheet looks like: an SVG in mm, and where on it the block is. */
+export interface SheetPreview {
+  ok: boolean;
+  error?: string;
+  svg: string;
+  bbox: [number, number, number, number];
+  symbols: number;
+}
+
 /** A library a command names: in the core, an official one to fetch, or missing (@a error says why). */
 export interface LibraryNeed {
   nickname: string;
@@ -3272,6 +3320,8 @@ export interface Requests {
     { text: string; x: number; y: number },
     SchSelectionResult & { items?: string[]; messages?: string[]; sheetsPasted?: boolean; error?: string },
   ];
+  /** A design block's sheet placed as Paste places its text. */
+  "sharedcopper.schclip.v1.Block": [DesignBlockPlacement & { x: number; y: number }, SchSelectionResult & { items?: string[]; messages?: string[]; error?: string }];
   "sharedcopper.schclip.v1.Duplicate": [{ x: number; y: number }, SchSelectionResult & { items?: string[]; error?: string }];
   /** eeschema's Annotate Schematic (core-harness/src/sch_hierarchy.h). */
   "sharedcopper.schannotate.v1.Defaults": [Record<string, never>, SchAnnotateOptions];
@@ -3422,7 +3472,9 @@ export interface Requests {
   "sharedcopper.edit.v1.Copy": [{ kiids: string[] }, { ok: boolean; error?: string; text: string; count: number }];
   "sharedcopper.edit.v1.Paste": [{ text: string; x: number; y: number; mode?: PasteMode }, EditResult & { kiids?: string[] }];
   /** Paste, the copy then following the pointer as a drag (edit.v1.DragMove / DragEnd / DragCancel): pcbnew's paste. */
-  "sharedcopper.edit.v1.PasteDrag": [{ text: string; x: number; y: number; mode?: PasteMode }, { ok: boolean; error?: string; kiids?: string[] }];
+  "sharedcopper.edit.v1.PasteDrag": [{ text: string; x: number; y: number; mode?: PasteMode }, { ok: boolean; error?: string; kiids?: string[]; notice?: string }];
+  /** A design block's layout placed as PasteDrag places a copy (core-harness/src/pcb_design_blocks.h). */
+  "sharedcopper.edit.v1.BlockDrag": [DesignBlockPlacement & { x: number; y: number }, { ok: boolean; error?: string; kiids?: string[]; notice?: string }];
   /**
    * pcbnew's Align / Distribute on KiCad's code (core-harness/src/placement.h), on the items
    * select.v1.ForAction "align" / "distribute" returned; (x, y) is the cursor, which picks the target.
@@ -3609,6 +3661,16 @@ export interface Requests {
   "sharedcopper.libs.v1.RowFor": [{ kind: TableKind; uri: string }, { ok: boolean; error?: string; row: LibraryTableRow }];
   "sharedcopper.libs.v1.Find": [{ kind: TableKind; nickname: string }, { ok: boolean; error?: string; path?: string; uri?: string; scope?: LibraryScope; official?: string }];
   "sharedcopper.libs.v1.DesignBlocks": [Record<string, never>, DesignBlockCatalog];
+  /**
+   * Design blocks (core-harness/src/design_blocks.h). Meta: the text of a block's .json (refused with why, as KiCad's
+   * dialog). Layout, Sheet: the text of a block's board or sheet file from the items (none: everything on the board, or
+   * the sheet shown). The previews draw a block of the libraries.
+   */
+  "sharedcopper.blocks.v1.Meta": [DesignBlockInfo, { ok: boolean; error?: string; text?: string }];
+  "sharedcopper.blocks.v1.Layout": [{ kiids: string[] }, DesignBlockText];
+  "sharedcopper.blocks.v1.Sheet": [{ kiids: string[] }, DesignBlockText];
+  "sharedcopper.blocks.v1.LayoutPreview": [DesignBlockRef, LayoutPreview];
+  "sharedcopper.blocks.v1.SheetPreview": [DesignBlockRef, SheetPreview];
   "sharedcopper.libs.v1.Footprints": [Record<string, never>, FootprintCatalog];
   "sharedcopper.libs.v1.Symbols": [Record<string, never>, SymbolCatalog];
   /** A footprint's preview, from the library its nickname means (an official one must be ensured). */

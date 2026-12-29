@@ -27,6 +27,8 @@ export interface InspectorActions {
   grouping: GroupingState & GroupingTool;
   /** eeschema's Change Symbol… / Update Symbol… (the dialog on the selection). */
   changeSymbols(mode: "change" | "update"): void;
+  /** Save the selection as a design block (collab/design-block-dialogs.ts). */
+  saveDesignBlock(): void;
   /** A symbol's footprint, picked in the chooser. */
   chooseFootprint: ChooseFootprint;
   /** The page of a library's symbol in the symbol editor, or null: the library isn't here. */
@@ -173,6 +175,12 @@ export class SchematicInspector {
       b.dataset.action = item.id;
       if (item.key) b.setAttribute("aria-keyshortcuts", item.key.replace("Ctrl", "Control").replace("Esc", "Escape"));
       b.addEventListener("click", () => void runGrouping(run.grouping, item.id));
+      buttons.append(b);
+    }
+    if (run.grouping.groups + run.grouping.loose > 0) {
+      const b = Object.assign(document.createElement("button"), { type: "button", textContent: "Save as Design Block…" });
+      b.dataset.action = "saveDesignBlock";
+      b.addEventListener("click", () => run.saveDesignBlock());
       buttons.append(b);
     }
     // (one item: its properties have the same switches, as eeschema's Properties panel)

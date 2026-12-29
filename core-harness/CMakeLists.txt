@@ -186,6 +186,7 @@ add_library( core_harness_sch STATIC
     src/sch_clipboard.cpp
     src/sch_collab.cpp
     src/sch_decoupling.cpp
+    src/sch_design_blocks.cpp
     src/decoupling_common.cpp
     src/embedded_piece.cpp
     src/project_pieces.cpp
@@ -294,6 +295,7 @@ add_library( core_harness_common STATIC
     src/mcad.cpp
     src/pad_properties.cpp
     src/pcb_constraints.cpp
+    src/pcb_design_blocks.cpp
     src/pcb_drawing.cpp
     src/pcb_measure.cpp
     src/pcb_exports.cpp

@@ -13,6 +13,8 @@ import type { CoreClient } from "../client";
 import type {
   ActionItems,
   ConstraintRow,
+  DesignBlockPlacement,
+  DesignBlockRef,
   EnteredGroup,
   FilterCategory,
   GroupAction,
@@ -563,6 +565,9 @@ export class SelectMoveTool implements ToolHandler {
     this.callbacks.onHold?.();
   }
 
+  /** After what follows the pointer is dropped: place another one (placeBlock()). */
+  private again: ((at: Point) => Promise<unknown>) | null = null;
+
   /** Items follow the pointer. */
   get holding() {
     return !!(this.drag || this.rdrag);
@@ -622,11 +627,15 @@ export class SelectMoveTool implements ToolHandler {
 
   private async dropKeyboardDrag(world: Point) {
     this.kbd = null;
+    const { again } = this;
+    this.again = null;
     await this.dragEnd(world);
+    await again?.(this.pointer);
   }
 
   private async cancelKeyboardDrag() {
     this.kbd = null;
+    this.again = null;
     const d = this.drag;
     if (d) {
       this.drag = null;
@@ -733,7 +742,19 @@ export class SelectMoveTool implements ToolHandler {
   async paste(at: Point = this.pointer, text?: string, mode: PasteMode = ""): Promise<{ ok: boolean; error?: string } | null> {
     if (this.drag || this.rdrag || this.kbd) return null;
     const t = await this.clipboardText(text);
-    if (!t) return null;
+    return t ? this.placing(at, "paste", (p) => this.core.request("sharedcopper.edit.v1.PasteDrag", { text: t, x: p.x, y: p.y, mode })) : null;
+  }
+
+  /** Place a design block's layout as a paste is placed; @a keep: another one after each, until Esc. */
+  async placeBlock(block: DesignBlockPlacement, keep: boolean, at: Point = this.pointer) {
+    if (this.drag || this.rdrag || this.kbd) return null;
+    const r = await this.placing(at, `place ${block.name}`, (p) => this.core.request("sharedcopper.edit.v1.BlockDrag", { ...block, x: p.x, y: p.y }));
+    if (r.ok && keep) this.again = (to) => this.placeBlock(block, keep, to);
+    return r;
+  }
+
+  /** What @a begin places at @a at follows the pointer from there. @a what: "paste", for "Can't paste". */
+  private async placing(at: Point, what: string, begin: (p: Point) => Promise<{ ok: boolean; error?: string; kiids?: string[]; notice?: string }>) {
     const p = { x: snap(at.x), y: snap(at.y) };
     // Set up now so pointer moves while the paste lands are kept; the drag's offsets are from p
     const d: MoveDrag = { start: p, kiids: [], box: [0, 0, 0, 0], began: Promise.resolve(false), dx: 0, dy: 0, hover: false };
@@ -743,13 +764,14 @@ export class SelectMoveTool implements ToolHandler {
     d.began = (async () => {
       let kiids: string[] = [];
       const r = await this.session.beginDrag(async () => {
-        const r = await this.core.request("sharedcopper.edit.v1.PasteDrag", { text: t, x: p.x, y: p.y, mode });
+        const r = await begin(p);
         kiids = r.kiids ?? [];
+        if (r.notice) this.callbacks.onMessage?.(r.notice);
         return r;
       });
       result = r;
       if (!r.ok) {
-        this.callbacks.onMessage?.(`Can't paste: ${r.error}`);
+        this.callbacks.onMessage?.(`Can't ${what}: ${r.error}`);
         if (this.drag === d) this.drag = null;
         this.kbd = null;
         return false;
@@ -840,6 +862,13 @@ export class SelectMoveTool implements ToolHandler {
     if (r.notice) this.callbacks.onMessage?.(r.notice);
     await this.select(r.kiids ?? []);
     return r;
+  }
+
+  /** The items @a kiids were saved as @a block: their group is linked to it. */
+  async linkBlock(kiids: string[], block: DesignBlockRef) {
+    const r = await this.session.edit(() => this.core.request("sharedcopper.edit.v1.Group", { action: "block", kiids, name: `${block.lib}:${block.name}` }));
+    if (!r.ok) this.callbacks.onMessage?.(r.error ?? "The group could not be linked to the design block.");
+    else await this.select(r.kiids ?? kiids);
   }
 
   /** Enter the selected group, as a double click on it does. */

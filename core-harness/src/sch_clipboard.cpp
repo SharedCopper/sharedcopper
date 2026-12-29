@@ -12,17 +12,21 @@
 
 #include "sch_clipboard.h"
 #include "sch_collab.h"
+#include "sch_design_blocks.h"
 #include "sch_drawing.h"
 #include "sch_selection.h"
 #include "sch_viewer.h"
 #include "schematic.h"
 
 #include <annotate_ops.h>
+#include <dialogs/dialog_paste_special.h>
 #include <eeschema_settings.h>
+#include <lib_id.h>
 #include <pgm_base.h>
 #include <reporter.h>
 #include <sch_base_frame.h>
 #include <sch_commit.h>
+#include <sch_group.h>
 #include <sch_screen.h>
 #include <sch_sheet.h>
 #include <sch_sheet_path.h>
@@ -33,6 +37,7 @@
 #include <tools/sch_edit_tool.h>
 #include <tools/sch_paste_ops.h>
 #include <tools/sch_selection_tool.h>
+#include <tools/sch_tool_utils.h>
 #include <view/view_controls.h>
 
 #include <wx/filename.h>
@@ -41,6 +46,7 @@
 
 #include <map>
 #include <memory>
+#include <optional>
 #include <vector>
 
 using json = nlohmann::json;
@@ -121,9 +127,85 @@ std::string doCopy( int aSch, const SHAREDCOPPER::SCH_TOOL_SET& t, double aX, do
 }
 
 
+/// A design block to place
+struct BLOCK_PLACE
+{
+    SHAREDCOPPER::DESIGN_BLOCK_REF ref;
+    bool                           group = false;
+    bool                           keepAnnotations = false;
+};
+
+
+/// Where a design block is held: designBlockAnchor() of sch_drawing_tools.cpp. A connection point keeps the pins on
+/// grid; the topmost, then leftmost one is the same on every placement.
+std::optional<VECTOR2I> blockAnchor( const std::vector<SCH_ITEM*>& aItems )
+{
+    std::optional<VECTOR2I> connection;
+    std::optional<VECTOR2I> position;
+
+    auto keep = []( std::optional<VECTOR2I>& aBest, const VECTOR2I& aPoint )
+    {
+        if( !aBest || aPoint.y < aBest->y || ( aPoint.y == aBest->y && aPoint.x < aBest->x ) )
+            aBest = aPoint;
+    };
+
+    for( SCH_ITEM* item : aItems )
+    {
+        if( item->Type() == SCH_GROUP_T )
+            continue;
+
+        for( const VECTOR2I& point : item->GetConnectionPoints() )
+            keep( connection, point );
+
+        keep( position, item->GetPosition() );
+    }
+
+    return connection ? connection : position;
+}
+
+
+/// SCH_DRAWING_TOOLS::ImportSheet() with what it loaded: as one group if asked, held by its anchor
+void takeBlock( SCHEMATIC& aSch, const SHAREDCOPPER::SCH_TOOL_SET& t, KIGFX::VIEW* aView, const BLOCK_PLACE& aBlock,
+                SCH_COMMIT& aCommit )
+{
+    SCH_SCREEN*            screen = aSch.CurrentSheet().LastScreen();
+    std::vector<SCH_ITEM*> top;
+
+    for( EDA_ITEM* item : t.sel->GetSelection() )
+        top.push_back( static_cast<SCH_ITEM*>( item ) );
+
+    if( aBlock.group && !top.empty() )
+    {
+        const LIB_ID link( wxString::FromUTF8( aBlock.ref.lib ), wxString::FromUTF8( aBlock.ref.name ) );
+        SCH_GROUP*   group = new SCH_GROUP( screen );
+
+        group->SetName( UniqueGroupName( screen, link.GetUniStringLibItemName() ) );
+        group->SetDesignBlockLibId( link );
+        t.sel->ClearSelection( true );
+
+        for( SCH_ITEM* item : top )
+        {
+            group->AddItem( item );
+
+            // (as the members of a pasted group: they are drawn with it as it moves)
+            aView->SetVisible( item );
+            aView->AddToPreview( item, false );
+        }
+
+        group->SetFlags( IS_NEW | IS_PASTED | IS_MOVING );
+        SchViewAddToScreen( aView, screen, group, screen );
+        aCommit.Added( group, screen );
+        t.sel->AddItemToSel( group );
+    }
+
+    if( std::optional<VECTOR2I> anchor = blockAnchor( FlattenGroups( EDA_ITEMS( top.begin(), top.end() ) ) ) )
+        t.sel->GetSelection().SetReferencePoint( *anchor );
+}
+
+
 /// Paste(): the content loaded, then the move of what was pasted.
 std::string doPaste( int aSch, const SHAREDCOPPER::SCH_TOOL_SET& t, const std::string& aContent, bool aDuplicate,
-                     double aX, double aY )
+                     double aX, double aY, const BLOCK_PLACE* aBlock = nullptr )
 {
     SCHEMATIC*         sch = SHAREDCOPPER::GetSchematic( aSch );
     EESCHEMA_SETTINGS* cfg = settings();
@@ -195,6 +277,16 @@ std::string doPaste( int aSch, const SHAREDCOPPER::SCH_TOOL_SET& t, const std::s
                    {
                        return true;
                    };
+
+    if( aBlock && aBlock->keepAnnotations )
+    {
+        host.pasteSpecial = []( PASTE_MODE& aMode )
+                            {
+                                aMode = PASTE_MODE::KEEP_ANNOTATIONS;
+                                return true;
+                            };
+    }
+
     host.clearSelection = [&]()
                           {
                               t.sel->ClearSelection( true );
@@ -220,6 +312,9 @@ std::string doPaste( int aSch, const SHAREDCOPPER::SCH_TOOL_SET& t, const std::s
         j["ops"] = json::array();
         return j.dump();
     }
+
+    if( aBlock )
+        takeBlock( *sch, t, view, *aBlock, *commit );
 
     json j = json::parse( SHAREDCOPPER::SchMoveBeginCommit( aSch, std::move( commit ), aX, aY ) );
 
@@ -298,6 +393,30 @@ std::string SHAREDCOPPER::SchClipboardDuplicate( int aSch, double aX, double aY 
 
     g_clipboards[aSch].duplicate = text;
     return doPaste( aSch, t, text, true, aX, aY );
+}
+
+
+std::string SHAREDCOPPER::SchBlockPlace( int aSch, const std::string& aJson, double aX, double aY )
+{
+    SCH_TOOL_SET t = SchTools( aSch );
+    const json   in = json::parse( aJson, nullptr, false );
+    BLOCK_PLACE  block;
+    std::string  text, err;
+
+    if( !t.sel || !t.move )
+        return R"({"ok":false,"error":"the schematic's tools need its viewer","ops":[]})";
+
+    if( !ParseDesignBlockRef( in, &block.ref ) )
+        err = "no design block";
+    else if( SchBlockContent( aSch, block.ref, &text, nullptr, &err ) )
+        err.clear();
+
+    if( !err.empty() )
+        return json{ { "ok", false }, { "error", err }, { "ops", json::array() } }.dump();
+
+    block.group = in.value( "group", false );
+    block.keepAnnotations = in.value( "keepAnnotations", false );
+    return doPaste( aSch, t, text, false, aX, aY, &block );
 }
 
 

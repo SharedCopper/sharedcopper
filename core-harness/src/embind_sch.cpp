@@ -45,7 +45,11 @@
  *   schMoveCancel(sch); schEditRotate(sch, clockwise, x, y), schEditMirror(sch, vertical, x, y),
  *   schEditDeleteSelection(sch, x, y) -> ops; schEditSwap(sch, kind, x, y), schEditToggleAttribute(sch,
  *   name, x, y) -> ops; schSelectionActions(sch) -> what the context menus offer
- *   schEditGroup(sch, action, kiidsJson, name) -> ops ("group", "ungroup", "add", "remove"; sch_groups.h)
+ *   schEditGroup(sch, action, kiidsJson, name) -> ops ("group", "ungroup", "add", "remove", "block"; sch_groups.h)
+ *
+ * Design blocks (sch_design_blocks.h): schBlockText(sch, kiidsJson) -> a block's schematic from a selection or the
+ *   sheet, schBlockPreview(sch, json) -> its SVG, schBlockPlace(sch, json, x, y) (its items placed, as
+ *   schClipboardPaste)
  *
  * Symbol edits (sch_symbol_edits.h): schChangeSymbolsInfo(sch, json), schChangeSymbols(sch, json) -> ops
  *   (Change Symbols / Update Symbols from Library), schEditSetPinAlt(sch, pinKiid, alt) -> ops,
@@ -107,6 +111,7 @@
 #include "project_sync.h"
 #include "sch_clipboard.h"
 #include "sch_collab.h"
+#include "sch_design_blocks.h"
 #include "sch_drawing.h"
 #include "sch_erc.h"
 #include "sch_exports.h"
@@ -380,6 +385,9 @@ EMSCRIPTEN_BINDINGS( kicad_web_sch )
     emscripten::function( "schClipboardCut", &SHAREDCOPPER::SchClipboardCut );
     emscripten::function( "schClipboardPaste", &SHAREDCOPPER::SchClipboardPaste );
     emscripten::function( "schClipboardDuplicate", &SHAREDCOPPER::SchClipboardDuplicate );
+    emscripten::function( "schBlockText", &SHAREDCOPPER::SchBlockText );
+    emscripten::function( "schBlockPreview", &SHAREDCOPPER::SchBlockPreview );
+    emscripten::function( "schBlockPlace", &SHAREDCOPPER::SchBlockPlace );
     emscripten::function( "schAnnotateDefaults", &SHAREDCOPPER::SchAnnotateDefaults );
     emscripten::function( "schAnnotate", &SHAREDCOPPER::SchAnnotate );
     emscripten::function( "schClearAnnotation", &SHAREDCOPPER::SchClearAnnotation );

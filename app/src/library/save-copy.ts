@@ -3,10 +3,8 @@
 // Save a Copy: the part shown, under a name of its choice, into another library of the project's or the user's own, or
 // into a new one. The server puts it there (server/src/library-parts.ts), so that library needn't be open anywhere.
 
-import { Segmented } from "../collab/controls";
 import { DialogShell } from "../collab/dialog-shell";
-import { breakable } from "../collab/part-list";
-import { iconSvg } from "../icons";
+import { LibraryPicker, refuseEntry } from "../collab/library-picker";
 import { api, h } from "../pages/ui";
 import { userLibrariesChanged } from "../libraries";
 import { openedFrom } from "../placed";
@@ -71,75 +69,17 @@ async function owners({ kind, repo, project, here }: SaveCopyDeps): Promise<Owne
   return [...found, user].filter((o) => o !== null);
 }
 
-function newIcon() {
-  const icon = h("span", { className: "save-copy-plus", "aria-hidden": "true" });
-  icon.innerHTML = iconSvg("plus");
-  return icon;
-}
-
-/** Where the last copy went ("<owner> <path>"), offered first next time. */
-const lastKey = (kind: LibraryPageKind) => `sharedcopper.saveCopy.${kind}`;
-
 export async function saveCopy(d: SaveCopyDeps, part: { name: string; text: () => Promise<string> }) {
   const all = await owners(d);
   if (!all.length) return d.status("Sign in to save a copy to your own libraries.");
-  const input = (value: string) => h("input", { type: "text", value, autocomplete: "off", spellcheck: "false" });
-  const name = input(part.name);
-  const created = input("");
-  const owner = new Segmented<string>("Available in", all.map((o) => [o.id, o.label]), all[0].id);
-  owner.el.classList.add("compact", "wrap");
-
-  // ---- The libraries, and a new one last
-  const places = [...all.flatMap((o) => o.libraries.map((path) => ({ owner: o, path }))), null];
-  let last = "";
-  try {
-    last = localStorage.getItem(lastKey(d.kind)) ?? "";
-  } catch {
-    // private window: nothing remembered
-  }
-  let at = Math.max(0, places.findIndex((p) => p && `${p.owner.id} ${p.path}` === last));
-  const fresh = h(
-    "div",
-    { className: "save-copy-new" },
-    h("label", { className: "field" }, h("span", { text: "Library name" }), created),
-    all.length > 1 ? h("div", { className: "field" }, h("span", { text: "Available in" }), owner.el) : false,
-  );
-  const options = places.map((p, i) =>
-    h(
-      "div",
-      { className: "sym-option", role: "option", id: `save-copy-${i}`, onclick: () => pick(i, true) },
-      p ? h("span", { className: "sym-name" }, ...breakable(libraryName(p.path))) : h("span", { className: "sym-name save-copy-fresh" }, newIcon(), "New library…"),
-      p && all.length > 1 && h("span", { className: "sym-descr", text: p.owner.label }),
-    ),
-  );
-  const list = h("div", { className: "sym-list save-copy-list", role: "listbox", tabindex: "0", "aria-label": "Library" }, ...options);
-  const pick = (i: number, chosen = false) => {
-    at = i;
-    options.forEach((o, n) => o.setAttribute("aria-selected", String(n === i)));
-    list.setAttribute("aria-activedescendant", options[i].id);
-    options[i].scrollIntoView({ block: "nearest" });
-    fresh.hidden = places[i] !== null;
-    if (chosen && !places[i]) created.focus();
-  };
-  list.addEventListener("keydown", (e) => {
-    const to: Record<string, number> = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: places.length - 1 };
-    if (to[e.key] === undefined || e.ctrlKey || e.metaKey || e.altKey) return;
-    e.preventDefault();
-    pick(Math.max(0, Math.min(places.length - 1, to[e.key])));
-  });
+  const name = h("input", { type: "text", value: part.name, autocomplete: "off", spellcheck: "false" });
+  const libraries = all.flatMap((o) => o.libraries.map((path) => ({ owner: o.id, name: libraryName(path), path })));
+  const picker = new LibraryPicker("save-copy", all, libraries, `sharedcopper.saveCopy.${d.kind}`);
+  const { created } = picker;
 
   // ---- Saving
   let opens = true;
-  /** Say why it isn't saved, at the entry it's about. @a suggested: that entry has a name now that would do. */
-  const refuse = (at: HTMLInputElement, why: string, suggested = false) => {
-    shell.error.textContent = why;
-    shell.error.classList.toggle("note", suggested);
-    if (!suggested) at.setAttribute("aria-invalid", "true");
-    at.setAttribute("aria-describedby", shell.error.id);
-    at.focus();
-    at.select();
-    return false;
-  };
+  const refuse = (at: HTMLInputElement, why: string, suggested = false) => refuseEntry(shell.error, at, why, suggested);
   // (What was wrong is over once it's typed again)
   const again = () => {
     for (const i of [name, created]) i.removeAttribute("aria-invalid");
@@ -149,10 +89,9 @@ export async function saveCopy(d: SaveCopyDeps, part: { name: string; text: () =
   const shell = new DialogShell("save-copy", "Save a Copy", "Save and Open", async () => {
     again();
     if (!name.value.trim()) return refuse(name, `The ${d.noun} needs a name.`);
-    const place = places[at];
-    const create = created.value.trim();
+    const { owner, place, create } = picker.picked;
     if (!place && !create) return refuse(created, "The new library needs a name.");
-    const to = place?.owner ?? all.find((o) => o.id === owner.get())!;
+    const to = all.find((o) => o.id === owner)!;
     const body = { kind: d.kind, name: name.value.trim(), text: await part.text(), author: await d.user(), ...(place ? { path: place.path } : { create }) };
     let saved: { path: string; name: string };
     try {
@@ -163,11 +102,7 @@ export async function saveCopy(d: SaveCopyDeps, part: { name: string; text: () =
       name.value = body.free;
       return refuse(name, `${message} You can use ${body.free}.`, true);
     }
-    try {
-      localStorage.setItem(lastKey(d.kind), `${to.id} ${saved.path}`);
-    } catch {
-      // private window: not remembered
-    }
+    picker.remember(to.id, saved.path);
     if (!to.id) userLibrariesChanged();
     d.status(`Saved ${saved.name} in ${libraryName(saved.path)}`);
     const url = to.url(saved.path, saved.name);
@@ -179,9 +114,9 @@ export async function saveCopy(d: SaveCopyDeps, part: { name: string; text: () =
   shell.error.id = "save-copy-error";
   const stay = h("button", { type: "button", text: "Save", onclick: () => ((opens = false), shell.form.requestSubmit()) });
   shell.ok.before(stay);
-  shell.body.append(h("label", { className: "field" }, h("span", { text: "Name" }), name), h("div", { className: "field" }, h("span", { text: "Library" }), list), fresh);
+  shell.body.append(h("label", { className: "field" }, h("span", { text: "Name" }), name), ...picker.el);
   shell.dialog.addEventListener("close", () => shell.dialog.remove());
   shell.open();
-  pick(at);
+  picker.start();
   name.select();
 }

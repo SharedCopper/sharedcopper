@@ -15,7 +15,7 @@ import type { PresenceState } from "../collab/protocol";
 import { CollabSession } from "../collab/session";
 import { followViewOnly } from "../collab/view-only";
 import { colorFor } from "../collab/identity";
-import type { CanvasTheme, ItemInfo, LibraryKind, Renderer, SchAnnotateOptions, SheetInfo, TableKind } from "../protocol";
+import type { CanvasTheme, DesignBlockRef, ItemInfo, LibraryKind, Renderer, SchAnnotateOptions, SheetInfo, TableKind } from "../protocol";
 import type { BoardView, RendererInfo } from "../view";
 import type { ThemeController } from "../theme";
 import { ViewStateController, viewStateStore, type SchematicView } from "../viewstate";
@@ -34,6 +34,8 @@ import { FieldsPanel } from "./fields-panel";
 import { UpdatePcbPanel, UpdateSchematicPanel } from "./update-panel";
 import { SchematicFilterPanel } from "./filter-panel";
 import { SchematicInspector } from "./inspector";
+import { DesignBlockChooser, saveDesignBlock, type BlockDialogDeps } from "../collab/design-block-dialogs";
+import { DesignBlockLibrary } from "../collab/design-blocks";
 import { footprintFieldChooser } from "../collab/footprint-chooser";
 import { FootprintLibrary } from "../collab/footprints";
 import { GroupHint } from "../collab/groups";
@@ -279,6 +281,7 @@ export async function openProject(opts: {
     toggleAttribute: (name) => tools.toggleAttribute(name),
     grouping: tools,
     changeSymbols: (mode) => void changeSymbols?.show(mode),
+    saveDesignBlock: () => void saveDesignBlock(blockDialogs),
     chooseFootprint: footprintFieldChooser(footprintLibrary, () => opts.libraryEditor.footprint),
     symbolPage: async ({ lib, name }, kiid) => {
       const href = await symbols.pageOf(opts.libraryEditor.symbol, lib, name);
@@ -420,6 +423,31 @@ export async function openProject(opts: {
     void d.open();
     return d;
   };
+  // Place Design Block, and Save as Design Block: a block's sheet
+  const blockDialogs: BlockDialogDeps = {
+    library: new DesignBlockLibrary({ core: client, project: { id: project.id, readOnly: () => session.readOnly }, user: () => opts.user }),
+    half: "sheet",
+    sources: () => {
+      if (session.readOnly) return [];
+      const kiids = [...tools.selection];
+      const read = (kiids: string[]) => client.request("sharedcopper.blocks.v1.Sheet", { kiids });
+      return [
+        ...(kiids.length ? [{ label: "Selection", read: () => read(kiids), link: (b: DesignBlockRef) => tools.linkBlock(kiids, b) }] : []),
+        { label: "This Sheet", read: () => read([]) },
+      ];
+    },
+    manage: () => void manageLibraries("block"),
+    locked: () => (session.readOnly ? "You can view this project but not change it." : ""),
+    status: opts.status,
+  };
+  const blockChooser = new DesignBlockChooser(blockDialogs);
+  const placeDesignBlock = async () => {
+    const pick = await blockChooser.choose();
+    if (!pick) return;
+    const { as, keep, ...block } = pick;
+    if (as === "sheet") await tools.drawing.placeBlockSheet(block, keep);
+    else await tools.placeBlock(block, keep);
+  };
   // KiCad 10's design variants: the project's, and the one this browser shows
   const variants = new VariantsPanel(
     {
@@ -456,6 +484,7 @@ export async function openProject(opts: {
     copy: () => void tools.copy(false),
     paste: () => void tools.paste(),
     duplicate: () => void tools.duplicate(),
+    designBlock: () => void placeDesignBlock(),
     annotate: () => void annotatePanel.toggle(),
     syncPins: () => void sheetPins.toggle(),
     erc: () => void ercPanel.toggle(),
@@ -743,6 +772,8 @@ export async function openProject(opts: {
     /** pcbnew's Update PCB from Schematic and eeschema's Update Schematic from PCB. */
     updatePcb,
     manageLibraries,
+    /** Place Design Block's dialog. */
+    blockChooser,
     updateSch,
     /** eeschema's Assign Footprints (CvPcb). */
     footprints,

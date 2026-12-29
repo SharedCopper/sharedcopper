@@ -67,6 +67,8 @@ export interface ContextMenuDeps {
     push(kiid: string): void;
   };
   openAddFootprint(): void;
+  /** Save the selection as a design block (design-block-dialogs.ts). */
+  saveDesignBlock(): void;
   openChangeFootprint(target: ItemInfo | ItemInfo[]): void;
   updateFootprint(kiid: string): void;
   /** The link to the selected footprint in its library's editor, or null. */
@@ -96,6 +98,8 @@ export interface ContextMenuDeps {
    */
   restoreToVersion(what: { area: [number, number, number, number] } | { kiids: string[] }): void;
 }
+
+const SAVE_BLOCK: MenuItem = { id: "save-block", label: "Save as Design Block…", icon: "designBlock" };
 
 /** The menus' history entries: the last box selection's area, and the selection (top-level items). */
 function historyItems(tool: SelectMoveTool, selected: ItemInfo[]): MenuItem[] {
@@ -243,6 +247,7 @@ export class BoardContextMenu {
       { id: "position-menu", label: "Position", icon: "position", submenu: positionMenuItems() },
       { id: "create-array", label: "Create Array…", key: "Ctrl+T", accel: "", icon: "array" },
       ...groupingMenu(tool),
+      ...(isTop ? [SAVE_BLOCK] : []),
     );
     if (isTop) {
       items.push({
@@ -374,6 +379,7 @@ export class BoardContextMenu {
       { id: "position-menu", label: "Position", icon: "position", submenu: positionMenuItems() },
       { id: "create-array", label: "Create Array…", key: "Ctrl+T", accel: "", icon: "array" },
       ...groupingMenu(this.deps.tool),
+      SAVE_BLOCK,
     );
     if (selected.some((i) => i.stitch?.member)) items.push("separator", { id: "stitch-exclude-multi", label: "Exclude From Stitching", icon: "trash" });
     if (selected.some((i) => !i.stitch?.member && i.stitch?.hasExclusions))
@@ -628,6 +634,9 @@ export class BoardContextMenu {
     const { tool, view } = this.deps;
     if (this.deps.constraints.choose(id) || runGrouping(tool, id)) return;
     switch (id) {
+      case "save-block":
+        this.deps.saveDesignBlock();
+        return;
       case "props":
         // pcbnew: a pad's Properties is its Pad Properties dialog
         if (target && !Array.isArray(target) && target.class === "PAD") this.deps.pads.open(target.kiid);

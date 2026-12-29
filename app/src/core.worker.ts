@@ -271,6 +271,10 @@ interface KiCadCore {
   libFind(kind: string, sch: number, libRoot: string, nickname: string): string;
   libFootprintCatalog(sch: number, libRoot: string): string;
   libDesignBlockCatalog(sch: number): string;
+  designBlockMeta(json: string): string;
+  boardBlockText(board: number, kiidsJson: string): string;
+  boardBlockPreview(sch: number, json: string): string;
+  editBlockDrag(board: number, sch: number, json: string, x: number, y: number): string;
   libSymbolCatalog(sch: number, libRoot: string): string;
   /** Not in kicad-web-board, which has no schematic half: only that keeps what it read of a library. */
   libFilesChanged?(): void;
@@ -435,6 +439,9 @@ interface KiCadCore {
   schClipboardCopy(sch: number, x: number, y: number): string;
   schClipboardCut(sch: number, x: number, y: number): string;
   schClipboardPaste(sch: number, text: string, x: number, y: number): string;
+  schBlockText(sch: number, kiidsJson: string): string;
+  schBlockPreview(sch: number, json: string): string;
+  schBlockPlace(sch: number, json: string, x: number, y: number): string;
   schClipboardDuplicate(sch: number, x: number, y: number): string;
   schAnnotateDefaults(sch: number): string;
   schAnnotate(sch: number, json: string): string;
@@ -1290,6 +1297,9 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   "sharedcopper.schclip.v1.Paste"({ text, x, y }) {
     return schEdit((c, s) => c.schClipboardPaste(s, text, x, y));
   },
+  "sharedcopper.schclip.v1.Block"({ x, y, ...block }) {
+    return schEdit((c, s) => c.schBlockPlace(s, JSON.stringify(block), x, y));
+  },
   "sharedcopper.schclip.v1.Duplicate"({ x, y }) {
     return schEdit((c, s) => c.schClipboardDuplicate(s, x, y));
   },
@@ -1461,6 +1471,9 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
   "sharedcopper.edit.v1.PasteDrag"({ text, x, y, mode = "" }) {
     return edit((c, b) => c.editPasteDrag(b, text, x, y, mode));
+  },
+  "sharedcopper.edit.v1.BlockDrag"({ x, y, ...block }) {
+    return edit((c, b) => c.editBlockDrag(b, sch, JSON.stringify(block), x, y));
   },
   "sharedcopper.edit.v1.Align"({ kiids, mode, x, y }) {
     return edit((c, b) => c.editAlign(b, JSON.stringify(kiids), mode, x, y));
@@ -1810,6 +1823,21 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
   "sharedcopper.libs.v1.DesignBlocks"() {
     return JSON.parse(need().libDesignBlockCatalog(sch));
+  },
+  "sharedcopper.blocks.v1.Meta"(meta) {
+    return JSON.parse(need().designBlockMeta(JSON.stringify(meta)));
+  },
+  "sharedcopper.blocks.v1.Layout"({ kiids }) {
+    return JSON.parse(need().boardBlockText(needBoard(), JSON.stringify(kiids)));
+  },
+  "sharedcopper.blocks.v1.Sheet"({ kiids }) {
+    return JSON.parse(need().schBlockText(needSch(), JSON.stringify(kiids)));
+  },
+  "sharedcopper.blocks.v1.LayoutPreview"(block) {
+    return JSON.parse(need().boardBlockPreview(sch, JSON.stringify(block)));
+  },
+  "sharedcopper.blocks.v1.SheetPreview"(block) {
+    return JSON.parse(need().schBlockPreview(needSch(), JSON.stringify(block)));
   },
   "sharedcopper.fplib.v1.Preview"({ lib, name }) {
     const preview = JSON.parse(need().footprintPreview(libPath("footprint", lib), name)) as FootprintPreview;

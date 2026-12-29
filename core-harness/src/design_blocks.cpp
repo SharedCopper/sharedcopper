@@ -9,11 +9,15 @@
 
 #include <design_block.h>
 #include <design_block_io.h>
+#include <eda_group.h>
 #include <ki_exception.h>
 #include <string_utils.h>
 
 #include <algorithm>
+#include <fstream>
 #include <memory>
+#include <set>
+#include <sstream>
 #include <vector>
 
 using json = nlohmann::ordered_json;
@@ -39,6 +43,45 @@ std::string checkLibrary( const std::string& aPath )
     std::string err;
     SHAREDCOPPER::DesignBlockRows( aPath, &err );
     return err;
+}
+
+
+/// The folder of a block's library, or empty with @a aError
+std::string libraryPath( int aSch, const std::string& aLib, std::string* aError )
+{
+    SHAREDCOPPER::LIBRARIES tables( SHAREDCOPPER::LIB_KIND::DESIGN_BLOCK, SHAREDCOPPER::LibProject( aSch ), std::string() );
+    wxString                why;
+    std::string             path = tables.Path( wx( aLib ), &why );
+
+    if( path.empty() )
+        *aError = why.IsEmpty() ? "There is no design block library '" + aLib + "' here." : utf8( why );
+
+    return path;
+}
+
+
+/// Why a block can't have this name, or empty. A block is a folder and files of its name, which have to be good on
+/// every system a project is opened on.
+std::string badName( const std::string& aName )
+{
+    const wxString name = wx( aName );
+
+    if( name.IsEmpty() )
+        return "A design block must have a name.";
+
+    for( wxUniChar c : name )
+    {
+        if( c.GetValue() < ' ' || wxString( wxS( "\\/:*?\"<>|" ) ).Find( c ) != wxNOT_FOUND )
+        {
+            return "A design block's name can't contain "
+                   + ( c.GetValue() < ' ' ? std::string( "control characters" ) : "'" + utf8( wxString( c ) ) + "'" ) + ".";
+        }
+    }
+
+    if( name.StartsWith( wxS( "." ) ) || name.EndsWith( wxS( "." ) ) )
+        return "A design block's name can't start or end with a period.";
+
+    return "";
 }
 
 
@@ -132,4 +175,124 @@ std::string SHAREDCOPPER::LibDesignBlockCatalog( int aSch )
     out["libs"] = std::move( libs );
     out["tableErrors"] = std::move( errors );
     return out.dump();
+}
+
+
+std::string SHAREDCOPPER::DesignBlockMeta( const std::string& aJson )
+{
+    auto refuse = []( const std::string& aWhy )
+    {
+        return json{ { "ok", false }, { "error", aWhy } }.dump();
+    };
+
+    const json in = json::parse( aJson, nullptr, false );
+
+    if( !in.is_object() )
+        return refuse( "bad design block" );
+
+    if( std::string why = badName( in.value( "name", "" ) ); !why.empty() )
+        return refuse( why );
+
+    json                  fields = json::object();
+    std::set<std::string> seen;
+
+    // DIALOG_DESIGN_BLOCK_PROPERTIES::TransferDataFromGrid(): a field has a name, and no other the same one
+    for( const json& field : in.value( "fields", json::array() ) )
+    {
+        if( !field.is_array() || field.size() != 2 || !field[0].is_string() || !field[1].is_string() )
+            return refuse( "bad design block field" );
+
+        const std::string name = field[0].get<std::string>();
+
+        if( name.empty() )
+            return refuse( "Fields must have a name." );
+
+        if( !seen.insert( name ).second )
+            return refuse( "There are two fields named '" + name + "'." );
+
+        fields[name] = field[1];
+    }
+
+    json meta = json::object();
+    meta["description"] = in.value( "description", "" );
+    meta["keywords"] = in.value( "keywords", "" );
+    meta["fields"] = std::move( fields );
+    return json{ { "ok", true }, { "text", meta.dump( 0 ) } }.dump();
+}
+
+
+bool SHAREDCOPPER::ParseDesignBlockRef( const nlohmann::json& aJson, DESIGN_BLOCK_REF* aRef )
+{
+    if( !aJson.is_object() || !aJson.contains( "lib" ) || !aJson["lib"].is_string() || !aJson.contains( "name" )
+        || !aJson["name"].is_string() )
+    {
+        return false;
+    }
+
+    aRef->lib = aJson["lib"].get<std::string>();
+    aRef->name = aJson["name"].get<std::string>();
+    return !aRef->lib.empty() && badName( aRef->name ).empty();
+}
+
+
+bool SHAREDCOPPER::DesignBlockText( int aSch, const DESIGN_BLOCK_REF& aRef, const std::string& aExt,
+                                    std::string* aText, std::string* aError )
+{
+    const std::string lib = libraryPath( aSch, aRef.lib, aError );
+
+    if( lib.empty() )
+        return false;
+
+    std::ifstream in( lib + "/" + aRef.name + ".kicad_block/" + aRef.name + "." + aExt, std::ios::binary );
+
+    if( !in )
+    {
+        *aError = "The design block '" + aRef.name + "' has no "
+                  + ( aExt == "kicad_pcb" ? std::string( "layout." ) : std::string( "schematic." ) );
+        return false;
+    }
+
+    std::ostringstream text;
+    text << in.rdbuf();
+    *aText = text.str();
+    return true;
+}
+
+
+void SHAREDCOPPER::DescribeBlockGroup( const EDA_GROUP& aGroup, nlohmann::json* aReply )
+{
+    if( !aGroup.GetName().IsEmpty() )
+        ( *aReply )["name"] = std::string( aGroup.GetName().utf8_str() );
+
+    if( const LIB_ID& id = aGroup.GetDesignBlockLibId(); id.IsValid() )
+    {
+        ( *aReply )["block"] = { { "lib", std::string( id.GetLibNickname().c_str() ) },
+                                 { "name", std::string( id.GetLibItemName().c_str() ) } };
+    }
+}
+
+
+json SHAREDCOPPER::DesignBlockFields( int aSch, const DESIGN_BLOCK_REF& aRef )
+{
+    json              fields = json::array();
+    std::string       err;
+    const std::string lib = libraryPath( aSch, aRef.lib, &err );
+
+    if( lib.empty() )
+        return fields;
+
+    try
+    {
+        DESIGN_BLOCK_IO               io;
+        std::unique_ptr<DESIGN_BLOCK> block( io.DesignBlockLoad( wx( lib ), wx( aRef.name ), true ) );
+
+        for( const auto& [name, value] : block->GetFields() )
+            fields.push_back( json::array( { utf8( name ), utf8( value ) } ) );
+    }
+    catch( const IO_ERROR& )
+    {
+        // (its file can't be read: the block has no fields)
+    }
+
+    return fields;
 }

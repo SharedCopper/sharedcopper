@@ -12,6 +12,7 @@
 
 #include "sch_drawing.h"
 #include "sch_collab.h"
+#include "sch_design_blocks.h"
 #include "sch_selection.h"
 #include "sch_symbols.h"
 #include "sch_viewer.h"
@@ -22,6 +23,7 @@
 #include <pgm_base.h>
 #include <project.h>
 #include <sch_commit.h>
+#include <sch_group.h>
 #include <sch_sheet.h>
 #include <wildcards_and_files_ext.h>
 #include <wx_filename.h>
@@ -42,6 +44,7 @@
 #include <tools/sch_edit_tool.h>
 #include <tools/sch_line_wire_bus_tool.h>
 #include <tools/sch_selection_tool.h>
+#include <tools/sch_tool_utils.h>
 #include <view/view_controls.h>
 
 #include <nlohmann/json.hpp>
@@ -559,9 +562,10 @@ bool checkSheetProps( SCHEMATIC& aSch, SCH_SHEET* aSheet, const json& aProps, wx
 /// What the sheet dialog then does to the new sheet (checked by checkSheetProps()): its file (a new
 /// one, InitSheetScreen(), or the one it links to, with the symbol and sheet instances eeschema adds
 /// for the new sheet path, staged so they travel as edits of those items), its name and file name,
-/// and its page.
+/// and its page. A design block's sheet (@a aBlock: its text) starts as the block's, with its fields.
 void applySheetProps( SCHEMATIC& aSch, SCH_SHEET* aSheet, SCH_COMMIT& aCommit, const json& aProps,
-                      const wxString& aRelative, const wxString& aAbsolute, SCH_SCREEN* aUse )
+                      const wxString& aRelative, const wxString& aAbsolute, SCH_SCREEN* aUse,
+                      const std::string& aBlock )
 {
     SCH_SHEET_PATH& currentSheet = aSch.CurrentSheet();
     SCH_SHEET_LIST  fullHierarchy = aSch.Hierarchy();
@@ -598,6 +602,53 @@ void applySheetProps( SCHEMATIC& aSch, SCH_SHEET* aSheet, SCH_COMMIT& aCommit, c
 
         sheetHierarchy.AddNewSymbolInstances( currentSheet, aSch.Project().GetProjectName() );
         sheetHierarchy.AddNewSheetInstances( currentSheet, fullHierarchy.GetLastVirtualPageNumber() );
+    }
+    else if( !aBlock.empty() )
+    {
+        const int                      handle = SHAREDCOPPER::SchHandleOf( &aSch );
+        SCH_SCREEN*                    parent = currentSheet.LastScreen();
+        const wxString                 project = aSch.Project().GetProjectName();
+        SHAREDCOPPER::DESIGN_BLOCK_REF ref;
+
+        aSheet->SetFileName( aRelative );
+        SHAREDCOPPER::SchAttachSheetFile(
+                handle, aSheet, parent,
+                json{ { relativeName( aSch, aAbsolute ), SHAREDCOPPER::SchBase64Encode( aBlock ) } }.dump() );
+
+        // Its symbols' instances, wherever the sheet it is placed on is used
+        SCH_SHEET_LIST sheetHierarchy( aSheet );
+        SCH_SHEET_LIST parents = fullHierarchy.FindAllSheetsForScreen( parent );
+        int            page = fullHierarchy.GetLastVirtualPageNumber();
+
+        for( const SCH_SHEET_PATH& path : parents )
+        {
+            sheetHierarchy.AddNewSymbolInstances( path, project );
+            sheetHierarchy.AddNewSheetInstances( path, page++ );
+        }
+
+        if( SHAREDCOPPER::ParseDesignBlockRef( aProps["block"], &ref ) )
+        {
+            for( const auto& field : SHAREDCOPPER::DesignBlockFields( handle, ref ) )
+            {
+                std::vector<SCH_FIELD>& fields = aSheet->GetFields();
+                fields.emplace_back( aSheet, FIELD_T::SHEET_USER, wxString::FromUTF8( field[0].get<std::string>() ) );
+                fields.back().SetText( wxString::FromUTF8( field[1].get<std::string>() ) );
+                fields.back().SetTextPos( aSheet->GetPosition() );
+                fields.back().SetVisible( false );
+            }
+
+            // DrawSheet(): the sheet in a group of its own, which holds the link to the block
+            if( aProps["block"].value( "group", false ) )
+            {
+                const LIB_ID link( wxString::FromUTF8( ref.lib ), wxString::FromUTF8( ref.name ) );
+                SCH_GROUP*   group = new SCH_GROUP( parent );
+
+                group->SetName( UniqueGroupName( parent, link.GetUniStringLibItemName() ) );
+                group->SetDesignBlockLibId( link );
+                group->AddItem( aSheet );
+                aCommit.Add( group, parent );
+            }
+        }
     }
     else
     {
@@ -1087,14 +1138,47 @@ std::string SHAREDCOPPER::SchDrawSheetPlace( int aSch, const std::string& aProps
         return j.dump();
     }
 
+    // A design block placed as a sheet of its own: the new file starts as the block's
+    std::string blockText;
+    bool        keepAnnotations = false;
+
+    if( props.contains( "block" ) && !use )
+    {
+        DESIGN_BLOCK_REF ref;
+
+        if( !ParseDesignBlockRef( props["block"], &ref ) )
+            error = "no design block";
+        else if( SchBlockContent( aSch, ref, nullptr, &blockText, &error ) )
+            keepAnnotations = props["block"].value( "keepAnnotations", false );
+
+        if( !error.empty() )
+        {
+            json j = stateJson( aSch );
+            j["ok"] = false;
+            j["error"] = error;
+            j["ops"] = json::array();
+            return j.dump();
+        }
+    }
+
     std::unique_ptr<SCH_COMMIT> commit = SchMakeCaptureCommit( aSch );
+    EESCHEMA_SETTINGS*          cfg = settings();
+    const bool                  automatic = cfg && cfg->m_AnnotatePanel.automatic;
+
+    // DrawSheet() annotates the new sheet's symbols, unless they keep their references
+    if( cfg && keepAnnotations )
+        cfg->m_AnnotatePanel.automatic = false;
 
     bool placed = t.draw->HostSheetPlace( commit.get(),
                                           [&]( SCH_SHEET* aSheet )
                                           {
-                                              applySheetProps( *sch, aSheet, *commit, props, relative, absolute, use );
+                                              applySheetProps( *sch, aSheet, *commit, props, relative, absolute, use,
+                                                               blockText );
                                               return true;
                                           } );
+
+    if( cfg )
+        cfg->m_AnnotatePanel.automatic = automatic;
 
     json ops = placed ? SchPushCaptured( aSch, *commit, wxS( "Draw Sheet" ) ) : json::array();
 

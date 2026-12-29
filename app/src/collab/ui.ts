@@ -9,6 +9,7 @@ import type { CoreClient } from "../client";
 import type {
   FieldChange,
   FootprintExchangeRequest,
+  DesignBlockRef,
   ItemInfo,
   PcbDrawToolName,
   PcbFindShown,
@@ -57,6 +58,8 @@ import { ChangeFootprintDialog } from "./exchange-dialog";
 import { FootprintChooser } from "./footprint-chooser";
 import { FootprintLibrary, PlaceTool } from "./footprints";
 import { footprintsPlaced } from "./footprints-placed";
+import { DesignBlockChooser, saveDesignBlock, type BlockDialogDeps } from "./design-block-dialogs";
+import { DesignBlockLibrary } from "./design-blocks";
 import { GroupHint, groupingKey } from "./groups";
 import { HistoryPanel } from "./history-panel";
 import { McadPanel } from "./mcad-panel";
@@ -132,6 +135,8 @@ export interface CollabPage {
   footprintLibraryPages(): LibraryPages;
   /** The project the board is in. */
   projectId(): string | undefined;
+  /** Manage Design Block Libraries (nothing on a board alone). */
+  manageBlockLibraries(): void;
   /** Layer and object visibility by key (canonical layer name, or "object:<name>"). */
   layerVisibility(): Record<string, boolean>;
   applyLayerVisibility(saved: Record<string, boolean>): Promise<void>;
@@ -983,6 +988,40 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   };
   $("add-footprint").addEventListener("click", () => void openChooser());
 
+  // Place Design Block, and Save as Design Block: a block's layout
+  const blockDialogs: BlockDialogDeps = {
+    library: new DesignBlockLibrary({
+      core: page.client,
+      get project() {
+        const id = page.projectId();
+        return id === undefined ? null : { id, readOnly: () => session.readOnly };
+      },
+      user: () => name,
+    }),
+    half: "layout",
+    sources: () => {
+      if (session.readOnly) return [];
+      const kiids = tool.selectedItems.filter((i) => !i.parent).map((i) => i.kiid);
+      const read = (kiids: string[]) => page.client.request("sharedcopper.blocks.v1.Layout", { kiids });
+      return [
+        ...(kiids.length ? [{ label: "Selection", read: () => read(kiids), link: (b: DesignBlockRef) => tool.linkBlock(kiids, b) }] : []),
+        { label: "Whole Board", read: () => read([]) },
+      ];
+    },
+    manage: page.manageBlockLibraries,
+    locked: () => (session.readOnly ? "You can view this board but not change it." : ""),
+    status: page.status,
+  };
+  let blockChooser: DesignBlockChooser | null = null;
+  const placeDesignBlock = async () => {
+    const pick = await (blockChooser ??= new DesignBlockChooser(blockDialogs)).choose();
+    if (!pick) return;
+    setTool("select");
+    const { lib, name, group, keep } = pick;
+    const r = await tool.placeBlock({ lib, name, group }, keep, page.coords.last ?? tool.pointer);
+    if (r?.ok) page.status(`Placing ${lib}:${name}: click to place (R rotate, F flip, Esc ${keep ? "when done" : "cancel"})`);
+  };
+
   // ---- pcbnew's drawing tools (lines, arcs, rectangles, circles, polygons, curves): the toolbar's
   // Draw menu, their keys, and the hint card over the canvas while one runs
   // pcbnew's Measure tool (Ctrl+Shift+M): the ruler is this page's only
@@ -1079,13 +1118,19 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       label: "Draw",
       returnFocus: drawBtn,
       // (pcbnew's Place menu: the constraints follow the drawing tools)
-      items: [...toolMenuItems(toolName === "draw" ? drawing.state.tool : ""), "separator", constraintMenu(constraints.state, false)],
+      items: [
+        ...toolMenuItems(toolName === "draw" ? drawing.state.tool : ""),
+        "separator",
+        { id: "design-block", label: "Design Block…", icon: "designBlock" },
+        constraintMenu(constraints.state, false),
+      ],
       onChoose: (id) => {
         done();
         if (id.startsWith("constraint")) {
           if (id.startsWith("constraint:") && toolName !== "select") setTool("select");
           constraints.choose(id);
         } else if (id === "importGraphics") void importDialog.open();
+        else if (id === "design-block") void placeDesignBlock();
         else startDrawing(id as PcbDrawToolName);
       },
       onCancel: done,
@@ -1301,6 +1346,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       push: (kiid) => padActions.openPush(kiid),
     },
     openAddFootprint: () => void openChooser(),
+    saveDesignBlock: () => void saveDesignBlock(blockDialogs),
     openChangeFootprint: (target) => void exchangeDialog.open(target),
     updateFootprint: (kiid) => void updateFootprintById(kiid),
     libraryPage: () => inspector.libraryPage,
@@ -2160,6 +2206,8 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     fplib,
     placeTool,
     openChooser,
+    /** Place Design Block's dialog, once it was opened. */
+    blockChooser: () => blockChooser,
     fillAll,
     zoneInfo: (kiid: string) => page.client.request("sharedcopper.zone.v1.Info", { kiid }).then((r) => r.info),
     selectZone: (kiid: string) => tool.select([kiid]),

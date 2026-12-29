@@ -433,6 +433,41 @@ a footprint that isn't on the board yet.
 To fix that, add the library under **This Project** with the same nickname. ERC and DRC read only the project's
 libraries and KiCad's, so everyone gets the same results.
 
+## Design blocks
+
+A design block is a piece of a design to use again: part of a schematic, its board layout, or both. Blocks are kept in
+design block libraries, in the project (**This Project**) or with your account (**All My Projects**), like symbols and
+footprints. KiCad comes with none.
+
+### Save a design block
+
+1. Select the items on a sheet or a board, right-click, and choose **Save as Design Block…**. On a sheet, the button is
+   also in the **Selection** group of the right dock. To save a whole sheet or board, or if nothing is selected, use
+   **Save as Design Block…** in the **Place Design Block** dialog.
+2. Give it a name and choose a library, or **New library…**. The description and keywords help to find it later.
+3. Click **Save**.
+
+To give a block both a schematic and a layout, save the one, then save the other under the same name (**Add to Block**).
+Saving the same half again replaces it (**Replace**); blocks you already placed don't change.
+
+### Place a design block
+
+1. On a schematic, click **Place Design Block** in the toolbar. On a board, choose **Design Block…** in the **Draw**
+   menu.
+2. Search, and pick a block to see it. A schematic places a block's schematic, and a board its layout.
+3. Under **Place as**, choose **Group** to keep its items together, or **Separate Items**. On a schematic, **Sheet**
+   places it as a hierarchical sheet of its own.
+4. Click **Place**, then click where it goes. **Place more than one** gives you another after each, until you press
+   `Esc`.
+
+Symbols get new reference designators, unless **Keep reference designators** is on.
+
+To change a block's name, description, keywords, or the fields its sheet gets, pick it and click **Edit Details…**.
+**Delete…** removes it from its library; what was placed from it stays.
+
+To add a library from desktop KiCad (a `.kicad_blocks` folder), use **Manage Design Block Libraries…** in the `⋯`
+(**More actions**) menu.
+
 ## Paths that work here
 
 A path can name a library in the project (`${KIPRJMOD}/…`), in your own libraries (`${SHAREDCOPPER_USER_LIBS}/…`), or in

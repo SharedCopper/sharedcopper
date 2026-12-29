@@ -77,6 +77,16 @@ export function officialNicknames(rules: OfficialLibraries, names: string[]) {
   return out;
 }
 
+/** Files to save, as the server takes them; @a expect: files as they were when the changes were made. */
+function saveForm(files: Map<string, Uint8Array<ArrayBuffer>>, remove: string[], expect: Record<string, string | null>) {
+  const form = new FormData();
+  for (const [path, data] of files) form.append("files", new Blob([data]), path.split("/").at(-1));
+  form.append("paths", JSON.stringify([...files.keys()]));
+  form.append("remove", JSON.stringify(remove));
+  form.append("expect", JSON.stringify(expect));
+  return form;
+}
+
 /** One of the signed-in user's library files (server/src/user-libs.ts). */
 interface UserFile {
   path: string;
@@ -200,12 +210,7 @@ export class PageLibraries {
    * changed since (in another tab), and nothing was saved.
    */
   async saveUser(files: Map<string, Uint8Array<ArrayBuffer>>, remove: string[], expect: Record<string, string | null>): Promise<boolean> {
-    const form = new FormData();
-    for (const [path, data] of files) form.append("files", new Blob([data]), path.split("/").at(-1));
-    form.append("paths", JSON.stringify([...files.keys()]));
-    form.append("remove", JSON.stringify(remove));
-    form.append("expect", JSON.stringify(expect));
-    const res = await fetch("/api/me/libraries", { method: "POST", body: form });
+    const res = await fetch("/api/me/libraries", { method: "POST", body: saveForm(files, remove, expect) });
     const body = (await res.json().catch(() => ({}))) as { files?: UserFile[]; error?: string };
     if (res.status === 409) return false;
     if (!res.ok || !body.files) throw new Error(body.error ?? `HTTP ${res.status}`);
@@ -214,6 +219,20 @@ export class PageLibraries {
     if (unknown) await this.refreshUser();
     else await this.takeUser(body.files, files);
     this.channel.postMessage("changed");
+    return true;
+  }
+
+  /** Save library files of the project @a id, by @a author: one import. False as saveUser(). */
+  async saveProject(id: string, author: string, files: Map<string, Uint8Array<ArrayBuffer>>, remove: string[], expect: Record<string, string | null>): Promise<boolean> {
+    const form = saveForm(files, remove, expect);
+    form.append("author", author);
+    const res = await fetch(`/api/projects/${encodeURIComponent(id)}/files`, { method: "POST", body: form });
+    const body = (await res.json().catch(() => ({}))) as { import?: number | null; files?: { path: string; action: string }[]; changed?: string[]; error?: string };
+    if (res.status === 409 && body.changed) return false;
+    if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
+    // (this page is told of it too, as everyone: projectFilesChanged() takes it in once)
+    const changed = (body.files ?? []).filter((f) => f.action !== "unchanged").map((f) => f.path);
+    if (body.import && changed.length) await this.projectFilesChanged(id, { import: body.import, files: changed });
     return true;
   }
 

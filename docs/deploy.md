@@ -936,8 +936,8 @@ Files edited in desktop KiCad go into a live project as edits via `POST /api/pro
   schematic and the board. The board's design rules and net classes take effect immediately (DRC, the router, and
   everyone's pages), recorded and restorable like any edit.
 - **`.kicad_pcb`**: one op group on the board, as with sheets.
-- **Libraries, library tables, and settings** (`.kicad_sym`, `.pretty/*.kicad_mod`, `sym-lib-table`, `fp-lib-table`,
-  `.kicad_dru`, and similar): replace the project's files. Every version is kept (`blobs/<sha256>`), and the import log
+- **Libraries, library tables, and settings** (`.kicad_sym`, `.pretty/*.kicad_mod`, `.kicad_blocks/`, `sym-lib-table`,
+  `fp-lib-table`, `design-block-lib-table`, `.kicad_dru`, and similar): replace the project's files. Every version is kept (`blobs/<sha256>`), and the import log
   (`GET /api/projects/<id>/imports`) records which import placed each version and the document versions it created: a
   version's libraries are those of the newest import at or below it. Open pages take changed libraries and library
   tables in as they are; for anything else they reload once their own edits reach the server.

@@ -18,6 +18,7 @@ import type { CollabSession } from "../collab/session";
 import { Segmented } from "../collab/controls";
 import { MoveQueue } from "../collab/route";
 import type {
+  DesignBlockPlacement,
   SchDrawResult,
   SchDrawSheetResult,
   SchDrawToolName,
@@ -58,6 +59,14 @@ export const DRAW_TOOLS: { tool: SchDrawToolName; label: string; key: string }[]
 /** Tools whose first click (or key) brings an item to place: a dialog or the chooser first. */
 const LABEL_TOOLS: SchDrawToolName[] = ["label", "globalLabel", "hierLabel", "classLabel", "text", "symbol", "power"];
 
+/** The sheet dialog's defaults for a design block's sheet: its name, and a file the project doesn't have. */
+export function blockSheet(name: string, defaults: SchSheetDefaults): SchSheetDefaults {
+  const taken = new Set(defaults.files.map((f) => f.toLowerCase()));
+  let file = `${name}.kicad_sch`;
+  for (let n = 2; taken.has(file.toLowerCase()); n++) file = `${name}_${n}.kicad_sch`;
+  return { ...defaults, name, file };
+}
+
 export class SchematicDrawing {
   state: SchDrawResult = { ok: true, tool: "", drawing: false, placing: false, lineMode: "90" };
   /** The last pointer position on the canvas (world nm). */
@@ -68,6 +77,8 @@ export class SchematicDrawing {
   readonly sheetDialog: SheetDialog;
   /** eeschema's symbol chooser (power symbols only for P): the pick, or null (the page sets it). */
   chooseSymbol: ((power: boolean) => Promise<SchSymbolPick | null>) | null = null;
+  /** The design block the next sheet starts as (placeBlockSheet()). */
+  private block: { block: DesignBlockPlacement; keep: boolean } | null = null;
   /** The session holds back others' edits while a line chain or a label is in progress. */
   private held = false;
   private readonly motions: MoveQueue;
@@ -97,6 +108,7 @@ export class SchematicDrawing {
       await this.motions.flush();
       const r = await this.core.request("sharedcopper.schdraw.v1.Tool", { tool });
       await this.release();
+      this.block = null;
       this.publish(r);
       if (tool) this.core.notify("sharedcopper.schdraw.v1.Motion", { x: this.pointer.x, y: this.pointer.y, snap: true });
       return r;
@@ -157,6 +169,13 @@ export class SchematicDrawing {
     await this.setTool(tool);
     if (tool === "wire" || tool === "bus" || tool === "lines" || tool === "sheet" || LABEL_TOOLS.includes(tool))
       await this.serial(() => this.begin(at, true, props));
+  }
+
+  /** The sheet tool, for a sheet that starts as the design block @a block's: where it goes, then its dialog. @a keep:
+   *  another one after each. */
+  async placeBlockSheet(block: DesignBlockPlacement, keep: boolean) {
+    await this.setTool("sheet");
+    this.block = { block, keep };
   }
 
   /** A key while a drawing tool is active; true if taken. */
@@ -221,17 +240,20 @@ export class SchematicDrawing {
     if (!r.needProps || !r.defaults) return;
     let error = "";
     let props: SchSheetProps | null = null;
+    const block = this.block?.block;
+    const defaults = block ? blockSheet(block.name, r.defaults) : r.defaults;
     for (;;) {
-      props = await this.sheetDialog.ask(r.defaults, props, error);
+      props = await this.sheetDialog.ask(defaults, props, error);
       if (!props) {
         const c = await this.core.request("sharedcopper.schdraw.v1.Cancel", {});
         await this.release();
         this.publish(c);
         return;
       }
-      const placed = await this.core.request("sharedcopper.schdraw.v1.SheetPlace", props);
+      const placed = await this.core.request("sharedcopper.schdraw.v1.SheetPlace", block ? { ...props, block } : props);
       if (placed.ok) {
         await this.after(placed);
+        if (this.block && !this.block.keep) void this.setTool("");
         return;
       }
       error = placed.error ?? "The sheet cannot be placed.";

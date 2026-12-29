@@ -39,6 +39,10 @@ std::string SchClipboardPaste( int aSch, const std::string& aText, double aX, do
 /// connection point nearest the pointer under the pointer, following it as Paste's.
 std::string SchClipboardDuplicate( int aSch, double aX, double aY );
 
+/// Place a design block's schematic (sch_design_blocks.h) as SchClipboardPaste() places its text, held by its top left
+/// connection. @a aJson: {"lib", "name", "group": bool (one group, linked to the block), "keepAnnotations": bool}.
+std::string SchBlockPlace( int aSch, const std::string& aJson, double aX, double aY );
+
 /// The schematic goes: forget what was copied from it.
 void SchClipboardForget( int aSch );
 } // namespace SHAREDCOPPER

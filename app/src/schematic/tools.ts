@@ -15,6 +15,8 @@ import type { CoreClient } from "../client";
 import { TextClipboard } from "../clipboard";
 import type {
   EditResult,
+  DesignBlockPlacement,
+  DesignBlockRef,
   EnteredGroup,
   GroupAction,
   SchAttribute,
@@ -96,6 +98,8 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
   moving: { kind: "key" | "drag"; moves: MoveQueue; began: Promise<boolean>; from: Point } | null = null;
   /** eeschema's drawing tools (drawing.ts). */
   readonly drawing: SchematicDrawing;
+  /** After what follows the pointer is dropped: place another one (placeBlock()). */
+  private again: (() => unknown) | null = null;
   /** The items of `moving` follow the pointer (the core took them up). */
   holding = false;
   /** The modifiers the selection box in progress began with (modsOf), or null. */
@@ -377,6 +381,12 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
     await this.startPasteMove((at) => this.core.request("sharedcopper.schclip.v1.Duplicate", { x: at.x, y: at.y }));
   }
 
+  /** Place a design block's sheet as a paste is placed; @a keep: another one after each, until Esc. */
+  async placeBlock(block: DesignBlockPlacement, keep: boolean) {
+    const placed = await this.startPasteMove((at) => this.core.request("sharedcopper.schclip.v1.Block", { ...block, x: at.x, y: at.y }));
+    if (placed && keep) this.again = () => this.placeBlock(block, keep);
+  }
+
   private async startPasteMove(begin: (at: Point) => Promise<SchSelectionResult & { error?: string; messages?: string[] }>) {
     if (this.moving) return;
     // eeschema's paste leaves the drawing tool it was in
@@ -389,6 +399,8 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
   async finishMove() {
     const m = this.moving;
     if (!m) return;
+    const { again } = this;
+    this.again = null;
     this.moving = null;
     this.holding = false;
     this.events.onHold?.();
@@ -400,11 +412,13 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
       this.publish(r);
       return r;
     });
+    again?.();
   }
 
   async cancelMove() {
     const m = this.moving;
     if (!m) return;
+    this.again = null;
     this.moving = null;
     this.holding = false;
     this.events.onHold?.();
@@ -518,6 +532,13 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
     if (r.notice) this.events.onMessage?.(r.notice);
     await this.select(r.kiids ?? []);
     return r;
+  }
+
+  /** The items @a kiids were saved as @a block: their group is linked to it. */
+  async linkBlock(kiids: string[], block: DesignBlockRef) {
+    const r = await this.session.edit(() => this.core.request("sharedcopper.schedit.v1.Group", { action: "block", kiids, name: `${block.lib}:${block.name}` }));
+    if (!r.ok) this.events.onMessage?.(r.error ?? "The group could not be linked to the design block.");
+    else await this.select(r.kiids ?? kiids);
   }
 
   /** Enter the selected group, as a double click on it does. */

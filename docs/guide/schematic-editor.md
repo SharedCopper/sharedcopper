@@ -110,6 +110,8 @@ when you link an existing file, confirm with **Link to This File**.
   labels with its sheet pins. Add missing sheet pins, rename or match shapes, remove unmatched pins or labels, or place
   a matching hierarchical label inside the sub-sheet.
 
+To reuse part of a schematic, on a sheet of its own or not, see [Design blocks](libraries.md#design-blocks).
+
 ## Annotate Schematic
 
 Click **Annotate Schematic** in the schematic toolbar to open the **Annotate Schematic** panel:
