@@ -8,9 +8,11 @@
  * so the core sees the scene KiCad's 3D viewer would.
  *
  *   convert(modelPath, outDir) -> JSON {"ok", "scene" (file name written in outDir), "error"?}
+ *   sceneGlb(scenePath) -> Uint8Array   such a scene as binary glTF, for the browser's 3D view (model_glb.h)
  *   setEnv(name, value)
  */
 
+#include "model_glb.h"
 #include "model_scenes.h"
 
 #include <plugins/3d/model_import_internal.h>
@@ -19,12 +21,14 @@
 #include <plugins/3dapi/ifsg_api.h>
 
 #include <emscripten/bind.h>
+#include <emscripten/val.h>
 #include <nlohmann/json.hpp>
 #include <wx/filename.h>
 #include <wx/init.h>
 #include <wx/log.h>
 
 #include <cstdlib>
+#include <stdexcept>
 #include <string>
 
 using json = nlohmann::json;
@@ -86,6 +90,22 @@ std::string convert( const std::string& aModel, const std::string& aOutDir )
 }
 
 
+emscripten::val sceneGlb( const std::string& aScene )
+{
+    static wxInitializer wx;
+    std::string          err;
+    std::string          glb = SHAREDCOPPER::SceneGlb( aScene, &err );
+
+    if( glb.empty() )
+        throw std::runtime_error( "sceneGlb: " + err );
+
+    // (copied out of the wasm heap: the view dies with glb)
+    return emscripten::val::global( "Uint8Array" )
+            .new_( emscripten::val( emscripten::typed_memory_view(
+                    glb.size(), reinterpret_cast<const uint8_t*>( glb.data() ) ) ) );
+}
+
+
 void setEnv( const std::string& aName, const std::string& aValue )
 {
     setenv( aName.c_str(), aValue.c_str(), 1 );
@@ -97,5 +117,6 @@ void setEnv( const std::string& aName, const std::string& aValue )
 EMSCRIPTEN_BINDINGS( kicad_web_models )
 {
     emscripten::function( "convert", &convert );
+    emscripten::function( "sceneGlb", &sceneGlb );
     emscripten::function( "setEnv", &setEnv );
 }

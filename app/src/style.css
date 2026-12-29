@@ -1514,15 +1514,14 @@ body:not(.collab) .inspector {
   display: none;
 }
 
-/* The canvas not shown keeps its size under the one shown, so switching never resizes either */
-.stages[data-mode="board"] > .sch-stage,
-.stages[data-mode="sch"] > #stage {
+/* The canvas not shown keeps its size under the one shown, so switching never resizes either (views.ts) */
+.stages > .stage.stage-under {
   position: absolute;
   inset: 0;
   visibility: hidden;
 }
 
-.stages[data-mode="split"] > .sch-stage {
+.stages[data-mode="split"] > .stage:not(#stage) {
   border-left: 2px solid var(--border);
 }
 
@@ -1819,6 +1818,20 @@ body.project:not(.showing-board) #selection-panel {
   display: none;
 }
 
+/* With only the 3D view shown, the canvas's own tools and layers have nothing to work on; Undo and what is about a
+   part stay */
+body:not(.showing-3d) #view3d-panel,
+body:not(.only-3d) .hints-3d,
+body.only-3d #tool-hints,
+body.only-3d .collab-tools > :not(.icon-actions),
+body.only-3d #route-panel,
+body.only-3d #zone-panel,
+body.only-3d #layers-panel,
+body.only-3d #display-panel,
+body.only-3d #selection-panel {
+  display: none;
+}
+
 /* ---- Footer Status Bar ---- */
 
 .statusbar {
@@ -1914,7 +1927,17 @@ body.project:not(.showing-board) #selection-panel {
   display: none !important;
 }
 
-.layers-section.collapsed {
+/* (Beside the 3D view's settings the dock scrolls, so that some layers always show) */
+body.showing-3d .right-dock {
+  overflow-y: auto;
+}
+
+body.showing-3d .layers-section {
+  flex-shrink: 0;
+  flex-basis: 240px;
+}
+
+.dock-section.layers-section.collapsed {
   flex: 0 0 auto;
 }
 

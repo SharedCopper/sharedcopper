@@ -45,6 +45,7 @@
         <div id="view-switch" class="segmented view-switch" role="radiogroup" aria-label="View" hidden>
           <button type="button" role="radio" data-mode="board" aria-checked="false" tabindex="-1">Board</button>
           <button type="button" role="radio" data-mode="sch" aria-checked="true" tabindex="0">Schematic</button>
+          <button type="button" role="radio" data-mode="3d" aria-checked="false" tabindex="-1" aria-keyshortcuts="Alt+3">3D</button>
           <button type="button" role="radio" data-mode="split" class="split-mode" aria-checked="false" tabindex="-1">Split</button>
         </div>
         <span id="presence-pill" class="presence-pill" hidden title="Live session & collaborators">
@@ -505,6 +506,7 @@
           <div id="sch-canvas" class="sch-canvas"></div>
           <div id="sch-draw-hint" class="sch-draw-hint" aria-live="polite" hidden></div>
         </section>
+        <section class="stage" id="stage-3d" aria-label="3D view" hidden></section>
       </div>
 
       <aside class="right-dock" id="right-dock" aria-label="Layers and Selection">
@@ -517,6 +519,13 @@
           <section id="sch-props" class="sch-props" aria-label="Properties" hidden></section>
           <div class="dock-subhead" id="sch-filter-title">Selection Filter</div>
           <div id="sch-filter" class="chips" role="group" aria-labelledby="sch-filter-title"></div>
+        </div>
+
+        <div id="view3d-panel" class="dock-section view3d-panel">
+          <div class="dock-head">
+            <h2>3D view</h2>
+          </div>
+          <div id="view3d-options" class="display-options"></div>
         </div>
 
         <div id="layers-panel" class="dock-section layers-section">
@@ -591,6 +600,7 @@
       <span id="status" class="status">Starting KiCad…</span>
       <a id="status-back" class="status-back" href="/" hidden>All boards</a>
       <span id="tool-hints" class="tool-hints"></span>
+      <span class="tool-hints hints-3d">Drag to turn · Right-drag to move · Scroll to zoom · F flip · Home default view</span>
       <a class="status-source" href="/source" target="_blank" rel="noopener">Source (AGPL-3.0)</a>
     </footer>
 

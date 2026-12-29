@@ -13,6 +13,7 @@
   },
   "devDependencies": {
     "@resvg/resvg-js": "^2.6.2",
+    "@types/three": "^0.188.0",
     "marked": "^18.4.1",
     "typescript": "^7.0.2",
     "vite": "^8.3.8"
@@ -23,6 +24,7 @@
     "@better-auth/passkey": "1.7.30",
     "@simplewebauthn/browser": "13.3.0",
     "better-auth": "1.7.30",
-    "modern-screenshot": "^4.7.0"
+    "modern-screenshot": "^4.7.0",
+    "three": "^0.188.0"
   }
 }

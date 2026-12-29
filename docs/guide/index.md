@@ -35,7 +35,7 @@ Follow these steps to bring a KiCad design into SharedCopper, edit it with a tea
    an optional title and click **Upload and open** (or **Convert and open**). See [Projects, uploads, and
    downloads](projects.md).
 3. **Open the board and schematic.** A project opens at `/<org>/<repo>` with both editors available. Use the
-   **Board**, **Schematic**, and **Split** controls in the top toolbar to view either editor alone or side by side
+   **Board**, **Schematic**, **3D**, and **Split** controls in the top toolbar to view one alone or two side by side
    (Split is available on screens wider than 900 px). Use the mouse wheel to zoom, middle- or right-drag to pan, and
    press `Home` to fit the view.
 4. **Invite a teammate.** Open the organization page (`/<org>`; your personal one is **Your page** in the account menu). As

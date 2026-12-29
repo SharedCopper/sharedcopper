@@ -1,0 +1,173 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* The 3D view's stage (view3d/pane.ts): the canvas, its cube and buttons, and its section in the dock */
+
+#stage-3d {
+  background: radial-gradient(120% 90% at 50% 35%, #39414d 0%, #20252d 60%, #161a20 100%);
+}
+
+#stage-3d[data-theme="light"] {
+  background: radial-gradient(120% 90% at 50% 35%, #ffffff 0%, #eceff4 60%, #d9dee7 100%);
+}
+
+.canvas-3d {
+  position: absolute;
+  inset: 0;
+  cursor: grab;
+  outline: none;
+}
+
+.canvas-3d:active {
+  cursor: grabbing;
+}
+
+#stage-3d.over-part .canvas-3d:not(:active) {
+  cursor: pointer;
+}
+
+/* (Over the canvas, which comes later in the page) */
+.tools-3d,
+.note-3d {
+  z-index: 1;
+}
+
+.tools-3d {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+}
+
+.buttons-3d {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--panel) 88%, transparent);
+  backdrop-filter: blur(8px);
+}
+
+.view-cube {
+  width: 88px;
+  height: 88px;
+  display: grid;
+  place-items: center;
+  perspective: 420px;
+  cursor: grab;
+  touch-action: none;
+}
+
+.view-cube-body {
+  position: relative;
+  width: 52px;
+  height: 52px;
+  transform-style: preserve-3d;
+}
+
+.view-cube-face {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--text) 30%, var(--panel));
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--panel) 94%, var(--text));
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+  backface-visibility: hidden;
+}
+
+.view-cube-face:hover {
+  background: color-mix(in srgb, var(--accent) 22%, var(--panel));
+}
+
+.view-cube-face:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+}
+
+/* (Turned away: not there for the pointer or the keyboard) */
+.view-cube-face.away {
+  visibility: hidden;
+}
+
+.message-3d {
+  position: absolute;
+  left: 50%;
+  top: 14px;
+  z-index: 1;
+  max-width: min(60ch, calc(100% - 260px));
+  margin: 0;
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--panel) 90%, transparent);
+  color: var(--text);
+  translate: -50% 0;
+  text-align: center;
+}
+
+.message-3d.is-warning {
+  border: 1px solid var(--warn);
+}
+
+.note-3d {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--panel) 88%, transparent);
+  color: var(--text);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.note-3d:disabled {
+  opacity: 1;
+  color: var(--muted);
+}
+
+.missing-3d ul {
+  display: grid;
+  gap: 6px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.missing-3d li {
+  display: grid;
+  gap: 1px;
+}
+
+.missing-file {
+  overflow-wrap: anywhere;
+}
+
+.missing-why {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+@media (max-width: 900px) {
+  .tools-3d {
+    top: 6px;
+    right: 6px;
+    gap: 4px;
+  }
+
+  .view-cube {
+    width: 62px;
+    height: 62px;
+    zoom: 0.72;
+  }
+
+  .message-3d {
+    max-width: calc(100% - 180px);
+  }
+}

@@ -17,6 +17,8 @@ import { currentAccount } from "./account";
 import type { HighContrastMode, NetColorMode, ObjectOpacity, RatsnestMode, Renderer, SelectionFilter } from "./protocol";
 import type { PersonalKind } from "./thumbnail-kinds";
 import type { ThemePrefs } from "./theme";
+import type { View3DState } from "./view3d/pane";
+import type { Beside, ViewMode } from "./views";
 
 export interface ViewState {
   /** Board layers by KiCad's canonical name ("F.Cu"), object toggles by their name ("Tracks"). */
@@ -45,6 +47,8 @@ export interface ViewState {
   polar?: boolean;
   /** pcbnew's Always Show Geometric Constraints (off), and Automatic Constraints while drawing (on). */
   constraints?: { always: boolean; auto: boolean };
+  /** The board in 3D, and (a board alone) whether it is what the page shows. */
+  view3d?: View3DState & { mode?: ViewMode };
   /** A project's schematic (kept under the project's key, "project:<id>"). */
   schematic?: SchematicView;
   /** What every list's project thumbnails show for this viewer (kept under LISTS_VIEW_KEY); none: each project's
@@ -56,8 +60,10 @@ export interface ViewState {
 
 /** This user's view of a project's schematic. */
 export interface SchematicView {
-  /** What the page shows: the board, the schematic, or both side by side. */
-  mode?: "board" | "sch" | "split";
+  /** What the page shows: the board, the schematic, the board in 3D, or two side by side. */
+  mode?: ViewMode;
+  /** What is beside the board in Split. */
+  beside?: Beside;
   /** The sheet shown (its KIID path). */
   sheet?: string;
   /** Each sheet's last viewport: its centre (nm) and zoom (nm per CSS pixel). */

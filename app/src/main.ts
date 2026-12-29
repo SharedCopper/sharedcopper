@@ -9,7 +9,7 @@
 // (First: the feedback dialog's recent errors start here)
 import "./feedback/errors";
 import { CoreClient } from "./client";
-import type { CanvasTheme, FrameEvent, FrameGpuEvent, HitItem, LayerInfo, Renderer, TableKind } from "./protocol";
+import type { CanvasTheme, FrameEvent, FrameGpuEvent, HitItem, ItemInfo, LayerInfo, Renderer, TableKind } from "./protocol";
 import { toolPointersOffered } from "./pointers/pointer";
 import { ThemeController, type CanvasThemeMode } from "./theme";
 import { Segmented, Switch } from "./collab/controls";
@@ -53,6 +53,10 @@ import { loadMe } from "./pages/menu";
 import { fitToolbar } from "./toolbar-fit";
 import { tooltipsOf } from "./tooltip";
 import { LoadingScreen, projectParts } from "./loading";
+import { Views, type ViewMode } from "./views";
+import type { ViewState } from "./viewstate";
+import type { Pane3D } from "./view3d/pane";
+import type { SceneFootprint } from "./view3d/scene";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const statusEl = $("status");
@@ -69,6 +73,8 @@ const client = new CoreClient();
 client.on("sharedcopper.core.v1.Log", ({ level, text }) => console[level](`[core] ${text}`));
 let view: BoardView | null = null;
 let board = 0;
+/** What the page shows: the board, the schematic, the board in 3D, or two of them. */
+const views = new Views();
 /** Extra view callbacks (the collaboration layer adds its own). */
 const viewHooks: ViewCallbacks = {};
 /** Active copper layer callback (wired by collaboration routing). */
@@ -291,6 +297,7 @@ window.addEventListener("keydown", (e) => {
 // ---- Canvas light/dark themes (PCB default dark, schematic default light; optional system sync)
 const themes = new ThemeController();
 const schStage = $("sch-stage");
+const stage3d = $("stage-3d");
 let appliedPcbTheme: CanvasTheme | null = null;
 let appliedSchTheme: CanvasTheme | null = null;
 
@@ -298,6 +305,7 @@ function applyStageThemeAttrs() {
   const r = themes.resolved;
   stage.dataset.theme = r.pcb;
   schStage.dataset.theme = r.schematic;
+  stage3d.dataset.theme = r.pcb;
 }
 applyStageThemeAttrs();
 
@@ -588,6 +596,7 @@ async function openBoard(name: string, pcb: ArrayBuffer, pro?: ArrayBuffer) {
   if (board) await client.request("sharedcopper.board.v1.Close", { board });
   const opened = await client.request("sharedcopper.board.v1.Open", { name, pcb, pro }, pro ? [pcb, pro] : [pcb]);
   board = opened.board;
+  boardsOpened++;
   loading?.finish("open");
   $("board-name").textContent = name.replace(/\.kicad_pcb$/, "");
   const pcbTheme = themes.resolved.pcb;
@@ -657,6 +666,9 @@ async function openBoard(name: string, pcb: ArrayBuffer, pro?: ArrayBuffer) {
   if (themes.resolved.pcb !== appliedPcbTheme) void syncViewerThemes();
   renderLayers(view.layers);
   fitButton.disabled = false;
+  views.offer("board");
+  views.offer("3d");
+  pane3d?.changed();
   status(`Loaded ${name.replace(/\.kicad_pcb$/, "")}`);
   return { board, view };
 }
@@ -688,15 +700,109 @@ $<HTMLInputElement>("file").addEventListener("change", (e) => {
   input.value = "";
 });
 fitButton.addEventListener("click", () => {
-  if (project && project.mode() !== "board") project.pane.fit();
+  const active = views.active;
+  if (active === "3d") pane3d?.fit();
+  else if (active === "sch") project?.pane.fit();
   else view?.fit();
 });
+
+// ---- The board in 3D (view3d/), loaded when it is first shown
+let pane3d: Pane3D | null = null;
+let loading3d = false;
+type Saved3D = NonNullable<ViewState["view3d"]>;
+/** The live board's view state of it, once the session has it. */
+let saved3d: { readonly state: Saved3D; save(state: Saved3D): void } | null = null;
+/** Called with the board's selection as it changes. */
+const boardSelectionListeners: ((items: ItemInfo[]) => void)[] = [];
+let selectOnBoard: ((kiids: string[]) => Promise<unknown>) | null = null;
+let selected3d: string[] = [];
+/** The boards opened here, counted: the bare viewer's board has no session to say what version it is. */
+let boardsOpened = 0;
+
+function hover3d(footprint: SceneFootprint | null) {
+  $("pick").textContent = footprint ? `${footprint.reference}${footprint.value ? ` · ${footprint.value}` : ""}` : "";
+  stage3d.classList.toggle("over-part", !!footprint);
+}
+
+/** A part clicked in 3D: selected on the board (which selects it in 3D), or alone there in the bare viewer. */
+function pick3d(footprint: SceneFootprint | null, add: boolean) {
+  const had = selected3d;
+  const id = footprint?.id;
+  const next = !id ? (add ? had : []) : !add ? [id] : had.includes(id) ? had.filter((x) => x !== id) : [...had, id];
+  if (selectOnBoard) void selectOnBoard(next);
+  else {
+    selected3d = next;
+    pane3d!.select(next);
+  }
+}
+
+async function open3d() {
+  if (pane3d || loading3d) return;
+  loading3d = true;
+  try {
+    const { Pane3D } = await import("./view3d/pane");
+    pane3d = new Pane3D({
+      client,
+      stage: stage3d,
+      panel: $("view3d-options"),
+      project: () => feedbackProject?.id ?? null,
+      // (An edit's own number, once the server has given it one, is the one it was waiting for: the sum stays)
+      version: () => `${boardsOpened}/${boardSession ? boardSession.serverSeq + boardSession.pendingCount : 0}`,
+      saved: saved3d?.state ?? {},
+      save: (state) => saved3d?.save(state),
+      onHover: hover3d,
+      onPick: pick3d,
+    });
+    pane3d.select(selected3d);
+    pane3d.setVisible(views.shows("3d"));
+  } catch (e) {
+    status(`The 3D view didn't load: ${(e as Error).message}`);
+  } finally {
+    loading3d = false;
+  }
+}
+
+views.onChange((byUser) => {
+  const on = views.shows("3d");
+  if (on && !pane3d) void open3d();
+  pane3d?.setVisible(on);
+  // (A project remembers it with its schematic's view: schematic/project.ts)
+  if (byUser && !project) saved3d?.save({ mode: views.mode });
+});
+/** Where Alt+3 goes back to. */
+let before3d: ViewMode = "board";
+window.addEventListener(
+  "keydown",
+  (e) => {
+    if (typing(e) || document.querySelector("dialog[open]")) return;
+    if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === "Digit3" && views.has("3d")) {
+      // KiCad's key for its 3D viewer; pressed again, back to what was shown before
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (views.mode === "3d") views.set(before3d);
+      else {
+        before3d = views.mode;
+        views.set("3d");
+      }
+      return;
+    }
+    if (views.active !== "3d" || e.key === "?") return;
+    const at = e.target as HTMLElement | null;
+    // (A menu's keys, and those that move within a control the page's switch still has the focus of)
+    if (at?.closest?.(".popup-menu") || (e.key.startsWith("Arrow") && at?.closest?.("[role=radiogroup]"))) return;
+    if (pane3d?.key(e)) e.preventDefault();
+    // The canvas's own tools stay out of it; what is about the selection or the page goes through
+    else if (e.ctrlKey || e.metaKey || e.altKey || ["Escape", "Delete", "Tab", "Enter", " ", "e"].includes(e.key)) return;
+    e.stopImmediatePropagation();
+  },
+  true,
+);
 
 /** A live session: its select tool owns Esc (the selection first, then the highlight, as pcbnew). */
 let collabMode = false;
 window.addEventListener("keydown", (e) => {
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement) return;
-  if (e.key === "Home") view?.fit();
+  if (e.key === "Home" && views.active === "board") view?.fit();
   // Space: the local coordinates origin goes to the cursor (the live session handles its own, on the grid)
   if (e.key === " " && !collabMode && view && coords.last) {
     e.preventDefault();
@@ -710,7 +816,7 @@ window.addEventListener("keydown", (e) => {
 });
 // ---- Keyboard shortcuts and help: ? or the toolbar's help button (the guide's shortcuts page)
 let shortcuts: ShortcutsOverlay | null = null;
-const openShortcuts = () => (shortcuts ??= new ShortcutsOverlay()).open(project && project.mode() === "sch" ? "Schematic editor" : "Board editor");
+const openShortcuts = () => (shortcuts ??= new ShortcutsOverlay()).open(views.active === "sch" ? "Schematic editor" : views.active === "3d" ? "3D view" : "Board editor");
 $("help-btn").addEventListener("click", openShortcuts);
 window.addEventListener(
   "keydown",
@@ -778,6 +884,7 @@ async function showProject(info: ProjectInfo, user: string, board: BoardSide | n
     renderer: wantedRenderer,
     theme: schTheme,
     themes,
+    views,
     status,
     deleted: deletedNotice,
     describe: (text) => ($("pick").textContent = text),
@@ -820,7 +927,15 @@ const collabPage: CollabPage = {
   setLayersListener: (fn) => (onLayersChanged = fn),
   useRenderer,
   setRendererListener: (fn) => (onRendererChosen = fn),
+  onBoardSelection: (items) => {
+    for (const fn of boardSelectionListeners) fn(items);
+  },
 };
+// The parts of a selection in 3D: its footprints, and those its pads and texts are of
+boardSelectionListeners.push((items) => {
+  selected3d = [...new Set(items.map((i) => (i.class === "FOOTPRINT" ? i.kiid : i.parent)).filter((id): id is string => !!id))];
+  pane3d?.select(selected3d);
+});
 
 /** The live board session, and the schematic too when the board belongs to a project. */
 async function startBoard(projectInfo: ProjectInfo | null) {
@@ -828,6 +943,14 @@ async function startBoard(projectInfo: ProjectInfo | null) {
   document.body.classList.add("collab");
   const api = await startCollab(collabPage, params);
   boardSession = api.session;
+  selectOnBoard = (kiids) => api.select(kiids);
+  saved3d = {
+    get state() {
+      return api.viewState.state.view3d ?? {};
+    },
+    save: (state) => api.viewState.patch({ view3d: { ...api.viewState.state.view3d, ...state } }),
+  };
+  api.session.onChange(() => pane3d?.changed());
   // A link to an item (the admins' feedback page: ?focus=<x,y,w,h in mm>[&item=<uuid>]): zoomed to it, selected
   const focus = params.get("focus")?.split(",").map(Number);
   if (focus?.length === 4 && focus.every(Number.isFinite)) {
@@ -863,7 +986,12 @@ async function startBoard(projectInfo: ProjectInfo | null) {
     if (!meta.project && meta.projectFile) projectFileDownload = () => void api.downloadProjectFile(docMenuBtn);
     offerDelete(info ? projectTarget(info) : { kind: "board", id: doc, name: meta.title || meta.name || doc });
   }
-  if (!info) return;
+  if (!info) {
+    // (A board alone: what it showed last)
+    const { mode } = saved3d.state;
+    if (mode) views.set(mode, false);
+    return;
+  }
   feedbackProject = info;
   const board: BoardSide = {
     view: api.view,
@@ -873,7 +1001,7 @@ async function startBoard(projectInfo: ProjectInfo | null) {
     nets: async () => new Map((await client.request("sharedcopper.board.v1.Nets", {})).nets.map((n) => [n.name, n.code])),
     session: api.session,
     listen(onSelection, onHighlight) {
-      collabPage.onBoardSelection = onSelection;
+      boardSelectionListeners.push(onSelection);
       viewHooks.onHighlight = onHighlight;
     },
   };
@@ -1157,7 +1285,7 @@ setFeedbackPage({
     board: boardDoc(),
     boardSeq: boardSession?.serverSeq ?? null,
     schematicSeq: project?.session.serverSeq ?? null,
-    view: project?.mode() ?? (view ? "board" : null),
+    view: view || project ? views.mode : null,
   }),
   graphics: () => ({
     board: view?.rendererInfo ?? null,
@@ -1185,4 +1313,4 @@ loadMe().then(
   (e) => console.error("feedback: who is signed in is unknown:", e),
 );
 
-installTestHooks({ client, ready, openUrl, getView: () => view, themes });
+installTestHooks({ client, ready, openUrl, getView: () => view, get3d: () => pane3d, views, themes });

@@ -108,6 +108,29 @@ A shared organization has library tables and libraries of its own, for every pro
 - [ ] The core built, and every step on it
 - [ ] A Gemini review, the gate, merge
 
+## M13: the 3D viewer
+
+### Decisions in M13
+
+- **The core sends exact shapes, and the page draws them.** parity.md left open how KiCad's 3D canvas gets to the browser. Its OpenGL renderer uses the fixed pipeline and the stencil buffer, which neither WebGL2 nor WebGPU has. What it draws, though, is worked out before that on the CPU (`BOARD_ADAPTER`): each layer's polygons, the holes, the heights, and the colors of the stackup. So the core sends those as meshes (`core-harness/src/board_scene.h`), and the page draws them with three.js, with its own camera and look. Nothing of KiCad's renderer is ported.
+- **Solid geometry instead of stencil tricks:** holes are cut out of every layer, so a cut edge, a slot, or a barrel looks right from any angle.
+- **Parts by instance:** a model is loaded once, and drawn as many times as it's placed.
+- **Models are converted on the server, once, and kept:** KiCad's library models by their path at the pinned commit, a project's own by their content. The same loaders as KiCad's (`kicad-web-models`), written as GLB.
+- **Where it is:** a third view, beside Board and Schematic, and beside the board in Split. For a board alone, Board and 3D. Alt+3 as in KiCad. No new page.
+- **Live:** an edit by anyone shows in 3D a moment later. Selecting a part in one view selects it in the other.
+- three.js loads only when 3D is opened.
+
+### Steps
+
+- [ ] a. The core's scene of a board (`boardScene`), with a native smoke against KiCad's demos
+- [ ] b. Models as GLB, made by the server's job worker, and the page's way to them
+- [ ] c. The view: camera, standard views, perspective and orthographic, layers, model filters, selection, live updates, touch
+- [ ] d. Render Image: KiCad's raytracer from the current camera, to a PNG
+- [ ] e. Export 3D: STEP, STL, GLB, VRML, and the others, from the board's Export dialog
+- [ ] f. The footprint properties' list of models, with offset, rotation, and scale, shown in 3D
+- [ ] g. Others' presence in 3D
+- [ ] The guide, a Gemini review, the gate, merge (a to c first, then d to g)
+
 ## Findings
 
 - `parity.md` says M12 f needs P1; accounts, organizations, and folders are there.

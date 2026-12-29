@@ -8,7 +8,7 @@ import shortcutsPage from "../../docs/guide/shortcuts.md";
 import { Segmented } from "./collab/controls";
 import type { ShortcutSection } from "./docs/types";
 
-export type Editor = "Board editor" | "Schematic editor" | "Symbol editor" | "Footprint editor";
+export type Editor = "Board editor" | "3D view" | "Schematic editor" | "Symbol editor" | "Footprint editor";
 
 const sections = shortcutsPage.shortcuts!;
 const section = (name: string): ShortcutSection => sections.find((s) => s.name === name)!;
@@ -80,6 +80,7 @@ export class ShortcutsOverlay {
       "Editor",
       [
         ["Board editor", "Board"],
+        ["3D view", "3D"],
         ["Schematic editor", "Schematic"],
         ["Symbol editor", "Symbol"],
         ["Footprint editor", "Footprint"],

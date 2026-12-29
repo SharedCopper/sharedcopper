@@ -170,12 +170,14 @@ import { loadCore } from "./core.ts";
 import { openData } from "./data.ts";
 import { withDoc } from "./doc-host.ts";
 import { JobRunner, type PcbExportOptions, type SchExportKind } from "./jobs.ts";
+import { isModelFile, ModelError, ModelGlbs, type ModelGlb } from "./model-glb.ts";
 import { BoardRenderer, modelsBuildId, Packages3D, readModelsLock, SceneCache } from "./models.ts";
 import { freeroutingFromEnv } from "./router/freerouting.ts";
 import { metricsPortFromEnv, metricsServer } from "./metrics.ts";
 import { Routers, type AutorouteOptions, type Router } from "./router/router.ts";
 import { sharedCopperRouterFromEnv } from "./router/sharedcopper.ts";
 import { availableParallelism } from "node:os";
+import { gunzipSync } from "node:zlib";
 import { checkGit, DbGitCommitStore, FileGitBridge, GIT_BRANCH } from "./git.ts";
 import { ProjectGitSource } from "./git-source.ts";
 import { Thumbnails } from "./thumbnails.ts";
@@ -473,6 +475,8 @@ if (db) {
 let gitBridge: FileGitBridge | null = null;
 // The projects' thumbnails in the lists (thumbnails.ts)
 let thumbnails: Thumbnails | null = null;
+// The browser's 3D view's models (model-glb.ts)
+let modelGlbs: ModelGlbs | null = null;
 if (projects && db) {
   console.log(`git remote: ${await checkGit()}; README.md links to ${cfg.publicUrl ? `${cfg.publicUrl}/<org>/<repo>` : "nothing (PUBLIC_URL not set)"}`);
   // The renders' 3D views (models.ts), where the core's directory has the models module
@@ -481,7 +485,10 @@ if (projects && db) {
     const lock = readModelsLock(env.MODELS_LOCK ? resolve(env.MODELS_LOCK) : fileURLToPath(new URL("../../models.lock", import.meta.url)));
     const models3d = join(resolve(cfg.dataDir!), "models3d");
     const library = new Packages3D(lock, join(models3d, "packages3D"));
-    renderer = new BoardRenderer(jobs, library, new SceneCache(join(models3d, "scenes", modelsBuildId(coreOptions.coreDir))));
+    const build = modelsBuildId(coreOptions.coreDir);
+    const scenes = new SceneCache(join(models3d, "scenes", build));
+    renderer = new BoardRenderer(jobs, library, scenes);
+    modelGlbs = new ModelGlbs({ coreDir: coreOptions.coreDir, dir: join(models3d, "glb", build), library, scenes });
     console.log(`git renders: 3D views with ${library.name}`);
   } else console.log("git renders: no 3D views (no kicad-web-models in CORE_DIR)");
   const meta = db;
@@ -820,6 +827,29 @@ async function boardsWithUrls<T extends { id: string; repo: string; project?: st
 
 /** The caching headers of @a repo's data (repo-http.ts repoHeaders): class `public` (or `immutable`) when it can be
  *  read signed out, so the response must be the same for every viewer; `private` otherwise. */
+/** A 3D model for the browser's 3D view (model-glb.ts), or why there is none. */
+async function sendModel(req: IncomingMessage, res: ServerResponse, get: () => Promise<ModelGlb | null>, cache: Record<string, string>) {
+  if (req.method !== "GET" && req.method !== "HEAD") return json(res, 405, { error: "method not allowed" });
+  let glb: ModelGlb | null;
+  try {
+    glb = await get();
+  } catch (e) {
+    if (e instanceof ModelError) return json(res, 422, { error: `KiCad's loaders can't read this model: ${e.message}` });
+    console.warn(`3D model ${req.url}: ${(e as Error).message}`);
+    return json(res, 503, { error: "The 3D model library can't be reached right now." }, { "Retry-After": "60", "Cache-Control": "no-store" });
+  }
+  if (!glb) return json(res, 404, { error: "no such model" });
+  const headers = { ...isolation, ...cache, ETag: `"${glb.tag}"`, Vary: "Accept-Encoding", "X-Content-Type-Options": "nosniff" };
+  if (req.headers["if-none-match"] === headers.ETag) {
+    res.writeHead(304, headers);
+    return res.end();
+  }
+  const gzip = /\bgzip\b/.test(String(req.headers["accept-encoding"] ?? ""));
+  const body = gzip ? glb.gz : gunzipSync(glb.gz);
+  res.writeHead(200, { ...headers, "Content-Type": "model/gltf-binary", ...(gzip ? { "Content-Encoding": "gzip" } : {}), "Content-Length": String(body.length) });
+  res.end(req.method === "HEAD" ? undefined : body);
+}
+
 async function dataHeaders(repo: Repo | null, immutable = false) {
   return repo && access ? repoHeaders(access, repo, immutable) : cacheHeaders("private");
 }
@@ -1761,6 +1791,15 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
     return res.end(req.method === "HEAD" ? undefined : data);
   }
 
+  if (what === "models3d" && parts.length === 4) {
+    if (!modelGlbs) return json(res, 404, { error: "this server has no 3D models" });
+    const path = query.get("path") ?? "";
+    const data = isModelFile(path) ? await projects.file(id, path) : null;
+    // (Asked for again each time, a 304 while it's the same: the file can change)
+    const cache = { ...(await dataHeaders(repo)), "Cache-Control": `${repo?.visibility === "public" ? "public" : "private"}, no-cache` };
+    return sendModel(req, res, async () => data && modelGlbs!.glb(path, data), cache);
+  }
+
   if (what === "files") {
     const data = await projects.file(id, parts.slice(4).join("/"));
     if (!data) return json(res, 404, { error: "no such file in the project" });
@@ -2010,6 +2049,11 @@ async function route(req: IncomingMessage, res: ServerResponse) {
   // A support tool (the SharedCopper CRM) with a support key: accounts and feedback, read only (support.ts)
   if (auth && accounts && (await supportRoute({ auth, accounts, feedback: feedbackHttp?.feedback ?? null, publicUrl: cfg.publicUrl }, req, res, parts, url.searchParams))) return;
   if (parts[0] === "api" && parts[1] === "projects") return projectsApi(req, res, parts, url.searchParams);
+  // KiCad's library's 3D models: the same for everyone, and a file changes only with models.lock
+  if (parts[0] === "api" && parts[1] === "models3d" && parts.length === 4) {
+    if (!modelGlbs) return json(res, 404, { error: "this server has no 3D models" });
+    return sendModel(req, res, () => modelGlbs!.library(`${parts[2]}/${parts[3]}`), { "Cache-Control": "public, max-age=86400" });
+  }
   if (parts[0] === "api" && parts[1] === "autoroute" && parts.length === 2) return autorouteApi(req, res);
   if (parts[0] === "api" && parts[1] === "convert" && parts.length === 2) return convertApi(req, res);
 
@@ -2181,6 +2225,7 @@ const stop = async (signal: string) => {
   feedbackHttp?.upstream?.stop();
   thumbnails?.close();
   mcad?.close();
+  await modelGlbs?.close();
   await gitBridge?.close();
   await jobs.close();
   db?.close();

@@ -1,0 +1,520 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// The board in 3D (M13, app/src/view3d/): the document server with a data dir + headless Chromium pages (Alice, Bob) on
+// KiCad's complex_hierarchy demo, its models from a stand-in for kicad-packages3D that this test serves (a box for every
+// file but one), WebGL in software.
+//   D1  3D in the view switch: the board and every part's model are drawn, the file the library doesn't have is named
+//       with its part, and the board's own tools, layers and cards are away
+//   D2  the keys: Z, Shift+Z, Y, X, Home, F, R, +, arrows; T hides the through hole parts and its switch follows; no key
+//       starts a tool of the board
+//   D3  a click on a part selects it (the inspector shows it), Shift+click a second one, a click beside them none; what
+//       is selected on the board is marked in 3D
+//   D4  Bob moves, deletes and changes parts: Alice's 3D view follows; her Ctrl+Z in 3D undoes her own change
+//   D5  the view cube: a click on a face looks from there, dragging it turns the board
+//   D6  Split: the board beside its 3D view, wholly in view in the narrower canvas; the settings fold
+//   D7  Alt+3 to 3D and back
+//   D8  after a reload: 3D, the same direction and distance, the same switches
+//   D9  every switch: silkscreen, solder mask and the board body off, paste and the grid on, orthographic
+//   D10 a phone: the board is wholly in view, a tap selects
+//   D11 a board alone (its core without the schematic editor) has 3D too, and it is remembered
+//   D12 a browser without WebGL is told so
+//
+//   node view3d.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist> --demos <kicad demos dir>
+//                   --out <dir> [--only "D1|D3"]
+import { spawn } from "node:child_process";
+import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { join, relative } from "node:path";
+import { createRequire } from "node:module";
+import { TEST_ORG, signedIn, withTestAccount } from "../../server/test/test-org.ts";
+
+const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
+
+const args = process.argv.slice(2);
+const opt = (name, dflt) => {
+  const i = args.indexOf(`--${name}`);
+  return i < 0 ? dflt : args[i + 1];
+};
+const out = opt("out");
+const demos = opt("demos");
+const port = Number(opt("port", "8779"));
+const only = opt("only", "") && new RegExp(`^(${opt("only")})$`);
+const runs = (id) => !only || only.test(id);
+const serverPath = opt("server");
+const { zipSync } = createRequire(serverPath)("fflate");
+const PROJECT = "complex_hierarchy";
+/** The one file the stand-in library doesn't have, and the parts that ask for it. */
+const MISSING = "Potentiometer_Bourns_3266W_Vertical.wrl";
+
+await rm(out, { recursive: true, force: true });
+await mkdir(out, { recursive: true });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ---- The library: a gray box of 5 x 3 x 2 mm on the board (VRML counts tenths of an inch)
+const fetched = [];
+const library = createServer((req, res) => {
+  const name = decodeURIComponent(req.url.split("/").pop());
+  fetched.push(name);
+  if (name.replace(/\.\w+$/, "") === MISSING.replace(/\.\w+$/, "") || !name.endsWith(".wrl")) return void res.writeHead(404).end();
+  const [x, y, z] = [2.5 / 2.54, 1.5 / 2.54, 2 / 2.54];
+  const points = [0, 1, 2, 3, 4, 5, 6, 7].map((c) => [c & 1 ? x : -x, c & 2 ? y : -y, c & 4 ? z : 0].map((v) => v.toFixed(5)).join(" "));
+  const faces = ["0 2 3 1", "4 5 7 6", "0 1 5 4", "2 6 7 3", "0 4 6 2", "1 3 7 5"];
+  res.end(`#VRML V2.0 utf8
+Transform { children [ Shape {
+  appearance Appearance { material Material { diffuseColor 0.35 0.36 0.4 } }
+  geometry IndexedFaceSet { coord Coordinate { point [ ${points.join(", ")} ] } coordIndex [ ${faces.map((f) => `${f} -1`).join(" ")} ] }
+} ] }
+`);
+});
+await new Promise((r) => library.listen(0, "127.0.0.1", r));
+const lock = join(out, "models.lock");
+await writeFile(lock, `MODELS3D_VERSION=test\nMODELS3D_COMMIT=test\nMODELS3D_URL=http://127.0.0.1:${library.address().port}\n`);
+
+async function walk(dir) {
+  const files = {};
+  async function go(d) {
+    for (const name of await readdir(d)) {
+      const p = join(d, name);
+      if ((await stat(p)).isDirectory()) await go(p);
+      else files[relative(dir, p).split("\\").join("/")] = await readFile(p);
+    }
+  }
+  await go(dir);
+  return files;
+}
+
+const server = spawn(
+  process.execPath,
+  withTestAccount([serverPath, "--core", opt("core"), "--fonts", opt("fonts"), ...["fplib", "symlib"].flatMap((n) => (opt(n) ? [`--${n}`, opt(n)] : [])), "--app", opt("app"), "--port", String(port), "--data", join(out, "data")]),
+  { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, MODELS_LOCK: lock } },
+);
+const serverLog = [];
+server.stdout.on("data", (d) => serverLog.push(String(d)));
+server.stderr.on("data", (d) => serverLog.push(String(d)));
+await new Promise((resolve, reject) => {
+  const late = setTimeout(() => done(new Error(`server did not start: ${serverLog.join("")}`)), 60000);
+  const t = setInterval(() => serverLog.join("").includes("listening on") && done(), 50);
+  const done = (e) => {
+    clearInterval(t);
+    clearTimeout(late);
+    if (e) reject(e);
+    else resolve();
+  };
+  server.on("exit", (code) => done(new Error(`server exited ${code}: ${serverLog.join("")}`)));
+});
+const base = `http://127.0.0.1:${port}`;
+
+const result = { steps: [] };
+const browser = await chromium.launch({ headless: true, args: ["--enable-unsafe-swiftshader"] });
+result.browser = `chromium ${browser.version()}`;
+/** A step passes when every named check is exactly true. */
+const step = (name, checks, info = {}) => {
+  const failed = Object.entries(checks).filter(([, v]) => v !== true).map(([k]) => k);
+  result.steps.push({ name, ok: !failed.length, failed, ...info });
+  console.error(`${failed.length ? "FAIL" : "ok  "} ${name}${failed.length ? ` [${failed.join(", ")}] ${JSON.stringify(info).slice(0, 2500)}` : ""}`);
+};
+const pageErrors = [];
+const logs = [];
+let projectUrl = "";
+
+const context = (name, o = {}) => browser.newContext(signedIn({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: 1, ...o }, name));
+async function open(name, { url = projectUrl, ctx, ...o } = {}) {
+  const page = await (ctx ?? (await context(name, o))).newPage();
+  page.on("pageerror", (e) => pageErrors.push(`${name}: ${e.message}`));
+  page.on("console", (m) => /error|warn/i.test(m.type()) && logs.push(`${name} ${m.type()}: ${m.text()}`));
+  await page.goto(`${base}${url}?name=${name}&renderer=cairo`);
+  const p = { page, name, ctx: page.context() };
+  await up(p, url === projectUrl);
+  return p;
+}
+async function up(p, project = true) {
+  await p.page.waitForFunction((project) => window.sharedcopper?.collab?.session && (!project || window.sharedcopper.project?.session) && window.sharedcopper.views?.has("3d"), project, { timeout: 180000 });
+  await p.page.evaluate(() => {
+    // The view's numbers, for the checks below
+    const B = () => window.sharedcopper.get3d().board3d;
+    window.v3 = {
+      stats: () => B().stats(),
+      state: () => B().state,
+      deg: () => {
+        const { azimuth, polar } = B().state.direction;
+        const turn = (((azimuth * 180) / Math.PI) % 360 + 360) % 360;
+        return [Math.round(turn > 359.5 ? 0 : turn), Math.round((polar * 180) / Math.PI)];
+      },
+      /** Each footprint where the canvas shows it on top: [reference, x, y] in page pixels. */
+      parts: () => {
+        const r = document.querySelector("#stage-3d").getBoundingClientRect();
+        const seen = new Map();
+        for (let y = 8; y < r.height; y += 8)
+          for (let x = 8; x < r.width; x += 8) {
+            const f = B().pick(x, y);
+            if (!f) continue;
+            const s = seen.get(f.reference) ?? { id: f.id, n: 0, x: 0, y: 0 };
+            seen.set(f.reference, { id: f.id, n: s.n + 1, x: s.x + x, y: s.y + y });
+          }
+        // (the middle of it, when that is on it and nothing of the page is over it)
+        return [...seen]
+          .map(([ref, s]) => ({ ref, id: s.id, x: Math.round(s.x / s.n), y: Math.round(s.y / s.n), n: s.n }))
+          .filter((s) => B().pick(s.x, s.y)?.reference === s.ref && document.elementFromPoint(s.x + r.x, s.y + r.y)?.classList.contains("canvas-3d"))
+          .sort((a, b) => b.n - a.n)
+          .map((s) => ({ ref: s.ref, id: s.id, x: s.x + r.x, y: s.y + r.y }));
+      },
+      /** Colors on a grid of the canvas: how many kinds, and the share that isn't background. */
+      drawn: async () => {
+        const bitmap = await createImageBitmap(await B().image());
+        const c = new OffscreenCanvas(100, 100).getContext("2d");
+        c.drawImage(bitmap, 0, 0, 100, 100);
+        const { data } = c.getImageData(0, 0, 100, 100);
+        const kinds = new Set();
+        let solid = 0;
+        let sum = [0, 0, 0];
+        for (let i = 0; i < data.length; i += 4) {
+          if (data[i + 3] < 128) continue;
+          solid++;
+          sum = sum.map((v, k) => v + data[i + k]);
+          kinds.add(`${data[i] >> 4} ${data[i + 1] >> 4} ${data[i + 2] >> 4}`);
+        }
+        return { kinds: kinds.size, solid: solid / 1e4, mean: sum.map((v) => Math.round(v / Math.max(1, solid))) };
+      },
+      /** The canvas's edge: is any of the board drawn there? */
+      touchesEdge: async () => {
+        const bitmap = await createImageBitmap(await B().image());
+        const c = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
+        c.drawImage(bitmap, 0, 0);
+        const { data } = c.getImageData(0, 0, bitmap.width, bitmap.height);
+        for (let y = 0; y < bitmap.height; y++)
+          for (const x of [0, bitmap.width - 1]) if (data[(y * bitmap.width + x) * 4 + 3] > 128) return true;
+        return false;
+      },
+    };
+  });
+}
+const ev = (p, fn, arg) => p.page.evaluate(fn, arg);
+/** The view as it is now is drawn, its models loaded, and no move under way. */
+async function settled(p) {
+  await p.page.waitForFunction(() => window.sharedcopper.get3d?.()?.settled, null, { timeout: 60000 });
+  await still(p);
+}
+async function still(p) {
+  let last = "";
+  for (let i = 0; i < 100; i++) {
+    const now = JSON.stringify(await ev(p, () => window.v3.state()));
+    if (now === last) return;
+    last = now;
+    await sleep(120);
+  }
+  throw new Error("the 3D view never came to rest");
+}
+const key = async (p, k) => {
+  await p.page.keyboard.press(k);
+  await still(p);
+};
+const show = async (p, mode) => {
+  await p.page.click(`#view-switch [data-mode="${mode}"]`);
+  if (mode !== "board" && mode !== "sch") await settled(p);
+};
+const mode = (p) => ev(p, () => window.sharedcopper.views.mode);
+const selected = (p) => ev(p, () => window.sharedcopper.collab.selectionKiids());
+const visible = (p, sel) => p.page.locator(sel).first().isVisible();
+const waitFor = async (what, fn) => {
+  for (const t = Date.now(); Date.now() - t < 20000; await sleep(100)) if (await fn()) return true;
+  console.error(`never: ${what}`);
+  return false;
+};
+const sorted = (a) => [...a].sort();
+
+let failure = null;
+try {
+  const files = await walk(join(demos, PROJECT));
+  const form = new FormData();
+  form.append("zip", new Blob([zipSync(files)]), `${PROJECT}.zip`);
+  form.append("by", "Alice");
+  form.append("org", TEST_ORG);
+  const res = await fetch(`${base}/api/projects`, { method: "POST", body: form });
+  if (res.status !== 201) throw new Error(`upload: ${res.status} ${await res.text()}`);
+  projectUrl = (await res.json()).url;
+
+  const alice = await open("Alice");
+  const footprints = await ev(alice, () => window.sharedcopper.collab.list("FOOTPRINT"));
+  const text = Buffer.from(files[`${PROJECT}.kicad_pcb`]).toString();
+  const models = [...text.matchAll(/\(model "([^"]+)"/g)].map((m) => m[1].split("/").pop());
+  const there = models.filter((m) => m !== MISSING).length;
+
+  // ---- D1
+  await show(alice, "3d");
+  const stats = await ev(alice, () => window.v3.stats());
+  if (runs("D1")) {
+    const drawn = await ev(alice, () => window.v3.drawn());
+    const missingText = await alice.page.textContent(".missing-3d");
+    step(
+      "D1 the board in 3D: every model drawn, the missing one named, the board's own tools away",
+      {
+        "a model for every part that names one": stats.models === there && there > 50,
+        "something is drawn": drawn.kinds > 15 && drawn.solid > 0.15,
+        "the note": (await alice.page.textContent(".note-3d")) === "1 model isn't shown",
+        "the file and its parts": missingText.includes(MISSING) && /For RV\d+, RV\d+\./.test(missingText),
+        "asked for once each": fetched.every((f, i) => f.startsWith(MISSING.replace(/\.\w+$/, "")) || fetched.indexOf(f) === i),
+        "no layers, tools or routing": !(await visible(alice, "#layers-panel")) && !(await visible(alice, "#tool-route")) && !(await visible(alice, "#route-panel")),
+        "hints of its own": (await visible(alice, ".hints-3d")) && !(await visible(alice, "#tool-hints")),
+      },
+      { stats, there, drawn, missingText, fetched },
+    );
+  }
+  await alice.page.screenshot({ path: join(out, "3d.png") });
+
+  // ---- D2
+  if (runs("D2")) {
+    const at = {};
+    for (const [k, name] of [["z", "top"], ["Shift+Z", "bottom"], ["y", "front"], ["x", "right"], ["Shift+X", "left"], ["Home", "home"], ["f", "flipped"]]) {
+      await key(alice, k);
+      at[name] = await ev(alice, () => window.v3.deg());
+    }
+    await key(alice, "Home");
+    const from = await ev(alice, () => window.v3.state());
+    await key(alice, "r");
+    const spun = await ev(alice, () => window.v3.deg());
+    await key(alice, "+");
+    await key(alice, "ArrowRight");
+    const moved = await ev(alice, () => window.v3.state());
+    await alice.page.keyboard.press("t");
+    const hidden = await ev(alice, () => window.v3.stats());
+    const off = await alice.page.getByRole("switch", { name: "Through hole" }).getAttribute("aria-checked");
+    await alice.page.keyboard.press("t");
+    const back = await ev(alice, () => window.v3.stats());
+    step(
+      "D2 KiCad's 3D viewer keys",
+      {
+        views: JSON.stringify([at.top, at.bottom, at.front, at.right, at.left, at.home, at.flipped]) === JSON.stringify([[0, 0], [180, 180], [0, 90], [90, 90], [270, 90], [0, 41], [180, 139]]),
+        spun: spun[0] === 350,
+        closer: moved.distance < from.distance * 0.85,
+        panned: Math.abs(moved.target[0] - from.target[0]) > 1,
+        "through hole parts off, and on again": hidden.models < stats.models / 2 && off === "false" && back.models === stats.models,
+        "no tool of the board started": (await alice.page.getAttribute("#tool-select", "aria-pressed")) === "true",
+      },
+      { at, spun, hidden, off },
+    );
+    await key(alice, "Home");
+  }
+
+  // ---- D3
+  if (runs("D3")) {
+    const parts = await ev(alice, () => window.v3.parts());
+    const [one, two] = parts;
+    await alice.page.mouse.move(one.x, one.y);
+    const hovered = await waitFor("the part's name in the status bar", async () => (await alice.page.textContent("#pick")).startsWith(one.ref));
+    await alice.page.mouse.click(one.x, one.y);
+    const first = await waitFor("one selected", async () => JSON.stringify(await selected(alice)) === JSON.stringify([one.id]));
+    const inspected = await waitFor("the inspector", async () => (await alice.page.locator("#inspector-card input").evaluateAll((l) => l.map((i) => i.value))).includes(one.ref));
+    await alice.page.keyboard.down("Shift");
+    await alice.page.mouse.click(two.x, two.y);
+    await alice.page.keyboard.up("Shift");
+    const both = await waitFor("two selected", async () => JSON.stringify(sorted(await selected(alice))) === JSON.stringify(sorted([one.id, two.id])));
+    const stage = await alice.page.locator("#stage-3d").boundingBox();
+    await alice.page.mouse.click(stage.x + 6, stage.y + 6);
+    const none = await waitFor("none selected", async () => !(await selected(alice)).length);
+    const marks = await ev(alice, () => window.v3.stats().marks);
+    await ev(alice, (id) => window.sharedcopper.collab.select([id]), two.id);
+    const marked = await waitFor("the mark in 3D", async () => (await ev(alice, () => window.v3.stats().marks)) >= 1);
+    await alice.page.screenshot({ path: join(out, "selected.png") });
+    await ev(alice, () => window.sharedcopper.collab.select([]));
+    step("D3 picking in 3D is selecting on the board, and the other way", { "parts to click": parts.length > 20, hovered, first, inspected, both, none, "no marks then": marks === 0, marked }, { one, two, n: parts.length });
+  }
+
+  // ---- D4
+  if (runs("D4")) {
+    const bob = await open("Bob");
+    const [a, b, c] = footprints.filter((f) => /^R\d/.test(f.ref ?? f.reference ?? "")).slice(0, 3).map((f) => f.kiid);
+    const sceneOf = (id) => ev(alice, (id) => {
+      const f = window.sharedcopper.get3d().board3d.footprint(id);
+      return f && { x: f.matrix[12], y: f.matrix[13], dnp: f.dnp };
+    }, id);
+    const before = await sceneOf(a);
+    await ev(bob, (id) => window.sharedcopper.collab.moveBy([id], 5e6, -3e6), a);
+    const moved = await waitFor("Bob's move in Alice's 3D view", async () => {
+      const now = await sceneOf(a);
+      return !!now && Math.abs(now.x - before.x - 5) < 0.001 && Math.abs(now.y - before.y - 3) < 0.001;
+    });
+    await ev(bob, (id) => window.sharedcopper.collab.remove([id]), b);
+    const gone = await waitFor("the part Bob deleted gone", async () => (await sceneOf(b)) === null);
+    await settled(alice);
+    const less = await ev(alice, () => window.v3.stats().models);
+    await ev(alice, (id) => window.sharedcopper.collab.remove([id]), c);
+    const own = await waitFor("her own delete", async () => (await sceneOf(c)) === null);
+    await settled(alice);
+    await alice.page.keyboard.press("Control+z");
+    const undone = await waitFor("her undo", async () => (await sceneOf(c)) !== null);
+    await settled(alice);
+    const at = await ev(alice, () => window.v3.stats().models);
+    step("D4 the 3D view follows everyone's edits, and undo works in it", { moved, gone, "one model less": less === stats.models - 1, own, undone, "its model again": at === less }, { before, less, at });
+    await ev(bob, () => window.sharedcopper.collab.session.settled(10000));
+    await bob.ctx.close();
+  }
+
+  // ---- D5
+  if (runs("D5")) {
+    await key(alice, "Home");
+    await alice.page.click('.view-cube-face[data-view="front"]');
+    await still(alice);
+    const front = await ev(alice, () => window.v3.deg());
+    await key(alice, "Home");
+    const r = await alice.page.locator(".view-cube").boundingBox();
+    await alice.page.mouse.move(r.x + r.width / 2, r.y + r.height / 2);
+    await alice.page.mouse.down();
+    await alice.page.mouse.move(r.x + r.width / 2 + 40, r.y + r.height / 2, { steps: 4 });
+    await alice.page.mouse.up();
+    await still(alice);
+    const dragged = await ev(alice, () => window.v3.deg());
+    step("D5 the view cube", { "a face looks from there": front[0] === 0 && front[1] === 90, "dragging turns the board": dragged[0] > 300 && dragged[0] < 350 && dragged[1] === 41 }, { front, dragged });
+    await key(alice, "Home");
+  }
+
+  // ---- D6
+  if (runs("D6")) {
+    await key(alice, "z");
+    await show(alice, "split");
+    const edge = await ev(alice, () => window.v3.touchesEdge());
+    const shown = [await visible(alice, "#stage"), await visible(alice, "#stage-3d"), await visible(alice, "#layers-panel .layers-list"), !(await visible(alice, "#sch-stage"))];
+    await alice.page.screenshot({ path: join(out, "split.png") });
+    await alice.page.click("#view3d-panel .panel-toggle");
+    const folded = !(await visible(alice, "#view3d-options"));
+    await alice.page.click("#view3d-panel .panel-toggle");
+    // (Back in the wide canvas, the board is as large as it was)
+    await show(alice, "3d");
+    const wide = await ev(alice, () => window.v3.state().distance);
+    await key(alice, "z");
+    const fit = await ev(alice, () => window.v3.state().distance);
+    step("D6 Split has the board beside its 3D view", { "both, with the layers": shown.every(Boolean), "the whole board in view": edge === false, folded, "as large as before, after it": Math.abs(wide / fit - 1) < 0.02 }, { shown, edge, wide, fit });
+  }
+
+  // ---- D7
+  if (runs("D7")) {
+    await show(alice, "sch");
+    await alice.page.keyboard.press("Alt+3");
+    const to = await mode(alice);
+    await alice.page.keyboard.press("Alt+3");
+    const from = await mode(alice);
+    step("D7 Alt+3 shows the 3D view, and what was there before", { to: to === "3d", from: from === "sch" }, { to, from });
+  }
+
+  // ---- D8
+  if (runs("D8")) {
+    await show(alice, "3d");
+    await key(alice, "x");
+    await key(alice, "-");
+    await alice.page.getByRole("switch", { name: "Silkscreen", exact: true }).click();
+    const before = await ev(alice, () => window.v3.state());
+    await sleep(700); // (the view state is written a moment after its last change)
+    await alice.page.reload();
+    await up(alice);
+    const at = await mode(alice);
+    await settled(alice);
+    const after = await ev(alice, () => window.v3.state());
+    const silk = await alice.page.getByRole("switch", { name: "Silkscreen", exact: true }).getAttribute("aria-checked");
+    step(
+      "D8 the page comes back as it was",
+      { "in 3D": at === "3d", "the same direction": Math.abs(after.direction.polar - before.direction.polar) < 0.01 && Math.abs(after.direction.azimuth - before.direction.azimuth) < 0.01, "as close": Math.abs(after.distance / before.distance - 1) < 0.02, "silkscreen off": silk === "false" },
+      { before, after, silk },
+    );
+    await alice.page.getByRole("switch", { name: "Silkscreen", exact: true }).click();
+    await key(alice, "Home");
+  }
+
+  // ---- D9
+  if (runs("D9")) {
+    await key(alice, "z");
+    const flat = async (name) => {
+      await alice.page.getByRole("switch", { name, exact: true }).click();
+      await sleep(150);
+      return ev(alice, () => window.v3.drawn());
+    };
+    const all = await ev(alice, () => window.v3.drawn());
+    const seen = {};
+    for (const name of ["Silkscreen", "Solder mask", "Solder paste", "Board body"]) seen[name] = await flat(name);
+    for (const name of ["Silkscreen", "Solder mask", "Solder paste", "Board body"]) await flat(name);
+    const again = await ev(alice, () => window.v3.drawn());
+    await alice.page.getByRole("radio", { name: "10", exact: true }).click();
+    const grid = await ev(alice, () => window.v3.drawn());
+    await alice.page.getByRole("radio", { name: "Off", exact: true }).click();
+    await alice.page.getByRole("radio", { name: "Orthographic" }).click();
+    await still(alice);
+    const ortho = await ev(alice, () => ({ ...window.v3.state(), edge: null }));
+    await alice.page.getByRole("radio", { name: "Perspective" }).click();
+    await still(alice);
+    const far = (a, b) => Math.hypot(...a.mean.map((v, i) => v - b.mean[i]));
+    step(
+      "D9 what is shown, by its switches",
+      {
+        "the mask off shows the board and its copper": far(seen["Solder mask"], all) > 15,
+        "the body off leaves the copper": seen["Board body"].solid < all.solid - 0.1,
+        "all as before when on again": far(again, all) < 2 && Math.abs(again.solid - all.solid) < 0.005,
+        "the grid": grid.solid > all.solid,
+        orthographic: ortho.projection === "orthographic",
+      },
+      { all, seen, again, grid, ortho },
+    );
+  }
+
+  // ---- D10
+  if (runs("D10")) {
+    const phone = await open("Carol", { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    await show(phone, "3d");
+    const edge = await ev(phone, () => window.v3.touchesEdge());
+    const [part] = await ev(phone, () => window.v3.parts());
+    await phone.page.touchscreen.tap(part.x, part.y);
+    const tapped = await waitFor("the tap selects", async () => (await selected(phone))[0] === part.id);
+    const wide = await ev(phone, () => document.documentElement.scrollWidth);
+    await phone.page.screenshot({ path: join(out, "phone.png") });
+    step("D10 a phone", { "the whole board in view": edge === false, tapped, "no sideways scrolling": wide <= 390 }, { edge, part, wide });
+    await phone.ctx.close();
+  }
+
+  // ---- D11
+  if (runs("D11")) {
+    const alone = new FormData();
+    alone.set("pcb", new Blob([files[`${PROJECT}.kicad_pcb`]]), "alone.kicad_pcb");
+    alone.set("org", TEST_ORG);
+    const r = await fetch(`${base}/api/boards`, { method: "POST", body: alone });
+    if (r.status !== 201) throw new Error(`board upload: ${r.status} ${await r.text()}`);
+    const { url } = await r.json();
+    const p = await open("Alice", { url });
+    const switched = await visible(p, "#view-switch");
+    const sch = await visible(p, '#view-switch [data-mode="sch"]');
+    await show(p, "3d");
+    const n = await ev(p, () => window.v3.stats().models);
+    await sleep(700);
+    await p.page.reload();
+    await up(p, false);
+    const at = await mode(p);
+    step("D11 a board without a project", { "Board, 3D and Split": switched && !sch, "its models": n === there, remembered: at === "3d" }, { switched, sch, n, at });
+    await p.ctx.close();
+  }
+
+  // ---- D12
+  if (runs("D12")) {
+    const ctx = await context("Dan");
+    await ctx.addInitScript(() => {
+      const get = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (kind, ...rest) {
+        return kind.startsWith("webgl") ? null : get.call(this, kind, ...rest);
+      };
+    });
+    const p = await open("Dan", { ctx });
+    await p.page.click('#view-switch [data-mode="3d"]');
+    const said = await waitFor("the message", async () => /no WebGL 2/.test(await p.page.textContent(".message-3d").catch(() => "")));
+    await p.page.click('#view-switch [data-mode="board"]');
+    step("D12 without WebGL the page says so, and the board still works", { said, board: await visible(p, "#stage") }, { text: await p.page.textContent(".message-3d") });
+    await p.ctx.close();
+  }
+
+  step("no page error", { none: !pageErrors.length }, { pageErrors });
+} catch (e) {
+  failure = e;
+  step("the test ran to its end", { ran: false }, { error: e.stack });
+}
+result.logs = logs.slice(-200);
+result.serverLog = serverLog.join("").split("\n").slice(-200);
+await writeFile(join(out, "results.json"), JSON.stringify(result, null, 2));
+await browser.close();
+library.close();
+server.kill("SIGTERM");
+const bad = result.steps.filter((s) => !s.ok).length;
+console.error(`${result.steps.length - bad}/${result.steps.length} steps pass (${out}/results.json)`);
+setTimeout(() => process.exit(bad || failure ? 1 : 0), 300);

@@ -5,9 +5,9 @@ editing fields and BOMs, managing design variants and setup, searching nets, and
 
 ## Viewing, navigating, and inspecting sheets
 
-A KiCad project opens at `/<org>/<repo>`. On a project with a board, use the **Board**, **Schematic**, and **Split**
-controls in the top toolbar to switch views (Split is available on screens wider than 900 px). A project without a
-board opens the schematic alone. In Split view, keyboard shortcuts go to whichever canvas you last clicked.
+A KiCad project opens at `/<org>/<repo>`. On a project with a board, use the **Board**, **Schematic**, **3D**, and
+**Split** controls in the top toolbar to switch views (Split is available on screens wider than 900 px). A project
+without a board opens the schematic alone. In Split view, keyboard shortcuts go to whichever canvas you last clicked.
 
 - **Zoom and pan**: scroll the mouse wheel to zoom around the pointer, middle- or right-drag to pan, and press `Home`
   (or click **Zoom to fit**) to fit the sheet.
@@ -19,7 +19,7 @@ board opens the schematic alone. In Split view, keyboard shortcuts go to whichev
   value, symbol library ID, footprint, pin info, and net) in the item card under **Sheets** and highlight its net.
   Click **Clear Highlight** or press `Esc` to clear the highlight. On a project with a board, selecting a symbol or
   highlighting a net cross-probes automatically (see [Schematic and board sync](sync.md#cross-probing)).
-- **Remembered view**: your active mode (**Board**, **Schematic**, or **Split**), current sheet, and per-sheet zoom
+- **Remembered view**: your active mode (**Board**, **Schematic**, **3D**, or **Split**), current sheet, and per-sheet zoom
   and pan are remembered per account and project (or in your browser when signed out).
 
 ## Collaborative editing basics

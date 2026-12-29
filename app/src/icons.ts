@@ -92,6 +92,7 @@ export const ICONS = {
   duplicate: DUPLICATE + line("M9.5 7.8v3.4M7.8 9.5h3.4"),
   trash: line("M2.8 4.5h10.4M6 4.5V3.2a.7.7 0 0 1 .7-.7h2.6a.7.7 0 0 1 .7.7v1.3M4.2 4.5l.6 8a1 1 0 0 0 1 1h4.4a1 1 0 0 0 1-1l.6-8"),
   edit: PENCIL,
+  home: line("M2.2 7.6 8 2.6l5.8 5M4 6.4v6.8h8V6.4M6.6 13.2V9.4h2.8v3.8"),
   rotateCcw: line("M3.4 6.4A5.2 5.2 0 1 1 3 9.6M3 2.9v3.6h3.6"),
   rotateCw: line("M12.6 6.4A5.2 5.2 0 1 0 13 9.6M13 2.9v3.6H9.4"),
   flip: `<path d="M8 2v12" ${DASH}/>` + line("M5.2 4.4v7.2H2z") + `<path d="M10.8 4.4v7.2H14z" ${TINT}/>`,

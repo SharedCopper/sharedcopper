@@ -1,0 +1,168 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Mon, 28 Dec 2026 23:52:43 -0800
+Subject: [PATCH] 3D viewer: build the layers on KiCad's thread pool
+
+CreateLayers() started detached threads for the zones and the copper layers, and slept 10 ms at a time until they had finished. It submits the same work to the thread pool, which respects MaximumThreads, and waits for it.  An exception in one no longer ends the program.
+
+Where the number of threads is limited, as in a browser, they could not all start beside the pool's own.
+
+Assisted-by: Claude Code
+---
+ 3d-viewer/3d_canvas/create_layer_items.cpp | 121 +++++++--------------
+ 1 file changed, 42 insertions(+), 79 deletions(-)
+
+diff --git a/3d-viewer/3d_canvas/create_layer_items.cpp b/3d-viewer/3d_canvas/create_layer_items.cpp
+index 654c5816ce9524eb0873586b9ca222a5223a1c42..7989af63657c3d4ba8d058f0c037e12ad30df930 100644
+--- a/3d-viewer/3d_canvas/create_layer_items.cpp
++++ b/3d-viewer/3d_canvas/create_layer_items.cpp
+@@ -20,9 +20,8 @@
+  */
+ 
+ #include <vector>
+-#include <thread>
+ #include <algorithm>
+-#include <atomic>
++#include <mutex>
+ 
+ #include <wx/log.h>
+ 
+@@ -35,6 +34,7 @@
+ #include <layer_range.h>
+ #include <lset.h>
+ #include <convert_basic_shapes_to_polygon.h>
++#include <thread_pool.h>
+ #include <trigo.h>
+ #include <pad.h>
+ #include <pcb_barcode.h>
+@@ -1252,52 +1252,33 @@ void BOARD_ADAPTER::createLayers( std::shared_ptr<REPORTER> aStatusReporter, std
+         }
+ 
+         // Add zones objects
+-        std::atomic<size_t> nextZone( 0 );
+-        std::atomic<size_t> threadsFinished( 0 );
+-
+-        size_t parallelThreadCount = std::min<size_t>( zones.size(),
+-                                                       std::max<size_t>( std::thread::hardware_concurrency(), 2 ) );
+-
+-        for( size_t ii = 0; ii < parallelThreadCount; ++ii )
+-        {
+-            std::thread t = std::thread(
+-                    [&]()
+-                    {
+-                        for( size_t areaId = nextZone.fetch_add( 1 );
+-                                    areaId < zones.size();
+-                                    areaId = nextZone.fetch_add( 1 ) )
+-                        {
+-                            ZONE* zone = zones[areaId].first;
+-
+-                            if( zone == nullptr )
+-                                break;
+-
+-                            PCB_LAYER_ID layer = zones[areaId].second;
+-
+-                            if( m_layerMap.contains( layer ) )
+-                                addSolidAreasShapes( zone, m_layerMap[layer], layer );
+-
+-                            if( cfg.opengl_copper_thickness && cfg.engine == RENDER_ENGINE::OPENGL
+-                                    && m_layers_poly.contains( layer ) )
+-                            {
+-                                auto mut_it = layer_lock.find( layer );
+-
+-                                if( mut_it != layer_lock.end() )
+-                                {
+-                                    std::lock_guard< std::mutex > lock( *( mut_it->second ) );
+-                                    zone->TransformSolidAreasShapesToPolygon( layer, *m_layers_poly[layer] );
+-                                }
+-                            }
+-                        }
+-
+-                        threadsFinished++;
+-                    } );
+-
+-            t.detach();
+-        }
+-
+-        while( threadsFinished < parallelThreadCount )
+-            std::this_thread::sleep_for( std::chrono::milliseconds( 10 ) );
++        GetKiCadThreadPool()
++                .submit_loop( 0, zones.size(),
++                              [&]( const int aIndex )
++                              {
++                                  ZONE*        zone = zones[aIndex].first;
++                                  PCB_LAYER_ID layer = zones[aIndex].second;
++
++                                  if( zone == nullptr )
++                                      return;
++
++                                  if( m_layerMap.contains( layer ) )
++                                      addSolidAreasShapes( zone, m_layerMap[layer], layer );
++
++                                  if( cfg.opengl_copper_thickness && cfg.engine == RENDER_ENGINE::OPENGL
++                                      && m_layers_poly.contains( layer ) )
++                                  {
++                                      auto mut_it = layer_lock.find( layer );
++
++                                      if( mut_it != layer_lock.end() )
++                                      {
++                                          std::lock_guard<std::mutex> lock( *( mut_it->second ) );
++                                          zone->TransformSolidAreasShapesToPolygon( layer, *m_layers_poly[layer] );
++                                      }
++                                  }
++                              },
++                              zones.size() )
++                .wait();
+     }
+     // End Build Copper layers
+ 
+@@ -1774,37 +1755,19 @@ void BOARD_ADAPTER::createLayers( std::shared_ptr<REPORTER> aStatusReporter, std
+                                                            (int) selected_layer_id.size() ) );
+             }
+ 
+-            std::atomic<size_t> nextItem( 0 );
+-            std::atomic<size_t> threadsFinished( 0 );
+-
+-            size_t parallelThreadCount = std::min<size_t>( std::max<size_t>( std::thread::hardware_concurrency(), 2 ),
+-                                                           selected_layer_id.size() );
+-
+-            for( size_t ii = 0; ii < parallelThreadCount; ++ii )
+-            {
+-                std::thread t = std::thread(
+-                        [&nextItem, &threadsFinished, &selected_layer_id, this]()
+-                        {
+-                            for( size_t i = nextItem.fetch_add( 1 );
+-                                        i < selected_layer_id.size();
+-                                        i = nextItem.fetch_add( 1 ) )
+-                            {
+-                                if( m_layers_poly.contains( selected_layer_id[i] ) )
+-                                {
+-                                    // This will make a union of all added contours
+-                                    m_layers_poly[ selected_layer_id[i] ]->ClearArcs();
+-                                    m_layers_poly[ selected_layer_id[i] ]->Simplify();
+-                                }
+-                            }
+-
+-                            threadsFinished++;
+-                        } );
+-
+-                t.detach();
+-            }
+-
+-            while( threadsFinished < parallelThreadCount )
+-                std::this_thread::sleep_for( std::chrono::milliseconds( 10 ) );
++            GetKiCadThreadPool()
++                    .submit_loop( 0, selected_layer_id.size(),
++                                  [&selected_layer_id, this]( const int aIndex )
++                                  {
++                                      if( m_layers_poly.contains( selected_layer_id[aIndex] ) )
++                                      {
++                                          // This will make a union of all added contours
++                                          m_layers_poly[selected_layer_id[aIndex]]->ClearArcs();
++                                          m_layers_poly[selected_layer_id[aIndex]]->Simplify();
++                                      }
++                                  },
++                                  selected_layer_id.size() )
++                    .wait();
+         }
+ 
+         if( aStop.stop_requested() )

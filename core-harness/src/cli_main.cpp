@@ -20,6 +20,8 @@
  *       kicad-cli pcb export specctra writes, named <out.dsn> as given)
  *   core-harness export <in.kicad_pcb> <command> <options.json text> <out dir>
  *       = kicad-cli pcb export <command> (pcb_exports.h: its options as JSON), the files written into <out dir>
+ *   core-harness scene <in.kicad_pcb> <options.json text> <out.scene>
+ *       what a 3D view of the board draws (board_scene.h BoardScene)
  *   core-harness import <other tool's board> <out dir> [<format>]
  *       = kicad-cli pcb import [--format <format>] (import_board.h), the converted files written into
  *       the (empty) <out dir>
@@ -53,6 +55,7 @@
  */
 
 #include "autoroute.h"
+#include "board_scene.h"
 #include "cvpcb.h"
 #include "design_blocks.h"
 #include "footprints.h"
@@ -112,7 +115,7 @@ static void crashHandler( int aSignal )
 static int usage()
 {
     fprintf( stderr, "usage: core-harness selfcheck | upgrade IN OUT | "
-                     "drc IN REPORT.json [--refill-zones] [--save-board OUT] | stats IN | "
+                     "drc IN REPORT.json [--refill-zones] [--save-board OUT] | stats IN | scene IN OPTIONS OUT | "
                      "select IN SCRIPT.json OUT.json | exchange IN LIBROOT REQUEST.json OUT RESULT.json | "
                      "dsn IN OUT.dsn [OPTIONS.json [RESULT.json]] | export IN COMMAND OPTIONS OUT_DIR | "
                      "ses IN IN.ses OUT [OPTIONS.json [RESULT.json]] | "
@@ -834,6 +837,24 @@ int main( int argc, char** argv )
 
         rc = r.value( "ok", false ) ? 0 : 1;
         result = r.dump();
+    }
+    else if( cmd == "scene" && argc == 5 )
+    {
+        int h = load( argv[2] );
+
+        if( !h )
+            return 1;
+
+        auto                 start = CLOCK::now();
+        std::string          err;
+        std::vector<uint8_t> scene = SHAREDCOPPER::BoardScene( h, argv[3], &err );
+        double               ms = std::chrono::duration<double, std::milli>( CLOCK::now() - start ).count();
+
+        std::ofstream( argv[4], std::ios::binary )
+                .write( reinterpret_cast<const char*>( scene.data() ), scene.size() );
+        rc = scene.empty() ? 1 : 0;
+        result = nlohmann::json{ { "ok", !scene.empty() }, { "error", err }, { "bytes", scene.size() }, { "ms", ms } }
+                         .dump();
     }
     else if( cmd == "import" && ( argc == 4 || argc == 5 ) )
     {

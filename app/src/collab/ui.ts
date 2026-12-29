@@ -2094,7 +2094,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   await display.init();
   await constraints.init(saved.constraints?.always ?? false, saved.constraints?.auto ?? true);
   const panels = new CollapsiblePanels(
-    ["inspector-card", "route-panel", "zone-panel", "layers-panel", "display-panel", "selection-panel", "history-panel", "mcad-panel", "proposals-panel", "assistant-panel"].map((id) => $(id)),
+    ["inspector-card", "route-panel", "zone-panel", "view3d-panel", "layers-panel", "display-panel", "selection-panel", "history-panel", "mcad-panel", "proposals-panel", "assistant-panel"].map((id) => $(id)),
     (id, collapsed) => {
       viewState.patch({ collapsed: { ...viewState.state.collapsed, [id]: collapsed } });
       if (id === "history-panel" && !collapsed) void history.open();

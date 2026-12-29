@@ -85,6 +85,7 @@ target_include_directories( core_harness_sg PRIVATE ${CMAKE_SOURCE_DIR}/include 
 target_link_libraries( core_harness_sg PUBLIC ${wxWidgets_LIBRARIES} )
 
 add_library( core_harness_3d STATIC
+    src/board_scene.cpp
     src/model_scenes.cpp
     src/model_scene_name.cpp
     ${SHAREDCOPPER_3D_DIR}/3d_cache/3d_cache.cpp
@@ -493,7 +494,7 @@ if( EMSCRIPTEN )
         )
     list( TRANSFORM SHAREDCOPPER_3D_IMPORT_SRCS PREPEND ${SHAREDCOPPER_3D_IMPORT_DIR}/ )
 
-    add_executable( kicad-web-models src/models_embind.cpp src/model_scene_name.cpp ${SHAREDCOPPER_3D_IMPORT_SRCS} )
+    add_executable( kicad-web-models src/models_embind.cpp src/model_glb.cpp src/model_scene_name.cpp ${SHAREDCOPPER_3D_IMPORT_SRCS} )
     target_compile_definitions( kicad-web-models PRIVATE COMPILE_3D_IMPORT )
     # The real OCCT headers ahead of the core's stub (web/include/occ, on every target's path)
     target_include_directories( kicad-web-models SYSTEM BEFORE PRIVATE ${SHAREDCOPPER_OCCT_INCLUDE_DIR} )

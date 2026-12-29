@@ -5,9 +5,10 @@ autorouting, exporting fabrication files, and collaborating in the SharedCopper 
 
 ## Layout and rendering
 
-A standalone board opens directly in the board editor at `/<org>/<repo>`. In a project with both schematic and board,
-switch between **Board**, **Schematic**, and **Split** in the top toolbar (Split is available on screens wider than
-900 px). The left sidebar holds the **Inspector**, **Routing & Grid**, and **Copper Zones** cards; the right dock holds
+A standalone board opens directly in the board editor at `/<org>/<repo>`. Switch between **Board**, **Schematic** (in a
+project that has one), **3D**, and **Split** in the top toolbar. **Split** is available on screens wider than 900 px. It
+shows the board beside the schematic or the [3D view](#3d-view), whichever you used last.
+The left sidebar holds the **Inspector**, **Routing & Grid**, and **Copper Zones** cards; the right dock holds
 **Layers**, **Display**, **Selection Filter**, **History**, and (once an MCAD tool is linked) **MCAD**. Click any panel
 heading to collapse or expand it.
 
@@ -33,6 +34,24 @@ Phones, tablets, and browsers that don't support tool pointers always use the sy
   make it the active routing layer (or the active drawing layer while a drawing tool is open). Hovering over a hidden
   layer or over a hidden **Tracks**, **Vias**, **Pads**, **Zones**, or **Ratsnest** toggle previews it faintly without
   making it selectable.
+
+## 3D view
+
+Click **3D** in the top toolbar, or press `Alt+3`, to see the board with its parts, solder mask, silkscreen, and holes.
+The colors come from the board's stackup. The view updates as anyone edits the board.
+
+- **Move around**: drag to turn the board, right-drag to move it, and scroll to zoom toward the pointer. Drag the cube in
+  the corner to turn the board, or click one of its faces to look from that side. Double-click a part to zoom to it, or
+  double-click beside the board to see all of it. The [keys](shortcuts.md#3d-view) are the ones KiCad's 3D viewer uses.
+- **Select parts**: click a part to select it. Hold `Shift` or `Ctrl` to add parts or take them out. It's the same selection
+  as on the board, so the **Inspector** shows the part's properties, and in **Split** you can find a part from
+  either side.
+- **Choose what's shown**: the **3D View** panel in the right dock switches between **Perspective** and **Orthographic**.
+  It also shows or hides parts by how they're mounted, parts marked Do Not Populate, the board body, solder mask,
+  silkscreen, and solder paste, and draws a grid under the board.
+
+Parts use the models their footprints name in KiCad's 3D model library. If a model can't be shown, **Models not shown**
+in the panel gives the file, the reason, and the parts that use it. Your view and settings are saved for you alone.
 
 ## Selection, clarification, and basic edits
 
@@ -789,8 +808,9 @@ Your visual setup is private to you and never alters what teammates see:
   with right-click **Hide Net in Ratsnest** or the Net Inspector, shown again with their `✕` chips; **Net colors**:
   **All**, **Ratsnest**, or **None**; and **Opacity** sliders for **Tracks**, **Vias**, **Pads**, **Zones**,
   **Images**, and **Filled shapes**), active copper layer, [layer pair](#layer-pairs), **Selection Filter**,
-  **Renderer**, collapsed panels, **Grid**, **r·θ** polar display, and viewport position and zoom. These are saved on
-  the server per account and board (or in your browser when signed out).
+  **Renderer**, collapsed panels, **Grid**, **r·θ** polar display, viewport position and zoom, and the
+  [3D view](#3d-view)'s direction and settings. These are saved on the server per account and board (or in your browser
+  when signed out).
 - **Presence**: the toolbar shows a connection indicator and collaborator avatars; opening the **Settings** popover
   lists everyone connected under **Session**. On the canvas, each collaborator gets a distinct color for their named
   cursor, selection boxes, drag previews, routes in progress, zone outlines, and shapes being drawn. Users with the

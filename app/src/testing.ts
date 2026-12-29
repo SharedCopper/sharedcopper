@@ -14,6 +14,8 @@ import type { CoreClient } from "./client";
 import type { FrameEvent, Renderer, SheetInfo, ViewerOptions } from "./protocol";
 import type { ThemeController } from "./theme";
 import type { BoardView } from "./view";
+import type { Pane3D } from "./view3d/pane";
+import type { Views } from "./views";
 
 interface Hooks {
   client: CoreClient;
@@ -21,6 +23,9 @@ interface Hooks {
   openUrl(url: string): Promise<unknown>;
   getView(): BoardView | null;
   themes?: ThemeController;
+  /** The 3D view, once it was shown. */
+  get3d?(): Pane3D | null;
+  views?: Views;
 }
 
 const NM_PER_INCH = 25.4e6;

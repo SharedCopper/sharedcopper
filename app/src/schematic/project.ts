@@ -18,6 +18,7 @@ import { colorFor } from "../collab/identity";
 import type { CanvasTheme, DesignBlockRef, ItemInfo, LibraryKind, Renderer, SchAnnotateOptions, SheetInfo, TableKind } from "../protocol";
 import type { BoardView, RendererInfo } from "../view";
 import type { ThemeController } from "../theme";
+import type { ViewMode, Views } from "../views";
 import { ViewStateController, viewStateStore, type SchematicView } from "../viewstate";
 import { AnnotatePanel } from "./annotate-panel";
 import { ChangeSymbolsPanel } from "./change-symbols-panel";
@@ -79,8 +80,6 @@ export interface BoardSide {
   session: CollabSession;
 }
 
-export type ViewMode = "board" | "sch" | "split";
-
 const encodePath = (p: string) => p.split("/").map(encodeURIComponent).join("/");
 /** eeschema's "allow unconstrained pin swaps" preference, per browser (KiCad keeps it in its settings). */
 const PIN_SWAPS_KEY = "sharedcopper.sch.allowPinSwaps";
@@ -106,6 +105,8 @@ export async function openProject(opts: {
   renderer: Renderer;
   theme?: CanvasTheme;
   themes: ThemeController;
+  /** What the page shows: this adds the schematic to it. */
+  views: Views;
   status(text: string): void;
   /** The project is gone: the page's notice ("This project was deleted"). */
   deleted(text: string): void;
@@ -116,7 +117,7 @@ export async function openProject(opts: {
   /** The schematic arrived from the server, then the core opened it. */
   onStep?(step: "receive" | "open"): void;
 }) {
-  const { client, project, board } = opts;
+  const { client, project, board, views } = opts;
   const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
   // ---- The schematic into the core: every file KiCad reads for it (not the board), the sheets as
@@ -164,12 +165,8 @@ export async function openProject(opts: {
   // ---- The page around it
   document.body.classList.add("project");
   if (!board) document.body.classList.add("sch-only");
-  const stages = $("stages");
-  const schStage = $("sch-stage");
-  const modeSwitch = $("view-switch");
-  schStage.hidden = false;
+  views.offer("sch");
   $("sheets-panel").hidden = false;
-  modeSwitch.hidden = !board;
   $("project-name").textContent = project.title || project.name;
 
   const viewState = await ViewStateController.open(await viewStateStore(), { user: opts.user, board: `project:${project.id}` });
@@ -547,47 +544,14 @@ export async function openProject(opts: {
   overlay = new Overlay($("sch-canvas"), pane.view, session, (p) => p.sheet === pane.current?.path);
   session.onChange(() => overlay?.draw());
 
-  // ---- Board / Schematic / Split (a segmented control: arrows move, as a radio group)
-  const modes = [...modeSwitch.querySelectorAll<HTMLButtonElement>("[role=radio]")];
-  let mode: ViewMode = "board";
-  /** Which canvas keys go to in Split: the one last pressed in. */
-  let active: "board" | "sch" = "sch";
-  const narrow = () => matchMedia("(max-width: 900px)").matches;
-  const setMode = (m: ViewMode, save = true) => {
-    if (!board) m = "sch";
-    if (m === "split" && narrow()) m = "sch";
-    mode = m;
-    stages.dataset.mode = m;
-    active = m === "board" ? "board" : "sch";
-    for (const b of modes) {
-      const on = b.dataset.mode === m;
-      b.setAttribute("aria-checked", String(on));
-      b.tabIndex = on ? 0 : -1;
-    }
-    document.body.classList.toggle("showing-sch", m !== "board");
-    document.body.classList.toggle("showing-board", m !== "sch");
-    // The schematic's viewer (and with it eeschema's selection filter) exists once it is shown
-    if (m !== "board") void filterPanel.refresh();
-    if (save) patch({ mode: m });
-  };
-  for (const b of modes) {
-    b.addEventListener("click", () => setMode(b.dataset.mode as ViewMode));
-    b.addEventListener("keydown", (e) => {
-      const visible = modes.filter((x) => x.offsetParent !== null);
-      const i = visible.indexOf(b);
-      const next = e.key === "ArrowRight" || e.key === "ArrowDown" ? visible[i + 1] ?? visible[0]
-        : e.key === "ArrowLeft" || e.key === "ArrowUp" ? visible[i - 1] ?? visible[visible.length - 1] : null;
-      if (!next) return;
-      e.preventDefault();
-      setMode(next.dataset.mode as ViewMode);
-      next.focus();
-    });
-  }
-  schStage.addEventListener("pointerdown", () => (active = "sch"));
+  // ---- What the page shows (views.ts)
   /** Do keys (and pastes) go to the schematic now? */
-  schematicKeys = () => !(mode === "board" || (mode === "split" && active !== "sch"));
-  $("stage").addEventListener("pointerdown", () => (active = "board"));
-  matchMedia("(max-width: 900px)").addEventListener("change", () => setMode(saved.mode ?? mode, false));
+  schematicKeys = () => views.active === "sch";
+  views.onChange((byUser) => {
+    // The schematic's viewer (and with it eeschema's selection filter) exists once it is shown
+    if (views.shows("sch")) void filterPanel.refresh();
+    if (byUser) patch({ mode: views.mode, beside: views.beside });
+  });
 
   // Keys for the schematic when it is the active canvas, before the board's own handlers
   window.addEventListener(
@@ -642,7 +606,7 @@ export async function openProject(opts: {
     true,
   );
 
-  setMode(saved.mode ?? (board ? (narrow() ? "board" : "split") : "sch"), false);
+  views.set(saved.mode ?? (board ? (matchMedia("(max-width: 900px)").matches ? "board" : "split") : "sch"), false, saved.beside);
   if (saved.sheet && pane.sheet(saved.sheet)) await pane.showSheet(saved.sheet, { remember: false });
   const vp = pane.current ? viewports[pane.current.path] : undefined;
   if (vp) await pane.setViewport(vp);
@@ -664,7 +628,7 @@ export async function openProject(opts: {
   };
 
   const focusBoard = async (boxes: [number, number, number, number][]) => {
-    if (!board || mode === "sch" || !boxes.length) return;
+    if (!board || !views.shows("board") || !boxes.length) return;
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const [x, y, w, h] of boxes) {
       x0 = Math.min(x0, x);
@@ -716,7 +680,7 @@ export async function openProject(opts: {
       if (toBoardDepth) return;
       const refs = refsOf(items);
       if (!refs.length) return;
-      void pane.probe(refs, mode !== "board").then((found) => {
+      void pane.probe(refs, views.shows("sch")).then((found) => {
         if (!found.length) opts.status(`${refs.join(", ")}: not on the schematic`);
       });
     },
@@ -847,8 +811,8 @@ export async function openProject(opts: {
     /** The board's copy of the project file's shared pieces (net classes, text variables). */
     boardPieces: () => client.request("sharedcopper.boardsetup.v1.Get", {}).then((r) => ({ ...r, pieces: r.pages })),
     viewState,
-    setMode,
-    mode: () => mode,
+    setMode: (mode: ViewMode, byUser = true) => views.set(mode, byUser),
+    mode: () => views.mode,
     sheets: () => pane.sheets,
     current: () => pane.current,
     showSheet: (path: string) => pane.showSheet(path),

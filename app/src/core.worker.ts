@@ -179,6 +179,7 @@ interface KiCadCore {
   pcbInspectConstraints(board: number, json: string): string;
   pcbInspectDrcItem(board: number, json: string): string;
   pcbInspectDrcCodes(): string;
+  boardScene(board: number, json: string): Uint8Array<ArrayBuffer> | string;
   boardPadProperties(board: number, kiid: string): string;
   boardSetPadProperties(board: number, json: string): string;
   boardTextProperties(board: number, json: string): string;
@@ -1592,6 +1593,11 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   "sharedcopper.pcbinspect.v1.DrcCodes"() {
     return JSON.parse(need().pcbInspectDrcCodes()) as Record<string, "clearance" | "constraints">;
   },
+  "sharedcopper.board3d.v1.Scene"(options) {
+    const scene = need().boardScene(needBoard(), JSON.stringify(options));
+    if (typeof scene === "string") throw new Error(scene);
+    return { data: scene.buffer };
+  },
   "sharedcopper.edit.v1.CleanupTracksAndVias"(request) {
     return edit((c, b) => c.boardCleanupTracksAndVias(b, JSON.stringify(request)));
   },
@@ -2378,7 +2384,7 @@ self.onmessage = async (event: MessageEvent<Envelope>) => {
     const transfer =
       type === "sharedcopper.viewer.v1.Snapshot"
         ? [(result as { rgba: ArrayBuffer }).rgba]
-        : type === "sharedcopper.board.v1.Save"
+        : type === "sharedcopper.board.v1.Save" || type === "sharedcopper.board3d.v1.Scene"
           ? [(result as { data: ArrayBuffer }).data]
           : [];
     self.postMessage({ id, type, payload: result } satisfies Envelope, transfer);

@@ -3401,6 +3401,8 @@ export interface Requests {
   "sharedcopper.pcbinspect.v1.Constraints": [{ item: string; layer?: number }, InspectionReport];
   "sharedcopper.pcbinspect.v1.DrcItem": [{ key: string; layer?: number }, InspectionReport];
   "sharedcopper.pcbinspect.v1.DrcCodes": [Record<string, never>, Record<string, "clearance" | "constraints">];
+  /** What a 3D view of the board draws (core-harness/src/board_scene.h; read by app/src/view3d/scene.ts). */
+  "sharedcopper.board3d.v1.Scene": [{ layers?: string[]; clipSilk?: boolean }, { data: ArrayBuffer }];
   /** pcbnew's geometric constraint tool, one call at a time. */
   "sharedcopper.constraints.v1.Do": [ConstraintCall, ConstraintResult];
   /** pcbnew's Measure tool (core-harness/src/pcb_measure.h): the ruler, local to this page. */

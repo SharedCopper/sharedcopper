@@ -86,6 +86,7 @@
  *   Board Statistics and the inspection reports (pcb_inspect.h): pcbBoardStatistics(h, json),
  *   pcbInspectClearance(h, json), pcbInspectConstraints(h, json), pcbInspectDrcItem(h, json) -> the pages,
  *   pcbInspectDrcCodes();
+ *   the 3D view's scene (board_scene.h): boardScene(h, json) -> Uint8Array, or what went wrong;
  *   Board Setup's board-file pages: boardSetupRemovals(h, json) -> what fewer layers remove,
  *   boardSetupStackup(h, json) -> the stackup for a copper layer count, and Export to Clipboard's text
  *
@@ -202,6 +203,7 @@
 #include "pcb_find.h"
 #include "pcb_net_inspector.h"
 #include "pcb_inspect.h"
+#include "board_scene.h"
 #include "item_properties.h"
 #include "pad_properties.h"
 #include "pcb_design_blocks.h"
@@ -413,6 +415,19 @@ void setEnv( std::string aName, std::string aValue )
 std::string fontIndex()
 {
     return SHAREDCOPPER_FontIndex();
+}
+
+
+/// What a 3D view of the board draws (board_scene.h); a string says why there is none.
+val boardScene( int aHandle, std::string aOptsJson )
+{
+    std::string          err;
+    std::vector<uint8_t> scene = SHAREDCOPPER::BoardScene( aHandle, aOptsJson, &err );
+
+    if( scene.empty() )
+        return val( err );
+
+    return val::global( "Uint8Array" ).new_( val( emscripten::typed_memory_view( scene.size(), scene.data() ) ) );
 }
 
 
@@ -637,6 +652,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "pcbInspectConstraints", &SHAREDCOPPER::PcbInspectConstraints );
     emscripten::function( "pcbInspectDrcItem", &SHAREDCOPPER::PcbInspectDrcItem );
     emscripten::function( "pcbInspectDrcCodes", &SHAREDCOPPER::PcbInspectDrcCodes );
+    emscripten::function( "boardScene", &boardScene );
     emscripten::function( "pcbMeasureStart", &SHAREDCOPPER::PcbMeasureStart );
     emscripten::function( "pcbMeasureEvent", &SHAREDCOPPER::PcbMeasureEvent );
     emscripten::function( "pcbMeasureStop", &SHAREDCOPPER::PcbMeasureStop );

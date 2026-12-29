@@ -16,7 +16,7 @@
 # Targets: step names, `@area`, `all`, `none`. Paths under `kicad:` are KiCad's files that the changed patches in
 # patches/kicad/ touch. A path no rule matches runs everything: when in doubt, run the step.
 
-area pcb: pcb-drawing-smoke import-graphics pcb-drawing item-properties-smoke item-properties track-edit-smoke track-via cleanup-edit-smoke cleanup-teardrops place-vias-smoke place-vias via-stitch-smoke via-stitch generator-edit-smoke generator-edit board-setup-smoke board-setup pcb-exports-smoke pcb-exports drc-smoke drc net-find-smoke net-find inspect-smoke inspect measure-smoke measure layer-pairs-smoke layer-pairs net-colors-smoke net-colors collab-smoke router-smoke router-rules zones-smoke zone-edits zone-manager constraints-smoke constraints basics-smoke selection-smoke placement-smoke collab collab-webgpu layout selection placement viewstate zoom gpu decoupling exchange app app-webgpu
+area pcb: view3d-smoke view3d pcb-drawing-smoke import-graphics pcb-drawing item-properties-smoke item-properties track-edit-smoke track-via cleanup-edit-smoke cleanup-teardrops place-vias-smoke place-vias via-stitch-smoke via-stitch generator-edit-smoke generator-edit board-setup-smoke board-setup pcb-exports-smoke pcb-exports drc-smoke drc net-find-smoke net-find inspect-smoke inspect measure-smoke measure layer-pairs-smoke layer-pairs net-colors-smoke net-colors collab-smoke router-smoke router-rules zones-smoke zone-edits zone-manager constraints-smoke constraints basics-smoke selection-smoke placement-smoke collab collab-webgpu layout selection placement viewstate zoom gpu decoupling exchange app app-webgpu
 area sch: library-tables-smoke library-tables library-editor-smoke library-editor footprint-editor-smoke footprint-editor library-loop org-libraries sch-groups-smoke design-blocks-smoke design-blocks project-sync-smoke project-sync-oracle project-sync pin-swap-smoke pin-swap cvpcb-smoke cvpcb sch-decoupling-smoke sch-decoupling fields-table-smoke fields-table sch-symbols-smoke sch-symbols sch-setup-smoke sch-setup sch-find-smoke sch-find sch-exports-smoke sch-exports sch-collab-smoke sch-collab project schview
 area corpus: convert convert-test sch m0 plotrefs
 area service: jobs router metrics loading image deploy
@@ -80,6 +80,9 @@ server/src/library-session.ts -> library-editor footprint-editor
 server/src/owned-library-docs.ts -> library-editor footprint-editor library-tables org-libraries
 server/test/jobs-test-worker.ts -> jobs metrics
 server/test/metrics-test.ts -> metrics
+server/test/model-glb-test.ts -> view3d
+server/src/model-glb.ts -> view3d
+server/src/model-worker.ts -> view3d
 server/test/router-rules-test.ts -> router-rules
 server/src/metrics.ts -> jobs metrics router
 
@@ -87,6 +90,8 @@ server/src/metrics.ts -> jobs metrics router
 # feature); add a feature's lines with its step. Anything else in core-harness runs everything.
 core-harness/src/pcb_inspect.* -> inspect
 core-harness/src/pcb_find.* -> net-find
+core-harness/src/board_scene.* -> view3d
+core-harness/src/model_glb.* -> view3d
 core-harness/src/pcb_measure.cpp -> measure footprint-editor
 core-harness/src/via_stitch.cpp -> via-stitch
 core-harness/src/track_edit.* -> track-via
@@ -143,6 +148,8 @@ app/src/library/designs.ts -> library-loop
 app/src/library/browse.ts -> library-loop
 app/src/library/library-tree.ts -> library-loop
 app/src/library/** -> library-editor footprint-editor
+app/src/view3d/** -> view3d
+app/src/views.ts -> view3d project viewstate layout sch-collab
 app/src/placed.ts -> library-loop
 app/src/collab/footprints-placed.ts -> library-loop
 app/src/schematic/symbols-placed.ts -> library-loop

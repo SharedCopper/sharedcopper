@@ -133,6 +133,9 @@ step net-colors-smoke bash "$S/net-colors/smoke.sh"
 step net-colors bash "$S/net-colors-test.sh" cairo webgpu
 step constraints-smoke bash "$S/constraints/smoke.sh"
 step constraints bash "$S/constraints-test.sh" cairo webgpu
+# M13
+step view3d-smoke bash "$S/view3d/smoke.sh"
+step view3d bash "$S/view3d-test.sh"
 # M12
 step library-tables-smoke bash "$S/library-tables/smoke.sh"
 step library-tables bash "$S/library-tables-test.sh" cairo webgpu

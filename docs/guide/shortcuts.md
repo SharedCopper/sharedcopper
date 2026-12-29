@@ -131,6 +131,7 @@ This reference lists the keyboard shortcuts supported in SharedCopper. On macOS,
 
 | Keys | Action |
 |---|---|
+| `Alt+3` | Show the board in 3D, or go back to the previous view |
 | `` ` `` | Highlight net under pointer |
 | `Space` | Set local coordinate origin at pointer |
 
@@ -144,6 +145,25 @@ This reference lists the keyboard shortcuts supported in SharedCopper. On macOS,
 | `↑` or `↓` | Move through an open menu |
 | `Enter` | Run the highlighted menu item (an item's one-letter key also runs it) |
 | `Esc` | Close an open menu |
+
+## 3D view
+
+| Keys | Action |
+|---|---|
+| `Alt+3` | Go back to the previous view |
+| `Home` | Default view, with the whole board |
+| `Z` or `Shift+Z` | Look from the top or the bottom |
+| `Y` or `Shift+Y` | Look from the front or the back |
+| `X` or `Shift+X` | Look from the right or the left |
+| `F` | Turn the board over |
+| `R` or `Shift+R` | Rotate the board 10° clockwise or counterclockwise |
+| `←` or `→` or `↑` or `↓` | Pan |
+| `+` or `-` | Zoom in or out |
+| `T` | Show or hide through-hole parts |
+| `S` | Show or hide surface-mount parts |
+| `V` | Show or hide other parts |
+| `P` | Show or hide parts that aren't in position files |
+| `D` | Show or hide parts marked Do Not Populate |
 
 ## Schematic editor
 

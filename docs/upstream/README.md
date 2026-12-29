@@ -250,6 +250,9 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
   that gives a group a block's layout; the Multichannel tool and `PCB_CONTROL` keep their dialogs. It also fixes a small
   desktop bug: a design block's layout applied after Repeat Layout was used was matched with that tool's idea of the
   global nets).
+- **The 3D viewer's layers on the thread pool:** 0163 (`BOARD_ADAPTER::CreateLayers()` started detached threads for the
+  zones and the copper layers and looked every 10 ms whether they had finished; it hands the same work to KiCad's thread
+  pool, which keeps to `MaximumThreads`. A host with few threads could not start them beside the pool's).
 - **Specctra without the frame:** 0073 (the frame's Export Specctra DSN / Import Specctra Session
   wrappers move to `files.cpp`, so the converter needs no frame, dialog or tool headers; also lets
   `kicad-cli` and the API handler take it without the editor), 0074 (DSN text and session text in

@@ -30,6 +30,12 @@ Intro.
 | \`Ctrl+Shift+L\` | Draw lines |
 | \`\` \` \`\` | Highlight the net under the pointer |
 
+## 3D view
+
+| Keys | Action |
+|---|---|
+| \`F\` | Turn the board over |
+
 ## Schematic editor
 
 | Keys | Action |
@@ -80,7 +86,7 @@ test("a link the app can't serve, raw HTML, or a page without a title stops the 
 
 test("shortcuts.md's tables become the overlay's sections, groups, keys, and plain-text actions", () => {
   const s = renderGuidePage(SHORTCUTS, "shortcuts").shortcuts!;
-  expect(s.map((x) => x.name)).toEqual(["Everywhere", "Board editor", "Schematic editor", "Symbol editor", "Footprint editor"]);
+  expect(s.map((x) => x.name)).toEqual(["Everywhere", "Board editor", "3D view", "Schematic editor", "Symbol editor", "Footprint editor"]);
   expect(s[1].groups[0].name).toBe("Tools");
   expect(s[1].groups[0].rows).toEqual([
     { keys: ["X"], action: "Route a track" },
