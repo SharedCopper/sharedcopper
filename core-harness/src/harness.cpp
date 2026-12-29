@@ -195,6 +195,19 @@ void fillAllZones( SESSION& aSession )
 } // namespace
 
 
+namespace
+{
+
+/// An item's state names its board (the API's "parent"), whose id is made anew for each BOARD: with one id for all, the
+/// state of an item is the same in every copy of a document, and a copy knows its own edit when the server sends it back.
+void nameBoard( BOARD& aBoard )
+{
+    aBoard.SetUuidDirect( KIID( "5ca1ab1e-0000-4000-8000-000000000001" ) );
+}
+
+} // namespace
+
+
 int SHAREDCOPPER::LoadBoard( const wxString& aPath, wxString* aError )
 {
     auto              start = CLOCK::now();
@@ -253,6 +266,7 @@ int SHAREDCOPPER::LoadBoard( const wxString& aPath, wxString* aError )
     }
 
     s->timings["load"] = msSince( start );
+    nameBoard( *s->board );
 
     int handle = g_nextHandle++;
     g_sessions[handle] = std::move( s );
@@ -264,6 +278,7 @@ int SHAREDCOPPER::AdoptBoard( std::unique_ptr<BOARD> aBoard )
 {
     auto s = std::make_unique<SESSION>();
     s->board = std::move( aBoard );
+    nameBoard( *s->board );
 
     int handle = g_nextHandle++;
     g_sessions[handle] = std::move( s );

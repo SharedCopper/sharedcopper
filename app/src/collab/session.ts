@@ -715,6 +715,8 @@ export class CollabSession {
       if ("ops" in r && r.ok && origin === "edit") r.ops = await this.refill(r.ops);
       if ("ops" in r && r.ok) this.commitLocal(r.ops, origin);
       if ("ops" in r && r.ok && r.notice) this.onNotice?.(r.notice);
+      // (another board placed on this one brought its layers)
+      if ("ops" in r && r.ok && touchesProject(r.ops)) for (const l of this.projectFileListeners) l();
       if ("ops" in r && (!r.ok || !r.ops.length)) this.note(`drag ended without a change${r.error ? `: ${r.error}` : ""}`);
       const deferred = this.deferred;
       this.deferred = [];
@@ -831,9 +833,9 @@ export class CollabSession {
     const ops = stack.pop();
     if (!ops) return false;
     const apply: ApplyOp[] = [];
+    const now = await this.states(ops);
     for (const op of [...ops].reverse()) {
-      const { state } = await this.core.request(this.api.stateOf, { kiid: op.kiid });
-      const inv = inverse(op, state !== null);
+      const inv = inverse(op, now.get(op.kiid) !== null);
       if (inv) apply.push(inv);
       else this.note(`${origin}: nothing to do for ${op.kind} ${op.kiid} (changed by someone else)`);
     }
@@ -952,12 +954,19 @@ export class CollabSession {
     });
   }
 
+  /** What the items of @a ops are now (null: absent), by KIID. */
+  private async states(ops: { kiid: string }[]) {
+    const kiids = [...new Set(ops.map((o) => o.kiid))];
+    const { states } = kiids.length ? await this.core.request("sharedcopper.collab.v1.StatesOf", { of: this.api.stateOf, kiids }) : { states: [] };
+    return new Map(kiids.map((kiid, i) => [kiid, states[i]]));
+  }
+
   /** Take back @a ops, which only this copy has. */
   private async takeBack(ops: CapturedOp[]) {
     const back: ApplyOp[] = [];
+    const now = await this.states(ops);
     for (const op of [...ops].reverse()) {
-      const { state } = await this.core.request(this.api.stateOf, { kiid: op.kiid });
-      const inv = inverse(op, state !== null);
+      const inv = inverse(op, now.get(op.kiid) !== null);
       if (inv) back.push(inv);
     }
     return this.applyCore(back, false);
@@ -989,6 +998,7 @@ export class CollabSession {
       const from: OpSource = { doc: this.doc, seq: this.serverSeq, what: source };
       r.ops = await this.refill(r.ops);
       this.commitLocal(r.ops, "edit");
+      if (touchesProject(r.ops)) for (const l of this.projectFileListeners) l();
       if (!r.schOps?.length) return r;
       schematic.commitLocal(r.schOps, "edit", from);
       this.pairUp(what, r.ops, schematic, r.schOps);
@@ -1373,8 +1383,14 @@ export class CollabSession {
       }
     }
 
-    // Our own echo, or items we have pending edits on: server state, then our pending edits
+    // Our own echo, or items we have pending edits on: server state, then our pending edits. (The echo of an edit is
+    // nearly always what is here already.)
+    const now = await this.states(rebase);
+    let changed = false;
     for (const op of rebase) {
+      if (!changed && now.get(op.kiid) === (op.kind === "remove" ? null : (op.state ?? null)) && !this.pendingOn(op.kiid).length) continue;
+      // (from here on an item may have changed with another: each is asked for again)
+      changed = true;
       await this.setTo(op.kiid, op.kind === "remove" ? null : (op.state ?? null), op.parent, op.files);
       await this.reapplyPending(op.kiid);
     }

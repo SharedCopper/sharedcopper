@@ -3702,6 +3702,9 @@ export interface FootprintExchangeResult extends EditResult {
 }
 
 /** Requests: type -> [request payload, response payload]. */
+/** The request for an item's state, by the kind of document. */
+export type StateOfRequest = `sharedcopper.${"collab" | "schcollab" | "symlibdoc" | "fplibdoc" | "sheetdoc"}.v1.StateOf`;
+
 export interface Requests extends GerberRequests {
   "sharedcopper.core.v1.Init": [
     {
@@ -3804,6 +3807,8 @@ export interface Requests extends GerberRequests {
 
   /** Apply ops through a commit (remote ops: capture false; undo/redo: capture true). */
   "sharedcopper.collab.v1.Apply": [{ ops: ApplyOp[]; capture: boolean }, EditResult];
+  /** Many of a document's items at once: what `of` says of each. */
+  "sharedcopper.collab.v1.StatesOf": [{ of: StateOfRequest; kiids: string[] }, { states: (ItemState | null)[] }];
   "sharedcopper.collab.v1.StateOf": [{ kiid: string }, { state: ItemState | null; parent?: string }];
 
   /** The same for the open schematic (core-harness/src/sch_collab.h): one document, all its sheets. */
