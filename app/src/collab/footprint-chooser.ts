@@ -122,7 +122,7 @@ export class FootprintChooser {
       }
       this.list.fill(true);
     };
-    this.switches = { filters: new Switch("Fits the symbol", true, toggled), pins: new Switch("", true, toggled) };
+    this.switches = { filters: new Switch("Symbol's footprint filters", true, toggled), pins: new Switch("", true, toggled) };
     for (const name of ["filters", "pins"] as const) {
       this.switches[name].el.dataset.filter = name;
       this.filterRow.append(this.switches[name].el);
@@ -218,15 +218,15 @@ export class FootprintChooser {
   private nothing(): Node[] {
     const query = this.list.search.value.trim();
     const all = this.library.search(query, LISTED).length;
-    if (!all || this.filterRow.hidden) return [document.createTextNode(query ? `No footprint matches “${query}”.` : "There are no footprints here.")];
-    const show = make("button", { type: "button", textContent: `Show ${all}${all === LISTED ? "+" : ""} without filters` });
+    if (!all || this.filterRow.hidden) return [document.createTextNode(query ? `No footprint matches “${query}”.` : "There are no footprints to show.")];
+    const show = make("button", { type: "button", textContent: `Show ${all}${all === LISTED ? "+" : ""} Without Filters` });
     show.addEventListener("click", () => {
       // (For this time: what the user set stays as it was)
       for (const s of Object.values(this.switches)) s.set(false);
       this.list.fill();
       this.list.search.focus();
     });
-    return [make("p", { textContent: "No matching footprint fits the symbol." }), show];
+    return [make("p", { textContent: "No footprint matches with these filters on." }), show];
   }
 
   private async pick(f: FootprintMatch | null) {

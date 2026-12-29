@@ -41,7 +41,7 @@ export function footprintPage({ client }: PageDeps): LibraryPage<LibFootprintRow
   };
 }
 
-async function footprintTools(kind: FootprintKind, { client, editor, view, session, stage, themes, status, redraw, painters }: PageParts<LibFootprintRow>): Promise<PageTools> {
+async function footprintTools(kind: FootprintKind, { client, editor, view, session, stage, themes, status, redraw, painters, browsing }: PageParts<LibFootprintRow>): Promise<PageTools> {
   const editable = () => editor.editable && !!editor.current;
   const failed = (e: unknown) => status(String(e));
 
@@ -108,7 +108,7 @@ async function footprintTools(kind: FootprintKind, { client, editor, view, sessi
   };
 
   const layersBox = $<HTMLDetailsElement>("layers");
-  const layers = new LayersPanel(layersBox, view, (layer) => void tools.setLayer(layer).catch(failed), failed);
+  const layers = new LayersPanel(layersBox, view, browsing ? null : (layer) => void tools.setLayer(layer).catch(failed), failed);
   // (On a phone the panel is short)
   layersBox.open = !matchMedia("(max-width: 760px)").matches;
 

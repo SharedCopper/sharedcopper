@@ -2089,6 +2089,11 @@ body.project:not(.showing-board) #selection-panel {
   color: var(--danger);
 }
 
+/* (Not wrong: what to do instead) */
+.dlg-error.note {
+  color: var(--muted);
+}
+
 .dlg-error:empty {
   display: none;
 }
@@ -2851,7 +2856,7 @@ dialog::backdrop {
 }
 
 .fp-license a {
-  color: var(--accent);
+  color: inherit;
 }
 
 .fp-body {
@@ -2972,6 +2977,16 @@ dialog::backdrop {
   .fp-side canvas {
     width: 100%;
     height: auto;
+  }
+
+  .fp-foot {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .fp-license {
+    order: 1;
+    flex: 1 0 100%;
   }
 }
 
@@ -3957,10 +3972,15 @@ dialog::backdrop {
   overflow-wrap: anywhere;
 }
 
+/* (The whole description is beside the list, with the part picked) */
 .sym-descr {
+  display: -webkit-box;
+  overflow: hidden;
   color: var(--muted);
   font-size: 11.5px;
   overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .sym-side {

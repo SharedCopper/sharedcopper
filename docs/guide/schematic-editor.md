@@ -93,8 +93,8 @@ text or numeric field and press `Enter` (or click outside) to commit; press `Esc
 field visibility, or add a new field. Each change commits as one undoable edit for everyone.
 
 To pick a symbol's footprint, click the magnifying glass (**Choose Footprint**) in its **Footprint** field. The list has
-the footprints that fit the symbol: the ones its footprint filters name, with as many pads as the symbol has pins. Turn
-off **Fits the symbol** or the pad count to see the others.
+the footprints that the symbol's footprint filters name and that have as many pads as the symbol has pins. Turn off
+**Symbol's footprint filters** or the pad count to see the others.
 
 **Open in Symbol Editor** (or `Ctrl+Shift+E`) opens the selected symbol in its library, in a new tab.
 

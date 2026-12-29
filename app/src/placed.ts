@@ -105,23 +105,23 @@ export function offerPlaced(design: Design) {
   };
 
   const apply = async (part: PartAt, kiid: string | null) => {
-    if (design.readOnly()) throw new Error("You can only view it");
+    if (design.readOnly()) throw new Error("you can only view it.");
     const { libraries } = design.library;
     await libraries.ready();
     // (The last edits there may not be in the library's file here yet)
     if ("project" in part.at) await libraries.refreshProject(part.at.project, part.at.path);
     else if ("user" in part.at) await libraries.refreshUser();
     const ids = await idsOf(part);
-    if (!ids.length) throw new Error("It doesn't use this library anymore");
+    if (!ids.length) throw new Error("this library isn't in its library tables anymore.");
     const all = await design.placed();
     if (kiid === null) {
       const uses = all.filter((p) => ids.includes(plain(p.libId)));
-      if (!uses.length) throw new Error("Nothing there uses this part anymore");
+      if (!uses.length) throw new Error(`it doesn't use this ${part.kind} anymore.`);
       await Promise.all([...new Set(uses.map((p) => p.libId.slice(0, p.libId.indexOf(":"))))].map((n) => design.library.ensure(n)));
       return design.update(uses);
     }
     const item = all.find((p) => p.kiids.includes(kiid));
-    if (!item) throw new Error("It isn't there anymore");
+    if (!item) throw new Error(`the ${part.kind} this page was opened from isn't in it anymore.`);
     await design.library.ensure(ids[0].slice(0, ids[0].indexOf(":")));
     return ids.includes(plain(item.libId)) ? design.update([item]) : design.change(item, ids[0]);
   };
@@ -193,7 +193,7 @@ export class DesignsInReach {
         this.waiting.delete(id);
         done({ ok: m.ok, text: m.text });
       };
-      const timer = setTimeout(() => finish({ ok: false, text: "Its tab didn't answer" }), APPLY_MS);
+      const timer = setTimeout(() => finish({ ok: false, text: "its tab didn't respond." }), APPLY_MS);
       this.waiting.set(id, finish);
       this.channel.postMessage({ type: "apply", id, tab, part, item: which === "item" ? this.item : null } satisfies Message);
     });

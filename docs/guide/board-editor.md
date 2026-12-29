@@ -347,8 +347,8 @@ double-click a result). **Open in Footprint Editor** opens it in its library, in
   multi-selection, or right-click and choose **Change Footprint…**). In the **Change Footprint** dialog, choose the
   footprints to change at the top (only this one, all with the same library footprint, or all with the same value),
   search for the replacement (from the project's libraries, yours, or the official ones), and click **Change**. The
-  footprint it has now is listed first, then the others in its library. **Keep the text's layers, sizes, and positions**
-  and **Line up with the old pads** are on unless you turn them off. The change is one undoable edit.
+  current footprint is listed first, then the others in its library. **Keep text layers, sizes, and positions** and
+  **Line up with the old pads** are on unless you turn them off. The change is one undoable edit.
 - **Open in Footprint Editor**: select a footprint and click the link under **Library Footprint**, right-click it, or
   press `Ctrl+Shift+E`. Its library opens in a new tab with the footprint selected.
 

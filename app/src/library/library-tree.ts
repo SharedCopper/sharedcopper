@@ -3,6 +3,7 @@
 // The library browser's list (browse.ts): every library, each opening to its parts, or what a search finds in all of
 // them. Moving onto a part shows it. The arrow keys work from the search box too, which keeps the keyboard.
 
+import { breakable } from "../collab/part-list";
 import { iconSvg } from "../icons";
 import type { ListedLibrary } from "../libraries";
 import { h } from "../pages/ui";
@@ -105,13 +106,19 @@ export class LibraryTree {
       ? found.map((part) => ({ library: part.library, part }))
       : this.libraries.flatMap((library): Item[] => [{ library, part: null }, ...(this.open.has(library.nickname) ? this.o.partsOf(library).map((part) => ({ library, part })) : [])]);
     this.rows = this.items.map((item, i) => (item.part ? this.partRow(item.part, i, !!found) : this.libraryRow(item.library, i)));
-    list.replaceChildren(...this.rows);
+    // (Each library with its parts, so that its row stays at the top while they scroll by)
+    const groups: HTMLElement[] = [];
+    this.rows.forEach((row, i) => {
+      if (found || !this.items[i].part) groups.push(h("div", { className: "lib-tree-group", role: "none" }));
+      groups.at(-1)!.append(row);
+    });
+    list.replaceChildren(...groups);
     this.at = this.items.findIndex((i) => same(i.part, this.picked));
     this.mark();
     const n = (x: number) => x.toLocaleString("en-US");
     count.textContent = found ? `${n(found.length)}${found.length === this.o.most ? "+" : ""} of ${n(this.o.total())}` : n(this.o.total());
     empty.hidden = this.items.length > 0;
-    empty.textContent = found ? `No ${this.o.noun} match.` : "There are no libraries here.";
+    empty.textContent = found ? `No ${this.o.noun} match.` : "There are no libraries to show.";
     search.setAttribute("aria-controls", list.id);
   }
 
@@ -123,7 +130,7 @@ export class LibraryTree {
       "div",
       { className: "lib-part lib-tree-library", role: "treeitem", id: `lib-tree-${i}`, "aria-level": "1", "aria-expanded": String(open), "data-library": nickname },
       chevron,
-      h("span", { className: "lib-part-name", text: nickname }),
+      h("span", { className: "lib-part-name" }, ...breakable(nickname)),
       SCOPE[scope] && h("span", { className: "lib-part-tag", text: SCOPE[scope] }),
       h("span", { className: "lib-count lib-tree-count", text: count.toLocaleString("en-US") }),
     );
@@ -133,7 +140,7 @@ export class LibraryTree {
     return h(
       "div",
       { className: `lib-part ${found ? "lib-tree-found" : "lib-tree-part"}`, role: "treeitem", id: `lib-tree-${i}`, "aria-level": found ? "1" : "2", "aria-selected": "false", "data-part": `${library.nickname}:${name}` },
-      h("span", { className: "lib-part-name", text: name }),
+      h("span", { className: "lib-part-name" }, ...breakable(name)),
       found && h("span", { className: "lib-tree-where", text: [library.nickname + (SCOPE[library.scope] ? ` (${SCOPE[library.scope]})` : ""), descr].filter(Boolean).join(" · ") }),
     );
   }

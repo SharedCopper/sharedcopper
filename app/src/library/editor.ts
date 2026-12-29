@@ -10,6 +10,7 @@
 import type { CoreClient } from "../client";
 import { TextClipboard } from "../clipboard";
 import { DialogShell } from "../collab/dialog-shell";
+import { breakable } from "../collab/part-list";
 import type { PresenceState } from "../collab/protocol";
 import type { CollabSession } from "../collab/session";
 import { h } from "../pages/ui";
@@ -323,7 +324,7 @@ export class LibraryEditor<Row extends PartRow> {
     const facts = h("dl", { className: "lib-facts" });
     const library = this.d.library?.().name ?? "";
     for (const [label, value] of [["Library", library], ...kind.facts(row, this.rows)]) if (value) facts.append(h("dt", { text: label }), h("dd", { text: value }));
-    info.replaceChildren(h("h2", { className: "lib-info-name", text: row.name }), facts, this.actions(row));
+    info.replaceChildren(h("h2", { className: "lib-info-name" }, ...breakable(row.name)), facts, this.actions(row));
   }
 
   private actions(row: Row) {

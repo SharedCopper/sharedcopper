@@ -107,7 +107,7 @@ export class SchematicInspector {
   /** eeschema's Edit Library Symbol (Ctrl+Shift+E): the symbol shown in its library, in a new tab. */
   openInLibrary() {
     if (this.shown?.symbol && !this.editorLink.hidden) this.editorLink.click();
-    else this.status(this.shown?.symbol ? "This symbol isn't in a library here" : "Select one symbol to open it in the Symbol Editor");
+    else this.status(this.shown?.symbol ? "This symbol's library isn't in this project's libraries or yours" : "Select one symbol to open it in the Symbol Editor");
   }
 
   /** The item changed (an edit, someone else's ops): read it again. */

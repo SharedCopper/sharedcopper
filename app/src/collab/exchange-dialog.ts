@@ -25,7 +25,7 @@ type Scope = "single" | "libId" | "value";
 
 export class ChangeFootprintDialog {
   private readonly chooser: FootprintChooser;
-  private readonly keepText = new Switch("Keep the text's layers, sizes, and positions", true);
+  private readonly keepText = new Switch("Keep text layers, sizes, and positions", true);
   private readonly matchPads = new Switch("Line up with the old pads", true);
 
   constructor(private readonly deps: ExchangeDialogDeps) {

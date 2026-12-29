@@ -71,13 +71,12 @@ before you open it.
 - KiCad's official libraries are under **All My Projects**, in **KiCad's libraries**. They open read-only.
 
 You can also open a library from **Add Symbol** or **Add Footprint**: pick a symbol or footprint, and click **Open in
-Symbol Editor** or **Open in Footprint Editor** under its preview. For a part already on a sheet or a board, select it
-and press `Ctrl+Shift+E`.
+Symbol Editor** or **Open in Footprint Editor** under its preview. For a symbol or footprint that's already placed,
+select it and press `Ctrl+Shift+E`.
 
 ### Browse all libraries
 
-The library browsers are KiCad's symbol and footprint viewers: every library in one place, to look through without placing
-anything. In a project, click `⋯` (**More actions**) and choose **Symbol Library Browser** or **Footprint Library
+The library browsers show every symbol or footprint library in one place, to look through without placing anything. In a project, click `⋯` (**More actions**) and choose **Symbol Library Browser** or **Footprint Library
 Browser**. From a library that's open, click **Symbols** or **Footprints** at the top of the page.
 
 The list has the project's libraries first, then your own, then KiCad's. Click a library to see what's in it, or type in
@@ -89,18 +88,18 @@ the project's library or your own, or [**Save a Copy…**](#save-a-copy-in-anoth
 
 ### Save a copy in another library
 
-**Save a Copy…**, in the symbol editor and the footprint editor, puts a copy of the symbol or footprint you're looking at
+**Save a Copy…**, in the library browsers and editors, puts a copy of the symbol or footprint you're looking at
 into another library, or into a new one. It's how to start from one of KiCad's own parts and change it.
 
 1. Pick the symbol or footprint and click **Save a Copy…**.
-2. Give the copy a name, and choose a library. For a new one, choose **New library…**, enter its name, and choose who
-   it's for: **This project** or **All my projects**. It's added to that library table for you.
-3. Click **Save and Open** to go on with the copy, or **Save** to stay where you are.
+2. Give the copy a name, and choose a library. For a new one, choose **New library…**, enter its name, and choose where
+   it's available: **This Project** or **All My Projects**. It's added to that library table for you.
+3. Click **Save and Open** to open the copy in its editor, or **Save** to stay where you are.
 
-### Update a design from the library editor
+### Update a board or schematic from the library editor
 
 Parts already placed don't change when their library does. While a board or schematic that uses the part you're looking
-at is open in another tab, **In use** in the editor lists it, with how many it has. **Update All** updates them all from
+at is open in another tab, **In use** in the editor lists it and how many it has. **Update All** updates them all from
 the library.
 
 If you opened the editor from a placed part (select it and press `Ctrl+Shift+E`), you can also update only that one, such
@@ -108,7 +107,7 @@ as with **Update C104**. If you then look at a different part, or save a copy an
 to what you're looking at. All units of a symbol change together.
 
 Each update is one change in the board or schematic: undo it there. It uses the options that **Update Symbols from
-Library** and **Update Footprint** start with. If you can only view a design, you see what it uses, but can't update it.
+Library** and **Update Footprint** start with. If you can only view a board or schematic, you see what it uses, but can't update it.
 
 ### Edit a table together
 
@@ -165,7 +164,7 @@ Your own libraries work the same way in all your open tabs, and have **History**
 few seconds later.
 
 Symbols already on a schematic don't change when their library does. Update them
-[from here](#update-a-design-from-the-library-editor), or with
+[from here](#update-a-board-or-schematic-from-the-library-editor), or with
 [Update Symbols from Library](schematic-editor.md#update-symbols-from-library-and-change-symbols) in the schematic.
 
 People who can only view a project can open its libraries, but can't change them.
@@ -293,7 +292,7 @@ Each footprint is a `.kicad_mod` file in the library's `.pretty` folder. Only th
 written again.
 
 Footprints already on a board don't change when their library does. Update them
-[from here](#update-a-design-from-the-library-editor), or select one on the board and click
+[from here](#update-a-board-or-schematic-from-the-library-editor), or select one on the board and click
 [**Update**](board-editor.md#updating-and-changing-footprints) in the **Inspector**.
 
 ### Edit pads

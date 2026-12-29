@@ -24,7 +24,8 @@ export class LayersPanel {
   constructor(
     host: HTMLElement,
     private readonly view: BoardView,
-    private readonly pick: (layer: number) => void,
+    /** null: nothing is drawn here, and no layer is the active one. */
+    private readonly pick: ((layer: number) => void) | null,
     private readonly failed: (e: unknown) => void,
   ) {
     host.append(this.list);
@@ -81,10 +82,11 @@ export class LayersPanel {
       },
     });
     const label = [swatch, h("span", { text: name })];
+    const { pick } = this;
     const el =
-      kind === "object"
+      kind === "object" || !pick
         ? h("span", { className: "lib-layer-name" }, ...label)
-        : h("button", { type: "button", className: "lib-layer-name", "data-layer": String(id), onclick: () => this.pick(id) }, ...label);
+        : h("button", { type: "button", className: "lib-layer-name", "data-layer": String(id), onclick: () => pick(id) }, ...label);
     this.rows.set(id, { eye, name: el });
     return h("div", { className: "lib-layer" }, eye, el);
   }
@@ -97,7 +99,7 @@ export class LayersPanel {
         row.eye.setAttribute("aria-pressed", String(l.visible));
         row.eye.innerHTML = iconSvg(l.visible ? "eye" : "eyeOff");
       }
-      if (l.kind !== "object") row.name.setAttribute("aria-pressed", String(l.id === this.active));
+      if (row.name instanceof HTMLButtonElement) row.name.setAttribute("aria-pressed", String(l.id === this.active));
     }
   }
 }

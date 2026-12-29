@@ -1900,7 +1900,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     if (k === "e" && mod && e.shiftKey && !e.altKey && toolName === "select") {
       e.preventDefault();
       if (inspector.libraryPage) inspector.libraryPage.click();
-      else page.status(inspector.shownFootprint ? "This footprint isn't in a library here" : "Select one footprint to open it in the Footprint Editor");
+      else page.status(inspector.shownFootprint ? "This footprint's library isn't in this project's libraries or yours" : "Select one footprint to open it in the Footprint Editor");
       return;
     }
     // pcbnew's Draw Rule Area (Ctrl+Shift+K): the zone tool, drawing rule areas

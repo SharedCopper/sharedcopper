@@ -20,6 +20,11 @@ export const scopeTag = (scope: LibraryScope) => (scope === "project" ? " · pro
 
 export const partId = (p: { lib: string; name: string }) => `${p.lib}:${p.name}`;
 
+/** KiCad's long names break after a "_" or ":" when they don't fit, not inside a word. */
+export function breakable(name: string): (Node | string)[] {
+  return name.split(/(?<=[_:])/).flatMap((piece, i) => (i ? [document.createElement("wbr"), piece] : [piece]));
+}
+
 export interface PartListOptions<P> {
   /** The search input's and the list's element ids. */
   searchId: string;
@@ -111,8 +116,10 @@ export class PartList<P extends ListedPart> {
         o.setAttribute("role", "option");
         o.setAttribute("aria-selected", "false");
         o.dataset.id = partId(p);
+        const name = Object.assign(document.createElement("span"), { className: "sym-name" });
+        name.append(...breakable(partId(p)), scopeTag(p.scope));
         o.append(
-          Object.assign(document.createElement("span"), { className: "sym-name", textContent: `${partId(p)}${scopeTag(p.scope)}` }),
+          name,
           Object.assign(document.createElement("span"), { className: "sym-descr", textContent: p.descr }),
         );
         return o;

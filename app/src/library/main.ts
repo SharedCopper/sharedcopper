@@ -171,7 +171,7 @@ async function openLibrary<Row extends PartRow>(lib: LibraryPage<Row>, own: stri
   const repo = page && (await api<RepoInfo>(`/api/repos/${encodePath(page.repo)}`));
   const found = own ? await findOwn(own) : await find(page!, repo!);
   const noun = lib.kind.noun[0].toUpperCase() + lib.kind.noun.slice(1);
-  const name = "browse" in found ? `${noun} libraries` : "kicad" in found ? found.kicad : found.path.split("/").pop()!.replace(/\.(kicad_sym(dir)?|pretty)$/i, "");
+  const name = "browse" in found ? `${noun} Library Browser` : "kicad" in found ? found.kicad : found.path.split("/").pop()!.replace(/\.(kicad_sym(dir)?|pretty)$/i, "");
   const project = "project" in found ? found.project : "browse" in found ? found.browse : null;
   const dirPath = repo?.projects.find((p) => p.id === project)?.dirPath;
   crumbs(repo, name, "kicad" in found ? `KiCad ${noun.toLowerCase()}s` : `${noun}s`, repo && !("browse" in found) ? browserUrl(repo.url, lib.pages, dirPath ?? "") : null);
@@ -335,7 +335,7 @@ async function openLibrary<Row extends PartRow>(lib: LibraryPage<Row>, own: stri
   // (It covers the canvas, and is for what went wrong)
   $("placeholder").hidden = true;
   document.body.classList.remove("lib-loading");
-  status(there ? "Ready" : wanted ? `${wanted} isn't in this library.` : `There is no library named ${params.get("library")} here.`);
+  status(there ? "Ready" : wanted ? `${wanted} isn't in this library.` : `No library named ${params.get("library")} was found.`);
   // For the browser tests (app/test/library-editor.mjs)
   Object.assign(window, { sharedcopperLibrary: { client, session, editor, view, browser, ...tools.test } });
 }

@@ -60,7 +60,7 @@ export function readPartCopy(body: Record<string, unknown>): PartCopy {
  *  that is free. @a placeholder: a part that was only there for the library to have one. */
 function paste(model: LibraryModel, h: number, { kind, text, name }: PartCopy, library: string, placeholder?: string) {
   const made = model.edit(h, { op: "paste", text });
-  if (!made.ok || !made.kiid) throw new ImportError(422, made.error ?? `KiCad can't read this ${NOUN[kind]}.`);
+  if (!made.ok || !made.kiid) throw new ImportError(422, made.error ?? `This ${NOUN[kind]} can't be read.`);
   const { kiid } = made;
   if (placeholder) model.edit(h, { op: "delete", kiid: placeholder });
   const parts = model.items(h).filter((i) => !i.parent);

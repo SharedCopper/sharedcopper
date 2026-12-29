@@ -65,6 +65,17 @@
   padding: 8px;
 }
 
+/* (The browser's counts are long, and so are the names people look for) */
+.lib-side:has(> [role="tree"]) .lib-side-head {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+}
+
+.lib-side:has(> [role="tree"]) .lib-count[role="status"] {
+  padding-left: 2px;
+}
+
 .lib-side-head input {
   flex: 1 1 auto;
   min-width: 0;
@@ -136,6 +147,22 @@
 /* The library browser's list */
 .lib-tree-library {
   font-weight: 600;
+}
+
+/* (The parts it stays above scroll under it) */
+.lib-tree-library[aria-expanded="true"] {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  background: var(--panel);
+}
+
+.lib-tree-library[aria-expanded="true"]:hover {
+  background: linear-gradient(var(--hover), var(--hover)) var(--panel);
+}
+
+.lib-tree-part {
+  scroll-margin-top: 32px;
 }
 
 .lib-tree-chevron {
@@ -458,6 +485,21 @@
 
 .save-copy-list {
   max-height: min(34vh, 260px);
+}
+
+.save-copy-fresh {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.save-copy-plus {
+  display: inline-flex;
+}
+
+.save-copy-plus svg {
+  width: 13px;
+  height: 13px;
 }
 
 .save-copy-new {

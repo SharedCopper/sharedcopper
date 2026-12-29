@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // "In use", under what the library page says of the part shown: the boards and schematics open in this browser that have it
-// placed, and their updates from here (placed.ts).
+// placed, and their updates from here (placed.ts). "Opened from" when all there is to show is the item the page was opened
+// from, which has another part.
 
+import { breakable } from "../collab/part-list";
 import { h } from "../pages/ui";
 import { DesignsInReach, type PartAt, type Placed } from "../placed";
 import type { LibraryKind } from "../protocol";
@@ -60,7 +62,7 @@ export class DesignsPanel {
 
   private row(design: Placed, kind: LibraryKind) {
     const { item, count, only } = design;
-    const text = count ? `${count} ${WHERE[kind]}` : `${item!.ref} ${item!.many > 1 ? "use" : "uses"} ${item!.libId}`;
+    const text = count ? [`${count} ${WHERE[kind]}`] : [`${item!.ref} ${item!.many > 1 ? "use" : "uses"} `, ...breakable(item!.libId)];
     const button = (label: string, which: "all" | "item") => h("button", { type: "button", text: label, disabled: this.busy, onclick: () => void this.apply(design, which) });
     const buttons = design.readOnly
       ? []
@@ -68,7 +70,7 @@ export class DesignsPanel {
           item && button(item.uses ? `Update ${item.ref}` : `Use for ${item.ref}`, "item"),
           count > (item?.uses ? item.many : 0) && button(only ? `Update ${only}` : `Update All ${count}`, "all"),
         ];
-    return h("div", { className: "lib-design" }, h("div", { className: "lib-design-title", text: design.title }), h("div", { className: "lib-design-count", text }), h("div", { className: "lib-actions" }, ...buttons));
+    return h("div", { className: "lib-design" }, h("div", { className: "lib-design-title" }, ...breakable(design.title)), h("div", { className: "lib-design-count" }, ...text), h("div", { className: "lib-actions" }, ...buttons));
   }
 
   private render() {
@@ -81,7 +83,7 @@ export class DesignsPanel {
     if (!part) return;
     // (An answer that changes nothing to press leaves the focus where it was)
     const focused = [...host.querySelectorAll("button")].indexOf(document.activeElement as HTMLButtonElement);
-    host.replaceChildren(h("h3", { text: "In use" }), ...this.designs.map((d) => this.row(d, part.kind)));
+    host.replaceChildren(h("h3", { text: this.designs.some((d) => d.count) ? "In use" : "Opened from" }), ...this.designs.map((d) => this.row(d, part.kind)));
     if (focused >= 0) host.querySelectorAll("button")[focused]?.focus();
   }
 }

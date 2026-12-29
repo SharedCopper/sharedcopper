@@ -107,7 +107,7 @@ export class LibraryBrowser<Row extends PartRow> {
     const asked = parts.find((p) => p.name === name) ?? (name === null ? parts[0] : undefined);
     const first = this.libraries.find((l) => l.count);
     const part = asked ?? parts[0] ?? (first && this.partsOf(first)[0]);
-    if (!part) throw new Error("There are no libraries here.");
+    if (!part) throw new Error("There are no libraries to show.");
     this.tree.reveal(part);
     const opened = await this.open(part);
     this.part = part;

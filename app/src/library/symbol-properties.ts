@@ -204,7 +204,7 @@ class PinMapPage {
             h("th", { scope: "col" }, h("div", { className: "symbol-map-head" }, cell("Pin map name", m.name, (v) => (m.name = v)), iconButton(`Remove ${m.name}`, "remove", () => (this.maps.splice(i, 1), this.render())))),
           ),
         ),
-        h("tr", {}, h("th", { scope: "row", colspan: 2, text: "Footprint" }), ...this.maps.map((m) => h("td", {}, withChooser(cell(`${m.name}: footprint`, m.footprint, (v) => (m.footprint = v), "Library:Footprint"), this.pickFootprint, `Choose the footprint of ${m.name}`)))),
+        h("tr", {}, h("th", { scope: "row", colspan: 2, text: "Footprint" }), ...this.maps.map((m) => h("td", {}, withChooser(cell(`${m.name}: footprint`, m.footprint, (v) => (m.footprint = v), "Library:Footprint"), this.pickFootprint, `Choose Footprint for ${m.name}`)))),
         h("tr", {}, h("th", { scope: "col", text: "Pin" }), h("th", { scope: "col", text: "Name" }), ...this.maps.map(() => h("th", { scope: "col", text: "Pad" }))),
       ),
       h(

@@ -179,7 +179,7 @@ try {
       await alice.page.click(`${FIELD} button:text-is("Cancel")`);
       await gone(alice, FIELD);
       step("F3 nothing fits the symbol: the way to see the rest, for this time", {
-        nothing: nothing.ids.length === 0 && /No matching footprint/.test(nothing.none ?? ""),
+        nothing: nothing.ids.length === 0 && /No footprint matches with these/.test(nothing.none ?? ""),
         all: all.ids.includes("Resistor_SMD:R_0603_1608Metric") && all.filters.pins === "8 pads: false",
         again: again.filters.pins === "8 pads: true",
       }, { nothing: nothing.none, all: all.ids.length });
@@ -276,7 +276,7 @@ try {
       const history = await api(`/library/history?path=${encodeURIComponent("libs/Copies.kicad_sym")}`);
       step("C2 a name in use is refused with a free one; the copy comes in where the library is open, and in its history", {
         remembered: remembered === "Copies",
-        refused: refused === `Copies already has a symbol named ${part}. ${part}_1 is free.`,
+        refused: refused === `Copies already has a symbol named ${part}. You can use ${part}_1.`,
         free: free === `${part}_1`,
         seen,
         stayed,
@@ -295,7 +295,7 @@ try {
     await askCopy(lib);
     await copyInto(lib, "New library…");
     await field(lib, "Library name").fill("Mine");
-    await lib.page.click(`${COPY} [role=radio]:text-is("All my projects")`);
+    await lib.page.click(`${COPY} [role=radio]:text-is("All My Projects")`);
     await field(lib, "Name").first().fill("R_Mine");
     await shot(lib, "c3-from-kicad");
     await lib.page.click(`${COPY} button[type=submit]`);
@@ -594,7 +594,7 @@ try {
     await askCopy(p);
     await copyInto(p, "New library…");
     await field(p, "Library name").fill("Browsed");
-    if (await p.page.locator(`${COPY} [role=radio]:text-is("All my projects")`).isVisible()) await p.page.click(`${COPY} [role=radio]:text-is("All my projects")`);
+    if (await p.page.locator(`${COPY} [role=radio]:text-is("All My Projects")`).isVisible()) await p.page.click(`${COPY} [role=radio]:text-is("All My Projects")`);
     await p.page.click(`${COPY} button:text-is("Save")`);
     const listed = await p.page.waitForSelector('#parts [data-library="Browsed"]', { timeout: 30000 }).then(() => true, () => false);
     await p.page.click('#parts [data-library="Browsed"]');
