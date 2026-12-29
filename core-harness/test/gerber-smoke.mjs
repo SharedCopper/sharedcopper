@@ -234,7 +234,8 @@ if (oracle) {
     const want = [theirs.item_count, theirs.aperture_count, b.origin_x, b.origin_y, b.width, b.height, theirs.copper_area];
     check(`${name}: kicad-cli's numbers`, mine.every((x, i) => near(x, want[i], 1e-6 * Math.max(1, Math.abs(want[i])))), { mine, want });
     if (existsSync(`${oracle}/${name}.png`)) {
-      const png = core.gerberPng(layer, S({ dpi: 200 }));
+      // (kicad-cli's background is white unless it is told otherwise; the page's, transparent)
+      const png = core.gerberPng(layer, S({ dpi: 200, background: "#FFFFFF" }));
       check(`${name}: kicad-cli's picture`, png.data && Buffer.from(png.data).equals(readFileSync(`${oracle}/${name}.png`)), { bytes: png.data?.length, error: png.error });
     }
     core.gerberCloseAll();
