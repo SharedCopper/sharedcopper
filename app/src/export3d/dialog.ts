@@ -26,6 +26,8 @@ const FORMATS: [Format3D, string, string][] = [
   ["xao", "XAO", "Exact shapes with the names of nets and parts, for simulation in Gmsh or SALOME."],
 ];
 
+const COPPER = ["tracks", "pads", "zones", "inner"] as const;
+
 type Flag = { [K in keyof Export3DOptions]: Export3DOptions[K] extends boolean ? K : never }[keyof Export3DOptions];
 
 function load(): Export3DOptions {
@@ -38,7 +40,7 @@ function load(): Export3DOptions {
 }
 
 /** A size as a file manager says it. */
-export const fileSize = (bytes: number) => (bytes < 1e6 ? `${Math.max(1, Math.round(bytes / 1e3))} KB` : `${(bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0)} MB`);
+export const fileSize = (bytes: number) => (bytes < 1e6 ? `${Math.max(1, Math.round(bytes / 1e3))}\u00a0KB` : `${(bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0)}\u00a0MB`);
 
 export interface Export3DDeps {
   client: CoreClient;
@@ -120,7 +122,13 @@ export class Export3DDialog {
       return s.el;
     };
     const layer = (key: keyof Layers3D, label: string) => {
-      const s = new Switch(label, layersOf(o)[key], (on) => this.change({ [mesh ? "mesh" : "solid"]: { ...layersOf(o), [key]: on } }));
+      const s = new Switch(label, layersOf(o)[key], (on) => {
+        this.change({ [mesh ? "mesh" : "solid"]: { ...layersOf(o), [key]: on } });
+        // (The options for copper come and go with it)
+        if (COPPER.some((k) => layersOf(o)[k]) === copper) return;
+        this.render();
+        this.form.querySelector<HTMLElement>(`[data-option="${key}"]`)?.focus();
+      });
       s.el.dataset.option = key;
       return s.el;
     };
@@ -138,6 +146,7 @@ export class Export3DDialog {
       input.addEventListener("input", () => this.change({ [key]: input.value }));
       return labelled(label, input);
     };
+    const copper = COPPER.some((k) => layersOf(o)[k]);
     const note = (what: string) => Object.assign(document.createElement("div"), { className: "dlg-note", textContent: what });
 
     const format = choice("format", "Format", FORMATS.map(([v, label]) => [v, label]));
@@ -175,20 +184,19 @@ export class Export3DDialog {
       summary,
       fieldset(
         "Copper",
-        text("nets", "Only nets", "All nets"),
-        flag("fuse", "Join shapes that touch (slow)"),
-        flag("fillVias", "Fill via holes in copper"),
+        ...(copper
+          ? [text("nets", "Only these nets", "All, or some: GND, USB*"), flag("fuse", "Join shapes that touch (slow)"), flag("fillVias", "Fill via holes in copper"), flag("padThickness", "Raise pads above the solder mask")]
+          : [note("Turn on tracks, pads, or zones above for the options of copper.")]),
         flag("cutVias", "Cut via holes in the board body even without copper"),
-        flag("padThickness", "Raise pads above the solder mask"),
       ),
       fieldset(
         "File",
-        ...(o.format === "step" ? [flag("compressed", "Compressed (.stpz)"), flag("optimize", "Leave out parametric curves (smaller file)")] : []),
+        ...(o.format === "step" ? [flag("compressed", "Compressed (.stpz)"), flag("optimize", "Leave out duplicate curves (smaller file)")] : []),
         ...(mesh
           ? [
               labelled(
-                "Curves",
-                choice("detail", "Curves", [
+                "Mesh detail",
+                choice("detail", "Mesh detail", [
                   ["coarse", "Coarse"],
                   ["standard", "Standard"],
                   ["fine", "Fine"],
@@ -199,9 +207,9 @@ export class Export3DDialog {
         labelled(
           "Close outline gaps up to",
           choice("outline", "Close outline gaps up to", [
-            ["tight", "0.001 mm"],
-            ["standard", "0.01 mm"],
-            ["loose", "0.1 mm"],
+            ["tight", "0.001\u00a0mm"],
+            ["standard", "0.01\u00a0mm"],
+            ["loose", "0.1\u00a0mm"],
           ]).el,
         ),
       ),
@@ -210,15 +218,15 @@ export class Export3DDialog {
     const columns = document.createElement("div");
     columns.className = "export3d-columns";
     columns.append(
-      fieldset("Board", flag("body", "Board body"), layer("tracks", "Tracks and vias"), layer("pads", "Pads"), layer("zones", "Zones"), layer("inner", "Inner copper layers"), layer("silkscreen", "Silkscreen"), layer("soldermask", "Solder mask")),
+      fieldset("Board", flag("body", "Board body"), layer("tracks", "Tracks and vias"), layer("pads", "Pads"), layer("zones", "Zones"), layer("inner", "Inner copper layers"), layer("silkscreen", "Silkscreen"), layer("soldermask", "Solder mask"), ...(mesh ? [] : [note("Copper, silkscreen, and solder mask make the file much larger.")])),
       fieldset(
         "Parts",
         parts.el,
         ...(o.parts === "some" ? [text("filter", "Names", "U1, J*, R1?")] : []),
-        ...(o.parts === "none" ? [] : [flag("dnp", "Parts marked Do Not Populate"), flag("unspecified", "Parts of unspecified type")]),
+        ...(o.parts === "none" ? [] : [flag("dnp", "Do Not Populate parts"), flag("unspecified", "Other parts (not surface mount or through hole)")]),
       ),
     );
-    this.form.replaceChildren(fieldset("Format", format.el, note(FORMATS.find(([v]) => v === o.format)![2])), columns, fieldset("Origin", origin.el, ...(o.origin === "custom" ? [row(...at)] : [])), more);
+    this.form.replaceChildren(fieldset("Format", format.el, note(FORMATS.find(([v]) => v === o.format)![2])), columns, fieldset("Origin", origin.el, ...(o.origin === "custom" ? [row(...at), note("From the top left corner of the drawing sheet.")] : [])), more);
   }
 
   private busy(on: boolean, share: number | null = null, text = "") {
@@ -238,7 +246,7 @@ export class Export3DDialog {
     const o = this.options;
     if (isEmpty(o)) throw "Choose something to export.";
     if (o.parts === "some" && !o.filter.trim()) throw "Enter the names of the parts to export, or choose All.";
-    if (this.form.querySelector('[aria-invalid="true"]')) throw "Enter the origin as two lengths.";
+    if (this.form.querySelector('[aria-invalid="true"]')) throw "Enter lengths for the origin's X and Y.";
     this.result.replaceChildren();
     this.busy(true, null, "Reading the board…");
     try {
@@ -287,7 +295,7 @@ export class Export3DDialog {
         const p = m.progress;
         if (p.stage === "loading") {
           const { received, total } = p;
-          this.busy(true, received && total ? received / total : null, received ? `Downloading KiCad's 3D exporter: ${fileSize(received)}${total ? ` of ${fileSize(total)}` : ""}` : "Loading KiCad's 3D exporter…");
+          this.busy(true, received && total ? received / total : null, received ? `Downloading KiCad's 3D exporter (first time only): ${fileSize(received)}${total ? ` of ${fileSize(total)}` : ""}` : "Loading KiCad's 3D exporter…");
         } else if (p.stage === "models") this.busy(true, p.done / p.total, `Downloading models: ${p.done} of ${p.total}`);
         else this.busy(true, null, `Making the ${FORMATS.find(([v]) => v === this.options.format)![1]} file…`);
       };
@@ -303,7 +311,7 @@ export class Export3DDialog {
     // (Each reason once: a board often has many models with the same one)
     for (const why of new Set(missing.map((m) => m.why))) {
       const li = document.createElement("li");
-      li.append(Object.assign(document.createElement("span"), { className: "export3d-why", textContent: `${why}:` }));
+      li.append(Object.assign(document.createElement("span"), { className: "export3d-why", textContent: /[.…]$/.test(why) ? why : `${why}.` }));
       for (const m of missing.filter((x) => x.why === why)) {
         const names = m.references.length > 6 ? `${m.references.slice(0, 5).join(", ")}, and ${m.references.length - 5} more` : m.references.join(", ");
         li.append(Object.assign(document.createElement("span"), { className: "export3d-file", textContent: `${m.file.split(/[/\\]/).pop()} (${names})` }));
@@ -311,7 +319,7 @@ export class Export3DDialog {
       list.append(li);
     }
     for (const n of notes) list.append(Object.assign(document.createElement("li"), { textContent: n }));
-    const title = !missing.length ? "KiCad reported" : missing.length === 1 ? "1 model isn't in the file" : `${missing.length} models aren't in the file`;
+    const title = !missing.length ? "Warnings from KiCad" : missing.length === 1 ? "1 model isn't in the file" : `${missing.length} models aren't in the file`;
     this.result.replaceChildren(Object.assign(document.createElement("div"), { className: "export3d-title", textContent: title }), list);
     this.shell.cancel.textContent = "Close";
     this.result.scrollIntoView({ block: "nearest" });

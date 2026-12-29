@@ -136,7 +136,7 @@ A shared organization has library tables and libraries of its own, for every pro
 - [ ] f. The footprint properties' list of models, with offset, rotation, and scale, shown in 3D
 - [ ] g. Others' presence in 3D
 - [x] The guide for a to e, and a Gemini review of a to c
-- [ ] A Gemini review of d and e
+- [x] A Gemini review of d and e
 - [ ] The gate, merge (a to e first, then f and g)
 
 ## Findings

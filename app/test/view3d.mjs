@@ -549,7 +549,7 @@ try {
     step(
       "D13 the project's own models and embedded ones",
       {
-        "the missing one says what to do": /own\.wrl/.test(said) && /add it with Update Files…/.test(said),
+        "the missing one says what to do": /own\.wrl/.test(said) && /Add it with Update Files…/.test(said),
         "the embedded one is there": !/in\.wrl/.test(said),
         "taken into the project": added.status === 200 && list.files.some((f) => f.path === "3d/own.wrl" && f.kind === "model"),
         "it appears without a reload": shown && !/own\.wrl/.test(now) && (await ev(p, () => window.sameP)) === true,

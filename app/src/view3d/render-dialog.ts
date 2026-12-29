@@ -82,6 +82,7 @@ export class RenderDialog {
   private readonly width: Entry;
   private readonly height: Entry;
   private readonly custom: HTMLElement;
+  private readonly noJpeg = Object.assign(document.createElement("div"), { className: "dlg-note", textContent: "A JPEG file can't be transparent. Choose another background to save one." });
 
   private subject: RenderSubject | null = null;
   private models: Promise<Map<string, ArrayBuffer>> | null = null;
@@ -141,7 +142,7 @@ export class RenderDialog {
     this.background = new Segmented<Background>(
       "Background",
       [
-        ["transparent", "None"],
+        ["transparent", "Transparent"],
         ["white", "White"],
         ["black", "Black"],
         ["gradient", "Gradient"],
@@ -170,7 +171,7 @@ export class RenderDialog {
       fieldset("Size", size.el, this.custom),
       fieldset("Background", this.background.el),
       fieldset("Look", on("Shadows", "shadows"), on("Reflections", "reflections"), on("Surface texture", "textures"), on("Floor under the board", "floor")),
-      fieldset("File format", this.format.el),
+      fieldset("File format", this.format.el, this.noJpeg),
     );
     const columns = document.createElement("div");
     columns.className = "render-columns";
@@ -206,8 +207,8 @@ export class RenderDialog {
     const bad = (v: number | null) => v === null || v < MIN_SIDE || v > MAX_SIDE;
     this.width.input.toggleAttribute("aria-invalid", bad(width));
     this.height.input.toggleAttribute("aria-invalid", bad(height));
-    if (bad(width) || bad(height)) this.shell.error.textContent = `Enter a width and height from ${MIN_SIDE} to ${MAX_SIDE} px.`;
-    else if (width! * height! > MAX_PIXELS) this.shell.error.textContent = `That's ${Math.round((width! * height!) / 1e6)} megapixels. An image can have up to ${MAX_PIXELS / 1e6}.`;
+    if (bad(width) || bad(height)) this.shell.error.textContent = `Enter a width and height from ${MIN_SIDE} to ${MAX_SIDE}\u00a0px.`;
+    else if (width! * height! > MAX_PIXELS) this.shell.error.textContent = `That's ${(Math.ceil((width! * height!) / 1e5) / 10).toFixed(1)}\u00a0megapixels. An image can have up to ${MAX_PIXELS / 1e6}\u00a0megapixels.`;
     else return this.change({ width: width!, height: height! });
     this.stop();
     this.enable(false);
@@ -243,6 +244,7 @@ export class RenderDialog {
     if (s.background === "transparent") s.format = "png";
     this.format.set(s.format);
     this.format.disable("jpeg", s.background === "transparent");
+    this.noJpeg.hidden = s.background !== "transparent";
     this.frame.classList.toggle("is-clear", s.background === "transparent");
     void this.preview();
   }
@@ -302,14 +304,15 @@ export class RenderDialog {
     const h = Math.max(MIN_SIDE, Math.round(height * share));
     this.frame.style.setProperty("--aspect", String(width / height));
     const run = (this.running = new AbortController());
-    this.progress(0);
+    const text = `Rendering a preview of ${this.sizeText()}…`;
+    this.progress(0, text);
     try {
       const models = await this.models!;
       if (run.signal.aborted) return;
       const image = await renderBoard(this.client, this.options(w, h, false), models, run.signal, {
         across: PREVIEW,
         onProgress: (p, soFar) => {
-          this.progress(p);
+          this.progress(p, text);
           if (soFar) this.draw(soFar);
         },
       });
@@ -333,6 +336,7 @@ export class RenderDialog {
     this.running?.abort();
     this.shell.error.textContent = "";
     const stop = new AbortController();
+    this.enable(false);
     const make = async () => {
       const { width, height } = this.size();
       const text = `Rendering ${width} × ${height} pixels…`;
@@ -363,6 +367,8 @@ export class RenderDialog {
       }
       return null;
     });
+    // (Stopped by another setting, or by closing: those say themselves what can be done)
+    void canvas.then(() => stop.signal.aborted || this.enable(true));
     this.picture = { canvas, stop };
     return canvas;
   }
@@ -398,7 +404,7 @@ export class RenderDialog {
     } catch (e) {
       const made = await png.catch(() => null);
       // (It was made, but the page wasn't in front when it was ready, or may not use the clipboard)
-      if (made) this.shell.error.textContent = "The image is ready, but the browser didn't let it be copied. Click Copy Image again, or save it.";
+      if (made) this.shell.error.textContent = "The image is ready, but the browser blocked copying it. Click Copy Image again, or click Save Image.";
       else if (e instanceof Error && !this.picture && this.shell.dialog.open && !this.shell.error.textContent) console.error("Render Image:", e);
     }
   }

@@ -123,7 +123,7 @@ export async function export3d(core: Core3D, job: Export3DJob, fetchModel: (url:
       if (path || wanted.has(model) || problems.has(model)) continue;
       const source = modelSource(model, job.place);
       if ("problem" in source || !source.path) {
-        problems.set(model, "problem" in source ? source.problem : "It isn't in the board");
+        problems.set(model, "problem" in source ? source.problem : "The model isn't embedded in the board");
         continue;
       }
       const to = `${source.library ? `${LIBRARY_DIR}/` : listed.projectDir}${source.path}`;
@@ -134,7 +134,7 @@ export async function export3d(core: Core3D, job: Export3DJob, fetchModel: (url:
         if (own && "problem" in got) got = await fetchModel(withExtension(source.url, ".stp"));
         if (own && "problem" in got) got = await fetchModel(source.url);
         if ("problem" in got) problems.set(model, got.problem);
-        else if (!mesh && isVrml(got.name)) problems.set(model, "STEP, BREP, and XAO files can't hold VRML models. Add a STEP file of the same name to the project");
+        else if (!mesh && isVrml(got.name)) problems.set(model, `STEP, BREP, and XAO files can't hold VRML models. ${source.library ? "KiCad's library has no STEP file of it, so give the footprint another model" : "Add a STEP file of the same name beside it with Update Files…"}, or export a mesh, such as GLB`);
         else {
           const file = withExtension(to, extension(got.name));
           put(file, got.data);

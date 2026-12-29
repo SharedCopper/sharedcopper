@@ -40,63 +40,67 @@ Phones, tablets, and browsers that don't support tool pointers always use the sy
 Click **3D** in the top toolbar, or press `Alt+3`, to see the board with its parts, solder mask, silkscreen, and holes.
 The colors come from the board's stackup. The view updates as anyone edits the board.
 
-- **Move around**: drag to turn the board, right-drag to move it, and scroll to zoom toward the pointer. Drag the cube in
-  the corner to turn the board, or click one of its faces to look from that side. The buttons under it bring back the default
-  view and turn the board over. Double-click a part to zoom to it, or
-  double-click beside the board to see all of it. The [keys](shortcuts.md#3d-view) are the ones KiCad's 3D viewer uses.
-- **Select parts**: click a part to select it. Hold `Shift` or `Ctrl` to add parts to the selection or remove them from it.
-  It's the same selection as on the board, so the **Inspector** shows the part's properties, and in **Split** you can find a part from
-  either side.
-- **Choose what's shown**: the **3D View** panel in the right dock switches between **Perspective** and **Orthographic**.
-  It also shows or hides parts by how they're mounted, parts marked **Do not populate**, the board body, solder mask,
-  silkscreen, and solder paste, and draws a grid under the board. **Clip silkscreen at mask openings** leaves out the
-  silkscreen that a board house would remove from pads.
+- **Move around**: drag to turn the board, right-drag to move it, and scroll to zoom toward the pointer. Drag the cube
+  in the corner to turn the board, or click one of its faces to look from that side. The buttons under it bring back the
+  default view and turn the board over. Double-click a part to zoom to it, or double-click beside the board to see all
+  of it. The [keys](shortcuts.md#3d-view) are the ones KiCad's 3D viewer uses.
+- **Select parts**: click a part to select it. Hold `Shift` or `Ctrl` to add parts to the selection or remove them from
+  it. It's the same selection as on the board, so the **Inspector** shows the part's properties, and in **Split** you
+  can find a part from either side.
+- **Choose what's shown**: the **3D View** panel in the right dock switches between **Perspective** and
+  **Orthographic**. It also shows or hides parts by how they're mounted, parts marked **Do not populate**, the board
+  body, solder mask, silkscreen, and solder paste, and draws a grid under the board. **Clip silkscreen at mask
+  openings** leaves out the silkscreen that a board house would remove from pads.
 
 Parts use the models their footprints name: from KiCad's 3D model library, from the project's own files, or embedded in
 the footprint or the board. To add a model of your own to a project, upload it with the project or with
 **Update Files…**, in the folder where the footprint looks for it, such as `${KIPRJMOD}/3d/`. STEP, IGES, VRML, and X3D
 files up to 50 MB work.
 
-If a model can't be shown, **Models not shown** in the panel gives the file, the reason, and the parts that use it. Your view and settings are saved for you alone.
+If a model can't be shown, **Models not shown** in the panel gives the file, the reason, and the parts that use it. Your
+view and settings are saved for you alone.
 
 ### Images of the board
 
-The image button under the cube makes a picture of the board from where you're looking at it (and
-[3D files](#export-3d)):
+The image button under the view cube makes a picture of the board as you see it, or a [3D file](#export-3d):
 
 - **Copy Image** and **Save Image** take the 3D view as it is, with a transparent background.
-- **Render Image…** uses KiCad's raytracer, which adds shadows and reflections. The preview follows the settings. Choose a
-  **Size** (**Current** is the size of the 3D view), a **Background**, and what the picture shows, then **Save Image** as a
-  PNG or JPEG file, or **Copy Image**. A narrower image still shows everything from the view's left edge to its right.
+- **Render Image…** uses KiCad's raytracer, which adds shadows and reflections. The picture has the 3D view's angle, and
+  the parts and layers it shows. Choose a **Size** (**Current** is the size of the 3D view), a **Background**, and a
+  **Look** (shadows, reflections, surface texture, and a floor), then **Save Image** as a PNG or JPEG file, or **Copy
+  Image**. The preview follows the settings. A narrower image still shows everything from the view's left edge to its
+  right.
 
-Images are rendered in your browser. A large one can take a minute or more, depending on your computer. An image can be from
-64 to 8192 pixels on each side and up to 24 megapixels.
+Images are rendered in your browser. A large one can take a minute or more, depending on your computer. An image can be
+from 64 to 8192 pixels on each side and up to 24 megapixels.
 
 ### Export 3D
 
-**Export 3D…**, in the **⋯** menu and under the 3D view's image button, saves the board as a file for other software:
+**Export 3D…**, in the **⋯** menu and under the 3D view's image button, saves the board as a file for other software.
+Most often that's **STEP** for mechanical CAD, **GLB** for the web and other 3D software, or **STL** for 3D printing:
 
 | Format | What's in it | For |
 |---|---|---|
 | **STEP** | Exact shapes with colors | Mechanical CAD, such as SolidWorks, Fusion, or FreeCAD |
 | **GLB** | A mesh with colors | Web pages, Blender, and other 3D software |
 | **STL** | A mesh without colors | 3D printing and simple viewers |
-| **3D PDF** | A page with the board to turn and zoom | People without 3D software; it needs Adobe Acrobat Reader |
+| **3D PDF** | A page with the board to turn and zoom | People without 3D software; other PDF viewers than Adobe Acrobat Reader show an empty page |
 | **PLY** | A mesh with colors | 3D scanning and mesh software |
 | **U3D** | A mesh with colors | Placing in a PDF document with Adobe Acrobat |
 | **BREP** | Exact shapes without colors | OpenCASCADE-based software |
 | **XAO** | Exact shapes with the names of nets and parts | Simulation in Gmsh or SALOME |
 
-- **Board**: STEP, BREP, and XAO start with just the board body. The mesh formats also start with the copper, silkscreen,
-  and solder mask. Each group remembers its own choice. Copper in a STEP file makes it much larger.
+- **Board**: STEP, BREP, and XAO start with just the board body. The mesh formats also start with the copper,
+  silkscreen, and solder mask. Each group remembers its own choice. Copper in a STEP file makes it much larger.
 - **Parts**: all of them, the ones you selected, some **By name** (`U1, J*, R1?`), or none.
-- **Origin**: the board's center, the drill/place file origin, the grid origin, or a point you enter.
-- **More options**: only some nets' copper, how the copper is made, a compressed STEP file (`.stpz`), how fine a mesh is, and
-  how large a gap in the board outline is closed.
+- **Origin**: what is at 0, 0, 0 in the file: the board's center, the drill/place file origin, the grid origin, or a
+  point you enter, measured from the top left corner of the drawing sheet.
+- **More options**: only some nets' copper, how the copper is made, a compressed STEP file (`.stpz`), how fine a mesh
+  is, and how large a gap in the board outline is closed.
 
-KiCad's own exporter makes the file in your browser. The first export downloads it, which can take a moment. If a part's
-model can't be in the file, Export 3D says which one and why. STEP, BREP, and XAO files can't hold VRML models; if a STEP
-file with the same name is beside the VRML one, they use that.
+KiCad's own exporter makes the file in your browser. The first export downloads the exporter, so it takes longer. If a
+part's model can't be in the file, Export 3D says which one and why. STEP, BREP, and XAO files can't hold VRML models;
+if the project has a STEP file of the same name beside the VRML one, they use that. The mesh formats take both.
 
 ## Selection, clarification, and basic edits
 
