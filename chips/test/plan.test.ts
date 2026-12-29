@@ -1,0 +1,217 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// The format, the options, and the solver, on one real sort of design for each of the three chips.
+
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { problems } from '../format.ts';
+import { chipOf, chips } from '../modules/index.ts';
+import { type Choice, choices, clashes, type Need, type Option, routerPins, type Use } from '../options.ts';
+import { solve } from '../solve.ts';
+
+const optionsOf = (part: string, need: Need) => {
+  const found = chipOf(part);
+  assert.ok(found, part);
+  return choices(found.chip, found.pkg, need);
+};
+const use = (name: string, kind: string, signals: string, more: Partial<Use> = {}): Use => ({
+  name,
+  kind,
+  // "SCK@13": it is on pin 13 now.
+  signals: signals.split(' ').map(s => ({ signal: s.split('@')[0], ...(s.includes('@') && { at: [s.split('@')[1]] }) })),
+  ...more,
+});
+/** The plan as { "flash.SCK": "13 SPI1_SCK" }, checked for clashes a second way. */
+function plan(list: Choice[]): Record<string, string> {
+  const s = solve(list);
+  assert.ok(s.ok, JSON.stringify(s));
+  assert.deepEqual(clashes(s.picks), []);
+  return Object.fromEntries(s.picks.map(p => [p.id, `${p.option.pins.join('+')} ${p.option.function}`]));
+}
+function clash(list: Choice[]): string[] {
+  const s = solve(list);
+  assert.ok(!s.ok && 'clash' in s, JSON.stringify(s));
+  return s.clash;
+}
+
+test('the modules are in order, are plain data, and need nothing but this folder', () => {
+  for (const chip of chips) {
+    assert.deepEqual(problems(chip), [], chip.name);
+    assert.deepEqual(JSON.parse(JSON.stringify(chip)), chip, chip.name);
+  }
+  const dir = new URL('../modules/', import.meta.url);
+  for (const file of readdirSync(dir))
+    for (const [, from] of readFileSync(new URL(file, dir), 'utf8').matchAll(/^import .*? from '([^']*)'/gm))
+      assert.match(from, /^(\.\/[\w-]+\.ts|\.\.\/format\.ts)$/, file);
+});
+
+test('part numbers and KiCad symbols find their package', () => {
+  const name = (part: string) => chipOf(part)?.pkg.name;
+  assert.equal(name('STM32G431CBU6'), 'UFQFPN48');
+  assert.equal(name('STM32G431CBUx'), 'UFQFPN48');
+  assert.equal(name('STM32G431CBT6'), 'LQFP48');
+  assert.equal(name('RP2040'), 'QFN-56');
+  assert.equal(name('ESP32-WROOM-32E'), 'ESP32-WROOM-32E');
+  assert.equal(name('ESP32-WROOM-32E-R2'), 'ESP32-WROOM-32E with PSRAM');
+  assert.equal(name('ESP32-S3'), undefined);
+  assert.equal(name('ATmega328P'), undefined);
+});
+
+test('STM32G431: a design that fits stays where it is', () => {
+  const list = optionsOf('STM32G431CBU6', {
+    uses: [
+      use('flash', 'SPI', 'SCK@13 MISO@14 MOSI@15'),
+      use('usb', 'USB', 'DP@34 DM@33'),
+      use('swd', 'SWD', 'SWDIO@36 SWCLK@37'),
+      use('led', 'PWM', 'OUT@8'),
+      use('button', 'GPIO', 'INT@11'),
+    ],
+  });
+  assert.deepEqual(plan(list), {
+    'flash.SCK': '13 SPI1_SCK',
+    'flash.MISO': '14 SPI1_MISO',
+    'flash.MOSI': '15 SPI1_MOSI',
+    'usb.DP': '34 USB_DP',
+    'usb.DM': '33 USB_DM',
+    'swd.SWDIO': '36 SYS_JTMS-SWDIO',
+    'swd.SWCLK': '37 SYS_JTCK-SWCLK',
+    'led.OUT': '8 TIM2_CH1',
+    'button.INT': '11 EXTI3',
+  });
+});
+
+test('STM32G431: rules between pins', () => {
+  // One interrupt line has one pin: PA3 (11) and PB3 (41) can't both have one.
+  const buttons = (locked: boolean): Need => ({
+    uses: ['11', '41'].map((pin, i) => ({ name: `button${i}`, kind: 'GPIO', signals: [{ signal: 'INT', at: [pin], locked }] })),
+  });
+  assert.deepEqual(clash(optionsOf('STM32G431CBU6', buttons(true))), ['button0.INT', 'button1.INT']);
+  const s = solve(optionsOf('STM32G431CBU6', buttons(false)));
+  assert.ok(s.ok);
+  assert.equal(s.picks.filter(p => p.moved).length, 1);
+
+  // All of a device's signals on one SPI, and each SPI for one device.
+  const flash = use('flash', 'SPI', 'SCK MISO MOSI CS');
+  const spis = (uses: Use[]) => optionsOf('STM32G431CBU6', { uses });
+  const both = plan(spis([flash, use('radio', 'SPI', 'SCK MISO MOSI')]));
+  const on = (name: string) => new Set(Object.entries(both).filter(([id]) => id.startsWith(name)).map(([, v]) => v.split(' ')[1].split('_')[0]));
+  assert.equal(on('flash.').size, 1);
+  assert.equal(on('radio.').size, 1);
+  assert.notDeepEqual(on('flash.'), on('radio.'));
+
+  // I2S2 is SPI2 under another name.
+  const audio = use('audio', 'I2S', 'SCK WS SD', { on: 'I2S2' });
+  assert.deepEqual(clash(spis([audio, use('flash', 'SPI', 'SCK', { on: 'SPI2' })])).map(id => id.split('.')[0]).slice(-1), ['flash']);
+
+  // A timer makes one frequency: outputs with the same setting share it, others need one of their own.
+  const pwm = (setting: string[], timer: string) =>
+    spis(setting.map((s, i) => use(`out${i}`, 'PWM', 'OUT', { setting: s, on: timer })));
+  plan(pwm(['1 kHz', '1 kHz'], 'TIM2'));
+  assert.deepEqual(clash(pwm(['1 kHz', '20 kHz'], 'TIM2')), ['out0.OUT', 'out1.OUT']);
+});
+
+test('RP2040: a bus in a row, state machines, and a pin taken', () => {
+  const leds = { name: 'leds', kind: 'PIO', signals: [{ signal: 'IO', width: 8 }] };
+  const list = optionsOf('RP2040', {
+    uses: [leds, use('sensor', 'I2C', 'SDA SCL'), use('volts', 'ADC', 'IN'), use('gps', 'UART', 'TX RX', { on: 'UART1' })],
+    occupied: ['6'],
+  });
+  const p = plan(list);
+  const gpio = p['leds.IO'].split(' ')[0].split('+').map(pin => Number(chipOf('RP2040')!.pkg.pins[pin].slice(4)));
+  assert.deepEqual(gpio, gpio.map((_, i) => gpio[0] + i));
+  assert.ok(!Object.values(p).some(v => v.split(' ')[0].split('+').includes('6')));
+
+  // Eight state machines: a ninth use of PIO has none, and all nine are named.
+  const pio = (n: number) => optionsOf('RP2040', { uses: Array.from({ length: n }, (_, i) => use(`p${i}`, 'PIO', 'IO')) });
+  plan(pio(8));
+  assert.equal(clash(pio(9)).length, 9);
+});
+
+test('ESP32: input-only pins, pins to avoid, and Wi-Fi', () => {
+  const list = optionsOf('ESP32-WROOM-32E', {
+    uses: [
+      use('radio', 'SPI', 'SCK MISO MOSI CS'),
+      use('sensor', 'I2C', 'SDA SCL'),
+      use('motor', 'Motor PWM', 'UH UL VH VL WH WL'),
+      use('button', 'GPIO', 'IN'),
+      use('gps', 'UART', 'TX RX'),
+      use('volts', 'ADC', 'IN'),
+    ],
+    features: ['Wi-Fi'],
+  });
+  const p = plan(list);
+  assert.match(p['volts.IN'], /ADC1_/);
+  assert.doesNotMatch(p['gps.TX'], /UART0/);
+  const { chip, pkg } = chipOf('ESP32-WROOM-32E')!;
+  for (const [id, v] of Object.entries(p)) {
+    const pad = pkg.pins[v.split(' ')[0]];
+    assert.equal(chip.pads[pad].avoid, undefined, `${id} on ${pad}`);
+    if (!/MISO|RX|IN$/.test(id)) assert.ok(!['GPIO34', 'GPIO35', 'GPIO36', 'GPIO39'].includes(pad), `${id} on ${pad}`);
+  }
+
+  // Six ADC1 pins on the module; with Wi-Fi on, a seventh input has no pin.
+  const adc = (n: number, features: string[]) =>
+    optionsOf('ESP32-WROOM-32E', { uses: Array.from({ length: n }, (_, i) => use(`a${i}`, 'ADC', 'IN')), features });
+  plan(adc(7, []));
+  const s = solve(adc(7, ['Wi-Fi']));
+  assert.ok(!s.ok && 'clash' in s);
+  assert.deepEqual(s.notes, ['ADC2 is not free: Wi-Fi uses it']);
+});
+
+test('a locked signal stays, and what the pins have now can be checked', () => {
+  const list = optionsOf('STM32G431CBU6', {
+    uses: [{ name: 'led', kind: 'PWM', signals: [{ signal: 'OUT', at: ['13'], function: 'TIM2_CH1', locked: true }] }],
+  });
+  assert.deepEqual(list[0].options.map(o => `${o.pins} ${o.function} ${o.set}`), ['13 TIM2_CH1 AF1']);
+  const [a, b] = optionsOf('STM32G431CBU6', { uses: [use('x', 'PWM', 'OUT'), use('y', 'PWM', 'OUT')] });
+  const at = (c: Choice, fn: string, pin: string) => ({ id: c.id, option: c.options.find(o => o.function === fn && o.pins[0] === pin)! });
+  assert.deepEqual(clashes([at(a, 'TIM2_CH1', '8'), at(b, 'TIM2_CH1', '13')]), [
+    { between: ['x.OUT', 'y.OUT'], why: 'TIM2_CH1: x.OUT or y.OUT, not both' },
+  ]);
+});
+
+test("the router's list: its shape, and no pin to avoid but the design's own", () => {
+  const list = optionsOf('ESP32-WROOM-32E', { uses: [use('led', 'GPIO', 'OUT@24')] });
+  const { part, uses } = routerPins('U3', list);
+  assert.equal(part, 'U3');
+  assert.deepEqual(uses[0].at, ['24']);
+  const pins = uses[0].options.map(o => o.pins[0]);
+  assert.ok(pins.includes('24') && !pins.includes('25') && !pins.includes('14'));
+  assert.deepEqual(Object.keys(uses[0].options[0]).sort(), ['function', 'pins', 'takes']);
+  assert.throws(() => routerPins('U3', optionsOf('RP2040', { uses: [use('led', 'GPIO', 'OUT')] })), /has no pin yet/);
+});
+
+test('the solver agrees with trying everything', () => {
+  let seed = 7;
+  const random = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+  let fits = 0;
+  for (let round = 0; round < 400; round++) {
+    const list: Choice[] = Array.from({ length: 2 + random(3) }, (_, i) => ({
+      id: `s${i}`,
+      at: random(2) ? [`${random(5)}`] : [],
+      notes: [],
+      options: Array.from({ length: 1 + random(4) }, (): Option => ({
+        pins: [`${random(5)}`],
+        function: 'F',
+        takes: Object.fromEntries(Array.from({ length: random(3) }, () => [`T${random(3)}`, `${random(3)}`])),
+        ...(random(4) === 0 && { avoid: 'no' }),
+      })),
+    }));
+    const cost = (c: Choice, o: Option) => (o.pins[0] === c.at[0] ? 0 : (o.avoid ? 100 : 0) + (c.at.length ? 1 : 0));
+    let best = Infinity;
+    const all = (i: number, picks: { id: string; option: Option }[], spent: number): void => {
+      if (i === list.length) best = Math.min(best, clashes(picks).length ? Infinity : spent);
+      else for (const o of list[i].options) all(i + 1, [...picks, { id: list[i].id, option: o }], spent + cost(list[i], o));
+    };
+    all(0, [], 0);
+    const s = solve(list);
+    assert.equal(s.ok, best < Infinity, `round ${round}`);
+    if (!s.ok) continue;
+    fits++;
+    assert.ok(s.best);
+    assert.deepEqual(clashes(s.picks), []);
+    assert.equal(s.picks.reduce((sum, p, i) => sum + cost(list[i], p.option), 0), best, `round ${round}`);
+  }
+  assert.ok(fits > 50 && fits < 390, `${fits} of 400 fit`);
+});

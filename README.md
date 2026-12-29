@@ -221,7 +221,8 @@ application is governed by AGPL-3.0-or-later. KiCad's footprint libraries are CC
 exception: the container image serves an unmodified release (`fplib.lock`) with its `LICENSE.md` (at
 `/fplib/LICENSE.md`), and the footprint chooser credits and links both. The autorouter is the stock Freerouting release
 (GPL-3.0-or-later, `freerouting.lock`), run unmodified as a separate program on Eclipse Temurin (GPL-2.0 with the
-Classpath Exception); both ship in the container image as published.
+Classpath Exception); both ship in the container image as published. The pin tables of STM32 chips
+(`chips/modules/`) are made from ST's STM32_open_pin_data (BSD-3-Clause, `chips/licenses/`).
 
 Every page links to `/source`, which redirects to the exact commit the server was built from (`SHAREDCOPPER_SOURCE` and
 `SHAREDCOPPER_REVISION`, from the image's `SOURCE_URL` and `GIT_SHA` build args, which CI sets). That commit contains
