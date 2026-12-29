@@ -1,8 +1,8 @@
 # Projects, uploads, and downloads
 
-This page explains how to start an empty KiCad project, upload KiCad projects and standalone boards, import boards
-from other EDA tools, download designs back to desktop KiCad, bring in desktop edits with **Update Files…**, and
-delete items to the server trash.
+This page explains how to start an empty KiCad project, upload KiCad projects and standalone boards, convert designs
+from other tools and older KiCad versions, download designs back to desktop KiCad, bring in desktop edits with
+**Update Files…**, and delete items to the server trash.
 
 ## Starting an empty project
 
@@ -58,36 +58,75 @@ appear under **Boards** on the home page.
 You can also view a local `.kicad_pcb` (with optional `.kicad_pro`) without uploading by dropping it onto the canvas
 in standalone viewer mode (`/view`) or clicking **Open board…** there.
 
-## Importing boards from other EDA tools
+## Converting designs from other tools and older KiCad
 
-SharedCopper can convert boards from other EDA tools into KiCad boards using KiCad's own importers (the same code as
-`kicad-cli pcb import`), preserving the net classes and custom rules the importer reads.
+SharedCopper converts a schematic, a board, or a whole project from another tool to KiCad, with KiCad's own importers.
+A project from KiCad 5 or before is brought up to date the same way.
 
-1. On `/` or `/new`, drop a single board file from another tool or select it with **Choose files…**.
-2. Under **Convert to KiCad**, choose where to run the conversion (remembered in your browser):
-   - **In this browser** (default): converts the file locally in a Web Worker. The original file is never uploaded;
-     only the converted KiCad board, `.kicad_pro`, and `.kicad_dru` are uploaded. The first conversion downloads
-     KiCad's importer module and fonts as needed.
-   - **On the server**: uploads the file and converts it in memory; only the resulting KiCad board is saved.
+1. On `/new`, add the design's files: drop them or their folder onto the drop zone, or use **Choose files…** or
+   **Choose a folder…**. A `.zip` of the design works too.
+2. Under **Convert to KiCad** (**Bring up to date** for an older KiCad project), choose where to convert. Your browser
+   remembers the choice:
+   - **In this browser** (default): the original files never leave your computer. Only the converted KiCad files are
+     uploaded. The first conversion downloads the converter and KiCad's fonts.
+   - **On the server**: the files are uploaded and converted in memory. Only the converted KiCad files are kept.
 3. Click **Convert and open**.
+4. If the files hold several designs, choose the one to convert and click **Convert and open** again.
 
-If KiCad reports warnings during import, SharedCopper lists the source format, footprint and track counts, and every
-warning before opening the board, with an **Open the board** link.
+A design with a schematic becomes a project. A board alone becomes a [standalone board](#standalone-boards).
 
-Supported board formats and extensions:
+If something didn't come along, a summary opens before the design does. It lists KiCad's warnings, libraries and sheets
+that weren't among the files, and files that belong to another design. **Open the project** or **Open the board**
+continues.
 
-- Altium Designer / CircuitStudio / CircuitMaker (`.PcbDoc`, `.CSPcbDoc`, `.CMPcbDoc`)
-- SolidWorks PCB (`.SWPcbDoc`)
-- Eagle (`.brd`, XML and binary)
-- PADS (`.asc`, `.pcb`)
-- Cadence Allegro (`.brd`)
-- CADSTAR (`.cpa`)
-- EasyEDA (`.json`, `.epro`, `.epro2`)
-- KiCad legacy (`.brd`)
-- P-CAD, gEDA, Protel Autotrax, Sprint Layout (`.lay`, `.lay6`), DipTrace (`.dip`), Fabmaster (`.fab`),
-  TARGET 3001 (`.t3001`), Easy-PC, and other KiCad-supported extensions (`.mdd`, `.txt`)
+### Which files to add
 
-A `.zip` file is always treated as a KiCad project archive, not as another tool's board file.
+Add everything the project has. SharedCopper picks out what belongs together:
+
+- **With a project file**: Altium (`.PrjPcb`), Easy-PC, and gEDA or Lepton EDA (`.prj`) projects name their
+  schematics, boards, and libraries. Files they name that you didn't add are listed in the summary.
+- **Without one**: a schematic and a board with the same name go together. Several Altium sheets in one folder become
+  one project.
+- **Everything in one file**: EasyEDA Pro and TARGET 3001! keep the schematic and the board in one file.
+
+The schematic is converted first. The board then takes its net names from the schematic, and each footprint is linked to
+its symbol, so [Update PCB from Schematic](sync.md#update-pcb-from-schematic) works from the start. The design's
+symbols and footprints go into libraries in the project.
+
+### Supported files
+
+| Tool | Schematic | Board |
+| --- | --- | --- |
+| Altium Designer, CircuitStudio, and CircuitMaker | `.SchDoc` | `.PcbDoc`, `.CSPcbDoc`, `.CMPcbDoc` |
+| CADSTAR | `.csa` | `.cpa` |
+| DipTrace | `.dch` | `.dip` |
+| Eagle | `.sch` | `.brd` |
+| EasyEDA Standard | `.json` | `.json` |
+| EasyEDA Pro | `.epro`, `.epro2` | `.epro`, `.epro2` |
+| Easy-PC and DesignSpark | `.sch`, `.prj` | `.pcb` |
+| gEDA and Lepton EDA | `.sch`, `.prj` | `.pcb` |
+| OrCAD Capture and Cadence Allegro | `.dsn` | `.brd`, `.mdd` |
+| P-CAD | `.sch` | `.pcb` |
+| PADS | `.asc`, `.txt`, `.sch` | `.asc`, `.pcb` |
+| TARGET 3001! | `.T3001` | `.T3001` |
+| LTspice | `.asc` | |
+| Fabmaster | | `.txt`, `.fab` |
+| Protel Autotrax and Easytrax | | `.pcb` |
+| SolidWorks PCB | | `.SWPcbDoc` |
+| Sprint Layout | | `.lay`, `.lay6` |
+
+### Projects from KiCad 5 and before
+
+Add the project's folder or its files: the `.pro`, every `.sch` sheet, the `.kicad_pcb` or older `.brd`, the project's
+libraries (`.lib` and `.pretty`), its `sym-lib-table` and `fp-lib-table`, and the symbol cache, `<name>-cache.lib`.
+
+The symbol cache holds the drawing of every symbol the schematic uses. Without it, symbols from KiCad's libraries have
+no drawing until you run [Update Symbols from Library](schematic-editor.md#update-symbols-from-library-and-change-symbols).
+
+Net classes, design rules, and text settings move into the new project file. In projects from before KiCad 5, symbols
+don't say which library they came from, so they go into a library in the project. The oldest boards' footprints do too.
+
+Projects from KiCad 6 and later need no conversion. Upload them as they are.
 
 ## Project thumbnails
 

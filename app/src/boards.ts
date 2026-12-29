@@ -752,7 +752,8 @@ function askDesign(found: ImportChoice[]) {
       const what = d.schematic && d.board ? "Schematic and board" : d.schematic ? "Schematic only" : "Board only";
       // (the files say which is which only when each design has its own)
       const own = found.some((x) => x.files.join() !== d.files.join());
-      return { value: d.id, label: d.name, detail: own ? `${what}: ${d.files.map((f) => f.slice(f.lastIndexOf("/") + 1)).join(", ")}` : what };
+      const files = d.files.map((f) => f.slice(f.lastIndexOf("/") + 1)).filter((f) => !/(\.(lib|schlib|pcblib)|-lib-table)$/i.test(f));
+      return { value: d.id, label: d.name, detail: own ? `${what}: ${files.join(", ")}` : what };
     }),
     design,
     (v) => (design = v),

@@ -688,16 +688,17 @@ input.secret {
 /* A list of them, each with a line about it */
 .segmented.stacked {
   display: flex;
-  flex-direction: column;
+  flex-flow: column nowrap;
   max-width: 560px;
 }
 
 .segmented.stacked button {
   display: grid;
-  justify-content: start;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1px;
   padding: 6px 12px;
   text-align: left;
+  white-space: normal;
   overflow-wrap: anywhere;
 }
 
