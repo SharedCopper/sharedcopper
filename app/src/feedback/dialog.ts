@@ -7,6 +7,7 @@
 
 import "./feedback.css";
 import { FEEDBACK_LIMITS, type FeedbackConfig, type FeedbackKind, type FeedbackSubmit } from "../feedback-types";
+import { iconSvg } from "../icons";
 import { h, segmented, toggle } from "../pages/ui";
 import { annotate } from "./annotate";
 import { captureWindow, drawMarkers, encode } from "./capture";
@@ -56,11 +57,9 @@ function loadConfig() {
 /** Two frames: the page has drawn without the dialog. */
 const repainted = () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
 
-const ICON_X = `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>`;
-
 const iconButton = (label: string, attrs: Record<string, string> = {}) => {
   const b = h("button", { type: "button", className: "fb-icon-btn", "aria-label": label, ...attrs });
-  b.innerHTML = ICON_X;
+  b.innerHTML = iconSvg("close");
   return b;
 };
 

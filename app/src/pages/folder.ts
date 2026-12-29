@@ -6,7 +6,7 @@
 
 import type { FolderEntry, FolderMember, FolderPage, Me, OrgRole } from "../account-types";
 import { agentReviewControl } from "./agent-review";
-import { icon } from "./icons";
+import { icon } from "../icons";
 import { canManageRepo, repoList } from "./repo-list";
 import {
   api,

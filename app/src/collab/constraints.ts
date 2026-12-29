@@ -50,8 +50,6 @@ export const CONSTRAINT_TYPES: readonly { type: ConstraintTypeName; label: strin
   { type: "fixed_position", label: "Fix in Place…", picks: ["Click the point to hold still"], points: true },
 ];
 
-const ICON = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2.5 13.5h11M2.5 13.5 11 5"/><path d="M7.5 13.5a5 5 0 0 0-1.5-3.5"/><circle cx="12" cy="4" r="1.5"/></svg>`;
-
 /** The label of @a type without its menu ellipsis. */
 export const constraintLabel = (type: ConstraintTypeName) => CONSTRAINT_TYPES.find((t) => t.type === type)?.label.replace("…", "") ?? type;
 
@@ -69,7 +67,7 @@ export function constraintMenu(s: ConstraintResult, context: boolean): MenuItem 
     { id: "constraint-auto", label: `Automatic Constraints${s.auto ? " ✓" : ""}` },
     { id: "constraint-panel", label: "Geometric Constraints…" },
   );
-  return { id: "constraint-menu", label: context ? "Constraints" : "Geometric Constraints", icon: ICON, submenu: items };
+  return { id: "constraint-menu", label: context ? "Constraints" : "Geometric Constraints", icon: "constraint", submenu: items };
 }
 
 export interface ConstraintEvents {

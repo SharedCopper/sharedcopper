@@ -5,7 +5,7 @@
 // alert/confirm/prompt); times in the viewer's zone with UTC one tap away; no title= tooltips (what a control
 // does is in its text or its aria-label).
 
-import { icon, type IconName } from "./icons";
+import { icon, type IconName } from "../icons";
 
 type Child = Node | string | null | undefined | false;
 type Attrs = Record<string, string | number | boolean | null | undefined | ((e: Event) => void)>;

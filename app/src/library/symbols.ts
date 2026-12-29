@@ -5,6 +5,7 @@
 
 import type { CoreClient } from "../client";
 import { Segmented } from "../collab/controls";
+import { iconSvg, type IconName } from "../icons";
 import { h } from "../pages/ui";
 import type { LibSymbolRow, LibSymbolShown } from "../protocol";
 import type { PartEdit, PartKind } from "./editor";
@@ -124,13 +125,13 @@ function choice(label: string, names: string[], value: number, pick: (n: number)
   }
   let at = value;
   const text = h("span", { className: "lib-choice-name", role: "status" });
-  const step = (by: number, name: string, path: string) => {
+  const step = (by: number, name: string, icon: IconName) => {
     const b = h("button", { type: "button", className: "icon-btn", "aria-label": `${name} ${label.toLowerCase()}`, onclick: () => go(at + by) });
-    b.innerHTML = `<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="${path}"/></svg>`;
+    b.innerHTML = iconSvg(icon);
     return b;
   };
-  const back = step(-1, "Previous", "M10 3 5 8l5 5");
-  const on = step(1, "Next", "M6 3l5 5-5 5");
+  const back = step(-1, "Previous", "chevronLeft");
+  const on = step(1, "Next", "chevronRight");
   const show = () => {
     text.textContent = `${names[at - 1]} (${at} of ${names.length})`;
     back.disabled = at === 1;

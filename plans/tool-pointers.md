@@ -4,7 +4,7 @@
 
 The pointer over a canvas shows what the active tool will do there, in every editor (board, schematic, symbol, and footprint). User (2026-12-28): "only if we can replace the native pointer... it's no good with both pointers I think. give users choice", "I like our distinct modern look", and "most important thing is that if feels "right". like a fancy modern web app. and we can do that better with our own UI layer".
 
-**Status: on by default in the board, schematic, symbol, and footprint editors.** User (2026-12-28): "Land it. On by default. Ours. Yes, keep going. Make it all visually consistent and optimal. Change a lot if you like." Next: one look for the pointers and all four editors' toolbars.
+**Status: on by default in the board, schematic, symbol, and footprint editors.** User (2026-12-28): "Land it. On by default. Ours. Yes, keep going. Make it all visually consistent and optimal. Change a lot if you like." The pointers, the four editors' toolbars, the menus, and the other pages now share one set of icons.
 
 ## Decisions
 
@@ -14,6 +14,16 @@ The pointer over a canvas shows what the active tool will do there, in every edi
 - **The page picks the pointer** (`app/src/pointers/when.ts`), not the core. KiCad sets its pointers inside interactive loops that our one-event-at-a-time ports don't run, so using the core's choice needs more KiCad patches and a core rebuild. The page already knows the tool, what it holds, and the keys, and a trip through the Worker would delay a key's change. No KiCad patch changes.
 - **Drawn at build time** to PNGs at 1x, 1.5x, 2x, and 3x (`app/pointer-plugin.ts`), loaded after the editor, and only when the setting is on (114 kB compressed).
 - **The setting** is a switch, "Tool pointers", with the canvas themes: the settings popover's Appearance, and Appearance in /settings. It is saved with them, per account, and is on by default (also for accounts from before it). Off is exactly what the editors did before.
+
+### One look
+
+- **One source for every icon:** `app/src/icons.ts`. A 16×16 grid, one 1.5 line with round ends, one color, no font letters. Solid is a point, a tint is an area of copper, dashes are what isn't there itself. One thing has one icon in every editor. `app/test/unit/icons.test.ts` checks the rules.
+- **A tool's pointer has the drawing on its button**, at the same size: `art.ts` takes it from that file.
+- **Icons are 16 CSS pixels everywhere.** They were 11 to 16, which blurred them on a normal screen. HTML pages name an icon (`<svg data-icon="undo">`) and `app/icon-plugin.ts` draws it at build time.
+- **No colors in the icons.** KiCad's wire green and bus blue were nearly invisible on the dark toolbar.
+- **The tool in use looks the same in every bar** (tinted, accent border), also with the mouse over it. The schematic's and symbol's bars have groups now, in the same order as before.
+- **A design review was taken in** (2026-12-28): power is a ground symbol, global and hierarchical labels differ more, the tool in use stands out more, and the drawing beside a pointer sits further from its point. Not taken: a double line for the bus (the schematic draws one thick line), another net class flag (it matches the one on the schematic), and a dashed rule area (too busy at 16 pixels).
+- **The toolbar has our own tooltips**, not the browser's. A label that is hidden for space is still the button's name.
 
 ## When each appears
 
@@ -60,7 +70,7 @@ Where this leaves KiCad's choices, and why:
 4. [x] A review of the setting's wording and the guide's text
 5. [x] Land the board and schematic editors' pointers
 6. [x] The symbol and footprint editors
-7. [ ] One look: pointers and toolbar icons from one source, in all four editors
+7. [x] One look: pointers and toolbar icons from one source, in all four editors
 8. [ ] A look on Windows and on a Mac (Chrome and Safari)
 
 ## Open questions

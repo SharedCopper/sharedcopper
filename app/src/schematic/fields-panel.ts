@@ -14,6 +14,7 @@
 import type { CoreClient } from "../client";
 import { Segmented, Switch } from "../collab/controls";
 import type { CollabSession } from "../collab/session";
+import { iconSvg } from "../icons";
 import type { BomFormat, BomPreset, BomPresets, EditResult, FieldsAction, FieldsColumn, FieldsRow, FieldsScope, FieldsTable } from "../protocol";
 import { helpLink } from "../help";
 
@@ -169,7 +170,7 @@ export class FieldsPanel {
     const close = el("button", "icon-btn");
     close.type = "button";
     close.setAttribute("aria-label", "Close Symbol Fields Table");
-    close.innerHTML = `<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>`;
+    close.innerHTML = iconSvg("close");
     close.addEventListener("click", () => this.hide());
     head.append(h, helpLink("symbol-fields", "Symbol Fields Table"), close);
 

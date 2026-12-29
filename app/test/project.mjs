@@ -18,7 +18,7 @@
 //   P9  a net highlighted on the board: highlighted on the schematic
 //   P10 this user's view: Schematic only, another sheet, a zoom; after a reload all of it is back,
 //       and none of it is in the board's journal
-//   P11 phone width (390 px): the view switch without Split, the Sheets panel, a sheet entered by tap
+//   P11 phone width (390 px): the view switch without Split, the Sheets panel, a sheet entered by tap, the toolbar's buttons named
 //   P12 download the project as a zip: every schematic file and the board as the server holds them
 //   P13 a board uploaded alone opens as before, with no schematic
 //   P14 delete that board from the list page while a page has it open: the row's Delete asks inline
@@ -477,7 +477,9 @@ try {
     const a = await state(page);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
     await shot(page, "phone");
-    step({ name: "P11 phone width", ok: !split && a.mode === "sch" && a.tree.length === 2 && a.tree[1].selected === "true" && !overflow, split, overflow, mode: a.mode });
+    // (The toolbar's buttons are icons at this width: each still has its name)
+    const nameless = (await page.locator(".toolbar").ariaSnapshot()).split("\n").filter((l) => /^\s*- button(:| \[|$)/.test(l));
+    step({ name: "P11 phone width", ok: !split && a.mode === "sch" && a.tree.length === 2 && a.tree[1].selected === "true" && !overflow && !nameless.length, nameless, split, overflow, mode: a.mode });
     await ctx.close();
   }
 

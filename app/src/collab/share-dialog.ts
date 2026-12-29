@@ -6,7 +6,7 @@
 
 import type { OrgPage, OrgRole } from "../account-types";
 import type { RepoInfo } from "../repo-urls";
-import { icon } from "../pages/icons";
+import { icon } from "../icons";
 import { Segmented } from "./controls";
 
 interface RepoAccess {

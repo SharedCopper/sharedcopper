@@ -9,6 +9,7 @@
 import type { CoreClient } from "../client";
 import { Segmented, Switch } from "../collab/controls";
 import type { CollabSession } from "../collab/session";
+import { iconSvg } from "../icons";
 import type { SchAnnotateMessage, SchAnnotateOptions } from "../protocol";
 import { helpLink } from "../help";
 
@@ -46,7 +47,7 @@ export class AnnotatePanel {
     close.type = "button";
     close.className = "icon-btn";
     close.setAttribute("aria-label", "Close Annotate Schematic");
-    close.innerHTML = `<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>`;
+    close.innerHTML = iconSvg("close");
     close.addEventListener("click", () => this.hide());
     head.append(title, helpLink("annotate", "Annotate Schematic"), close);
 

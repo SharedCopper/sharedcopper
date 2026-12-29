@@ -7,7 +7,7 @@ import { Switch } from "../collab/controls";
 import { PopupMenu } from "../collab/menu";
 import { h } from "../pages/ui";
 import type { EditResult, LibSymbolDisplay, LibSymbolRow } from "../protocol";
-import { attachTooltip } from "../schematic/drawing-bar";
+import { attachTooltip } from "../tooltip";
 import { ItemPanel } from "./item-panel";
 import { kicadLibrary, type LibraryPage, type PageDeps, type PageParts, type PageTools } from "./page";
 import { askPin } from "./pin-dialog";

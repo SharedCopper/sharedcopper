@@ -14,7 +14,7 @@ import { isSyncedToSystem, loadThemePrefs, saveThemePrefs, withSystemSync, type 
 import { agentReviewControl } from "./agent-review";
 import { authClient } from "./auth-client";
 import { calendar, dayOf, endOfDay, lastWholeDay } from "./calendar";
-import { icon } from "./icons";
+import { icon } from "../icons";
 import { loginUrl } from "./menu";
 import {
   api,

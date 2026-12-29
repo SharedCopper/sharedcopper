@@ -4,6 +4,8 @@
 // (docs/guide/, served at /docs). The topics are listed here, in one place, so a unit test
 // (test/unit/guide.test.ts) can check every one lands on a page and a heading the guide has.
 
+import { iconSvg } from "./icons";
+
 /** Each topic's page and heading anchor in the guide. */
 export const HELP = {
   "fab-outputs": "board-editor#fabrication-outputs",
@@ -59,8 +61,6 @@ export type HelpTopic = keyof typeof HELP;
 /** The guide's URL for @a topic. */
 export const helpUrl = (topic: HelpTopic) => `/docs/${HELP[topic]}`;
 
-const ICON = `<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M6.2 6.2a1.9 1.9 0 0 1 3.6.8c0 1.3-1.8 1.6-1.8 2.8"/><circle cx="8" cy="11.6" r=".35" fill="currentColor"/></svg>`;
-
 /**
  * A help button for a dialog's or panel's heading: opens @a topic's section of the guide in a new tab (the
  * live session stays open). @a name is what it's help for, read out by screen readers.
@@ -72,6 +72,6 @@ export function helpLink(topic: HelpTopic, name: string): HTMLAnchorElement {
   a.target = "_blank";
   a.rel = "noopener";
   a.setAttribute("aria-label", `Guide for ${name} (opens in a new tab)`);
-  a.innerHTML = ICON;
+  a.innerHTML = iconSvg("help");
   return a;
 }

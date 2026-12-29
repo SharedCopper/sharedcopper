@@ -7,6 +7,7 @@
 // phone's way to them. A tuning tool's card shows the net, its length against the target and whether
 // it is tuned (pcbnew's tuning status), with the spacing and amplitude steps and the settings.
 
+import { type IconName } from "../icons";
 import type { LayerInfo, PcbArcMode, PcbDrawResult, PcbDrawToolName, PcbTuningState } from "../protocol";
 import {
   drawableLayers,
@@ -70,17 +71,17 @@ const LINE_TOOLS = new Set<PcbDrawToolName>(["line", "arc", "rectangle", "circle
 
 /** The Draw menu: the drawing tools, then the length tuning tools and Place Vias. */
 export function toolMenuItems(active: PcbDrawToolName): MenuItem[] {
-  const item = (t: { tool: string; label: string; key: string; icon: string }): MenuItem => ({
+  const item = (t: { tool: string; label: string; key: string; icon: IconName }): MenuItem => ({
     id: t.tool,
     label: t.label + (t.tool === active ? " ✓" : ""),
     key: t.key ? shownKey(t.key) : undefined,
     accel: "",
-    icon: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">${t.icon}</svg>`,
+    icon: t.icon,
   });
   return [
     ...PCB_DRAW_TOOLS.map(item),
     // pcbnew's Import Graphics… (its dialog first: ui.ts opens it)
-    item({ tool: "importGraphics", label: "Import Graphics…", key: "Ctrl+Shift+F", icon: `<path d="M8 1.5v8M5 6.5l3 3 3-3M2.5 11v3h11v-3"/>` }),
+    item({ tool: "importGraphics", label: "Import Graphics…", key: "Ctrl+Shift+F", icon: "importGraphics" }),
     "separator",
     ...PCB_DIMENSION_TOOLS.map(item),
     "separator",

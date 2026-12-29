@@ -14,6 +14,7 @@ import type { CoreClient } from "../client";
 import { Switch } from "../collab/controls";
 import { FootprintLibrary } from "../collab/footprints";
 import type { CollabSession } from "../collab/session";
+import { iconSvg } from "../icons";
 import type { ReportLine, UpdatePcbOptions, UpdatePcbResult, UpdateSchematicOptions, UpdateSchematicResult } from "../protocol";
 import { helpLink, type HelpTopic } from "../help";
 
@@ -98,7 +99,7 @@ export function panelFrame(host: HTMLElement, id: string, title: string, onClose
   close.type = "button";
   close.className = "icon-btn";
   close.setAttribute("aria-label", `Close ${title}`);
-  close.innerHTML = `<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>`;
+  close.innerHTML = iconSvg("close");
   close.addEventListener("click", onClose);
   head.append(h, ...(help ? [helpLink(help, title)] : []), close);
   return head;

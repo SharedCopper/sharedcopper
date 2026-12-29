@@ -6,6 +6,7 @@
 // click or Edit Value… asks for its value, Delete takes it off the board (one change, for everyone). The row of the
 // constraint whose badge is selected on the board is marked.
 
+import { iconSvg, type IconName } from "../icons";
 import type { ConstraintResult, ConstraintRow } from "../protocol";
 import { panelFrame } from "../schematic/update-panel";
 import type { ConstraintTool } from "./constraints";
@@ -25,9 +26,6 @@ const STATES: Record<ConstraintRow["state"], string> = {
   over: "Over-constrained",
   missing: "Error (missing item)",
 };
-
-const EDIT_ICON = `<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M3 13l.6-2.8L11 2.8l2.2 2.2-7.4 7.4z"/></svg>`;
-const DELETE_ICON = `<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5"/></svg>`;
 
 export class ConstraintsPanel {
   /** The rows of the last list (tests read them). */
@@ -167,8 +165,8 @@ export class ConstraintsPanel {
 
     const act = document.createElement("td");
     act.className = "net-actions";
-    const action = (label: string, icon: string, run: () => void) => {
-      const b = Object.assign(document.createElement("button"), { type: "button", className: "icon-btn net-more", innerHTML: icon, disabled: this.ui.readOnly() });
+    const action = (label: string, icon: IconName, run: () => void) => {
+      const b = Object.assign(document.createElement("button"), { type: "button", className: "icon-btn net-more", innerHTML: iconSvg(icon), disabled: this.ui.readOnly() });
       b.setAttribute("aria-label", label);
       b.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -176,8 +174,8 @@ export class ConstraintsPanel {
       });
       act.append(b);
     };
-    if (r.value !== undefined) action(`Edit the value of ${r.label}`, EDIT_ICON, () => void this.edit(r));
-    action(`Delete ${r.label}`, DELETE_ICON, () => void this.remove(r));
+    if (r.value !== undefined) action(`Edit the value of ${r.label}`, "edit", () => void this.edit(r));
+    action(`Delete ${r.label}`, "trash", () => void this.remove(r));
     tr.append(act);
 
     tr.addEventListener("click", (e) => {

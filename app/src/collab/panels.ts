@@ -4,7 +4,7 @@
 // (aria-expanded), which hides everything but the heading. Which panels are collapsed is part of the
 // user's view state for the board.
 
-const CHEVRON = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>`;
+import { iconSvg } from "../icons";
 
 export class CollapsiblePanels {
   private readonly toggles = new Map<string, HTMLButtonElement>();
@@ -25,7 +25,7 @@ export class CollapsiblePanels {
       body.textContent = h2.textContent ?? "";
       const chev = document.createElement("span");
       chev.className = "panel-chevron";
-      chev.innerHTML = CHEVRON;
+      chev.innerHTML = iconSvg("chevronDown");
       b.append(chev, body);
       // The heading keeps its id (aria-labelledby users) and holds the button
       h2.replaceChildren(b);

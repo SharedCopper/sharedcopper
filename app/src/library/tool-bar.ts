@@ -4,16 +4,16 @@
 // can share a button, which has the last one used on it and opens a menu of them.
 
 import { PopupMenu } from "../collab/menu";
+import { iconSvg, type IconName } from "../icons";
 import { h } from "../pages/ui";
-import { attachTooltip } from "../schematic/drawing-bar";
+import { attachTooltip } from "../tooltip";
 import { shownKey } from "../shortcut-key";
 
 export interface BarTool<T extends string> {
   tool: T;
   label: string;
   key?: string;
-  /** What is in its 16 by 16 SVG. */
-  icon: string;
+  icon: IconName;
 }
 
 /** Tools that share a button. */
@@ -22,7 +22,6 @@ export interface ToolFlyout<T extends string> {
   of: BarTool<T>[];
 }
 
-const svg = (icon: string) => `<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">${icon}</svg>`;
 const ariaKey = (key: string) => key.replace("Esc", "Escape").replace("Ctrl", "Control");
 
 export class ToolBar<T extends string> {
@@ -44,12 +43,12 @@ export class ToolBar<T extends string> {
         if ("of" in t) {
           b.classList.add("draw-flyout");
           b.setAttribute("aria-haspopup", "menu");
-          b.innerHTML = svg(t.of[0].icon);
+          b.innerHTML = iconSvg(t.of[0].icon);
           b.addEventListener("click", () => this.open(b, t, pick));
           attachTooltip(b, t.label, tipHost);
         } else {
           b.dataset.tool = t.tool;
-          b.innerHTML = svg(t.icon);
+          b.innerHTML = iconSvg(t.icon);
           b.addEventListener("click", () => pick(t.tool));
           if (t.key) b.setAttribute("aria-keyshortcuts", ariaKey(t.key));
           attachTooltip(b, t.key ? `${t.label} (${shownKey(t.key)})` : t.label, tipHost);
@@ -79,7 +78,7 @@ export class ToolBar<T extends string> {
       at: { x: r.left, y: r.bottom + 4 },
       label,
       returnFocus: b,
-      items: of.map((t) => ({ id: t.tool, label: t.label, key: t.key ? shownKey(t.key) : undefined, accel: "", icon: svg(t.icon) })),
+      items: of.map((t) => ({ id: t.tool, label: t.label, key: t.key ? shownKey(t.key) : undefined, accel: "", icon: t.icon })),
       onChoose: (id) => pick(id as T),
     });
   }
@@ -91,7 +90,7 @@ export class ToolBar<T extends string> {
       b.hidden = !tools.some((t) => there(t.tool));
       b.setAttribute("aria-pressed", String(!!used));
       b.tabIndex = used ? 0 : -1;
-      if (used && tools.length > 1) b.innerHTML = svg(used.icon);
+      if (used && tools.length > 1) b.innerHTML = iconSvg(used.icon);
     }
     for (const g of this.groups) g.el.hidden = !g.tools.some(there);
   }

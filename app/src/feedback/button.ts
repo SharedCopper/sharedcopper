@@ -4,7 +4,7 @@
 // header the other pages share (pages/menu.ts), for signed-in users. The dialog (dialog.ts, with the screenshot
 // library) loads on the first click.
 
-const ICON = `<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/><path d="M5.5 6.2h5M5.5 8.2h3"/></svg>`;
+import { iconSvg } from "../icons";
 
 /** Open the dialog (loading it the first time). */
 export async function openFeedbackDialog() {
@@ -41,7 +41,7 @@ export function feedbackButton(): HTMLButtonElement {
   b.setAttribute("aria-haspopup", "dialog");
   // (Its text hides on phones: the name stays)
   b.setAttribute("aria-label", "Send feedback");
-  b.innerHTML = `${ICON}<span>Feedback</span>`;
+  b.innerHTML = `${iconSvg("feedback")}<span>Feedback</span>`;
   return wire(b);
 }
 

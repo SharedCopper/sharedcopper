@@ -10,6 +10,7 @@
 // Every page of the board hears of a proposal arriving or being answered (the session's "mcad" notices), so
 // the panel, its heading count and the toolbar badge stay current. Server side: server/src/mcad/api.ts.
 
+import { iconSvg } from "../icons";
 import type { BoardView } from "../view";
 import { Segmented, Switch } from "./controls";
 import { localRange, localTime, opDrc, plural, reportCard, UNDO_KEY, utcTime, type HistoryPanel, type ReportState } from "./history-panel";
@@ -83,8 +84,6 @@ function input(props: { type: string; className?: string; value?: string; accept
   }
   return i;
 }
-
-const MORE_ICON = `<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="12.5" cy="8" r="1.4"/></svg>`;
 
 /** "a, b, and c" */
 function listText(items: string[]) {
@@ -608,7 +607,7 @@ export class McadPanel {
   private peerRow(p: McadPeerInfo) {
     const li = el("li", { className: "mcad-peer" });
     const more = el("button", { type: "button", className: "history-row-menu" });
-    more.innerHTML = MORE_ICON;
+    more.innerHTML = iconSvg("more");
     more.dataset.focus = `menu-${p.id}`;
     more.setAttribute("aria-label", `More actions for ${p.name}`);
     more.setAttribute("aria-haspopup", "menu");

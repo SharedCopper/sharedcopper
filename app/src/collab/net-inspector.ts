@@ -12,6 +12,7 @@
 // net classes' colors (Set Net Color..., Clear Net Color: the project's, one change each).
 
 import type { CoreClient } from "../client";
+import { iconSvg } from "../icons";
 import type { PcbFindShown, PcbNetRow } from "../protocol";
 import { button, textEntry } from "../schematic/find-panel";
 import { panelFrame } from "../schematic/update-panel";
@@ -47,10 +48,6 @@ export interface NetInspectorHost {
   readOnly(): boolean;
 }
 
-const PALETTE_ICON = `<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M8 1.5a6.5 6.5 0 1 0 0 13c1 0 1.5-.6 1.5-1.4 0-1.2-1-1.3-1-2.3 0-.8.6-1.3 1.4-1.3h1.6a3 3 0 0 0 3-3C14.5 3.9 11.6 1.5 8 1.5z"/><circle cx="4.8" cy="7" r=".9" fill="currentColor"/><circle cx="7.2" cy="4.4" r=".9" fill="currentColor"/><circle cx="10.6" cy="4.8" r=".9" fill="currentColor"/></svg>`;
-export const EYE = `<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/></svg>`;
-export const EYE_OFF = `<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8z"/><path d="M2.5 2.5l11 11"/></svg>`;
-
 type Column = "name" | "netclass" | "totalLength" | "vias" | "viaLength" | "trackLength" | "dieLength" | "pads" | "unrouted";
 
 /** The panel's columns, with KiCad's headings. */
@@ -67,8 +64,6 @@ const COLUMNS: [Column, string, "length" | "count" | "text"][] = [
 ];
 
 const OPTIONS_KEY = "sharedcopper.netinspector.options";
-
-const MENU_ICON = `<svg class="ic" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg>`;
 
 const mm = (nm: number) => `${(nm / 1e6).toFixed(3)} mm`;
 
@@ -273,7 +268,7 @@ export class NetInspectorPanel {
   /** A ratsnest visibility toggle (pcbnew's Appearance panel eye), pressed while shown. */
   private eye(what: string, shown: boolean, set: (show: boolean) => Promise<void>) {
     const b = Object.assign(document.createElement("button"), { type: "button", className: "icon-btn net-eye" });
-    b.innerHTML = shown ? EYE : EYE_OFF;
+    b.innerHTML = iconSvg(shown ? "eye" : "eyeOff");
     b.setAttribute("aria-label", `Show ${what} in the ratsnest`);
     b.setAttribute("aria-pressed", String(shown));
     b.addEventListener("click", (e) => {
@@ -358,7 +353,7 @@ export class NetInspectorPanel {
         td.append(this.swatch(this.colors.classes[g]), g);
         const act = document.createElement("td");
         act.className = "net-actions";
-        const color = Object.assign(document.createElement("button"), { type: "button", className: "icon-btn net-eye", innerHTML: PALETTE_ICON });
+        const color = Object.assign(document.createElement("button"), { type: "button", className: "icon-btn net-eye", innerHTML: iconSvg("palette") });
         color.setAttribute("aria-label", `Set color for net class ${g}`);
         color.disabled = this.ui.readOnly();
         color.setAttribute("aria-haspopup", "dialog");
@@ -412,7 +407,7 @@ export class NetInspectorPanel {
     act.className = "net-actions";
     act.append(this.eye(`net ${n.name}`, !this.ui.ratsnest.isNetHidden(n.name), (show) => this.ui.ratsnest.setNetHidden(n.name, !show)));
     const more = Object.assign(document.createElement("button"), { type: "button", className: "icon-btn net-more" });
-    more.innerHTML = MENU_ICON;
+    more.innerHTML = iconSvg("more");
     more.setAttribute("aria-label", `Actions for net ${n.name}`);
     more.setAttribute("aria-haspopup", "menu");
     more.addEventListener("click", () => this.openMenu(n, more));

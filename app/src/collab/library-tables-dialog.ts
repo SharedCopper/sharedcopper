@@ -11,6 +11,7 @@
 
 import type { CoreClient } from "../client";
 import type { HelpTopic } from "../help";
+import { iconSvg, type IconName } from "../icons";
 import { PageLibraries, pathOf, ROOT, sha256Hex, TABLE_FILE, type LibraryPages } from "../libraries";
 import type { FpIndex, LibraryKind, LibraryRowStatus, LibraryTableRow, SymIndex } from "../protocol";
 import { Segmented, Switch } from "./controls";
@@ -355,10 +356,10 @@ export class LibraryTablesDialog {
       s.el.disabled = !!t.locked;
       return s.el;
     };
-    const icon = (label: string, path: string, run: () => void, disabled = false) => {
+    const icon = (label: string, name: IconName, run: () => void, disabled = false) => {
       const b = button("", run, "icon-btn");
       b.setAttribute("aria-label", `${label} ${name}`);
-      b.innerHTML = `<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="${path}"/></svg>`;
+      b.innerHTML = iconSvg(name);
       b.disabled = disabled || !!t.locked;
       return b;
     };
@@ -371,9 +372,9 @@ export class LibraryTablesDialog {
     // (together on one line, also where a phone wraps them)
     const order = el("span", "lib-order");
     order.append(
-      icon("Move up", "M8 13V3M4 7l4-4 4 4", () => move(-1), i === 0),
-      icon("Move down", "M8 3v10M4 9l4 4 4-4", () => move(1), i === t.rows.length - 1),
-      icon("Remove", "M4 4l8 8M12 4l-8 8", () => this.remove(i)),
+      icon("Move up", "arrowUp", () => move(-1), i === 0),
+      icon("Move down", "arrowDown", () => move(1), i === t.rows.length - 1),
+      icon("Remove", "close", () => this.remove(i)),
     );
     const head = el("div", "lib-head");
     head.append(

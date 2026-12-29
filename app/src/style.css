@@ -64,9 +64,10 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+/* An icon (icons.ts) is drawn for 16 pixels: another size blurs its lines */
 .ic {
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
   flex: none;
 }
 
@@ -111,7 +112,12 @@ body {
    badge (each has its name). 2: the tools' labels go too. 3: the toolbar and its groups wrap onto more rows. */
 .toolbar:is([data-fit="1"], [data-fit="2"], [data-fit="3"]) .toolbar-right .drc-btn > span:not(.drc-badge),
 .toolbar:is([data-fit="2"], [data-fit="3"]) .tool-group button span {
-  display: none;
+  /* (Out of sight, but still the button's name) */
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 .toolbar[data-fit="3"] {
@@ -281,9 +287,9 @@ button:disabled {
 }
 
 .tool-group button {
-  border: 0;
+  border-color: transparent;
   background: transparent;
-  padding: 4px 10px;
+  padding: 3px 9px;
   border-radius: 6px;
   color: var(--muted);
   font-weight: 500;
@@ -294,9 +300,12 @@ button:disabled {
   color: var(--text);
 }
 
-.tool-group button[aria-pressed="true"] {
-  background: var(--accent);
-  color: #fff;
+/* The tool in use looks the same in every editor's bar, also under the mouse */
+.tool-group button[aria-pressed="true"]:not(:disabled),
+.draw-btn[aria-pressed="true"]:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+  border-color: var(--accent-strong);
+  color: color-mix(in srgb, var(--accent-strong) 78%, var(--text));
 }
 
 .icon-actions {
@@ -1593,14 +1602,6 @@ body:not(.collab) .inspector {
 
 .draw-btn {
   flex: 0 0 auto;
-  width: 30px;
-  height: 30px;
-}
-
-.draw-btn[aria-pressed="true"] {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-  color: var(--accent-strong);
 }
 
 .draw-btn:focus-visible {
@@ -1706,6 +1707,7 @@ body:not(.collab) .inspector {
 }
 
 .view-switch button {
+  flex: 1 0 auto;
   padding: 3px 10px;
 }
 
@@ -1888,8 +1890,8 @@ body.project:not(.showing-board) #selection-panel {
 }
 
 .panel-chevron svg {
-  width: 11px;
-  height: 11px;
+  width: 12px;
+  height: 12px;
 }
 
 .panel-toggle[aria-expanded="false"] .panel-chevron {
@@ -2413,11 +2415,6 @@ body.project:not(.showing-board) #selection-panel {
   padding: 4px;
 }
 
-.entry-reset svg {
-  width: 14px;
-  height: 14px;
-}
-
 /* A long label wraps beside the track (buttons don't wrap by default), within the panel's width */
 .switch {
   display: inline-flex;
@@ -2612,8 +2609,8 @@ body > .popup-menu {
 }
 
 .popup-menu-icon {
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2623,11 +2620,6 @@ body > .popup-menu {
 
 .popup-menu button.danger .popup-menu-icon {
   color: var(--danger);
-}
-
-.popup-menu-icon svg {
-  width: 14px;
-  height: 14px;
 }
 
 .popup-menu-label {
@@ -2928,7 +2920,11 @@ dialog::backdrop {
   .tool-group button span,
   .drc-btn span:not(.drc-badge),
   .download button span {
-    display: none;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 
   .layout,
@@ -3012,6 +3008,21 @@ dialog::backdrop {
 }
 
 /* eeschema's edit actions after the drawing tools (Cut, Copy, Paste, Duplicate, Annotate, Sync) */
+/* A line before each group of a bar */
+.group-start {
+  position: relative;
+  margin-left: 11px;
+}
+
+.group-start::before {
+  content: "";
+  position: absolute;
+  left: -7px;
+  top: 4px;
+  bottom: 4px;
+  border-left: 1px solid var(--border);
+}
+
 .edit-actions {
   display: flex;
   align-items: center;
@@ -3814,11 +3825,6 @@ dialog::backdrop {
   width: 28px;
   height: 28px;
   padding: 0;
-}
-
-.props-key-btn svg {
-  width: 16px;
-  height: 16px;
 }
 
 .props-row.props-switch {
@@ -4737,8 +4743,6 @@ a.help-btn:focus-visible {
 }
 
 .popover-link .ic {
-  width: 15px;
-  height: 15px;
   color: var(--muted);
   flex: none;
 }
@@ -4782,8 +4786,6 @@ a.help-btn:focus-visible {
 }
 
 .share-head-title .ic {
-  width: 16px;
-  height: 16px;
   color: var(--accent);
 }
 
@@ -4855,11 +4857,6 @@ a.help-btn:focus-visible {
   padding: 4px 10px;
 }
 
-.share-copy-btn .ic {
-  width: 13px;
-  height: 13px;
-}
-
 .share-copy-btn.copied {
   color: var(--ok);
   border-color: color-mix(in srgb, var(--ok) 45%, var(--border));
@@ -4890,8 +4887,6 @@ a.help-btn:focus-visible {
 }
 
 .share-vis-readonly .ic {
-  width: 15px;
-  height: 15px;
   color: var(--accent);
   flex: none;
 }
@@ -4984,11 +4979,6 @@ a.help-btn:focus-visible {
 
 .share-foot-link:hover {
   color: var(--text);
-}
-
-.share-foot-link .ic {
-  width: 14px;
-  height: 14px;
 }
 
 @media (max-width: 900px) {

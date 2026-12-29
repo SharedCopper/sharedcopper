@@ -10,7 +10,7 @@ import type { RepoInfo } from "../repo-urls";
 import { forgetThumbnail, thumbnailTile } from "../thumbnail";
 import { THUMBNAIL_HINTS, THUMBNAIL_IMAGE_MAX_BYTES, THUMBNAIL_IMAGE_TYPES, THUMBNAIL_KINDS, THUMBNAIL_LABELS, type ThumbnailKind, type ThumbnailSettings } from "../thumbnail-kinds";
 import { agentReviewControl } from "./agent-review";
-import { icon } from "./icons";
+import { icon } from "../icons";
 import {
   api,
   card,

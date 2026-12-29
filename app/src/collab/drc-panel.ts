@@ -11,6 +11,7 @@
 
 import type { CoreClient } from "../client";
 import { helpLink } from "../help";
+import { iconSvg } from "../icons";
 import type { DrcViolation, PcbDrcReport } from "./protocol";
 import { Switch } from "./controls";
 import { PopupMenu, type MenuItem } from "./menu";
@@ -46,8 +47,6 @@ const SEVERITIES: [Severity, string][] = [
   ["warning", "Warnings"],
   ["excluded", "Exclusions"],
 ];
-
-const MENU_ICON = `<svg class="ic" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg>`;
 
 export class DrcPanel {
   /** What the lists show: this page's markers now. */
@@ -94,7 +93,7 @@ export class DrcPanel {
     close.type = "button";
     close.className = "icon-btn";
     close.setAttribute("aria-label", "Close Design Rules Checker");
-    close.innerHTML = `<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>`;
+    close.innerHTML = iconSvg("close");
     close.addEventListener("click", () => this.hide());
     head.append(title, helpLink("drc", "Design Rules Checker"), close);
 
@@ -475,7 +474,7 @@ export class DrcPanel {
     b.className = "icon-btn drc-more";
     b.setAttribute("aria-label", label);
     b.setAttribute("aria-haspopup", "menu");
-    b.innerHTML = MENU_ICON;
+    b.innerHTML = iconSvg("more");
     b.addEventListener("click", () => {
       const r = b.getBoundingClientRect();
       open({ x: r.left, y: r.bottom }, b);

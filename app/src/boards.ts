@@ -14,7 +14,7 @@ import { deletedStatus, deleteDocument, deleteFailure, deletePrompt, type Delete
 import { convertedBoard, importFailure, isOtherToolBoard, OTHER_TOOL_EXTENSIONS, type ImportReply } from "./convert-formats";
 import type { ConvertMessage, ConvertRequest } from "./convert.worker";
 import type { InvitationForMe, Me, RepoList, RepoSummary } from "./account-types";
-import { icon } from "./pages/icons";
+import { icon } from "./icons";
 import { accountMenu, loadMe, loginUrl } from "./pages/menu";
 import { canManageRepo, repoList } from "./pages/repo-list";
 import { thumbnailTile } from "./thumbnail";

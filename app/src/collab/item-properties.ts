@@ -5,14 +5,13 @@
 // selected item as one edit. Lengths are shown in mm, ratios as percentages; an override left empty is unset.
 
 import type { CoreClient } from "../client";
+import { iconSvg } from "../icons";
 import type { BoardProperty, PropertyKeyAction } from "../protocol";
 import { parseLength, mmValue, Segmented, Switch } from "./controls";
 import { PopupMenu } from "./menu";
 import type { CollabSession } from "./session";
 
 let ids = 0;
-
-const MORE = `<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg>`;
 
 export interface ItemPropertiesDeps {
   client: CoreClient;
@@ -219,7 +218,7 @@ export class ItemProperties {
         input.select();
       });
     }
-    const more = Object.assign(document.createElement("button"), { type: "button", className: "props-key-btn", innerHTML: MORE });
+    const more = Object.assign(document.createElement("button"), { type: "button", className: "props-key-btn", innerHTML: iconSvg("more") });
     more.setAttribute("aria-haspopup", "menu");
     more.setAttribute("aria-label", `${p.name}: rename or remove`);
     const field = p.group === "Fields";

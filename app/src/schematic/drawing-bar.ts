@@ -6,27 +6,17 @@
 // Segment, Cancel), with the line mode as a segmented control: that is the phone's way to them.
 
 import { Segmented } from "../collab/controls";
+import { iconSvg, type IconName } from "../icons";
 import type { SchDrawResult, SchDrawToolName } from "../protocol";
 import { shownKey } from "../shortcut-key";
+import { attachTooltip } from "../tooltip";
 import { DRAW_TOOLS, type SchematicDrawing } from "./drawing";
 
-const ICONS: Record<string, string> = {
-  "": `<path d="M3.5 2.5 12.5 8l-4 1.2L6.8 13z"/>`,
-  wire: `<path d="M2 12h5V4h7" stroke="#008400"/><circle cx="2" cy="12" r="1.2" fill="currentColor"/>`,
-  bus: `<path d="M2 12h5V4h7" stroke="#0000c2" stroke-width="2.6"/>`,
-  busEntry: `<path d="M3 3v10" stroke="#0000c2" stroke-width="2.4"/><path d="M3.5 9.5 7 6h6" stroke="#008400"/>`,
-  noConnect: `<path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke="#0000c2"/>`,
-  junction: `<path d="M2 8h12M8 8v6" stroke="#008400"/><circle cx="8" cy="8" r="2.2" fill="#008400" stroke="none"/>`,
-  label: `<path d="M2 12h12"/><text x="3" y="10" font-size="7" fill="currentColor" stroke="none" font-family="sans-serif">A</text>`,
-  classLabel: `<path d="M8 13V6"/><circle cx="8" cy="4.5" r="2"/><path d="M5 13h6"/>`,
-  globalLabel: `<path d="M2 5h8.5L14 8l-3.5 3H2z"/>`,
-  hierLabel: `<path d="M2 8l3.5-3H14v6H5.5z"/>`,
-  text: `<path d="M3.5 4V3h9v1M8 3v10M6 13h4"/>`,
-  lines: `<path d="M2 12 14 4" stroke-dasharray="2.2 1.8"/>`,
-  symbol: `<path d="M4 3.5v9l8-4.5z"/><path d="M1.5 8H4M12 8h2.5"/>`,
-  power: `<path d="M8 14V6M4.5 6h7"/><path d="M8 2.5 5.5 6M8 2.5 10.5 6"/>`,
-  sheet: `<rect x="2.5" y="3" width="11" height="10" rx="0.5"/><path d="M2.5 6.5h2M2.5 9.5h2"/>`,
-};
+/** (The other tools' icons have the tool's name.) */
+const toolIcon = (tool: SchDrawToolName): IconName => (tool === "" ? "select" : tool === "lines" ? "line" : tool);
+
+/** The tools and actions a group starts with: a line before each. */
+const GROUPS: ReadonlySet<string> = new Set(["wire", "label", "text", "symbol", "annotate", "updatePcb", "assignFootprints", "find", "plot"]);
 
 const HINTS: Partial<Record<SchDrawToolName, [string, string]>> = {
   wire: ["Click to start a wire", "Click to add a corner; to finish, double-click, press End, or click a pin, wire, or label"],
@@ -45,88 +35,26 @@ const HINTS: Partial<Record<SchDrawToolName, [string, string]>> = {
   sheet: ["Click to place the first corner", "Click to place the opposite corner"],
 };
 
-let tipIds = 0;
-
-/**
- * A tooltip of our own (no native title tooltips): opens shortly after the pointer comes over the
- * button or on keyboard focus, closes on leave, blur or Escape. On touch the button's action runs
- * and the hint line names the tool instead.
- */
-export function attachTooltip(button: HTMLElement, text: string, host: HTMLElement) {
-  const tip = document.createElement("div");
-  tip.className = "tooltip";
-  tip.id = `tip-${++tipIds}`;
-  tip.setAttribute("role", "tooltip");
-  tip.textContent = text;
-  tip.hidden = true;
-  host.append(tip);
-  button.setAttribute("aria-describedby", tip.id);
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  const show = () => {
-    tip.hidden = false;
-    const b = button.getBoundingClientRect();
-    const h = host.getBoundingClientRect();
-    const w = tip.offsetWidth;
-    const left = Math.max(4, Math.min(h.width - w - 4, b.left - h.left + b.width / 2 - w / 2));
-    tip.style.left = `${left}px`;
-    tip.style.top = `${b.bottom - h.top + 6}px`;
-  };
-  const hide = () => {
-    if (timer) clearTimeout(timer);
-    timer = null;
-    tip.hidden = true;
-  };
-  button.addEventListener("pointerenter", (e) => {
-    if (e.pointerType !== "mouse") return;
-    if (timer) clearTimeout(timer);
-    timer = setTimeout(show, 150);
-  });
-  button.addEventListener("pointerleave", hide);
-  button.addEventListener("focus", () => {
-    if (button.matches(":focus-visible")) show();
-  });
-  button.addEventListener("blur", hide);
-  button.addEventListener("pointerdown", hide);
-  button.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !tip.hidden) {
-      e.stopPropagation();
-      hide();
-    }
-  });
-  return tip;
-}
-
-const EDIT_ICONS: Record<string, string> = {
-  cut: `<circle cx="4.5" cy="12" r="2"/><circle cx="11.5" cy="12" r="2"/><path d="M6 10.6 11.5 2.5M10 10.6 4.5 2.5"/>`,
-  copy: `<rect x="5.5" y="5.5" width="8" height="8" rx="1"/><path d="M10.5 3.5v-1h-8v8h1"/>`,
-  paste: `<rect x="3" y="3.5" width="10" height="11" rx="1"/><path d="M6 3.5V2h4v1.5"/><path d="M5.5 8h5M5.5 11h5"/>`,
-  duplicate: `<rect x="2.5" y="2.5" width="7" height="7" rx="1"/><rect x="6.5" y="6.5" width="7" height="7" rx="1"/>`,
-  annotate: `<path d="M2.5 4.5h4M2.5 8h4M2.5 11.5h4"/><text x="8" y="12" font-size="8" fill="currentColor" stroke="none" font-family="sans-serif">R1</text>`,
-  syncPins: `<rect x="5.5" y="2.5" width="8" height="11" rx="0.5"/><path d="M1.5 6h4M1.5 10h4"/><path d="M3 4.5 1.5 6 3 7.5"/>`,
-  erc: `<path d="M8 2 14.5 13.5h-13z"/><path d="M8 6.5v3.5M8 11.6v.4"/>`,
-  // eeschema's update_pcb_from_sch and update_sch_from_pcb: a board and an arrow between the two
-  updatePcb: `<rect x="7.5" y="5.5" width="7" height="8" rx="0.5"/><path d="M9.5 8h3M9.5 11h3"/><path d="M1.5 4.5h5M5 3l1.5 1.5L5 6"/>`,
-  updateSch: `<rect x="1.5" y="5.5" width="7" height="8" rx="0.5"/><path d="M3.5 8h3M3.5 11h3"/><path d="M14.5 4.5h-5M11 3 9.5 4.5 11 6"/>`,
-  // eeschema's icon_cvpcb: a footprint (body and pads)
-  assignFootprints: `<rect x="4.5" y="3.5" width="7" height="9" rx="0.5"/><path d="M2 5.5h2.5M2 8h2.5M2 10.5h2.5M11.5 5.5H14M11.5 8H14M11.5 10.5H14"/>`,
-  // eeschema's spreadsheet icon (Symbol Fields Table): a grid with a header row
-  fieldsTable: `<rect x="1.5" y="2.5" width="13" height="11" rx="0.5"/><path d="M1.5 5.5h13M1.5 8.5h13M1.5 11h13M5.5 2.5v11M10 2.5v11"/>`,
-  // A capacitor, and a dashed link from it to an IC's pin
-  decoupling: `<path d="M1.5 4.5h2M3.5 2v5M5 2v5M5 4.5h1"/><path d="M6.5 6.5 9.5 9.5" stroke-dasharray="1.6 1.4"/><rect x="9.5" y="9.5" width="5" height="5" rx="0.5"/>`,
-  // A symbol and a circular arrow (eeschema's update_sch_from_lib-style icon)
-  changeSymbols: `<path d="M2.5 3.5v6l5-3z"/><path d="M13.5 9.5a4 4 0 0 1-6.6 3"/><path d="M13.5 13V9.5H10"/>`,
-  // Two stacked boards with a branch: design variants
-  variants: `<rect x="1.5" y="2.5" width="8" height="6" rx="0.5"/><rect x="6.5" y="7.5" width="8" height="6" rx="0.5"/>`,
-  // Schematic Setup: a sheet and a gear (eeschema's options icon)
-  setup: `<circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6l1.4 1.4M11 11l1.4 1.4M3.6 12.4 5 11M11 5l1.4-1.4"/>`,
-  // Find and Replace: a magnifier
-  find: `<circle cx="6.5" cy="6.5" r="4"/><path d="M9.5 9.5l5 5"/>`,
-  // Net Navigator: a net branching to three pins
-  netNav: `<path d="M2 8h5M7 3v10M7 3h4M7 8h4M7 13h4"/><circle cx="12.5" cy="3" r="1.2"/><circle cx="12.5" cy="8" r="1.2"/><circle cx="12.5" cy="13" r="1.2"/>`,
-  // Plot: a printer
-  plot: `<path d="M4.5 6V2h7v4"/><rect x="2" y="6" width="12" height="5" rx="1"/><path d="M4.5 9.5h7V14h-7z"/>`,
-  // Export Netlist: a sheet with a net leaving it
-  netlist: `<path d="M3 1.5h6l3 3v6"/><path d="M9 1.5v3h3"/><path d="M3 1.5v13h5"/><path d="M8 12h6M11.5 9.5 14 12l-2.5 2.5"/>`,
+const EDIT_ICONS: Record<keyof EditActions, IconName> = {
+  cut: "cut",
+  copy: "copy",
+  paste: "paste",
+  duplicate: "duplicate",
+  annotate: "annotate",
+  syncPins: "syncPins",
+  erc: "rulesCheck",
+  updatePcb: "updatePcb",
+  updateSch: "updateSch",
+  assignFootprints: "footprint",
+  fieldsTable: "table",
+  decoupling: "decoupling",
+  changeSymbols: "changeSymbols",
+  variants: "variants",
+  setup: "sliders",
+  find: "search",
+  netNav: "netNav",
+  plot: "plot",
+  netlist: "netlist",
 };
 
 export interface EditActions {
@@ -190,9 +118,10 @@ export class EditBar {
       b.type = "button";
       b.className = "icon-btn draw-btn";
       b.dataset.action = id;
+      b.classList.toggle("group-start", GROUPS.has(id));
       b.setAttribute("aria-label", label);
       if (key) b.setAttribute("aria-keyshortcuts", key.replace("Ctrl", mac ? "Meta" : "Control"));
-      b.innerHTML = `<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">${EDIT_ICONS[id]}</svg>`;
+      b.innerHTML = iconSvg(EDIT_ICONS[id]);
       // A paste from here starts where the pointer last was on the canvas and follows it from there
       b.addEventListener("click", () => actions[id]());
       attachTooltip(b, key ? `${label} (${shownKey(key)})` : label, tipHost);
@@ -224,10 +153,11 @@ export class DrawingBar {
       b.type = "button";
       b.className = "icon-btn draw-btn";
       b.dataset.tool = t.tool;
+      b.classList.toggle("group-start", GROUPS.has(t.tool));
       b.setAttribute("aria-label", t.label);
       if (t.key) b.setAttribute("aria-keyshortcuts", t.key.replace("Esc", "Escape").replace("Ctrl", "Control"));
       b.setAttribute("aria-pressed", String(t.tool === ""));
-      b.innerHTML = `<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">${ICONS[t.tool]}</svg>`;
+      b.innerHTML = iconSvg(toolIcon(t.tool));
       b.addEventListener("click", () => void this.drawing.setTool(t.tool));
       attachTooltip(b, t.key ? `${t.label} (${shownKey(t.key)})` : t.label, tipHost);
       this.buttons.set(t.tool, b);

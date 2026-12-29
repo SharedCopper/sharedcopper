@@ -21,6 +21,7 @@ import { TextPropertiesDialog } from "../collab/text-dialog";
 import { paintSelectionBox, platformName, SelectMoveTool, setMoveGrid } from "../collab/tools";
 import { ZoneDrawTool } from "../collab/zone";
 import { ZonePropertiesDialog } from "../collab/zone-dialog";
+import { type IconName } from "../icons";
 import { h } from "../pages/ui";
 import { ToolPointer } from "../pointers/pointer";
 import { boardPointer } from "../pointers/when";
@@ -43,28 +44,28 @@ export const GRIDS: { label: string; nm: number }[] = [
 /** The drawing tool's (collab/drawing.ts), and the ones that are tools of their own. */
 export type FootprintTool = Exclude<PcbDrawToolName, "via" | "viaStitch" | PcbTuneToolName> | "ruleArea" | "renumber" | "measure";
 
-const tools = (of: { tool: string; label: string; key: string; icon: string }[]) => of as BarTool<FootprintTool>[];
+const tools = (of: { tool: string; label: string; key: string; icon: IconName }[]) => of as BarTool<FootprintTool>[];
 
 const RULE_AREA: BarTool<FootprintTool> = {
   tool: "ruleArea",
   label: "Draw Rule Areas",
   key: "Ctrl+Shift+K",
-  icon: `<path d="M2.5 4 12 2.5l1.5 9-7 2z"/><path d="m6 6 4 4M10 6l-4 4"/>`,
+  icon: "ruleArea",
 };
 const IMPORT: BarTool<FootprintTool> = {
   tool: "importGraphics",
   label: "Import Graphics…",
   key: "Ctrl+Shift+F",
-  icon: `<path d="M8 1.5v8M5 6.5l3 3 3-3M2.5 11v3h11v-3"/>`,
+  icon: "importGraphics",
 };
 const GRAPHICS = [...tools(PCB_DRAW_TOOLS), ...tools([PCB_POINT_TOOL])];
 
 const TOOLS: (BarTool<FootprintTool> | ToolFlyout<FootprintTool>)[][] = [
-  [{ tool: "", label: "Select", key: "Esc", icon: `<path d="M3.5 2.5 12.5 8l-4 1.2L6.8 13z"/>` }],
+  [{ tool: "", label: "Select", key: "Esc", icon: "select" }],
   [...tools(PCB_PAD_TOOLS), RULE_AREA],
   [...GRAPHICS, { label: "Draw Dimensions", of: tools(PCB_DIMENSION_TOOLS) }, IMPORT],
   tools([PCB_ANCHOR_TOOL]),
-  [{ tool: "measure", label: "Measure Tool", key: "Ctrl+Shift+M", icon: `<path d="M1.5 11 11 1.5l3.5 3.5L5 14.5z"/><path d="m4 8.5 1.5 1.5M6.5 6l2 2M9 3.5l1.5 1.5"/>` }],
+  [{ tool: "measure", label: "Measure Tool", key: "Ctrl+Shift+M", icon: "measure" }],
 ];
 
 /** The tools' keys, with Ctrl+Shift; browsers keep some of those, which Alt+Shift has too (by e.code: macOS's Option

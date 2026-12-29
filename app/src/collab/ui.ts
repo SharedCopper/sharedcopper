@@ -66,7 +66,7 @@ import { ViewStateController, viewStateStore } from "../viewstate";
 import { DisplayPanel } from "./display-panel";
 import { Overlay } from "./overlay";
 import { CollapsiblePanels } from "./panels";
-import { alignMenuItems, PLACEMENT_ICONS, PlacementActions, positionMenuItems } from "./placement";
+import { alignMenuItems, PlacementActions, positionMenuItems } from "./placement";
 import { CreateArrayDialog, MoveExactDialog, PositionRelativeDialog, type Picked } from "./placement-dialogs";
 import { RouteTool } from "./route";
 import { mountRotationAngle, rotationAngle } from "./rotation";
@@ -1291,12 +1291,12 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
         {
           id: "align-menu",
           label: "Align/Distribute",
-          icon: PLACEMENT_ICONS.align,
+          icon: "alignLeft",
           disabled: n < 2,
           submenu: alignMenuItems(n),
         },
-        { id: "position-menu", label: "Position", icon: PLACEMENT_ICONS.position, disabled: n < 1, submenu: positionMenuItems() },
-        { id: "create-array", label: "Create Array…", key: "Ctrl+T", accel: "", icon: PLACEMENT_ICONS.array, disabled: n < 1 },
+        { id: "position-menu", label: "Position", icon: "position", disabled: n < 1, submenu: positionMenuItems() },
+        { id: "create-array", label: "Create Array…", key: "Ctrl+T", accel: "", icon: "array", disabled: n < 1 },
         "separator",
         { id: "decoupling", label: "Decoupling Links from Schematic…" },
       ],

@@ -14,6 +14,7 @@ import type { CoreClient } from "../client";
 import { Switch } from "../collab/controls";
 import { drawPreview, FootprintLibrary } from "../collab/footprints";
 import type { CollabSession } from "../collab/session";
+import { iconSvg } from "../icons";
 import type { CvpcbFilters, CvpcbFootprintList, CvpcbSymbol, CvpcbSymbols, EditResult, FootprintPreview, LibraryScope } from "../protocol";
 import { helpLink } from "../help";
 
@@ -190,7 +191,7 @@ export class FootprintsPanel {
     const close = el("button", "icon-btn");
     close.type = "button";
     close.setAttribute("aria-label", "Close Assign Footprints");
-    close.innerHTML = `<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>`;
+    close.innerHTML = iconSvg("close");
     close.addEventListener("click", () => this.hide());
     head.append(h, helpLink("assign-footprints", "Assign Footprints"), close);
 

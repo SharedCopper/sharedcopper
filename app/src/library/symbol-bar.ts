@@ -15,20 +15,27 @@ import { ToolBar, type BarTool } from "./tool-bar";
 type Hints = [idle: string, busy: string];
 
 export const SYMBOL_TOOLS: (BarTool<SymbolTool> & { hints: Hints })[] = [
-  { tool: "", label: "Select", key: "Esc", icon: `<path d="M3.5 2.5 12.5 8l-4 1.2L6.8 13z"/>`, hints: ["", ""] },
-  { tool: "pin", label: "Draw Pins", key: "P", icon: `<path d="M14 8H5.5"/><circle cx="3.5" cy="8" r="2"/><path d="M10 5.5v-3M8.5 4h3"/>`, hints: ["Click where a new pin goes", "Click to place the pin (R rotates, X and Y mirror)"] },
-  { tool: "text", label: "Draw Text", icon: `<path d="M3.5 4V3h9v1M8 3v10M6 13h4"/>`, hints: ["Click to add text", "Click to place the text (R rotates)"] },
-  { tool: "textBox", label: "Draw Text Boxes", icon: `<rect x="1.5" y="2.5" width="13" height="11"/><path d="M5 6V5.5h6V6M8 5.5v5M7 10.5h2"/>`, hints: ["Click a corner", "Click the opposite corner, then enter the text"] },
-  { tool: "rectangle", label: "Draw Rectangles", icon: `<rect x="2" y="3.5" width="12" height="9"/>`, hints: ["Click a corner", "Click the opposite corner"] },
-  { tool: "circle", label: "Draw Circles", icon: `<circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r=".6" fill="currentColor"/>`, hints: ["Click the center", "Click a point on the circle"] },
-  { tool: "ellipse", label: "Draw Ellipses", icon: `<ellipse cx="8" cy="8" rx="6.5" ry="4"/>`, hints: ["Click a corner of the bounding box", "Click the opposite corner"] },
-  { tool: "arc", label: "Draw Arcs", icon: `<path d="M2.5 12.5a10 10 0 0 1 10-10"/><circle cx="2.5" cy="12.5" r="1.2"/><circle cx="12.5" cy="2.5" r="1.2"/>`, hints: ["", ""] },
-  { tool: "ellipseArc", label: "Draw Elliptical Arcs", icon: `<path d="M1.5 9.5C2 4.5 14 3 14.5 7.5"/><circle cx="1.8" cy="10" r="1.2"/><circle cx="14.2" cy="8.5" r="1.2"/>`, hints: ["Click a corner of the bounding box", "Click the opposite corner, then set the start and end angles"] },
-  { tool: "bezier", label: "Draw Bézier Curves", icon: `<path d="M2 12.5C4 2 12 14 14 3.5"/><circle cx="2" cy="12.5" r="1"/><circle cx="14" cy="3.5" r="1"/>`, hints: ["Click the start", "Click the first control point, the end, and then the second control point"] },
-  { tool: "lines", label: "Draw Lines", icon: `<path d="M2 12.5 6 5l4 5 4-7"/>`, hints: ["Click the start", "Click the next point; double-click or press End to finish"] },
-  { tool: "polygon", label: "Draw Polygons", icon: `<path d="M8 2 14 6.5 11.5 13.5h-7L2 6.5z"/>`, hints: ["Click the first corner", "Click the next corner; double-click or press End to close the outline"] },
-  { tool: "anchor", label: "Move Symbol Anchor", icon: `<path d="M8 1.5v13M1.5 8h13"/><circle cx="8" cy="8" r="3"/>`, hints: ["Click the new anchor, the point that places the symbol on a schematic", ""] },
+  { tool: "", label: "Select", key: "Esc", icon: "select", hints: ["", ""] },
+  { tool: "pin", label: "Draw Pins", key: "P", icon: "pin", hints: ["Click where a new pin goes", "Click to place the pin (R rotates, X and Y mirror)"] },
+  { tool: "text", label: "Draw Text", icon: "text", hints: ["Click to add text", "Click to place the text (R rotates)"] },
+  { tool: "textBox", label: "Draw Text Boxes", icon: "textBox", hints: ["Click a corner", "Click the opposite corner, then enter the text"] },
+  { tool: "rectangle", label: "Draw Rectangles", icon: "rectangle", hints: ["Click a corner", "Click the opposite corner"] },
+  { tool: "circle", label: "Draw Circles", icon: "circle", hints: ["Click the center", "Click a point on the circle"] },
+  { tool: "ellipse", label: "Draw Ellipses", icon: "ellipse", hints: ["Click a corner of the bounding box", "Click the opposite corner"] },
+  { tool: "arc", label: "Draw Arcs", icon: "arc", hints: ["", ""] },
+  { tool: "ellipseArc", label: "Draw Elliptical Arcs", icon: "ellipseArc", hints: ["Click a corner of the bounding box", "Click the opposite corner, then set the start and end angles"] },
+  { tool: "bezier", label: "Draw Bézier Curves", icon: "bezier", hints: ["Click the start", "Click the first control point, the end, and then the second control point"] },
+  { tool: "lines", label: "Draw Lines", icon: "line", hints: ["Click the start", "Click the next point; double-click or press End to finish"] },
+  { tool: "polygon", label: "Draw Polygons", icon: "polygon", hints: ["Click the first corner", "Click the next corner; double-click or press End to close the outline"] },
+  { tool: "anchor", label: "Move Symbol Anchor", icon: "anchor", hints: ["Click the new anchor, the point that places the symbol on a schematic", ""] },
 ];
+
+/** The bar's groups, by the tool each starts with. */
+const GROUPS: SymbolTool[] = ["", "pin", "text", "rectangle", "anchor"];
+const grouped = () => {
+  const at = GROUPS.map((g) => SYMBOL_TOOLS.findIndex((t) => t.tool === g));
+  return at.map((from, i) => SYMBOL_TOOLS.slice(from, at[i + 1]));
+};
 
 /** Drawn point by point, until the user says it ends. */
 const POINTS = new Set<SymbolTool>(["lines", "polygon"]);
@@ -52,7 +59,7 @@ export class SymbolBar {
     private readonly hint: HTMLElement,
     tipHost: HTMLElement,
   ) {
-    this.bar = new ToolBar(bar, [SYMBOL_TOOLS], tipHost, (tool) => void tools.setTool(tool));
+    this.bar = new ToolBar(bar, grouped(), tipHost, (tool) => void tools.setTool(tool));
 
     const action = (text: string, run: () => void) => h("button", { type: "button", text, onclick: run });
     this.arcMode = action("", () => this.openArcModes());

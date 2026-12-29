@@ -206,11 +206,6 @@ a.brand {
   background: transparent;
 }
 
-.feedback-btn .ic {
-  width: 16px;
-  height: 16px;
-}
-
 .feedback-error {
   position: absolute;
   right: 0;
@@ -1262,7 +1257,7 @@ button.time:hover:not(:disabled) {
   flex-basis: 100%;
 }
 
-/* ---- Icons, avatars, badges & rich menus (pages/icons.ts, pages/menu.ts, pages/ui.ts) */
+/* ---- Icons, avatars, badges & rich menus (icons.ts, pages/menu.ts, pages/ui.ts) */
 
 .ic {
   width: 16px;
@@ -1522,12 +1517,6 @@ button.time:hover:not(:disabled) {
   gap: 5px;
 }
 
-.copy-pill-btn .ic,
-.btn-ic-wrap .ic {
-  width: 13px;
-  height: 13px;
-}
-
 .copy-pill-icon,
 .btn-ic-wrap {
   display: inline-flex;
@@ -1623,11 +1612,6 @@ button.copied {
   background: var(--panel-2);
 }
 
-.repo-action-btn .ic {
-  width: 13px;
-  height: 13px;
-}
-
 /* ---- Sticky section tabs (org & folder pages) */
 
 .section-tabs {
@@ -1677,11 +1661,6 @@ button.copied {
   color: var(--accent);
   background: var(--accent-soft);
   font-weight: 600;
-}
-
-.section-tab .ic {
-  width: 15px;
-  height: 15px;
 }
 
 .tab-count {

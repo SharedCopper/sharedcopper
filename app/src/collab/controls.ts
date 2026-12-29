@@ -5,6 +5,8 @@
 // their unit beside them. Lengths are shown in mm (the page has no unit setting yet) and accept a
 // unit suffix (mm, µm/um, mil, in), as KiCad's UNIT_BINDER does; they are stored in nm.
 
+import { iconSvg } from "../icons";
+
 let ids = 0;
 const uid = (p: string) => `${p}-${++ids}`;
 
@@ -194,7 +196,7 @@ export class Entry {
       r.type = "button";
       r.className = "entry-reset";
       r.setAttribute("aria-label", opts.reset.label);
-      r.innerHTML = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.3-3.4"/><path d="M13 2.8v2.7h-2.7"/></svg>`;
+      r.innerHTML = iconSvg("refresh");
       r.addEventListener("click", () => opts.reset!.run());
       box.append(r);
     }

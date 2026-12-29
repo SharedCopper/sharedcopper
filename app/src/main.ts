@@ -37,9 +37,8 @@ import type { InspectReportPanel } from "./collab/inspect-report";
 import type { TeardropsDialog } from "./collab/teardrops-dialog";
 import { UpdateFilesDialog } from "./collab/update-files";
 import { ShareDialog } from "./collab/share-dialog";
-import { icon } from "./pages/icons";
+import { icon } from "./icons";
 import type { Me } from "./account-types";
-import { IC } from "./collab/context-menu";
 import { resolveName } from "./collab/identity";
 import { startCollab, type CollabPage } from "./collab/ui";
 import type { LibraryPages } from "./libraries";
@@ -52,6 +51,7 @@ import type { FeedbackPick } from "./feedback-types";
 import type { CollabSession } from "./collab/session";
 import { loadMe } from "./pages/menu";
 import { fitToolbar } from "./toolbar-fit";
+import { tooltipsOf } from "./tooltip";
 import { LoadingScreen, projectParts } from "./loading";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -59,7 +59,9 @@ const statusEl = $("status");
 const stage = $("stage");
 const layersEl = $("layers");
 const fitButton = $<HTMLButtonElement>("fit");
-fitToolbar(document.querySelector<HTMLElement>(".toolbar")!);
+const toolbar = document.querySelector<HTMLElement>(".toolbar")!;
+fitToolbar(toolbar);
+tooltipsOf(toolbar);
 /** The status bar's coordinates: X/Y, dx/dy/dist from the local origin, r/θ when polar is on. */
 const coords = new CursorReadout($("cursor"), $<HTMLButtonElement>("polar-toggle"));
 
@@ -976,7 +978,7 @@ function openDocMenu() {
       [
         ...(projectFileDownload ? [{ id: "project-file", label: "Download Project File" }] : []),
         ...(updateFilesDialog ? [{ id: "update-files", label: "Update Files…" }] : []),
-        ...(dialog ? [{ id: "delete", label: `Delete ${dialog.kind}…`, danger: true, icon: IC.del }] : []),
+        ...(dialog ? [{ id: "delete", label: `Delete ${dialog.kind}…`, danger: true, icon: "trash" as const }] : []),
       ],
     ]
       .filter((g) => g.length)

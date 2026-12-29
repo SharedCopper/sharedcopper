@@ -7,7 +7,7 @@
 
 import type { Me } from "../account-types";
 import { feedbackButton } from "../feedback/button";
-import { icon, type IconName } from "./icons";
+import { icon, type IconName } from "../icons";
 import { avatarBadge, caret, h, initials, menuButton, roleLabel, toTerms, type MenuNode } from "./ui";
 
 let me: Promise<Me | null> | null = null;

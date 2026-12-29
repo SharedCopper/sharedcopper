@@ -20,6 +20,7 @@
 // version's board is .../download?format=native&seq=<seq> (docs/design/collab-protocol.md, "History").
 
 import type { CoreClient } from "../client";
+import { iconSvg } from "../icons";
 import type { BoardView } from "../view";
 import { conflictText, diffLists, isHistoryOp, netChangeText, opDrcReport, reportSummary, sourceText, versionsText, type OpDrcReport } from "./history-report";
 import { Segmented } from "./controls";
@@ -202,8 +203,6 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLEl
   return e;
 };
 
-const MORE_ICON = `<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="12.5" cy="8" r="1.4"/></svg>`;
-
 export class HistoryPanel {
   /** The version shown instead of the live board, or null. */
   previewing: number | null = null;
@@ -377,7 +376,7 @@ export class HistoryPanel {
     const head = row[0];
     if (this.choosing?.kind !== "replay") {
       const more = el("button", { type: "button", className: "history-row-menu" });
-      more.innerHTML = MORE_ICON;
+      more.innerHTML = iconSvg("more");
       more.dataset.focus = `menu-${head.seq}`;
       more.setAttribute("aria-label", `More actions for version ${head.seq}`);
       more.setAttribute("aria-haspopup", "menu");

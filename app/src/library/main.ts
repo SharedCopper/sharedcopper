@@ -21,6 +21,7 @@ import { userLibrariesChanged } from "../libraries";
 import { libraryProjects, parseLibraryPage, parseUserLibraryPage, type LibraryPageUrl, type RepoInfo } from "../repo-urls";
 import { ShortcutsOverlay, typing } from "../shortcuts-overlay";
 import { ThemeController } from "../theme";
+import { tooltipsOf } from "../tooltip";
 import { BoardView } from "../view";
 import { LibraryEditor, type PartRow } from "./editor";
 import { footprintPage } from "./footprint-page";
@@ -37,6 +38,8 @@ const client = new CoreClient();
 client.on("sharedcopper.core.v1.Log", ({ level, text }) => console[level](`[core] ${text}`));
 const loading = new LoadingScreen($("stage"), $("placeholder"), "library");
 client.on("sharedcopper.core.v1.LoadProgress", (p) => loading.download(p));
+
+tooltipsOf(document.querySelector<HTMLElement>(".toolbar")!);
 
 /** The page can't go on: why, in place of the canvas's loading screen. */
 function failed(text: string) {

@@ -8,6 +8,7 @@ import { Entry, Segmented, Switch } from "../collab/controls";
 import { DialogShell } from "../collab/dialog-shell";
 import { PopupMenu } from "../collab/menu";
 import { MenuPick } from "../collab/menu-pick";
+import { iconSvg } from "../icons";
 import { h } from "../pages/ui";
 import type { SymPin, SymToolReply } from "../protocol";
 
@@ -67,7 +68,7 @@ export async function askPin(reply: SymToolReply, isNew: boolean): Promise<Parti
     const t = new MenuPick(menu, "Electrical type", choices.types, a.type);
     const s = new MenuPick(menu, "Graphic style", choices.shapes, a.shape);
     const remove = h("button", { type: "button", className: "icon-btn danger-hover", "aria-label": "Remove Alternate Function" });
-    remove.innerHTML = `<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>`;
+    remove.innerHTML = iconSvg("close");
     const row = h("div", { className: "pin-alt" }, input, t.el, s.el, remove);
     const alt = { row, name: input, type: t, shape: s };
     remove.addEventListener("click", () => {

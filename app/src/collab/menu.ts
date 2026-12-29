@@ -8,6 +8,8 @@
 // of a few, as inline segments: ArrowLeft/ArrowRight change it, and it leaves the menu open). A press outside (which does
 // nothing else) or Tab closes the whole menu.
 
+import { iconSvg, type IconName } from "../icons";
+
 export interface MenuEntry {
   id: string;
   label: string;
@@ -17,8 +19,8 @@ export interface MenuEntry {
   accel?: string;
   disabled?: boolean;
   danger?: boolean;
-  /** Optional small inline SVG markup shown before the label. */
-  icon?: string;
+  /** Shown before the label. */
+  icon?: IconName;
   /** A submenu: choosing one of its entries chooses that entry's id. */
   submenu?: MenuItem[];
 }
@@ -55,8 +57,6 @@ export interface MenuOptions {
   /** Focus goes back here when the menu closes (e.g. the button that opened it). */
   returnFocus?: HTMLElement;
 }
-
-const CHEVRON = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg>`;
 
 let menuIds = 0;
 
@@ -135,7 +135,7 @@ export class PopupMenu {
         const ic = document.createElement("span");
         ic.className = "popup-menu-icon";
         ic.setAttribute("aria-hidden", "true");
-        if (item.icon) ic.innerHTML = item.icon;
+        if (item.icon) ic.innerHTML = iconSvg(item.icon);
         b.append(ic);
       }
       const text = document.createElement("span");
@@ -155,7 +155,7 @@ export class PopupMenu {
         const chev = document.createElement("span");
         chev.className = "popup-menu-chevron";
         chev.setAttribute("aria-hidden", "true");
-        chev.innerHTML = CHEVRON;
+        chev.innerHTML = iconSvg("chevronRight");
         b.append(chev);
       }
       if (!item.disabled) {
@@ -368,7 +368,7 @@ export class PopupMenu {
       back.className = "popup-menu-back";
       back.dataset.id = "back";
       back.dataset.label = `Back from ${title}`;
-      back.innerHTML = `<span class="popup-menu-icon" aria-hidden="true">${CHEVRON}</span>`;
+      back.innerHTML = `<span class="popup-menu-icon" aria-hidden="true">${iconSvg("chevronLeft")}</span>`;
       const text = document.createElement("span");
       text.className = "popup-menu-label";
       text.textContent = title;

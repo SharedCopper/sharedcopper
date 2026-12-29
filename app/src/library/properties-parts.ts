@@ -3,6 +3,7 @@
 // What Symbol Properties and Footprint Properties are made of: labeled inputs, lists of texts, and embedded files.
 
 import { Switch } from "../collab/controls";
+import { iconSvg, type IconName } from "../icons";
 import { h } from "../pages/ui";
 import type { SymProperties, SymPropertyChanges } from "../protocol";
 
@@ -13,11 +14,11 @@ export const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.strin
 export const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 const size = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KiB` : `${(n / 1024 / 1024).toFixed(1)} MiB`);
 
-const ICONS = { up: "M4 10l4-4 4 4", down: "M4 6l4 4 4-4", remove: "M4 4l8 8M12 4l-8 8" };
+const ICONS = { up: "chevronUp", down: "chevronDown", remove: "close" } as const satisfies Record<string, IconName>;
 
 export function iconButton(label: string, icon: keyof typeof ICONS, run: () => void) {
   const b = h("button", { type: "button", className: `icon-btn${icon === "remove" ? " danger-hover" : ""}`, "aria-label": label, onclick: run });
-  b.innerHTML = `<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="${ICONS[icon]}"/></svg>`;
+  b.innerHTML = iconSvg(ICONS[icon]);
   return b;
 }
 

@@ -3,7 +3,7 @@
 // The footprint editor's layers (the Layers and Objects tabs of KiCad's Appearance panel): a click on a layer's name
 // makes it the active one, where new graphics go, and its eye shows or hides it. Both are this page's own.
 
-import { EYE, EYE_OFF } from "../collab/net-inspector";
+import { iconSvg } from "../icons";
 import { h } from "../pages/ui";
 import type { LayerInfo } from "../protocol";
 import type { BoardView } from "../view";
@@ -95,7 +95,7 @@ export class LayersPanel {
       if (!row) continue;
       if (row.eye.getAttribute("aria-pressed") !== String(l.visible)) {
         row.eye.setAttribute("aria-pressed", String(l.visible));
-        row.eye.innerHTML = l.visible ? EYE : EYE_OFF;
+        row.eye.innerHTML = iconSvg(l.visible ? "eye" : "eyeOff");
       }
       if (l.kind !== "object") row.name.setAttribute("aria-pressed", String(l.id === this.active));
     }

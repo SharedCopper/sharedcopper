@@ -5,7 +5,7 @@
 
 import type { Me, RepoSummary } from "../account-types";
 import { thumbnailTile } from "../thumbnail";
-import { icon } from "./icons";
+import { icon } from "../icons";
 import { h } from "./ui";
 
 export interface RepoListOptions {

@@ -9,6 +9,7 @@
 // order are listed below it.
 
 import type { CoreClient } from "../client";
+import { iconSvg, type IconName } from "../icons";
 import type { EditResult, ZoneRow } from "../protocol";
 import { textEntry } from "../schematic/find-panel";
 import { panelFrame } from "../schematic/update-panel";
@@ -32,14 +33,11 @@ export interface ZoneManagerHost {
 
 type Move = "top" | "up" | "down" | "bottom";
 
-const icon = (path: string) =>
-  `<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg>`;
-
-const MOVES: [Move, string, string][] = [
-  ["top", "Move to top", icon("M3.5 3h9M8 13.5v-7M4.5 9.5 8 6l3.5 3.5")],
-  ["up", "Move up", icon("M8 13V3.5M4 7.5l4-4 4 4")],
-  ["down", "Move down", icon("M8 3v9.5M4 8.5l4 4 4-4")],
-  ["bottom", "Move to bottom", icon("M3.5 13h9M8 2.5v7M4.5 6.5 8 10l3.5-3.5")],
+const MOVES: [Move, string, IconName][] = [
+  ["top", "Move to top", "toTop"],
+  ["up", "Move up", "arrowUp"],
+  ["down", "Move down", "arrowDown"],
+  ["bottom", "Move to bottom", "toBottom"],
 ];
 
 /** What a zone without a place in the order is. */
@@ -112,12 +110,12 @@ export class ZoneManagerPanel {
     tools.className = "zone-manager-tools";
     tools.setAttribute("role", "toolbar");
     tools.setAttribute("aria-label", "Zone actions");
-    const button = (id: string, label: string, run: () => void, svg?: string) => {
+    const button = (id: string, label: string, run: () => void, icon?: IconName) => {
       const b = Object.assign(document.createElement("button"), { type: "button" });
       b.dataset.action = id;
-      if (svg) {
+      if (icon) {
         b.className = "icon-btn";
-        b.innerHTML = svg;
+        b.innerHTML = iconSvg(icon);
         b.setAttribute("aria-label", label);
       } else b.textContent = label;
       b.addEventListener("click", run);
@@ -125,7 +123,7 @@ export class ZoneManagerPanel {
       return b;
     };
     tools.append(
-      ...MOVES.map(([move, label, svg]) => button(move, label, () => void this.move(move), svg)),
+      ...MOVES.map(([move, label, icon]) => button(move, label, () => void this.move(move), icon)),
       button("auto", "Auto-assign", () => void this.autoAssign()),
       button("properties", "Properties…", () => this.ui.properties(this.current)),
       button("delete", "Delete", () => {

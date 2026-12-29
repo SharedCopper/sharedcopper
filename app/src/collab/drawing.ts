@@ -39,6 +39,7 @@
 // and F turn and flip it, and each click places one with the next number.
 
 import type { CoreClient } from "../client";
+import { type IconName } from "../icons";
 import type {
   DimensionControls,
   DimensionDialog,
@@ -67,19 +68,19 @@ import type { ToolSession } from "./session";
 type Point = { x: number; y: number };
 
 /** pcbnew's names for the tools and their keys (pcb_actions.cpp). */
-export const PCB_DRAW_TOOLS: { tool: Exclude<PcbDrawToolName, "">; label: string; key: string; icon: string }[] = [
-  { tool: "line", label: "Draw Lines", key: "Ctrl+Shift+L", icon: `<path d="M2.5 13.5 13.5 2.5"/>` },
-  { tool: "arc", label: "Draw Arcs", key: "Ctrl+Shift+A", icon: `<path d="M3 13A10 10 0 0 1 13 3"/>` },
-  { tool: "rectangle", label: "Draw Rectangles", key: "", icon: `<rect x="2.5" y="4" width="11" height="8"/>` },
-  { tool: "circle", label: "Draw Circles", key: "Ctrl+Shift+C", icon: `<circle cx="8" cy="8" r="5.5"/>` },
-  { tool: "polygon", label: "Draw Polygons", key: "Ctrl+Shift+P", icon: `<path d="M3 4.5 11 2.5l2.5 7-6 4-5-3z"/>` },
-  { tool: "bezier", label: "Draw Bezier Curve", key: "Ctrl+Shift+B", icon: `<path d="M2.5 12.5C4 3 12 13 13.5 3.5"/>` },
-  { tool: "ellipse", label: "Draw Ellipse", key: "", icon: `<ellipse cx="8" cy="8" rx="6" ry="3.8"/>` },
-  { tool: "ellipseArc", label: "Draw Elliptical Arcs", key: "", icon: `<path d="M2 8a6 3.8 0 0 1 12 0"/>` },
-  { tool: "text", label: "Draw Text", key: "Ctrl+Shift+T", icon: `<path d="M3.5 4V2.5h9V4M8 2.5v11M6 13.5h4"/>` },
-  { tool: "textBox", label: "Draw Text Boxes", key: "", icon: `<rect x="1.5" y="2.5" width="13" height="11"/><path d="M5 5.5h6M8 5.5v5"/>` },
-  { tool: "table", label: "Draw Tables", key: "", icon: `<rect x="1.5" y="2.5" width="13" height="11"/><path d="M1.5 6.5h13M1.5 10h13M6 2.5v11"/>` },
-  { tool: "image", label: "Place Reference Images", key: "", icon: `<rect x="1.5" y="2.5" width="13" height="11"/><path d="m1.5 11 4-4 3 3 2-2 4 4"/><circle cx="11" cy="5.5" r="1"/>` },
+export const PCB_DRAW_TOOLS: { tool: Exclude<PcbDrawToolName, "">; label: string; key: string; icon: IconName }[] = [
+  { tool: "line", label: "Draw Lines", key: "Ctrl+Shift+L", icon: "line" },
+  { tool: "arc", label: "Draw Arcs", key: "Ctrl+Shift+A", icon: "arc" },
+  { tool: "rectangle", label: "Draw Rectangles", key: "", icon: "rectangle" },
+  { tool: "circle", label: "Draw Circles", key: "Ctrl+Shift+C", icon: "circle" },
+  { tool: "polygon", label: "Draw Polygons", key: "Ctrl+Shift+P", icon: "polygon" },
+  { tool: "bezier", label: "Draw Bezier Curve", key: "Ctrl+Shift+B", icon: "bezier" },
+  { tool: "ellipse", label: "Draw Ellipse", key: "", icon: "ellipse" },
+  { tool: "ellipseArc", label: "Draw Elliptical Arcs", key: "", icon: "ellipseArc" },
+  { tool: "text", label: "Draw Text", key: "Ctrl+Shift+T", icon: "text" },
+  { tool: "textBox", label: "Draw Text Boxes", key: "", icon: "textBox" },
+  { tool: "table", label: "Draw Tables", key: "", icon: "table" },
+  { tool: "image", label: "Place Reference Images", key: "", icon: "image" },
 ];
 
 /** The image files pcbnew's "Choose Image" lists (FILEEXT::ImageFileWildcard()) that the core's wxWidgets reads. */
@@ -96,21 +97,21 @@ function base64Of(file: Blob): Promise<string> {
 }
 
 /** pcbnew's dimension tools and their keys (pcb_actions.cpp), in its Draw menu's order. */
-export const PCB_DIMENSION_TOOLS: { tool: PcbDimensionToolName; label: string; key: string; icon: string }[] = [
-  { tool: "alignedDimension", label: "Draw Aligned Dimensions", key: "", icon: `<path d="M2 13 13 2M4.5 14.5 1.5 11.5M14.5 4.5 11.5 1.5M5 8l3-3"/>` },
-  { tool: "orthogonalDimension", label: "Draw Orthogonal Dimensions", key: "Ctrl+Shift+H", icon: `<path d="M2 5h12M2 2.5v5M14 2.5v5M4 5l-2 0M5 9.5h6"/>` },
-  { tool: "centerDimension", label: "Draw Center Dimensions", key: "", icon: `<path d="M8 1.5v13M1.5 8h13"/><circle cx="8" cy="8" r="1.5"/>` },
-  { tool: "radialDimension", label: "Draw Radial Dimensions", key: "", icon: `<circle cx="6.5" cy="9.5" r="5"/><path d="M6.5 9.5 14.5 1.5"/>` },
-  { tool: "leader", label: "Draw Leaders", key: "", icon: `<path d="M2 14 8 6h6.5M2 14l1-3.5M2 14l3.5-1"/>` },
+export const PCB_DIMENSION_TOOLS: { tool: PcbDimensionToolName; label: string; key: string; icon: IconName }[] = [
+  { tool: "alignedDimension", label: "Draw Aligned Dimensions", key: "", icon: "alignedDimension" },
+  { tool: "orthogonalDimension", label: "Draw Orthogonal Dimensions", key: "Ctrl+Shift+H", icon: "orthogonalDimension" },
+  { tool: "centerDimension", label: "Draw Center Dimensions", key: "", icon: "centerDimension" },
+  { tool: "radialDimension", label: "Draw Radial Dimensions", key: "", icon: "radialDimension" },
+  { tool: "leader", label: "Draw Leaders", key: "", icon: "leader" },
 ];
 
 export const isDimensionTool = (tool: PcbDrawToolName): tool is PcbDimensionToolName => PCB_DIMENSION_TOOLS.some((t) => t.tool === tool);
 
 /** pcbnew's length tuning tools and their keys (pcb_actions.cpp). */
-export const PCB_TUNE_TOOLS: { tool: PcbTuneToolName; label: string; key: string; icon: string }[] = [
-  { tool: "tuneSingle", label: "Tune Length of a Single Track", key: "7", icon: `<path d="M1.5 11h3V5h3v6h3V5h3v6h1"/>` },
-  { tool: "tuneDiffPair", label: "Tune Length of a Differential Pair", key: "8", icon: `<path d="M1.5 9.5h3v-5h3v5h3v-5h3v5h1M1.5 13h14"/>` },
-  { tool: "tuneSkew", label: "Tune Skew of a Differential Pair", key: "9", icon: `<path d="M1.5 9.5h3v-5h3v5h3v-5h3v5h1M1.5 13h14M1.5 2.5h14"/>` },
+export const PCB_TUNE_TOOLS: { tool: PcbTuneToolName; label: string; key: string; icon: IconName }[] = [
+  { tool: "tuneSingle", label: "Tune Length of a Single Track", key: "7", icon: "tuneSingle" },
+  { tool: "tuneDiffPair", label: "Tune Length of a Differential Pair", key: "8", icon: "tuneDiffPair" },
+  { tool: "tuneSkew", label: "Tune Skew of a Differential Pair", key: "9", icon: "tuneSkew" },
 ];
 
 export const isTuneTool = (tool: PcbDrawToolName): tool is PcbTuneToolName => tool.startsWith("tune");
@@ -121,32 +122,32 @@ export const PCB_VIA_STITCH_TOOL = {
   tool: "viaStitch" as const,
   label: "Draw Via Stitch Area",
   key: "",
-  icon: `<path d="M2.5 2.5h11v11h-11z"/><circle cx="5.5" cy="5.5" r="1"/><circle cx="10.5" cy="5.5" r="1"/><circle cx="5.5" cy="10.5" r="1"/><circle cx="10.5" cy="10.5" r="1"/>`,
+  icon: "viaStitch" as const,
 };
 
 export const PCB_VIA_TOOL = {
   tool: "via" as const,
   label: "Place Vias",
   key: "Ctrl+Shift+X",
-  icon: `<circle cx="8" cy="8" r="4.5"/><circle cx="8" cy="8" r="1.8"/>`,
+  icon: "via" as const,
 };
 
 /** The footprint editor's pad tools, in the order of KiCad's toolbar. */
-export const PCB_PAD_TOOLS: { tool: PcbPadToolName; label: string; key: string; icon: string }[] = [
-  { tool: "pad", label: "Add Pad", key: "", icon: `<rect x="1.5" y="5" width="8" height="8" rx="2"/><path d="M12.5 1.5v5M10 4h5"/>` },
-  { tool: "padTht", label: "Add Through-Hole Pad", key: "", icon: `<circle cx="8" cy="8" r="5.8"/><circle cx="8" cy="8" r="2.4"/>` },
-  { tool: "padSmd", label: "Add SMD Pad", key: "", icon: `<rect x="3" y="4.5" width="10" height="7" rx="1.6" fill="currentColor"/>` },
-  { tool: "padNpth", label: "Add NPTH Pad", key: "", icon: `<circle cx="8" cy="8" r="5.2" stroke-dasharray="2.4 1.7"/>` },
-  { tool: "padPaste", label: "Add Paste Aperture Pad", key: "", icon: `<rect x="3" y="4.5" width="10" height="7" rx="1.6" stroke-dasharray="2.4 1.7"/>` },
+export const PCB_PAD_TOOLS: { tool: PcbPadToolName; label: string; key: string; icon: IconName }[] = [
+  { tool: "pad", label: "Add Pad", key: "", icon: "pad" },
+  { tool: "padTht", label: "Add Through-Hole Pad", key: "", icon: "padTht" },
+  { tool: "padSmd", label: "Add SMD Pad", key: "", icon: "padSmd" },
+  { tool: "padNpth", label: "Add NPTH Pad", key: "", icon: "padNpth" },
+  { tool: "padPaste", label: "Add Paste Aperture Pad", key: "", icon: "padPaste" },
 ];
 
 /** KiCad's Place Point, and the footprint editor's Place the Footprint Anchor. */
-export const PCB_POINT_TOOL = { tool: "point" as const, label: "Place Point", key: "", icon: `<path d="M8 2.5v11M2.5 8h11"/><circle cx="8" cy="8" r="2.5"/>` };
+export const PCB_POINT_TOOL = { tool: "point" as const, label: "Place Point", key: "", icon: "point" as const };
 export const PCB_ANCHOR_TOOL = {
   tool: "anchor" as const,
   label: "Place the Footprint Anchor",
   key: "Ctrl+Shift+N",
-  icon: `<circle cx="8" cy="3.5" r="1.8"/><path d="M8 5.3V14M5 7.5h6M2.5 9.5C3 12.5 5.5 14 8 14s5-1.5 5.5-4.5"/>`,
+  icon: "anchor" as const,
 };
 
 export const isPadTool = (tool: PcbDrawToolName): tool is PcbPadToolName => PCB_PAD_TOOLS.some((t) => t.tool === tool);
