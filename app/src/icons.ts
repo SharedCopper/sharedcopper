@@ -115,6 +115,8 @@ export const ICONS = {
   distributeGapsY: line("M2.5 2h11M2.5 14h11") + box(4.5, 6, 7, 4),
   position: line("M8 2v12M2 8h12M6.2 3.8 8 2l1.8 1.8M6.2 12.2 8 14l1.8-1.8M3.8 6.2 2 8l1.8 1.8M12.2 6.2 14 8l-1.8 1.8"),
   array: box(2.2, 2.2, 4, 4) + box(9.8, 2.2, 4, 4) + box(2.2, 9.8, 4, 4) + box(9.8, 9.8, 4, 4),
+  group: `<path d="M2.2 5V2.2H5M11 2.2h2.8V5M13.8 11v2.8H11M5 13.8H2.2V11"/>` + box(4.6, 4.6, 4.2, 4.2) + box(7.2, 7.2, 4.2, 4.2),
+  ungroup: box(2.2, 2.2, 5, 5) + box(8.8, 8.8, 5, 5) + `<path d="M10.4 2.2h3.4v3.4M5.6 13.8H2.2v-3.4" ${DASH}/>`,
   moveExact: line("M6 10 12.8 3.2M8.6 3.2h4.2v4.2") + `<path d="M2.6 6v7.4H10" ${DASH}/>`,
   positionRelative: ring(3.9, 12.1, 1.9) + box(8.8, 2.4, 4.8, 4.8) + `<path d="M5.6 10.4 9 7" ${DASH}/>`,
 
@@ -150,6 +152,7 @@ export const ICONS = {
   close: line("M4 4l8 8M12 4l-8 8"),
   check: line("M3.2 8.4 6.5 11.6 12.8 4.6"),
   plus: line("M8 3.2v9.6M3.2 8h9.6"),
+  minus: line("M3.2 8h9.6"),
   more: dot(3.5, 8, 1.4) + dot(8, 8, 1.4) + dot(12.5, 8, 1.4),
   chevronUp: line("M4 10l4-4 4 4"),
   chevronDown: line("M4 6l4 4 4-4"),

@@ -457,7 +457,7 @@ std::string SHAREDCOPPER::EditCopy( int aBoard, const std::string& aKiidsJson )
 
     std::vector<BOARD_ITEM*> items;
 
-    if( std::string err = resolveAll( board, aKiidsJson, items, true, true ); !err.empty() )
+    if( std::string err = resolveAll( board, aKiidsJson, items, true, true, true ); !err.empty() )
         return errorJson( "copy: " + err ).dump();
 
     PCB_SELECTION selection;
@@ -525,7 +525,7 @@ std::string SHAREDCOPPER::EditPaste( int aBoard, const std::string& aText, doubl
 
         for( BOARD_ITEM* item : clip->GetItemSet() )
         {
-            if( item->Type() != PCB_MARKER_T && item->Type() != PCB_GROUP_T && item->Type() != PCB_GENERATOR_T )
+            if( item->Type() != PCB_MARKER_T )
                 items.push_back( item );
         }
 
@@ -554,12 +554,21 @@ std::string SHAREDCOPPER::EditPaste( int aBoard, const std::string& aText, doubl
     // New UUIDs (children too), then the copy's reference point (its origin) goes under the pointer
     // (PCB_CONTROL::placeBoardItems). A geometric constraint, on the clipboard when every item it names is,
     // names the copies, and is no item to select.
-    VECTOR2I             offset( KiROUND( aX ), KiROUND( aY ) );
-    json                 kiids = json::array();
-    std::map<KIID, KIID> renamed;
+    // What is in a group is in the list too, and moves, and is selected, with the group.
+    VECTOR2I              offset( KiROUND( aX ), KiROUND( aY ) );
+    json                  kiids = json::array();
+    std::map<KIID, KIID>  renamed;
+    std::set<BOARD_ITEM*> done;
+    std::set<wxString>    zoneNames;
+
+    for( const ZONE* zone : board->Zones() )
+        zoneNames.insert( zone->GetZoneName() );
 
     auto rename = [&]( BOARD_ITEM* aItem )
     {
+        if( !done.insert( aItem ).second )
+            return;
+
         const KIID old = aItem->m_Uuid;
         aItem->ResetUuidDirect();
         renamed[old] = aItem->m_Uuid;
@@ -567,10 +576,33 @@ std::string SHAREDCOPPER::EditPaste( int aBoard, const std::string& aText, doubl
 
     for( BOARD_ITEM* item : items )
     {
-        item->SetParentGroup( nullptr );
         item->SetParent( board );
         rename( item );
         item->RunOnChildren( rename, RECURSE_MODE::RECURSE );
+
+        // The copy is no symbol's footprint, and a zone's name is its own
+        if( item->Type() == PCB_FOOTPRINT_T )
+        {
+            static_cast<FOOTPRINT*>( item )->SetPath( KIID_PATH() );
+        }
+        else if( item->Type() == PCB_ZONE_T )
+        {
+            ZONE* zone = static_cast<ZONE*>( item );
+
+            if( !zone->GetZoneName().IsEmpty() )
+            {
+                zone->SetZoneName( BOARD::MakeUniqueZoneName( zone->GetZoneName(),
+                                                              [&]( const wxString& aName )
+                                                              {
+                                                                  return zoneNames.contains( aName );
+                                                              } ) );
+                zoneNames.insert( zone->GetZoneName() );
+            }
+        }
+
+        if( item->GetParentGroup() )
+            continue;
+
         item->Move( offset );
 
         if( item->Type() != PCB_CONSTRAINT_T )

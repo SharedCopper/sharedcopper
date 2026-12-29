@@ -72,6 +72,12 @@ std::string SelectionAreaEnd( int aBoard, double aX, double aY );
 /// pcbnew's Esc does with an empty selection).
 std::string SelectionCancel( int aBoard );
 
+/// Enter the selected group (as a double click does): until it is left, a click takes its members one by one.
+/// Leaving selects the group. Every reply has "group": {"kiid", "name"} while one is entered, and "grouped": true
+/// while something selected is in a group.
+std::string SelectionEnterGroup( int aBoard );
+std::string SelectionLeaveGroup( int aBoard );
+
 /// Replace the selection with these items (JSON array of KIIDs), e.g. what a paste added.
 std::string SelectionSet( int aBoard, const std::string& aKiidsJson );
 

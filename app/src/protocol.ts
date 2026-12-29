@@ -52,6 +52,8 @@ export interface HitItem {
   topType: string;
   /** KiCad class name of the top-level item ("PCB_TRACK", "FOOTPRINT", "ZONE", ...). */
   topClass: string;
+  /** The group a click there selects in its place. */
+  group?: string;
   layer: number;
   layerName: string;
   net: number;
@@ -949,6 +951,9 @@ export interface ItemInfo {
   /** Vias. */
   diameter?: number;
   drill?: number;
+  /** Groups: the name ("" for none), and how many items are in it. */
+  name?: string;
+  members?: number;
   /** A via stitch, or one of its vias ("member"): the stitch, and whether it has exclusions. */
   stitch?: { kiid: string; member: boolean; hasExclusions: boolean };
 }
@@ -1008,6 +1013,15 @@ export interface SelectionResult {
   rejected?: FilterCategory[];
   /** The geometric constraint whose badge is selected (then no item is). */
   constraint?: ConstraintRow;
+  /** The group entered (by a double click): clicks take its members one by one until it is left. */
+  group?: EnteredGroup;
+  /** Something selected is in a group. */
+  grouped?: boolean;
+}
+
+export interface EnteredGroup {
+  kiid: string;
+  name: string;
 }
 
 /** What an edit takes from the selection (EDIT_TOOL's RequestSelection filters). */
@@ -1020,6 +1034,8 @@ export interface ActionItems {
   /** Delete: pads became their footprints, nothing deleted this time. */
   promoted?: boolean;
 }
+
+export type GroupAction = "group" | "ungroup" | "add" | "remove";
 
 export type SelectionAction =
   | "move"
@@ -3376,6 +3392,9 @@ export interface Requests {
   /** pcbnew's Toggle Lock, Lock and Unlock (BOARD_EDITOR_CONTROL::modifyLockSelected): one commit. Toggle
    *  unlocks when any item is locked; locked and count say what it did. */
   "sharedcopper.edit.v1.Lock": [{ kiids: string[]; mode: "toggle" | "lock" | "unlock" }, EditResult & { locked?: boolean; count?: number }];
+  /** Groups (core-harness/src/groups.h): make one of the items, take the groups among them apart, add the items
+   *  to the one group among them, or take them out of theirs. kiids: what to select after it. */
+  "sharedcopper.edit.v1.Group": [{ action: GroupAction; kiids: string[]; name?: string }, EditResult & { kiids?: string[] }];
   "sharedcopper.edit.v1.Copy": [{ kiids: string[] }, { ok: boolean; error?: string; text: string; count: number }];
   "sharedcopper.edit.v1.Paste": [{ text: string; x: number; y: number; mode?: PasteMode }, EditResult & { kiids?: string[] }];
   /** Paste, the copy then following the pointer as a drag (edit.v1.DragMove / DragEnd / DragCancel): pcbnew's paste. */
@@ -3423,6 +3442,9 @@ export interface Requests {
   ];
   "sharedcopper.select.v1.AreaEnd": [{ x: number; y: number }, SelectionResult];
   "sharedcopper.select.v1.Cancel": [Record<string, never>, SelectionResult & { cleared: "selection" | "group" | "highlight" | "" }];
+  /** Enter the selected group, as a double click does; leaving selects it. */
+  "sharedcopper.select.v1.EnterGroup": [Record<string, never>, SelectionResult];
+  "sharedcopper.select.v1.LeaveGroup": [Record<string, never>, SelectionResult];
   "sharedcopper.select.v1.Set": [{ kiids: string[] }, SelectionResult];
   "sharedcopper.select.v1.Get": [Record<string, never>, SelectionResult];
   /** Altium's Tab: the selection's connected tracks on its own layers, else across vias (to pads). */

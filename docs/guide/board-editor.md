@@ -71,6 +71,11 @@ KiCad's own pcbnew selection tool runs in your browser:
   format, compatible with desktop pcbnew. As in pcbnew, the pasted copy follows the pointer until you click (press
   `R` / `F` on the way to turn or flip it); `Esc` takes it away. Collaborators see it once it lands, as one undoable
   change.
+- **Groups**: select two or more items and press `Ctrl+G` to group them, so a click selects, moves, and copies them as
+  one. `Ctrl+Shift+G` ungroups. To change one item, double-click the group to enter it, then click the item; `Esc` or
+  **Leave Group** goes back out. Items you draw or paste while inside a group join it. **Grouping** in the right-click
+  menu also has **Add to Group** (select the group and the items) and **Remove from Group**. The Properties panel has
+  the group's name.
 - **Net highlight**: press `` ` `` (or right-click an item and choose **Highlight Net “…”**) to highlight the net under
   the pointer (press `` ` `` again to clear, or press `Esc` once to clear the selection and again to clear the net
   highlight).

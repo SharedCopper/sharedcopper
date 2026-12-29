@@ -13,7 +13,9 @@ import type { CoreClient } from "../client";
 import type {
   ActionItems,
   ConstraintRow,
+  EnteredGroup,
   FilterCategory,
+  GroupAction,
   HitItem,
   ItemInfo,
   PasteMode,
@@ -137,6 +139,8 @@ export interface ToolCallbacks {
   onHold?(): void;
   /** The selection filter took everything under a click: flash those boxes, as pcbnew does. */
   onRejected?(categories: FilterCategory[]): void;
+  /** A group was entered or left. */
+  onGroup?(group: EnteredGroup | null): void;
   /** A double click asks for the selection's properties. */
   onProperties?(): void;
   /** A geometric constraint's badge is selected, or no longer (constraints.ts). */
@@ -192,6 +196,10 @@ export class SelectMoveTool implements ToolHandler {
   selectedItems: ItemInfo[] = [];
   /** The geometric constraint whose badge is selected; then no item is. */
   constraint: ConstraintRow | null = null;
+  /** The group entered: clicks take its members one by one until it is left (Esc, or a click outside it). */
+  group: EnteredGroup | null = null;
+  /** Something selected is in a group. */
+  grouped = false;
   /** pcbnew's point editor on selected graphic shapes and zones (set by the page). */
   pointEditor: PointEditor | null = null;
   /** The selection box being dragged (world nm), for the overlay. */
@@ -820,6 +828,30 @@ export class SelectMoveTool implements ToolHandler {
     return r;
   }
 
+  /** pcbnew's Group Items, Ungroup Items, Add to Group and Remove from Group, on the selection. */
+  async editGroup(action: GroupAction) {
+    if (this.holding) return null;
+    const kiids = [...this.selection];
+    const r = await this.session.edit(() => this.core.request("sharedcopper.edit.v1.Group", { action, kiids }));
+    if (!r.ok) {
+      this.callbacks.onMessage?.(r.error ?? "Could not change the group.");
+      return r;
+    }
+    if (r.notice) this.callbacks.onMessage?.(r.notice);
+    await this.select(r.kiids ?? []);
+    return r;
+  }
+
+  /** Enter the selected group, as a double click on it does. */
+  async enterGroup() {
+    this.setSelection(await this.core.request("sharedcopper.select.v1.EnterGroup", {}));
+  }
+
+  /** Leave the group entered; it is selected then. */
+  async leaveGroup() {
+    this.setSelection(await this.core.request("sharedcopper.select.v1.LeaveGroup", {}));
+  }
+
   /** Rotate specific KIIDs directly by a given angle (degrees), e.g. from the inspector. */
   async rotateItems(kiids: string[], degrees: number) {
     if (!kiids.length || Math.abs(degrees) < 1e-6) return null;
@@ -985,6 +1017,9 @@ export class SelectMoveTool implements ToolHandler {
     this.selection = r.selection;
     this.constraint = r.constraint ?? null;
     this.callbacks.onConstraint?.(this.constraint);
+    this.group = r.group ?? null;
+    this.grouped = !!r.grouped;
+    this.callbacks.onGroup?.(this.group);
     this.published = this.publish(r.selection);
   }
 

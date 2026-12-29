@@ -660,6 +660,56 @@ try {
     });
   }
 
+  // ---- S19 groups: Ctrl+G, a click takes the group, a double click enters it, Esc leaves, the menu, undo
+  if (F2) {
+    await zoomF();
+    await A.page.keyboard.press("Escape");
+    await clickAt(A, F.body);
+    await clickAt(A, F2.body, ["Shift"]);
+    await selectionIs(A, [F.fp.kiid, F2.fp.kiid]);
+    await A.page.keyboard.press("Control+g");
+    await waitIn(A, () => window.sharedcopper.collab.tool.selectedItems[0]?.class === "PCB_GROUP", null, 8000).catch(() => {});
+    const [g] = await sel(A);
+    const made = await info(A, g);
+    await waitIn(B, (k) => window.sharedcopper.collab.info(k).then((i) => i?.members === 2), g).catch(() => {});
+    const seen = (await info(B, g))?.members === 2;
+    await A.page.keyboard.press("Escape");
+    await clickAt(A, F2.body);
+    const asOne = await selectionIs(A, [g]);
+    await shot(A, "s19-group");
+    // Inside: the member on its own, and the note with the way out
+    const q = await toClient(A, F.body);
+    await A.page.mouse.dblclick(q.x, q.y);
+    await inputSettled(A);
+    await waitIn(A, () => window.sharedcopper.collab.tool.group, null, 5000).catch(() => {});
+    await clickAt(A, F.body);
+    const alone = await selectionIs(A, [F.fp.kiid]);
+    const note = await A.page.locator(".group-hint").innerText();
+    await shot(A, "s19-inside");
+    await A.page.getByRole("button", { name: "Leave Group" }).click();
+    const left = await selectionIs(A, [g]);
+    const noteGone = await A.page.locator(".group-hint").isHidden();
+    // The right click keeps the group, and its menu takes it apart
+    await A.page.mouse.click(q.x, q.y, { button: "right" });
+    await A.page.getByRole("menuitem", { name: "Grouping" }).click();
+    await shot(A, "s19-menu");
+    await A.page.getByRole("menuitem", { name: "Ungroup" }).click();
+    const apart = await selectionIs(A, [F.fp.kiid, F2.fp.kiid]);
+    const gone = !(await info(A, g));
+    await A.page.keyboard.press("Control+z");
+    await waitIn(A, (k) => window.sharedcopper.collab.info(k).then((i) => i?.members === 2), g).catch(() => {});
+    const back = (await info(A, g))?.members === 2;
+    await A.page.keyboard.press("Control+z");
+    await A.page.keyboard.press("Escape");
+    step({
+      name: "S19 groups: Ctrl+G, select as one, enter and leave, ungroup from the menu, undo",
+      ok: made?.class === "PCB_GROUP" && seen && asOne && alone && /Inside a group/.test(note) && left && noteGone && apart && gone && back,
+      made: made?.class, seen, asOne, alone, note, left, noteGone, apart, gone, back, ...(await converged("S19")),
+    });
+  } else {
+    step({ name: "S19 groups", ok: false, note: "no second footprint in view" });
+  }
+
   // ---- S13 phone width
   {
     await A.page.setViewportSize({ width: 390, height: 844 });

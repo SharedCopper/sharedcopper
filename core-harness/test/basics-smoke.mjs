@@ -111,6 +111,63 @@ if (p.kiids?.length) {
     { ops: e.ops?.map((o) => `${o.kind} ${o.type}`), at: [i.x - pos.x, i.y - pos.y] });
   share("paste drag", e);
 }
+// Groups (groups.h): made, changed, entered, copied and taken apart
+{
+  const kiids = (...a) => JSON.stringify(a);
+  const [f1, f2, f3] = J(core.listItems(A, "FOOTPRINT", 0)).filter((f) => !f.locked).map((f) => f.kiid);
+  const group = (name, action, ids, title = "") => {
+    const r = J(core.editGroup(A, action, JSON.stringify(ids), title));
+    share(name, r);
+    return r;
+  };
+  const members = (k) => J(core.itemInfo(A, k))?.members;
+  const g = group("group", "group", [f1, f2], "Input filter").kiids?.[0];
+  const gi = J(core.itemInfo(A, g));
+  check("group: two footprints in a named group, to select next", gi.class === "PCB_GROUP" && gi.members === 2 && gi.name === "Input filter", gi);
+  check("group: one item alone is refused", !J(core.editGroup(A, "group", kiids(f1), "")).ok);
+  group("add to group", "add", [g, f3]);
+  check("add to group: three members", members(g) === 3, members(g));
+  // A click takes the group; entered, it takes the member; leaving selects the group
+  let r = J(core.selectionSet(A, kiids(g)));
+  check("a selected group isn't entered", !r.group && !r.grouped, r);
+  r = J(core.selectionEnterGroup(A));
+  check("enter: says which group", r.group?.kiid === g && r.group.name === "Input filter" && !r.selection.length, r);
+  r = J(core.selectionSet(A, kiids(f3)));
+  check("inside: a member is selected on its own", r.group?.kiid === g && r.grouped && r.selection[0] === f3, r);
+  // What someone else adds meanwhile doesn't join the group
+  {
+    const one = J(core.editPaste(B, J(core.editCopy(B, kiids(f1))).text, x + 12e6, y, ""));
+    const add = one.ops.map((o) => ({ kind: o.kind, kiid: o.kiid, state: o.after }));
+    J(core.collabApply(S, JSON.stringify(add), true));
+    J(core.collabApply(A, JSON.stringify(add), false));
+    check("inside: another client's new item doesn't join", members(g) === 3, members(g));
+    const h = [S, A, B].map((d) => sha(core.collabSave(d)));
+    check("inside: converge", new Set(h).size === 1, h);
+  }
+  r = J(core.selectionLeaveGroup(A));
+  check("leave: the group is selected", !r.group && r.selection[0] === g, r);
+  group("remove from group", "remove", [f3]);
+  check("remove from group: two members left", members(g) === 2, members(g));
+  // Copy and paste keep the group: a new one, of the copies
+  const c3 = J(core.editCopy(A, kiids(g)));
+  check("copy a group", c3.ok, { ok: c3.ok, error: c3.error });
+  const groups0 = J(core.listItems(A, "PCB_GROUP", 0)).length;
+  const p3 = J(core.editPaste(A, c3.text, x + 20e6, y + 20e6, ""));
+  share("paste a group", p3);
+  const pi = J(core.itemInfo(A, p3.kiids?.[0] ?? ""));
+  check("paste a group: selected as one, with its name and two members", p3.kiids?.length === 1 && p3.kiids[0] !== g
+    && pi?.class === "PCB_GROUP" && pi.members === 2 && pi.name === "Input filter" && members(g) === 2
+    && J(core.listItems(A, "PCB_GROUP", 0)).length === groups0 + 1, { p: p3.kiids, pi });
+  // Ungrouping the group one is in leaves it
+  core.selectionSet(A, kiids(g));
+  core.selectionEnterGroup(A);
+  const u = group("ungroup", "ungroup", [g]);
+  r = J(core.selectionGet(A));
+  check("ungroup: gone, its members stay, nobody is in it", !r.group && J(core.itemInfo(A, g)) === null && u.kiids?.length === 2
+    && u.kiids.every((k) => J(core.itemInfo(A, k))), { r, u: u.kiids });
+  group("remove all from group", "remove", J(core.selectionSet(A, kiids(p3.kiids[0]))) && [...new Set(p3.ops.filter((o) => o.type === "FOOTPRINT").map((o) => o.kiid))]);
+  check("remove all from group: the group goes", J(core.itemInfo(A, p3.kiids[0])) === null);
+}
 // Many items at once: everything a box around the whole board takes (footprints, tracks, drawings, zones)
 const all = box(-1e9, -1e9, 1e9, 1e9);
 const c2 = J(core.editCopy(A, JSON.stringify(all)));

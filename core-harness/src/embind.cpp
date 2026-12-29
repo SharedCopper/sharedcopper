@@ -146,6 +146,8 @@
  *   editExchangeFootprints(h, libRoot, requestJson) -> ops (Change/Update Footprints),
  *   footprintInfo(h, kiidOrRef), footprintLibId(h, kiid), boardOutlineFromCourtyards(h, json) -> ops
  *
+ * Groups (groups.h): editGroup(h, action, kiidsJson, name) -> ops ("group", "ungroup", "add", "remove")
+ *
  * Basics (basics.h): editRotate(h, kiidsJson, degrees), editFlip(h, kiidsJson) -> ops,
  *   editCopy(h, kiidsJson) -> {text}, editPaste(h, text, x, y, mode), editPasteDrag(h, text, x, y, mode) -> {kiids}
  *     (the copy follows the pointer: editDragMove, then editDragEnd -> paste and move as one group)
@@ -166,7 +168,7 @@
  *   selectionChoose(h, json), selectionBrighten(h, kiidsJson), selectionDoubleClick(h, x, y, mods),
  *   selectionDragStart(h, x, y, mods), selectionAreaMove(h, x, y), selectionAreaEnd(h, x, y),
  *   selectionCancel(h), selectionSet(h, kiidsJson), selectionGet(h), selectionSelectNets(h, namesJson),
- *   selectionExpandConnection(h),
+ *   selectionExpandConnection(h), selectionEnterGroup(h), selectionLeaveGroup(h),
  *   selectionForAction(h, action, x, y), selectionEndAction(h), selectionCandidates(h, x, y)
  */
 
@@ -178,6 +180,7 @@
 #include "decoupling.h"
 #include "footprints.h"
 #include "fp_catalog.h"
+#include "groups.h"
 #include "design_rules.h"
 #include "project_file.h"
 #include "harness.h"
@@ -730,6 +733,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
 
     emscripten::function( "editRotate", &SHAREDCOPPER::EditRotate );
     emscripten::function( "editFlip", &SHAREDCOPPER::EditFlip );
+    emscripten::function( "editGroup", &SHAREDCOPPER::EditGroup );
     emscripten::function( "editCopy", &SHAREDCOPPER::EditCopy );
     emscripten::function( "editPaste", &SHAREDCOPPER::EditPaste );
 
@@ -756,6 +760,8 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "selectionAreaMove", &SHAREDCOPPER::SelectionAreaMove );
     emscripten::function( "selectionAreaEnd", &SHAREDCOPPER::SelectionAreaEnd );
     emscripten::function( "selectionCancel", &SHAREDCOPPER::SelectionCancel );
+    emscripten::function( "selectionEnterGroup", &SHAREDCOPPER::SelectionEnterGroup );
+    emscripten::function( "selectionLeaveGroup", &SHAREDCOPPER::SelectionLeaveGroup );
     emscripten::function( "selectionSet", &SHAREDCOPPER::SelectionSet );
     emscripten::function( "selectionGet", &SHAREDCOPPER::SelectionGet );
     emscripten::function( "selectionExpandConnection", &SHAREDCOPPER::SelectionExpandConnection );

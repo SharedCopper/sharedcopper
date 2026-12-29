@@ -22,14 +22,14 @@ This file says what is left, in what order, and what the code showed. The detail
 Checked against the code on 2026-12-28.
 
 1. **M12 d: library browsers, Save as copy, Edit in Library, the footprint chooser for symbols.** Not started before this thread. Steps below.
-2. **M12 e: design blocks.** Nothing here yet; the pinned KiCad has them (`common/design_block*.cpp`, and eeschema's and pcbnew's design block controls).
+2. **M12 e: design blocks.** They sit on groups, which our editors can't make yet, so groups come first. Steps below.
 3. **M12 f: organizations' libraries.** The resolver has project, user, and official scopes; an organization's is one more.
 4. **Issues that people using the site meet** ([ISSUES.md](../ISSUES.md)): the phone-width header, contrast, the focus outline, the page crash in the history test, and the wall of library warnings in a first DRC. Between the bigger items, each its own commit.
 5. **M13: the 3D viewer.** The models module, the pinned models, and the server's 3D exports exist. Left: the canvas in the page, and Export 3D there.
 6. **M14: the Gerber viewer.** Nothing yet.
 7. **M17: imports.** Boards of other tools convert (`server/src/convert.ts`, `app/src/convert-formats.ts`). Left: schematics and whole projects, and older formats KiCad reads.
 8. **M16: utilities.** Nothing yet: Image Converter, the drawing sheet editor, New from template, archive and unarchive. The PCB Calculator goes on M18.
-9. **KiCad's own tools that no milestone names.** For example: shapes, text boxes, tables, images, align, groups, and lock on sheets; barcodes, unroute, swap, fillet, and shape editing on boards. They come with "parity" and are cheap, since the code is KiCad's. The list is in the private checklist (`Tier: core`, `SC: gap`); read the code first, since some of its lines are stale (Zone Manager, courtyards, and board Cleanup Graphics exist).
+9. **KiCad's own tools that no milestone names.** For example: shapes, text boxes, tables, images, align and lock on sheets; barcodes, unroute, swap, fillet, and shape editing on boards. They come with "parity" and are cheap, since the code is KiCad's. The list is in the private checklist (`Tier: core`, `SC: gap`); read the code first, since some of its lines are stale (Zone Manager, courtyards, and board Cleanup Graphics exist).
 10. **P6: project lifecycle.** A new empty project, rename, move, and delete exist. Left: duplicate, a file browser, and adding or removing single files.
 11. **P2: sharing.** Public and private repositories, organization and folder roles, and inviting someone by handle exist. Left: invite links to a project (expiry, uses, list, revoke). The comment role goes with B2.
 12. **P5: browsers and devices.** Nothing in the canvas handles touch gestures yet. Safari and Firefox haven't been tried on a real machine.
@@ -65,6 +65,26 @@ Why M12 e and f come before M13: they build on the library documents while those
 - [x] The guide, and a Gemini 4 Neon review (its changes are in `924130d6`)
 - [x] Every step of `library-loop` passes on the new core (2026-12-28, Cairo)
 - [x] The tiered gate, merge
+
+## M12 e: design blocks
+
+A design block is a named piece of a design that can be placed again: a sheet's items, a board's layout, or both, with a description, keywords, and fields. KiCad keeps it as a folder, `<library>.kicad_blocks/<name>.kicad_block/`, with `<name>.kicad_sch`, `<name>.kicad_pcb`, and `<name>.json`; the libraries are in `design-block-lib-table`. A placed block is a **group** that carries the block's library ID.
+
+### What the code showed (2026-12-28)
+
+- A board's groups are ops already (M11 h), and KiCad's selection enters one on a double click, but nothing here makes, changes, or takes apart a group, on a board or on a sheet. The private checklist has groups as `Tier: core`, a gap; ISSUES.md has "Groups and generated items don't copy".
+- On sheets groups aren't ops: `sch_collab.cpp` refuses them ("groups are not supported by the schematic ops yet"), and removing a group's member drops the group.
+- Pasting that follows the pointer exists on both sides (`EditPasteDrag`, `SchClipboardPaste`), and placing a block is that with the block's file as the source.
+- `Apply Design Block Layout` is `MULTICHANNEL_TOOL::RepeatLayout()`, which our Repeat Layout already runs.
+
+### Steps
+
+- [ ] e1. Groups on a board: Group, Ungroup, Add to Group, Remove from Group, enter and leave, the name, and copy and paste of groups (closes the ISSUES.md entry)
+- [ ] e2. Groups on a sheet: as ops first, then the same actions
+- [ ] e3. Design block libraries: the third library table, in the same dialog, resolver, and storage as the other two
+- [ ] e4. The Design Blocks panel in both editors: search, preview, place (as a group, as loose items, or on a sheet as a sheet), save the selection or the whole sheet or board as a block, update a block, its properties, delete it
+- [ ] e5. A placed block's layout: Apply Design Block Layout on a board's group, and its link through Update PCB
+- [ ] The guide, a Gemini review, the gate, merge. e1 and e2 merge on their own, since groups are useful without blocks.
 
 ## Findings
 

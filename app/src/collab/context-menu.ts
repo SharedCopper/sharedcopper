@@ -11,6 +11,7 @@ import { constraintMenu, type ConstraintTool } from "./constraints";
 import type { PlaceTool } from "./footprints";
 import { PopupMenu, type MenuItem } from "./menu";
 import { rotationAngle } from "./rotation";
+import { groupingMenu, runGrouping } from "./groups";
 import { alignMenuItems, type PlacementActions, positionMenuItems } from "./placement";
 import type { RouteTool } from "./route";
 import { platformName, type SelectMoveTool } from "./tools";
@@ -130,6 +131,9 @@ function titleOf(item: ItemInfo): string {
     const parent = item.parentRef ? ` (${item.parentRef})` : "";
     return `${item.type}${parent}`;
   }
+  if (item.class === "PCB_GROUP") {
+    return `${item.name ? `Group “${item.name}”` : "Group"} · ${item.members} item${item.members === 1 ? "" : "s"}`;
+  }
   return `${item.type} · ${item.layer}`;
 }
 
@@ -158,9 +162,9 @@ export class BoardContextMenu {
     // under a filled zone, the click lands on the zone).
     const a = tool.lastArea;
     const inArea = a && world.x >= a[0] && world.x <= a[0] + a[2] && world.y >= a[1] && world.y <= a[1] + a[3] ? a : null;
-    const hitInSelection = candidates.some((c: HitItem) => tool.selection.includes(c.uuid) || tool.selection.includes(c.top));
+    const hitInSelection = candidates.some((c: HitItem) => [c.uuid, c.top, c.group].some((id) => id && tool.selection.includes(id)));
     if (candidates.length > 0 && !hitInSelection) {
-      await tool.select([candidates[0].uuid]);
+      await tool.select([candidates[0].group ?? candidates[0].uuid]);
       await tool.settledSelection();
       tool.lastArea = inArea;
     }
@@ -238,6 +242,7 @@ export class BoardContextMenu {
       "separator",
       { id: "position-menu", label: "Position", icon: "position", submenu: positionMenuItems() },
       { id: "create-array", label: "Create Array…", key: "Ctrl+T", accel: "", icon: "array" },
+      ...groupingMenu(tool),
     );
     if (isTop) {
       items.push({
@@ -368,6 +373,7 @@ export class BoardContextMenu {
       { id: "align-menu", label: "Align/Distribute", icon: "alignLeft", submenu: alignMenuItems(selected.length) },
       { id: "position-menu", label: "Position", icon: "position", submenu: positionMenuItems() },
       { id: "create-array", label: "Create Array…", key: "Ctrl+T", accel: "", icon: "array" },
+      ...groupingMenu(this.deps.tool),
     );
     if (selected.some((i) => i.stitch?.member)) items.push("separator", { id: "stitch-exclude-multi", label: "Exclude From Stitching", icon: "trash" });
     if (selected.some((i) => !i.stitch?.member && i.stitch?.hasExclusions))
@@ -620,7 +626,7 @@ export class BoardContextMenu {
 
   private async runSelectAction(id: string, world: Point, css: Point, target: ItemInfo | ItemInfo[] | null) {
     const { tool, view } = this.deps;
-    if (this.deps.constraints.choose(id)) return;
+    if (this.deps.constraints.choose(id) || runGrouping(tool, id)) return;
     switch (id) {
       case "props":
         // pcbnew: a pad's Properties is its Pad Properties dialog

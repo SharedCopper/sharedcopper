@@ -287,6 +287,7 @@ interface KiCadCore {
   editRotate(board: number, kiidsJson: string, degrees: number): string;
   editFlip(board: number, kiidsJson: string): string;
   editLock(board: number, kiidsJson: string, mode: string): string;
+  editGroup(board: number, action: string, kiidsJson: string, name: string): string;
   editCopy(board: number, kiidsJson: string): string;
   editPaste(board: number, text: string, x: number, y: number, mode: string): string;
   editPasteDrag(board: number, text: string, x: number, y: number, mode: string): string;
@@ -308,6 +309,8 @@ interface KiCadCore {
   selectionAreaMove(board: number, x: number, y: number): string;
   selectionAreaEnd(board: number, x: number, y: number): string;
   selectionCancel(board: number): string;
+  selectionEnterGroup(board: number): string;
+  selectionLeaveGroup(board: number): string;
   selectionSet(board: number, kiidsJson: string): string;
   selectionGet(board: number): string;
   selectionExpandConnection(board: number): string;
@@ -1431,6 +1434,9 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   "sharedcopper.edit.v1.Lock"({ kiids, mode }) {
     return edit((c, b) => c.editLock(b, JSON.stringify(kiids), mode));
   },
+  "sharedcopper.edit.v1.Group"({ action, kiids, name }) {
+    return edit((c, b) => c.editGroup(b, action, JSON.stringify(kiids), name ?? ""));
+  },
   "sharedcopper.edit.v1.Copy"({ kiids }) {
     return JSON.parse(need().editCopy(needBoard(), JSON.stringify(kiids)));
   },
@@ -1958,6 +1964,12 @@ const handlers: { [T in RequestType]: (p: RequestOf<T>) => Promise<ResponseOf<T>
   },
   "sharedcopper.select.v1.Cancel"() {
     return edit((c, b) => c.selectionCancel(b));
+  },
+  "sharedcopper.select.v1.EnterGroup"() {
+    return edit((c, b) => c.selectionEnterGroup(b));
+  },
+  "sharedcopper.select.v1.LeaveGroup"() {
+    return edit((c, b) => c.selectionLeaveGroup(b));
   },
   "sharedcopper.select.v1.Set"({ kiids }) {
     return edit((c, b) => c.selectionSet(b, JSON.stringify(kiids)));

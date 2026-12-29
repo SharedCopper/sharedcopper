@@ -327,7 +327,7 @@ export class PropertiesInspector {
   private renderOtherItem(info: ItemInfo) {
     const title = info.class === "PAD" ? `Pad ${info.number ?? ""}`.trim() : info.type;
     $("item-props-type").textContent = title;
-    this.setLayerChip($("item-layer-chip"), info.layer);
+    this.setLayerChip($("item-layer-chip"), info.layer || []);
 
     const isTop = !info.parent;
     this.itemLockBtn.hidden = !isTop;

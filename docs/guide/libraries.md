@@ -312,6 +312,8 @@ commands. Most keys are KiCad's:
 - `E`, or a double click: [**Pad Properties**](board-editor.md#pad-properties), as on a board, but without a net.
 - `Ctrl+D` (**Duplicate**): copy the selection. The copies keep their numbers.
 - `Ctrl+Shift+D` (**Duplicate and Increment**): the same, but the copies get the next free numbers.
+- `Ctrl+G` and `Ctrl+Shift+G`: group the selection, or ungroup it. Double-click a group to work inside it, and press
+  `Esc` to go back out.
 - `Delete` or `Backspace`: delete the selection.
 
 The [shortcuts page](shortcuts.md#footprint-editor) has all of them.

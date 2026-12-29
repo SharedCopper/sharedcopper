@@ -54,6 +54,8 @@ This reference lists the keyboard shortcuts supported in SharedCopper. On macOS,
 | `Ctrl+C` | Copy selection or item under pointer |
 | `Ctrl+V` | Paste at pointer: the copy follows the pointer until you click (`Esc` takes it away) |
 | `Ctrl+D` | Duplicate selection at pointer: the copy follows the pointer until you click |
+| `Ctrl+G` | Group the selected items |
+| `Ctrl+Shift+G` | Ungroup the selected groups |
 | `Shift+M` or `Ctrl+M` | Open Move Exactly dialog |
 | `Shift+P` | Open Position Relative To dialog |
 | `Ctrl+T` or `Alt+T` | Open Create Array dialog |
@@ -290,6 +292,8 @@ Pressing the active tool's key again while drawing or placing clicks at the poin
 | `Ctrl+V` | Paste copied items at pointer, or a copied footprint into the library |
 | `Ctrl+D` | Duplicate selection or item under pointer (pads keep their numbers) |
 | `Ctrl+Shift+D` | Duplicate and Increment: pads get the next free numbers |
+| `Ctrl+G` | Group the selected items |
+| `Ctrl+Shift+G` | Ungroup the selected groups |
 | `Enter` | Finish Renumber Pads |
 | `Ctrl+Shift+M` | Measure Tool |
 | `N` | Switch to the next grid |

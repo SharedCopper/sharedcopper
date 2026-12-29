@@ -22,6 +22,7 @@
 #include <collectors.h>
 #include <footprint.h>
 #include <layer_ids.h>
+#include <pcb_group.h>
 #include <pcb_track.h>
 #include <pcbnew_settings.h>
 #include <preview_items/selection_area.h>
@@ -324,6 +325,18 @@ json reply( STATE& s )
 
     if( !constraint.is_null() )
         j["constraint"] = constraint;
+
+    if( PCB_GROUP* group = s.tool->GetEnteredGroup() )
+        j["group"] = { { "kiid", kiidStr( group->m_Uuid ) }, { "name", utf8( group->GetName() ) } };
+
+    for( EDA_ITEM* item : s.tool->GetSelection() )
+    {
+        if( EDA_GROUP* group = item->GetParentGroup(); group && group->AsEdaItem()->Type() == PCB_GROUP_T )
+        {
+            j["grouped"] = true;
+            break;
+        }
+    }
 
     if( s.pending )
         j["pending"] = { { "candidates", s.pending->candidates }, { "more", s.pending->more } };
@@ -921,6 +934,34 @@ std::string SHAREDCOPPER::SelectionCancel( int aBoard )
 }
 
 
+std::string SHAREDCOPPER::SelectionEnterGroup( int aBoard )
+{
+    STATE* s = stateOf( aBoard );
+
+    if( !s )
+        return noViewer();
+
+    PCB_SELECTION& selection = s->tool->GetSelection();
+
+    if( selection.GetSize() == 1 && selection.Front()->Type() == PCB_GROUP_T )
+        s->tool->EnterGroup();
+
+    return reply( *s ).dump();
+}
+
+
+std::string SHAREDCOPPER::SelectionLeaveGroup( int aBoard )
+{
+    STATE* s = stateOf( aBoard );
+
+    if( !s )
+        return noViewer();
+
+    s->tool->ExitGroup( true );
+    return reply( *s ).dump();
+}
+
+
 std::string SHAREDCOPPER::SelectionSet( int aBoard, const std::string& aKiidsJson )
 {
     STATE* s = stateOf( aBoard );
@@ -1036,8 +1077,18 @@ std::string SHAREDCOPPER::SelectionCandidates( int aBoard, double aX, double aY 
     BOARD* board = GetBoard( aBoard );
     json   out = json::array();
 
+    const bool footprintEditor = ForFootprintEditor( GetToolManager( aBoard ) );
+
     for( BOARD_ITEM* item : s->tool->CollectPoint( pt( aX, aY ) ) )
-        out.push_back( itemJson( board, item ) );
+    {
+        json j = itemJson( board, item );
+
+        // What a click there selects in its place (FilterCollectorForHierarchy())
+        if( EDA_GROUP* group = PCB_GROUP::TopLevelGroup( *item, s->tool->GetEnteredGroup(), footprintEditor ) )
+            j["group"] = kiidStr( group->AsEdaItem()->m_Uuid );
+
+        out.push_back( j );
+    }
 
     return out.dump();
 }

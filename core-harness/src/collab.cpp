@@ -61,6 +61,7 @@
 #include <footprint.h>
 #include <pad.h>
 #include <tools/pad_tool.h>
+#include <tools/pcb_selection_tool.h>
 #include <pcb_dimension.h>
 #include <pcb_field.h>
 #include <pcb_generator.h>
@@ -659,7 +660,8 @@ protected:
 
 private:
     CAPTURE_COMMIT( TOOL_MANAGER* aMgr, bool aFootprintEditor ) :
-            BOARD_COMMIT( aMgr, !aFootprintEditor, aFootprintEditor )
+            BOARD_COMMIT( aMgr, !aFootprintEditor, aFootprintEditor ),
+            m_tools( aMgr )
     {
     }
 
@@ -730,6 +732,13 @@ private:
         {
             if( board->ResolveItem( item->m_Uuid, true ) != item )
             {
+                // (someone may have been in the group)
+                if( PCB_SELECTION_TOOL* tool = m_tools->GetTool<PCB_SELECTION_TOOL>();
+                    tool && tool->GetEnteredGroup() == item && m_tools->GetView() )
+                {
+                    tool->ExitGroup();
+                }
+
                 // A group's members that stay must not point at it once it is freed (pcbnew keeps the
                 // group alive in its undo list; the members' ops never name their group)
                 if( EDA_GROUP* group = dynamic_cast<EDA_GROUP*>( item ) )
@@ -880,6 +889,7 @@ private:
     bool                      m_inPush = false;
     std::vector<json>*        m_groupSink = nullptr;
     std::vector<BOARD_ITEM*>* m_orphanSink = nullptr;
+    TOOL_MANAGER*             m_tools;
 };
 
 
@@ -1845,7 +1855,8 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
         SHAREDCOPPER::RemoveItemsOffLayers( *board, commit, removedLayers, named );
     }
 
-    json captured = pushCaptured( aBoard, commit, wxS( "Remote edit" ), SKIP_TEARDROPS );
+    // (what others add doesn't join the group this client is in)
+    json captured = pushCaptured( aBoard, commit, wxS( "Remote edit" ), SKIP_TEARDROPS | SKIP_ENTERED_GROUP );
 
     // Nets made by the group's items take their net classes from the project's patterns and assignments, as
     // a load of the board gives them (UnpackNet() leaves the default class)
@@ -2778,13 +2789,21 @@ std::string SHAREDCOPPER::ItemInfo( int aBoard, const std::string& aKiid )
         j["parentRef"] = utf8( parent->GetReference() );
     }
 
+    if( item->Type() == PCB_GROUP_T )
+    {
+        PCB_GROUP* group = static_cast<PCB_GROUP*>( item );
+        j["name"] = utf8( group->GetName() );
+        j["members"] = group->GetItems().size();
+    }
+
     if( PAD* pad = dynamic_cast<PAD*>( item ) )
         j["number"] = utf8( pad->GetNumber() );
     else if( PCB_TEXT* text = dynamic_cast<PCB_TEXT*>( item ) )
         j["text"] = utf8( text->GetShownText( FOR_GUI ) );
     j["x"] = item->GetPosition().x;
     j["y"] = item->GetPosition().y;
-    j["layer"] = utf8( board->GetLayerName( item->GetLayer() ) );
+    // (a group has none of its own)
+    j["layer"] = item->Type() == PCB_GROUP_T ? "" : utf8( board->GetLayerName( item->GetLayer() ) );
     j["locked"] = item->IsLocked();
 
     // A zone may be on several layers (pcbnew's zone dialog's layer list)

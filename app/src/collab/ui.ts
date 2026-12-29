@@ -57,6 +57,7 @@ import { ChangeFootprintDialog } from "./exchange-dialog";
 import { FootprintChooser } from "./footprint-chooser";
 import { FootprintLibrary, PlaceTool } from "./footprints";
 import { footprintsPlaced } from "./footprints-placed";
+import { GroupHint, groupingKey } from "./groups";
 import { HistoryPanel } from "./history-panel";
 import { McadPanel } from "./mcad-panel";
 import { ProposalsPanel } from "./proposals-panel";
@@ -311,12 +312,14 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     onRejected: (categories) => selectionPanel.flash(categories),
     onProperties: () => inspector.focusPrimary(),
     onConstraint: (row) => constraints.badgeSelected(row),
+    onGroup: (group) => groupHint.sync(group),
     onConstraintValue: (row) => void constraints.editValue(row).then(() => tool.refresh()),
     onConstraintDelete: () => constraints.removeSelected(),
     onHover: (world) => constraints.pointerAt(world),
     onContextMenu: (world, css) => void contextMenu.openSelect(world, css),
   });
   view.tool = tool;
+  const groupHint = new GroupHint(page.stage, () => void tool.leaveGroup());
 
   // pcbnew's geometric constraints (constraints.ts): the Constraints menus, picking, badges and values
   const constraints = new ConstraintTool(page.client, session, page.stage, {
@@ -1114,6 +1117,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     view.tool =
       { select: tool, route, zone: zoneTool, draw: drawing, place: placeTool, measure, constrain: constraints }[next];
     if (next === "measure") void measure.start();
+    groupHint.allow(next === "select");
     pointer?.refresh();
     for (const n of TOOLS) $(`tool-${n}`).setAttribute("aria-pressed", String(n === next || (n === "select" && next === "place")));
     drawBtn.setAttribute("aria-pressed", String(next === "draw"));
@@ -1842,6 +1846,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     if (toolName === "place" && placeTool.key(e)) return;
     if (toolName === "constrain" && constraints.key(e)) return;
     const k = e.key.toLowerCase();
+    if (toolName === "select" && groupingKey(tool, e)) return;
     // pcbnew's Move Exactly (Shift+M; Ctrl+M as asked), Position Relative To (Shift+P), Create Array
     // (Ctrl+T, which most browsers keep for a new tab: Alt+T too, by e.code as well: macOS's Option changes e.key)
     if (toolName === "select" && k === "m" && ((e.shiftKey && !mod) || (mod && !e.shiftKey))) {

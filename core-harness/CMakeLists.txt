@@ -279,6 +279,7 @@ add_library( core_harness_common STATIC
     src/decoupling.cpp
     src/design_rules.cpp
     src/footprints.cpp
+    src/groups.cpp
     src/fp_catalog.cpp
     src/fp_edit_script.cpp
     src/fp_library.cpp

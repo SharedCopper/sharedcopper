@@ -9,6 +9,7 @@ import { DIMENSION_CLASSES, REFERENCE_IMAGE_CLASS, TEXT_CLASSES } from "../colla
 import { DimensionPropertiesDialog } from "../collab/dimension-dialog";
 import { PcbDrawingTool, PCB_ANCHOR_TOOL, PCB_DIMENSION_TOOLS, PCB_DRAW_TOOLS, PCB_PAD_TOOLS, PCB_POINT_TOOL } from "../collab/drawing";
 import { DrawingHint } from "../collab/drawing-bar";
+import { groupingKey, groupingMenu, insideGroup, runGrouping } from "../collab/groups";
 import { ReferenceImagePropertiesDialog } from "../collab/image-dialog";
 import { ImportGraphicsDialog } from "../collab/import-dialog";
 import { MeasureTool } from "../collab/measure";
@@ -177,6 +178,7 @@ export class FootprintTools {
         this.toolPointer?.refresh();
       },
       onHold: () => this.toolPointer?.refresh(),
+      onGroup: () => this.syncHint(),
       onProperties: () => void this.properties(),
       onHover: (w) => d.presence({ cursor: { x: Math.round(w.x), y: Math.round(w.y) } }, true),
       onContextMenu: (world, css) => void this.openMenu(world, css).catch((e) => status(String(e))),
@@ -358,6 +360,7 @@ export class FootprintTools {
           actions: { "Delete Last Point": () => this.ruleArea.undoCorner(), "Close Outline": () => this.ruleArea.finish(), Cancel: () => this.ruleArea.cancel() },
         };
       case "":
+        if (this.select.group) return { text: insideGroup(this.select.group), actions: { "Leave Group": () => this.select.leaveGroup() } };
         if (!this.editedPad) return null;
         return {
           text: "Editing a pad as graphic shapes. Draw, move, or delete copper shapes. Shapes that touch the pad become part of it.",
@@ -592,6 +595,7 @@ export class FootprintTools {
       if (!editable || !some) return false;
       if (k === "x" && !e.shiftKey) void select.cutSelection();
       else if (k === "d") void this.duplicate(e.shiftKey ? "increment" : "duplicate");
+      else if (k === "g") groupingKey(select, e);
       else return false;
       return true;
     }
@@ -630,7 +634,8 @@ export class FootprintTools {
   /** Select what is at @a at, unless it is selected already. False: nothing is there. */
   private async pickAt(at: { x: number; y: number }) {
     const { items } = await this.d.client.request("sharedcopper.select.v1.Candidates", { x: at.x, y: at.y });
-    if (items.length && !items.some((c) => this.select.selection.includes(c.uuid))) await this.select.select([items[0].uuid]);
+    const { selection } = this.select;
+    if (items.length && !items.some((c) => selection.includes(c.group ?? c.uuid))) await this.select.select([items[0].group ?? items[0].uuid]);
     await this.select.settledSelection();
     return items.length;
   }
@@ -664,6 +669,8 @@ export class FootprintTools {
       const own = this.dialog?.[0];
       for (const [label, run] of this.actions()) add(label, label === own ? "E" : label.startsWith("Edit Pad") ? "Ctrl+E" : "", run);
       line();
+      items.push(...groupingMenu(select, true));
+      line();
       add("Cut", "Ctrl+X", () => select.cutSelection());
     }
     if (some) add("Copy", "Ctrl+C", () => select.copySelection());
@@ -693,7 +700,7 @@ export class FootprintTools {
       line();
       add("Finish Pad Edit", "Ctrl+E", () => this.editPad());
     }
-    if (items.length) this.menu.open({ at: css, label: "Edit", items, onChoose: (id) => void runs.get(id)?.() });
+    if (items.length) this.menu.open({ at: css, label: "Edit", items, onChoose: (id) => void (runGrouping(select, id) || runs.get(id)?.()) });
   }
 
   private async pasteFromMenu(at: { x: number; y: number }) {
