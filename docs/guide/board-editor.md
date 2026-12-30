@@ -16,6 +16,24 @@ Boards render using KiCad's GPU canvas on **WebGPU (GPU)** by default, falling b
 canvas (**Cairo (software)**) when the browser does not support WebGPU. To switch renderers or check frame timings,
 click the gear (**Settings**) button in the top-right toolbar and choose **Renderer** under **Display**.
 
+### Colors
+
+Boards open on a dark canvas and schematics on a light one. To change that, click the gear (**Settings**) and choose
+**Dark**, **Light**, or **System** for each under **Appearance**. **Sync both to system** makes both canvases follow your
+computer's light or dark mode.
+
+**Color Themes…**, below that, opens every theme you can choose: SharedCopper's own, and the ones in KiCad's catalog. Each
+is shown as a small board and a small schematic. Click one, and that canvas changes at once. You can use one theme for
+boards and another for schematics.
+
+To use a color theme from your own KiCad, drop its `.json` file on the dialog. KiCad keeps these files in the `colors`
+folder of its settings.
+
+Your choice is saved in your account, only you see it, and it also applies to the symbol and footprint editors and the
+[Gerber viewer](gerber-viewer.md). Exports and plots keep their own colors.
+
+### Pointers
+
 On the canvas of the board, schematic, symbol, and footprint editors, the pointer shows the active tool. While you hold
 `Shift` or `Ctrl`, it also shows whether a click adds items to the selection, removes them, or toggles them. To use your
 system's pointers instead, turn off **Tool pointers** under **Appearance** in **Settings** (or in your account settings).

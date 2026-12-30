@@ -50,7 +50,7 @@ const stage = $("stage");
 let view: BoardView;
 
 tooltipsOf(document.querySelector<HTMLElement>(".toolbar")!);
-const themed = () => (stage.dataset.theme = themes.resolved.pcb);
+const themed = () => themes.dress(stage, "pcb");
 themed();
 
 // ---- Its panels
@@ -164,7 +164,7 @@ let started = false;
 const ready = (async () => {
   await startCore(client, "kicad-web-gerber");
   loading?.finish("start");
-  await client.request("sharedcopper.gerber.v1.Configure", { ...doc.options, theme: themes.resolved.pcb });
+  await client.request("sharedcopper.gerber.v1.Configure", { ...doc.options, theme: themes.look("pcb").theme });
   view = await BoardView.attach(
     client,
     host,
@@ -179,7 +179,7 @@ const ready = (async () => {
     },
     savedRenderer(),
     "board",
-    themes.resolved.pcb,
+    themes.look("pcb").theme,
   );
   host.append(snapMark);
   view.onPanning = () => pointer.refresh();
@@ -281,7 +281,7 @@ doc.onChange((what) => {
 
 themes.subscribe(() => {
   themed();
-  void ready.then(() => doc.configure({ theme: themes.resolved.pcb })).catch(failed);
+  void ready.then(() => doc.configure({ theme: themes.look("pcb").theme })).catch(failed);
 });
 void themes.hydrate();
 

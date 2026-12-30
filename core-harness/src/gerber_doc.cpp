@@ -900,18 +900,18 @@ OPEN_LAYER* SHAREDCOPPER::GerberLayerOfSlot( int aSlot )
 }
 
 
-COLOR4D SHAREDCOPPER::GerberLayerColor( const OPEN_LAYER& aLayer, bool aLight )
+COLOR4D SHAREDCOPPER::GerberLayerColor( const OPEN_LAYER& aLayer, const std::string& aTheme )
 {
     if( aLayer.color != COLOR4D::UNSPECIFIED )
         return aLayer.color;
 
-    COLOR_SETTINGS* colors = PcbColorSettings( aLight );
+    COLOR_SETTINGS* colors = PcbColorSettings( aTheme );
 
     if( aLayer.palette >= 0 )
     {
         // gerbview's, which are made for a black canvas
         const COLOR4D color = colors->GetColor( GERBER_DRAW_LAYER( aLayer.palette % 14 ) );
-        return aLight ? color.Darkened( 0.35 ) : color;
+        return IsLightPcbTheme( aTheme ) ? color.Darkened( 0.35 ) : color;
     }
 
     if( aLayer.boardLayer != UNDEFINED_LAYER )
@@ -1146,14 +1146,14 @@ std::string SHAREDCOPPER::GerberReread( int aLayer, const std::string& aOptions 
 }
 
 
-std::string SHAREDCOPPER::GerberLayersJson( bool aLight )
+std::string SHAREDCOPPER::GerberLayersJson( const std::string& aTheme )
 {
     json out = json::array();
 
     for( const auto& layer : g_layers )
     {
         GERBER_FILE_IMAGE* image = layer->image;
-        const COLOR4D      color = GerberLayerColor( *layer, aLight );
+        const COLOR4D      color = GerberLayerColor( *layer, aTheme );
 
         json j = { { "id", layer->id },
                    { "name", layer->name },

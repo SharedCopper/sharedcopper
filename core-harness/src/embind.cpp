@@ -209,6 +209,7 @@
  */
 
 #include "autoroute.h"
+#include "color_themes.h"
 #include "mcad.h"
 #include "basics.h"
 #include "board_commands.h"
@@ -809,6 +810,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "viewerShowDiff", &SHAREDCOPPER::ViewerShowDiff );
     emscripten::function( "viewerHighlight", &viewerHighlight );
     emscripten::function( "viewerConfigure", &viewerConfigure );
+    emscripten::function( "addColorTheme", &SHAREDCOPPER::AddColorTheme );
 
     emscripten::function( "collabApply", &SHAREDCOPPER::CollabApply );
     emscripten::function( "collabRedo", &SHAREDCOPPER::CollabRedo );

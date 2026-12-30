@@ -1,0 +1,269 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later
+ *
+ * Color Themes (theme-dialog.ts), in the editors' dialog: it goes by the colors that every page has, and sets the rest
+ * itself.
+ */
+
+.themes-dialog {
+  width: min(760px, calc(100vw - 24px));
+  max-height: min(820px, calc(100dvh - 24px));
+  overflow: auto;
+}
+
+/* (The canvases stay in sight: a choice shows on them at once) */
+.themes-dialog::backdrop {
+  background: rgb(15 20 30 / 0.28);
+  backdrop-filter: none;
+}
+
+/* The account's pages have no dialogs of their own */
+.themes-dialog {
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 18px 50px rgb(15 20 30 / 0.28);
+}
+
+.themes-dialog > .dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.themes-dialog > .dialog-head h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.themes-dialog > .dialog-head button {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.themes-dialog > .dialog-head button:hover {
+  background: color-mix(in srgb, var(--muted) 14%, transparent);
+}
+
+.themes-view {
+  display: grid;
+  gap: 16px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.themes-view :is(p, ul, h4) {
+  margin: 0;
+}
+
+.themes-rows,
+.themes-rows > section {
+  display: grid;
+  gap: 18px;
+}
+
+.themes-rows > section {
+  gap: 8px;
+}
+
+.themes-rows h4 {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.themes-rows ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr));
+  gap: 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.theme-card {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.theme-canvases {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 8px;
+}
+
+.theme-canvas {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  padding: 3px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+/* (One canvas alone is as large as one of two) */
+.theme-canvas:only-child {
+  width: calc(50% - 4px);
+}
+
+.theme-canvas > svg {
+  display: block;
+  width: 100%;
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px var(--border);
+  outline: 1px solid var(--border);
+  transition: outline-color 0.12s;
+}
+
+.theme-canvas:hover {
+  background: none;
+  color: var(--text);
+}
+
+.theme-canvas:hover > svg {
+  outline-color: var(--muted);
+}
+
+.theme-canvas:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.theme-canvas[aria-pressed="true"] {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.theme-canvas[aria-pressed="true"] > svg {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.theme-canvas-name {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 18px;
+}
+
+.theme-canvas-name svg {
+  width: 12px;
+  height: 12px;
+}
+
+.theme-canvas:not([aria-pressed="true"]) .theme-canvas-name svg {
+  display: none;
+}
+
+.theme-card-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+  min-width: 0;
+  padding: 0 3px 2px;
+}
+
+.theme-card-text b {
+  font-weight: 600;
+}
+
+.theme-card-about {
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.theme-card-about a {
+  color: inherit;
+}
+
+.theme-card-text .themes-link {
+  margin-left: auto;
+}
+
+.themes-note {
+  color: var(--muted);
+}
+
+.themes-view .themes-link {
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.themes-view .themes-link:hover {
+  color: var(--text);
+}
+
+.themes-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 12px;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+}
+
+.themes-add p {
+  flex: 1 1 260px;
+}
+
+.themes-add.is-over {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+.themes-view :is(.themes-add, .confirm-buttons) button {
+  min-height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.themes-view .confirm-buttons .danger-btn {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
+  color: var(--danger);
+}
+
+.themes-status:empty {
+  display: none;
+}
+
+.themes-status.is-wrong {
+  color: var(--danger);
+}

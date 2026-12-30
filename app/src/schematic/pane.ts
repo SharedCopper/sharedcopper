@@ -11,7 +11,7 @@
 
 import type { CoreClient } from "../client";
 import type { CollabSession } from "../collab/session";
-import type { CanvasTheme, Renderer, SchDrawResult, SchHit, SchSelectionResult, SheetInfo, SymbolPlace } from "../protocol";
+import type { CanvasColors, CanvasTheme, Renderer, SchDrawResult, SchHit, SchSelectionResult, SheetInfo, SymbolPlace } from "../protocol";
 import { BoardView, type RendererInfo, type ToolHandler, type Viewport } from "../view";
 import { ToolPointer } from "../pointers/pointer";
 import { schematicPointer } from "../pointers/when";
@@ -115,7 +115,7 @@ export class SchematicPane {
   }
 
   /** Draw the Worker's open schematic (sharedcopper.sch.v1.Open) on this pane's canvas. */
-  async attach(sheets: SheetInfo[], renderer: Renderer, theme?: CanvasTheme) {
+  async attach(sheets: SheetInfo[], renderer: Renderer, theme?: CanvasTheme | CanvasColors) {
     this.sheets = sheets;
     this.view = await BoardView.attach(
       this.client,

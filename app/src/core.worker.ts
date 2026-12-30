@@ -6,6 +6,7 @@
 
 /// <reference lib="webworker" />
 
+import { themeName } from "./canvas-colors";
 import { withSpokenErrors } from "./core-errors";
 import { fetchFontIndex, fontFetcher, installFontIndex } from "./fonts";
 import type { GerberRequests } from "./gerber/types";
@@ -117,6 +118,7 @@ interface KiCadCore extends CanvasCore {
   viewerShowDiff(viewer: number, before: number, json: string): string;
   viewerHighlight(viewer: number): string;
   viewerConfigure(viewer: number, json: string): void;
+  addColorTheme(id: string, json: string): string;
   saveBoard(board: number): Uint8Array;
   collabSave(board: number): Uint8Array;
   listItems(board: number, cls: string, limit: number): string;
@@ -608,7 +610,8 @@ interface SurfaceState extends CanvasState {
     layers: Map<number, boolean>;
     preview: number;
     net: number;
-    options: ViewerOptions;
+    /** The theme by the name that the core has for it. */
+    options: Omit<ViewerOptions, "theme"> & { theme?: string };
     /** Schematic: the sheet shown, the highlighted net and the selected symbols. */
     sheet?: string;
     schNet?: string;
@@ -2351,7 +2354,7 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
       if (st.schNet) c.schViewerHighlightNet(s.viewer, st.schNet);
       if (st.selected?.length) c.schSelectionSet(doc, JSON.stringify(st.selected));
     }
-    if (p.theme) s.state.options = { ...s.state.options, theme: p.theme };
+    if (p.theme) s.state.options = { ...s.state.options, theme: themeName(c, p.theme) };
     restoreViewer(c, s, previous, width, height);
     // The constraint tool's badges belong to the viewer: a call brings them up in the new one
     if (s.state.constraints && b === board) c.pcbConstraints(b, JSON.stringify({ do: "stop" }));
@@ -2416,7 +2419,8 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
 
   "sharedcopper.viewer.v1.Configure"(p) {
     const s = surfaceOf(p);
-    const { surface: _surface, ...options } = p;
+    const { surface: _surface, theme, ...rest } = p;
+    const options = theme ? { ...rest, theme: themeName(need(), theme) } : rest;
     need().viewerConfigure(needViewer(s), JSON.stringify(options));
     s.state.options = { ...s.state.options, ...options };
     scheduleFrame(s, true);

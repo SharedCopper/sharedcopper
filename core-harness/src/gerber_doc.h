@@ -82,7 +82,7 @@ OPEN_LAYER* GerberLayer( int aId );
 OPEN_LAYER* GerberLayerOfSlot( int aSlot );
 
 /// The color a layer is drawn with on a light or dark canvas.
-KIGFX::COLOR4D GerberLayerColor( const OPEN_LAYER& aLayer, bool aLight );
+KIGFX::COLOR4D GerberLayerColor( const OPEN_LAYER& aLayer, const std::string& aTheme );
 
 /// An item as a polygon where it's drawn (KiCad's ConvertGerberToPolySet(), for one item).
 SHAPE_POLY_SET GerberItemPolygon( GERBER_DRAW_ITEM* aItem );
@@ -113,7 +113,7 @@ std::string GerberReread( int aLayer, const std::string& aOptions );
 ///   "color": "#rrggbb", "alpha", "ownColor": bool, "offset": [x, y], "rotation", "items", "clear": bool (it has clear
 ///   items), "bbox": [x, y, w, h] | null, "x2": bool, "mm": bool, "format": [integer, mantissa], "md5"?, "part"?,
 ///   "polarity"?: "negative", "messages": [strings], "missingApertures"?: "some" | "all"}], on top first
-std::string GerberLayersJson( bool aLight );
+std::string GerberLayersJson( const std::string& aTheme );
 
 /// The job file's: {"name", "revision", "size": [w, h] (nm), "copperLayers", "thickness" (nm), "finish",
 /// "files": [{"name", "function", "open": bool}]}, or null

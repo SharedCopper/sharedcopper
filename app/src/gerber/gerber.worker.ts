@@ -6,6 +6,7 @@
 
 /// <reference lib="webworker" />
 
+import { themeName } from "../canvas-colors";
 import { withSpokenErrors } from "../core-errors";
 import { fetchFontIndex, fontFetcher, installFontIndex } from "../fonts";
 import { Frames, newCanvas, type CanvasCore } from "../frames";
@@ -27,7 +28,8 @@ interface GerberCore extends CanvasCore {
 
   gerberOpen(name: string, data: Uint8Array, options: string): string;
   gerberReread(layer: number, options: string): string;
-  gerberLayers(light: boolean): string;
+  gerberLayers(theme: string): string;
+  addColorTheme(id: string, json: string): string;
   gerberJob(): string;
   gerberLists(): string;
   gerberInfo(layer: number): string;
@@ -53,7 +55,7 @@ interface GerberCore extends CanvasCore {
 let core: GerberCore | null = null;
 const canvas = newCanvas("board");
 /** What the page set on the viewer, for the next one (another renderer). */
-let options: GerberOptions = {};
+let options: Omit<GerberOptions, "theme"> & { theme?: string } = {};
 let selected: { layer: number; index: number } | null = null;
 let ruler = "null";
 let comparing = "null";
@@ -121,7 +123,7 @@ const handlers: { [T in Handled]: (p: RequestOf<T>) => Promise<ResponseOf<T>> | 
       (key) => (key ? c.viewerCreateGpu(0, width, height, key) : c.viewerCreate(0, width, height)),
       () => c.viewerGpuError(),
     );
-    if (theme) options.theme = theme;
+    if (theme) options.theme = themeName(c, theme);
     c.viewerConfigure(canvas.viewer, JSON.stringify(options));
     if (previous) {
       const { centerX, centerY, nmPerPixel: n } = previous;
@@ -156,7 +158,7 @@ const handlers: { [T in Handled]: (p: RequestOf<T>) => Promise<ResponseOf<T>> | 
   },
   "sharedcopper.gerber.v1.State"() {
     const c = need();
-    return { layers: JSON.parse(c.gerberLayers(options.theme === "light")), job: JSON.parse(c.gerberJob()) };
+    return { layers: JSON.parse(c.gerberLayers(options.theme ?? "dark")), job: JSON.parse(c.gerberJob()) };
   },
   "sharedcopper.gerber.v1.Reread"({ layer, drill }) {
     const r = JSON.parse(need().gerberReread(layer, JSON.stringify({ drill })));
@@ -185,8 +187,10 @@ const handlers: { [T in Handled]: (p: RequestOf<T>) => Promise<ResponseOf<T>> | 
     return JSON.parse(need().gerberInfo(layer));
   },
   "sharedcopper.gerber.v1.Configure"(p) {
-    options = { ...options, ...p };
-    if (canvas.viewer) need().viewerConfigure(canvas.viewer, JSON.stringify(p));
+    const { theme, ...rest } = p;
+    const change = theme ? { ...rest, theme: themeName(need(), theme) } : rest;
+    options = { ...options, ...change };
+    if (canvas.viewer) need().viewerConfigure(canvas.viewer, JSON.stringify(change));
     return changed();
   },
   "sharedcopper.gerber.v1.Pick"({ x, y, most }) {

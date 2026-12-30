@@ -20,7 +20,7 @@ area pcb: board-module-smoke asserts-smoke view3d-smoke view3d pcb-drawing-smoke
 area sch: library-tables-smoke library-tables library-editor-smoke library-editor footprint-editor-smoke footprint-editor browsers library-loop org-libraries project-files other-half sharing follow areas checks sch-history history merge-copy offline touch drawing-sheet-smoke drawing-sheet sch-groups-smoke sch-shapes-smoke sch-commands-smoke sheet-drawing design-blocks-smoke design-blocks project-sync-smoke project-sync-oracle project-sync pin-swap-smoke pin-swap cvpcb-smoke cvpcb sch-decoupling-smoke sch-decoupling fields-table-smoke fields-table sch-symbols-smoke sch-symbols sch-setup-smoke sch-setup sch-find-smoke sch-find sch-exports-smoke sch-exports sch-collab-smoke sch-collab project schview
 area gerber: gerber-smoke gerbers
 area corpus: convert convert-test sch m0 plotrefs
-area service: jobs load-errors router metrics loading image deploy
+area service: jobs load-errors router metrics catalog themes loading image deploy
 
 # app: the viewer in two browsers, a minute: a wasm module that won't start shows here
 always: *-smoke jobs app image deploy
@@ -91,6 +91,16 @@ server/src/library-session.ts -> library-editor footprint-editor drawing-sheet
 server/src/owned-library-docs.ts -> library-editor footprint-editor library-tables org-libraries
 server/test/jobs-test-worker.ts -> jobs metrics
 server/test/metrics-test.ts -> metrics
+server/test/catalog-test.ts -> catalog
+server/src/catalog.ts -> catalog themes
+app/test/fake-catalog.mjs -> themes
+app/test/themes.mjs -> themes
+scripts/themes-test.sh -> themes
+app/src/color-theme.ts -> catalog themes
+app/src/theme.ts -> themes gerbers library-editor app
+app/src/theme-dialog.* -> themes
+app/src/canvas-colors.ts -> themes gerbers
+core-harness/src/color_themes.* -> themes gerber-smoke
 server/test/model-glb-test.ts -> view3d
 server/src/model-glb.ts -> view3d
 server/src/model-worker.ts -> view3d

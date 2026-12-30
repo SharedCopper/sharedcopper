@@ -208,7 +208,7 @@ async function openLibrary<Row extends PartRow>(lib: LibraryPage<Row>, own: Retu
   // ---- The canvas
   const themes = new ThemeController();
   const stage = $("stage");
-  const themed = () => (stage.dataset.theme = lib.theme(themes.resolved));
+  const themed = () => themes.dress(stage, lib.canvas);
   themed();
   let overlay: Overlay | null = null;
   let follow: Follow | null = null;
@@ -226,11 +226,11 @@ async function openLibrary<Row extends PartRow>(lib: LibraryPage<Row>, own: Retu
     },
     savedRenderer(),
     kind.surface,
-    lib.theme(themes.resolved),
+    themes.look(lib.canvas).theme,
   );
   themes.subscribe(() => {
     themed();
-    void client.request("sharedcopper.viewer.v1.Configure", { surface: kind.surface, theme: lib.theme(themes.resolved) }).catch((e) => status(String(e)));
+    void client.request("sharedcopper.viewer.v1.Configure", { surface: kind.surface, theme: themes.look(lib.canvas).theme }).catch((e) => status(String(e)));
   });
   void themes.hydrate();
 

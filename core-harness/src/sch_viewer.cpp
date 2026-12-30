@@ -156,7 +156,7 @@ struct SCH_VIEWER
     bool dimDerived = true;
 
     bool    printing = false;
-    bool    darkTheme = false;
+    std::string theme = "light";
     /// eeschema's "mark simulation exclusions" (an editor-only overlay), as it was before print mode
     std::optional<bool> markSimExclusions;
     bool    showSheet = true;
@@ -233,7 +233,7 @@ void applySymbolRenderSettings( SCH_VIEWER& aViewer )
     SCH_RENDER_SETTINGS* rs = aViewer.painter->GetSettings();
     LIB_SYMBOL*          symbol = SHAREDCOPPER::SymLibSymbol( aViewer.symLib, aViewer.symbol );
 
-    rs->LoadColors( SHAREDCOPPER::SchColorSettings( aViewer.darkTheme && !aViewer.printing ) );
+    rs->LoadColors( SHAREDCOPPER::SchColorSettings( aViewer.printing ? "light" : aViewer.theme ) );
     rs->m_IsSymbolEditor = true;
     rs->m_ShowUnit = aViewer.unit;
     rs->m_ShowBodyStyle = aViewer.bodyStyle;
@@ -307,7 +307,7 @@ void applyRenderSettings( SCH_VIEWER& aViewer )
     const SCHEMATIC_SETTINGS& settings = aViewer.sch->Settings();
     EESCHEMA_SETTINGS*        cfg = GetAppSettings<EESCHEMA_SETTINGS>( "eeschema" );
 
-    rs->LoadColors( SHAREDCOPPER::SchColorSettings( aViewer.darkTheme && !aViewer.printing ) );
+    rs->LoadColors( SHAREDCOPPER::SchColorSettings( aViewer.printing ? "light" : aViewer.theme ) );
 
     rs->SetDefaultPenWidth( settings.m_DefaultLineWidth );
     rs->m_LabelSizeRatio = settings.m_LabelSizeRatio;
@@ -1613,11 +1613,11 @@ void SHAREDCOPPER::SchViewerConfigure( int aViewer, const std::string& aJson )
 
     if( j.contains( "theme" ) && j["theme"].is_string() )
     {
-        const bool wantDark = j["theme"].get<std::string>() == "dark";
+        const std::string theme = j["theme"].get<std::string>();
 
-        if( wantDark != v->darkTheme )
+        if( theme != v->theme )
         {
-            v->darkTheme = wantDark;
+            v->theme = theme;
             applyRenderSettings( *v );
             redisplay = true;
         }

@@ -30,7 +30,7 @@ export function symbolPage({ client, status }: PageDeps): LibraryPage<LibSymbolR
     editor: "Symbol editor",
     session: "symbols",
     kind,
-    theme: (t) => t.schematic,
+    canvas: "schematic",
     async kicad(name) {
       const { symbols } = await kicadLibrary<{ symbols: Record<string, string> }>("symlib", "symbol", name);
       return { files: Object.fromEntries(Object.entries(symbols).map(([n, text]) => [`${n}.kicad_sym`, text])), folder: true };

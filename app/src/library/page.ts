@@ -8,7 +8,7 @@ import type { ChooseFootprint } from "../collab/footprint-chooser";
 import type { CollabSession } from "../collab/session";
 import type { LibraryPageKind } from "../repo-urls";
 import type { Editor } from "../shortcuts-overlay";
-import type { CanvasTheme, ResolvedThemes, ThemeController } from "../theme";
+import type { CanvasKind, ThemeController } from "../theme";
 import type { BoardView } from "../view";
 import type { LibraryEditor, PartKind, PartRow } from "./editor";
 
@@ -57,7 +57,7 @@ export interface LibraryPage<Row extends PartRow> {
   readonly editor: Editor;
   readonly session: "symbols" | "footprints";
   readonly kind: PartKind<Row>;
-  theme(themes: ResolvedThemes): CanvasTheme;
+  canvas: CanvasKind;
   /** Open the library in the core: the document's save, or one of KiCad's libraries, which @a kicad fetches (its
    *  message says which there isn't). Its parts, and the board that draws them (0: none, it has a canvas of its own). */
   open(from: { save: string } | { kicad: unknown }): Promise<{ rows: Row[]; board: number }>;

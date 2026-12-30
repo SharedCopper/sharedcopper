@@ -13,7 +13,7 @@
 
 import { edgePan } from "./auto-pan";
 import type { CoreClient } from "./client";
-import type { Camera, CameraOp, CanvasTheme, FrameEvent, HitItem, LayerInfo, Renderer, Surface } from "./protocol";
+import type { Camera, CameraOp, CanvasColors, CanvasTheme, FrameEvent, HitItem, LayerInfo, Renderer, Surface } from "./protocol";
 import { TouchGestures, type Spot, type TouchDrag } from "./touch";
 
 /** What a left drag does once it passes the drag threshold (ToolHandler.dragStart). */
@@ -188,7 +188,7 @@ export class BoardView {
     callbacks: ViewCallbacks = {},
     renderer: Renderer = "cairo",
     surface: Surface = "board",
-    theme?: CanvasTheme,
+    theme?: CanvasTheme | CanvasColors,
   ) {
     const view = new BoardView(client, host, callbacks, surface);
     view.board = board;
@@ -234,7 +234,7 @@ export class BoardView {
     return p;
   }
 
-  private async attachViewer(renderer: Renderer, theme?: CanvasTheme) {
+  private async attachViewer(renderer: Renderer, theme?: CanvasTheme | CanvasColors) {
     const { w, h } = this.pixelSize();
     this.size = { w, h };
     const res = await this.client.request("sharedcopper.viewer.v1.Attach", {

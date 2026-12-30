@@ -80,7 +80,15 @@
   margin-top: 12px;
 }
 
-.theme-grid + .switch-row {
+.theme-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin-top: 12px;
+}
+
+:is(.theme-grid, .theme-more) + .switch-row {
   margin-top: 16px;
 }
 

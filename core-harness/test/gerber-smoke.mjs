@@ -30,7 +30,7 @@ const demo = `${kicad}/demos/tiny_tapeout/pcba/gerber/v0p9p4/`;
 const qa = `${kicad}/qa/data/gerbview/`;
 const open = (name, bytes, options = {}) => J(core.gerberOpen(name, new Uint8Array(bytes), S(options)));
 const openFile = (path) => open(path.split("/").pop(), readFileSync(path));
-const layers = () => J(core.gerberLayers(false));
+const layers = () => J(core.gerberLayers("dark"));
 
 const W = 900;
 const H = 600;
@@ -251,6 +251,26 @@ if (oracle) {
   const [b] = openFile(`${demo}tinytapeout-demo-In2_Cu.gbr`).opened;
   const mine = J(core.gerberCompare(v, S({ from: a, to: b, align: true })));
   check("kicad-cli's difference", near(mine.added, theirs.additions.area, 1e-6) && near(mine.removed, theirs.removals.area, 1e-6) && near(mine.same, theirs.overlap.area, 1e-5), { mine, theirs });
+}
+
+// A person's own color theme (color_themes.h): the layers' colors and the canvas are its, and the rest KiCad's
+{
+  core.gerberCloseAll();
+  openFile(`${demo}tinytapeout-demo-F_Cu.gbr`);
+  openFile(`${demo}tinytapeout-demo-B_Cu.gbr`);
+  const colorsIn = (theme) => J(core.gerberLayers(theme)).map((l) => l.color.slice(0, 7)).sort();
+  const theme = S({ meta: { name: "Mine", version: 5 }, board: { background: "rgb(1, 2, 60)", copper: { f: "rgb(10, 200, 30)" } } });
+  const kept = colorsIn("dark");
+  const taken = [core.addColorTheme("mine-1", theme), core.addColorTheme("mine-1", theme), core.addColorTheme("Mine 1", theme), core.addColorTheme("mine-2", "[")];
+  conf({ theme: "own:mine-1" });
+  check("an own color theme", taken.slice(0, 2).join("") === "" && taken[2] && taken[3] && colorsIn("own:mine-1").includes("#0ac81e") && colorsIn("own:mine-1").filter((c) => kept.includes(c)).length === 1 && at(draw(), 2, 2) === "#01023c", {
+    taken,
+    kept,
+    own: colorsIn("own:mine-1"),
+    canvas: at(draw(), 2, 2),
+  });
+  conf({ theme: "dark" });
+  check("and one that isn't there is KiCad's", S(colorsIn("own:nobody")) === S(kept));
 }
 
 console.error(failed ? `${failed} FAILED` : "all ok");

@@ -10,7 +10,8 @@ import type { ConnectedApp, Me, Settings, SignInMethods } from "../account-types
 import { personalKind, setPersonalKind } from "../thumbnail";
 import { PERSONAL_KINDS, THUMBNAIL_HINTS, THUMBNAIL_LABELS, type PersonalKind } from "../thumbnail-kinds";
 import { toolPointersOffered } from "../pointers/pointer";
-import { isSyncedToSystem, loadThemePrefs, saveThemePrefs, withSystemSync, type CanvasThemeMode, type ThemePrefs } from "../theme";
+import { ThemeController, withSystemSync, type CanvasThemeMode, type ThemePrefs } from "../theme";
+import { openThemesDialog, themesInUse } from "../theme-dialog";
 import { agentReviewControl } from "./agent-review";
 import { authClient } from "./auth-client";
 import { calendar, dayOf, endOfDay, lastWholeDay } from "./calendar";
@@ -193,27 +194,27 @@ export async function settingsPage(main: HTMLElement, me: Me) {
   );
 
   // ---- Appearance: editor themes + project list thumbnails
-  let themePrefs: ThemePrefs = await loadThemePrefs();
+  const themes = new ThemeController();
+  await themes.hydrate();
   const themeStatus = statusLine();
-  const applyThemePrefs = async (next: ThemePrefs) => {
-    themePrefs = next;
-    pcbTheme.set(next.pcb);
-    schTheme.set(next.schematic);
-    syncBoth.set(isSyncedToSystem(next));
-    pointers.set(next.toolPointers);
+  const setThemes = async (change: Partial<ThemePrefs>) => {
     try {
-      await saveThemePrefs(next);
+      await themes.set(change);
       themeStatus.set("Saved.");
     } catch (err) {
       themeStatus.set(`Not saved: ${(err as Error).message}`, true);
     }
   };
-  const syncBoth = toggle("Sync both editors to system light/dark mode", isSyncedToSystem(themePrefs), (on) => {
-    void applyThemePrefs({ ...themePrefs, ...withSystemSync(on) });
+  const inUse = h("span", { className: "muted small", text: themesInUse(themes) });
+  themes.subscribe((_, prefs) => {
+    pcbTheme.set(prefs.pcb);
+    schTheme.set(prefs.schematic);
+    syncBoth.set(themes.syncedToSystem);
+    pointers.set(prefs.toolPointers);
+    inUse.textContent = themesInUse(themes);
   });
-  const pointers = toggle("Tool pointers: show the active tool on the pointer", themePrefs.toolPointers, (on) => {
-    void applyThemePrefs({ ...themePrefs, toolPointers: on });
-  });
+  const syncBoth = toggle("Sync both editors to system light/dark mode", themes.syncedToSystem, (on) => void setThemes(withSystemSync(on)));
+  const pointers = toggle("Tool pointers: show the active tool on the pointer", themes.current.toolPointers, (on) => void setThemes({ toolPointers: on }));
   const pcbTheme = segmented<CanvasThemeMode>(
     "PCB editor theme",
     [
@@ -221,8 +222,8 @@ export async function settingsPage(main: HTMLElement, me: Me) {
       { value: "light", label: "Light (brightfield)" },
       { value: "system", label: "System" },
     ],
-    themePrefs.pcb,
-    (v) => void applyThemePrefs({ ...themePrefs, pcb: v }),
+    themes.current.pcb,
+    (v) => void setThemes({ pcb: v }),
   );
   const schTheme = segmented<CanvasThemeMode>(
     "Schematic editor theme",
@@ -231,8 +232,8 @@ export async function settingsPage(main: HTMLElement, me: Me) {
       { value: "dark", label: "Dark (darkfield)" },
       { value: "system", label: "System" },
     ],
-    themePrefs.schematic,
-    (v) => void applyThemePrefs({ ...themePrefs, schematic: v }),
+    themes.current.schematic,
+    (v) => void setThemes({ schematic: v }),
   );
 
   const mine = await personalKind();
@@ -268,6 +269,7 @@ export async function settingsPage(main: HTMLElement, me: Me) {
           h("div", { className: "field" }, h("span", { text: "PCB editor" }), pcbTheme.el),
           h("div", { className: "field" }, h("span", { text: "Schematic editor" }), schTheme.el),
         ),
+        h("div", { className: "theme-more" }, h("button", { type: "button", className: "quiet-btn", text: "Color themes…", "aria-haspopup": "dialog", onclick: () => openThemesDialog(themes) }), inUse),
         toolPointersOffered() && pointers.el,
         themeStatus.el,
       ),

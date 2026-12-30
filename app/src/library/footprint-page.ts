@@ -29,7 +29,7 @@ export function footprintPage({ client }: PageDeps): LibraryPage<LibFootprintRow
     editor: "Footprint editor",
     session: "footprints",
     kind,
-    theme: (t) => t.pcb,
+    canvas: "pcb",
     async kicad(name) {
       const { footprints } = await kicadLibrary<{ footprints: Record<string, string> }>("fplib", "footprint", name);
       return { files: Object.fromEntries(Object.entries(footprints).map(([n, text]) => [`${n}.kicad_mod`, text])) };

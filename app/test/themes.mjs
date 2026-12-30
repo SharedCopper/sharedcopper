@@ -14,6 +14,12 @@
 //   T6  PCB opacity quick buttons in Display panel: Opaque starts pressed; clicking Translucent
 //       sets tasteful opacities (pads 90% > tracks 75% > zones 45%) and updates the rendered board;
 //       nudging a slider clears both active states; clicking Opaque restores 100% on all sliders.
+//   T7  Color Themes: the catalog's themes, each with a small board and sheet in its colors; choosing one draws the
+//       canvas with it at once (its background, its layers' swatches), and only that canvas
+//   T8  It's there after a reload, before the account answers too, and in the Gerber viewer; Light goes back
+//   T9  A theme from a file: added, used, removed (its canvas goes back); what isn't a theme is refused; the settings
+//       page has the same dialog
+//   T10 A phone; and without the catalog the rest still works, with a way to try again
 //
 //   node themes.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist>
 //                   --demos <kicad demos dir> --out <dir> [--renderer cairo|webgpu] [--port 8779]
@@ -24,6 +30,7 @@ import { createRequire } from "node:module";
 import { WEBGPU_FLAGS } from "./webgpu-flags.mjs";
 import { TEST_ORG, signedIn, withTestAccount } from "../../server/test/test-org.ts";
 import { passed } from "./step-passed.mjs";
+import { fakeCatalog } from "./fake-catalog.mjs";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
 
@@ -59,10 +66,21 @@ const picFiles = await walk(join(demos, "pic_programmer"));
 const zipPath = join(out, "pic_programmer.zip");
 await writeFile(zipPath, zipSync(Object.fromEntries(Object.entries(picFiles).map(([p, d]) => [`pic_programmer/${p}`, d]))));
 
+const color = (r, g, b) => `rgb(${r}, ${g}, ${b})`;
+const colorTheme = (name, sections) => new TextEncoder().encode(JSON.stringify({ meta: { name, version: 5 }, ...sections }));
+const duskFile = colorTheme("Dusk", {
+  board: { background: color(40, 20, 60), copper: { f: color(250, 120, 10), b: color(10, 200, 220) }, f_silks: color(255, 255, 255) },
+  schematic: { background: color(255, 230, 200), wire: color(200, 0, 100) },
+});
+const catalog = await fakeCatalog([
+  { identifier: "org.example.dusk", type: "colortheme", name: "Dusk", zip: zipSync({ "colors/dusk.json": duskFile }) },
+  { identifier: "org.example.paper", type: "colortheme", name: "Paper", zip: zipSync({ "colors/paper.json": colorTheme("Paper (Schematic only)", { schematic: { background: color(230, 240, 255) } }) }) },
+]);
+
 const serverLog = [];
 const server = spawn(
   process.execPath,
-  withTestAccount([serverPath, "--core", opt("core"), "--fonts", opt("fonts"), "--app", opt("app"), "--port", String(port), "--data", dataDir]),
+  withTestAccount([serverPath, "--core", opt("core"), "--fonts", opt("fonts"), "--app", opt("app"), "--port", String(port), "--data", dataDir, "--catalog", catalog.url]),
   { stdio: ["ignore", "pipe", "pipe"] },
 );
 server.stdout.on("data", (d) => serverLog.push(String(d)));
@@ -320,6 +338,151 @@ try {
     });
   }
 
+  const openThemes = async (p) => {
+    await p.click("#settings-btn");
+    await p.click("#color-themes");
+    await p.getByRole("dialog", { name: "Color Themes" }).waitFor();
+  };
+  const canvasOf = (p, name, kind) => p.getByRole("button", { name: `${name} for the ${kind}`, exact: true });
+  const pressed = (p, name, kind) => canvasOf(p, name, kind).getAttribute("aria-pressed");
+  const fill = (p, name, kind) => canvasOf(p, name, kind).evaluate((b) => b.querySelector("path").getAttribute("fill"));
+
+  // T7: the catalog's themes
+  {
+    await page.click('#view-switch button[data-mode="split"]');
+    await openThemes(page);
+    const defaults = [await pressed(page, "Dark", "PCB"), await pressed(page, "Light", "schematic"), await pressed(page, "Light", "PCB")];
+    await canvasOf(page, "Dusk", "PCB").waitFor({ timeout: 20000 });
+    await page.screenshot({ path: join(out, "t7-dialog.png") });
+    const previews = [await fill(page, "Dusk", "PCB"), await fill(page, "Dusk", "schematic"), await fill(page, "Paper", "schematic")];
+    const paperPcb = await canvasOf(page, "Paper", "PCB").count();
+    const by = await page.locator('.theme-card:has-text("Dusk") a').getAttribute("href");
+    await canvasOf(page, "Dusk", "PCB").click();
+    await page.waitForTimeout(500);
+    const first = { pcb: await cornerRgb(page, "board"), sch: await cornerRgb(page, "sch"), on: await pressed(page, "Dusk", "PCB"), said: await page.textContent(".themes-status") };
+    await canvasOf(page, "Paper", "schematic").click();
+    await page.waitForTimeout(500);
+    const second = { pcb: await cornerRgb(page, "board"), sch: await cornerRgb(page, "sch") };
+    await page.keyboard.press("Escape");
+    const state = await page.evaluate(async () => {
+      const { layers } = await window.sharedcopper.client.request("sharedcopper.viewer.v1.Layers", {});
+      return {
+        fcu: layers.find((l) => l.canonical === "F.Cu")?.color,
+        bcu: layers.find((l) => l.canonical === "B.Cu")?.color,
+        // (Left out of the theme: KiCad's)
+        mask: layers.find((l) => l.canonical === "F.Mask")?.color,
+        stage: getComputedStyle(document.getElementById("stage")).backgroundColor,
+        light: [document.getElementById("stage").dataset.theme, document.getElementById("sch-stage").dataset.theme],
+        inUse: document.getElementById("color-themes-in-use").textContent,
+      };
+    });
+    await page.screenshot({ path: join(out, "t7-dusk.png") });
+    step({
+      name: "T7 the catalog's color themes: each with its colors, and a click draws that canvas with it",
+      ok: defaults.join() === "true,true,false" && previews.join() === "#28143c,#ffe6c8,#e6f0ff" && paperPcb === 0 && by === "https://org.example.dusk.example" &&
+        isNear(first.pcb, [40, 20, 60], 4) && isNear(first.sch, [245, 244, 239], 4) && first.on === "true" && first.said === "PCB: Dusk" &&
+        isNear(second.pcb, [40, 20, 60], 4) && isNear(second.sch, [230, 240, 255], 4) &&
+        state.fcu === "#fa780aff" && state.bcu === "#0ac8dcff" && state.stage === "rgb(40, 20, 60)" && state.light.join() === "dark,light" &&
+        state.inUse === "PCB: Dusk · Schematic: Paper" && !errors.length,
+      defaults, previews, paperPcb, by, first, second, state, errors,
+    });
+  }
+
+  // T8: kept
+  {
+    await page.waitForTimeout(1500); // (the account's copy is saved after a moment)
+    await page.reload();
+    const early = await page.evaluate(() => document.getElementById("stage")?.style.background ?? "");
+    await page.waitForFunction(() => window.sharedcopper?.collab?.display && window.sharedcopper?.project, null, { timeout: 120000 });
+    await page.waitForTimeout(500);
+    const kept = { pcb: await cornerRgb(page, "board"), sch: await cornerRgb(page, "sch") };
+    // Another browser of theirs
+    const other = await browser.newContext(signedIn({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 }));
+    const theirs = await other.newPage();
+    await theirs.goto(projectUrl);
+    await theirs.waitForFunction(() => window.sharedcopper?.collab?.display && window.sharedcopper?.project, null, { timeout: 120000 });
+    await theirs.waitForTimeout(1000);
+    const elsewhere = { pcb: await cornerRgb(theirs, "board"), sch: await cornerRgb(theirs, "sch") };
+    await other.close();
+    const gerbers = await ctx.newPage();
+    await gerbers.goto(`${base}/gerbers?renderer=${renderer}`);
+    const stage = await gerbers.evaluate(() => getComputedStyle(document.getElementById("stage")).backgroundColor);
+    await gerbers.close();
+    await page.click("#settings-btn");
+    const none = await page.getByRole("radiogroup", { name: "PCB canvas theme" }).locator('[aria-checked="true"]').count();
+    await page.getByRole("radiogroup", { name: "PCB canvas theme" }).getByRole("radio", { name: "Light" }).click();
+    await page.waitForTimeout(500);
+    const back = { pcb: await cornerRgb(page, "board"), sch: await cornerRgb(page, "sch"), inUse: await page.textContent("#color-themes-in-use") };
+    const own = await page.evaluate(() => window.sharedcopper.themes.ownThemes.map((t) => t.name));
+    await page.keyboard.press("Escape");
+    step({
+      name: "T8 a color theme is there after a reload, in another browser, and in the Gerber viewer; Light goes back",
+      ok: early.includes("40, 20, 60") && isNear(kept.pcb, [40, 20, 60], 4) && isNear(kept.sch, [230, 240, 255], 4) &&
+        isNear(elsewhere.pcb, [40, 20, 60], 4) && isNear(elsewhere.sch, [230, 240, 255], 4) && stage === "rgb(40, 20, 60)" &&
+        none === 0 && isNear(back.pcb, [246, 246, 243]) && isNear(back.sch, [230, 240, 255], 4) && back.inUse === "Schematic: Paper" && own.join() === "Paper",
+      early, kept, elsewhere, stage, none, back, own,
+    });
+  }
+
+  // T9: from a file, on the settings page too
+  {
+    await openThemes(page);
+    const mine = colorTheme("Mine", { board: { background: color(5, 60, 5) } });
+    await page.setInputFiles('.themes-add input[type="file"]', { name: "mine.json", mimeType: "application/json", buffer: Buffer.from(mine) });
+    await canvasOf(page, "Mine", "PCB").waitFor();
+    const said = await page.textContent(".themes-status");
+    await canvasOf(page, "Mine", "PCB").click();
+    await page.waitForTimeout(500);
+    const pcb = await cornerRgb(page, "board");
+    await page.setInputFiles('.themes-add input[type="file"]', { name: "notes.json", mimeType: "application/json", buffer: Buffer.from("[1]") });
+    await page.waitForFunction(() => document.querySelector(".themes-status.is-wrong"));
+    const refused = await page.textContent(".themes-status");
+    await page.waitForTimeout(1500);
+    const settings = await ctx.newPage();
+    await settings.goto(`${base}/settings`);
+    await settings.getByRole("button", { name: "Color themes…" }).click();
+    await canvasOf(settings, "Mine", "PCB").waitFor();
+    const there = await pressed(settings, "Mine", "PCB");
+    await settings.screenshot({ path: join(out, "t9-settings.png") });
+    await settings.getByRole("button", { name: "Remove…" }).click();
+    await settings.getByRole("button", { name: "Remove", exact: true }).click();
+    await canvasOf(settings, "Mine", "PCB").waitFor({ state: "detached" });
+    await settings.close();
+    await page.waitForTimeout(500);
+    const removed = { pcb: await cornerRgb(page, "board"), card: await canvasOf(page, "Mine", "PCB").count() };
+    await page.keyboard.press("Escape");
+    step({
+      name: "T9 a theme from a file: used, on the settings page too, and removed; what isn't one is refused",
+      ok: said === "Mine added." && isNear(pcb, [5, 60, 5], 4) && /"notes\.json" has no colors/.test(refused) && there === "true" && isNear(removed.pcb, [0, 16, 35], 4) && removed.card === 0,
+      said, pcb, refused, there, removed,
+    });
+  }
+
+  // T10: a phone, without the catalog
+  {
+    const phone = await browser.newContext(signedIn({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }));
+    const p = await phone.newPage();
+    let blocked = true;
+    await p.route("**/api/catalog/themes", (r) => (blocked ? r.fulfill({ status: 502, contentType: "application/json", body: JSON.stringify({ error: "KiCad's catalog can't be reached. Try again in a few minutes." }) }) : r.continue()));
+    await p.goto(projectUrl);
+    await p.waitForFunction(() => window.sharedcopper?.collab?.display, null, { timeout: 120000 });
+    await p.evaluate(() => document.getElementById("color-themes").click());
+    const again = p.getByRole("button", { name: "Try again" });
+    await again.waitFor();
+    const note = await p.textContent(".themes-note");
+    const dark = await canvasOf(p, "Dark", "PCB").count();
+    blocked = false;
+    await again.click();
+    await canvasOf(p, "Dusk", "PCB").waitFor();
+    const fit = await p.evaluate(() => {
+      const d = document.querySelector(".themes-dialog");
+      return { wide: d.scrollWidth <= d.clientWidth, cut: [...d.querySelectorAll("button, a")].filter((e) => e.offsetParent && e.getBoundingClientRect().right > innerWidth + 1).length };
+    });
+    await p.screenshot({ path: join(out, "t10-phone.png") });
+    await phone.close();
+    step({ name: "T10 a phone; without the catalog the rest is there, and it can be tried again", ok: /can't be reached/.test(note) && dark === 1 && fit.wide && fit.cut === 0, note, dark, fit });
+  }
+
   await ctx.close();
 } catch (e) {
   step({ name: "exception", ok: false, error: String(e?.stack ?? e) });
@@ -330,6 +493,7 @@ await writeFile(join(out, `results-${renderer}.json`), JSON.stringify(result, nu
 await writeFile(join(out, `console-${renderer}.txt`), logs.join("\n"));
 await writeFile(join(out, `server-${renderer}.log`), serverLog.join(""));
 await browser.close();
+catalog.close();
 server.kill();
 console.error(`themes test (${renderer}): ${result.ok ? "all steps passed" : "FAILED"}`);
 process.exit(result.ok ? 0 : 1);

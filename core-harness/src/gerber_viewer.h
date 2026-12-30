@@ -34,7 +34,7 @@ const uint8_t* GerberViewerPixels( int aViewer );
 std::string    GerberViewerFrameStats( int aViewer );
 
 /// How the layers are drawn, every key optional (gerbview's display options and layer settings):
-///   "theme": "dark" | "light", "background": "#rrggbb", "antialias": "none" | "fast" | "good"
+///   "theme": "dark" | "light" | "own:<id>" (color_themes.h), "background": "#rrggbb", "antialias": "none" | "fast" | "good"
 ///   "fillFlashes", "fillLines", "fillRegions": bool   off: outlines only
 ///   "showClear": bool      draw what clear items take away, in a color of its own
 ///   "dcodes": bool         the D-code of each item, when it's large enough to read

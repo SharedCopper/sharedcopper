@@ -128,7 +128,7 @@ struct VIEWER
     /// The history's visual diff (ViewerShowDiff), or null
     std::shared_ptr<KIGFX::VIEW_OVERLAY> diff;
     COLOR_SETTINGS*                     colors = nullptr;
-    bool                                lightTheme = false;
+    std::string                         theme = "dark";
     COLOR4D                             background;
     bool                                customBackground = false;
     int                                 isolated = -1;
@@ -645,7 +645,7 @@ void applyVisibility( VIEWER& aViewer )
 /// The colour theme pcbnew's canvas would use without a frame (PCB_DRAW_PANEL_GAL::UpdateColors).
 void loadColors( VIEWER& aViewer )
 {
-    aViewer.colors = SHAREDCOPPER::PcbColorSettings( aViewer.lightTheme );
+    aViewer.colors = SHAREDCOPPER::PcbColorSettings( aViewer.theme );
 
     auto* rs = static_cast<PCB_RENDER_SETTINGS*>( aViewer.painter->GetSettings() );
     rs->LoadColors( aViewer.colors );
@@ -1287,11 +1287,11 @@ void SHAREDCOPPER::ViewerConfigure( int aViewer, const std::string& aJson )
 
     if( j.contains( "theme" ) && j["theme"].is_string() )
     {
-        const bool wantLight = j["theme"].get<std::string>() == "light";
+        const std::string theme = j["theme"].get<std::string>();
 
-        if( wantLight != v->lightTheme )
+        if( theme != v->theme )
         {
-            v->lightTheme = wantLight;
+            v->theme = theme;
             themeChanged = true;
             recolour = true;
             ratsnestColours = true;

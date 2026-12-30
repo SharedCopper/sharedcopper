@@ -26,6 +26,8 @@
 //                                              served at /symlib/ (index.json, libs/<Library>.json)
 //   TEMPLATES_DIR / --templates                KiCad's project templates, bundled (scripts/templates/): GET /api/templates
 //                                              (its index.json), /api/templates/images/<file>, /api/templates/sheets/<file>
+//   KICAD_CATALOG / --catalog                  KiCad's catalog of color themes, libraries, and plugins (catalog.ts;
+//                                              default: the KiCad team's): the URL of its repository.json, or "off"
 //   MODELS_LOCK                 ../../models.lock  KiCad's 3D model library (kicad-packages3D) for the git
 //                                              renders' 3D views (models.ts), with kicad-web-models in
 //                                              CORE_DIR and a data dir: files fetched as boards name them
@@ -194,7 +196,7 @@ import { Thumbnails } from "./thumbnails.ts";
 import { ContinuousChecks } from "./checks.ts";
 import { FabricationFiles } from "./fabrication.ts";
 import type { ProjectFiles } from "../../app/src/account-types.ts";
-import { USER_VIEW_KEYS } from "../../app/src/viewstate-keys.ts";
+import { USER_VIEW_KEYS, viewStateKB } from "../../app/src/viewstate-keys.ts";
 import { isPersonalKind, isThumbnailKind, THUMBNAIL_IMAGE_MAX_BYTES } from "../../app/src/thumbnail-kinds.ts";
 import { GitHubApp, MirrorConfigError, MirrorSecrets, MirrorService } from "./git-mirror.ts";
 import { githubWebhook, readWebhookSecret } from "./github-webhook.ts";
@@ -210,6 +212,7 @@ import { copiedFiles } from "./copy-project.ts";
 import { theirChanges } from "./merge.ts";
 import { emptyProjectFiles, projectName } from "./new-project.ts";
 import { Templates } from "./templates.ts";
+import { Catalog, catalogRoute, KICAD_CATALOG } from "./catalog.ts";
 import { libraryDocId, libraryOf, ownedLibraryDocId, parseLibraryDoc, parseOwnedLibraryDoc, type OwnerKind } from "./library-docs.ts";
 import { OwnedLibraries } from "./owned-libs.ts";
 import { OwnedLibraryDocs, type OwnedLibraryDocsOptions } from "./owned-library-docs.ts";
@@ -250,6 +253,7 @@ const { values } = parseArgs({
     fplib: { type: "string" },
     symlib: { type: "string" },
     templates: { type: "string" },
+    catalog: { type: "string" },
     port: { type: "string" },
     host: { type: "string" },
     data: { type: "string" },
@@ -272,6 +276,7 @@ const cfg = {
   fplibDir: values.fplib ?? env.FPLIB_DIR,
   symlibDir: values.symlib ?? env.SYMLIB_DIR,
   templatesDir: values.templates ?? env.TEMPLATES_DIR,
+  catalog: values.catalog ?? env.KICAD_CATALOG ?? KICAD_CATALOG,
   dataDir: values.data ?? env.DATA_DIR,
   allowedHosts: (values["allowed-hosts"] ?? env.ALLOWED_HOSTS ?? "")
     .split(",")
@@ -326,6 +331,8 @@ const coreOptions = {
   symlibDir: cfg.symlibDir ? resolve(cfg.symlibDir) : undefined,
 };
 const templates = cfg.templatesDir ? new Templates(resolve(cfg.templatesDir)) : null;
+if (cfg.catalog !== "off" && !/^https?:\/\/[^/]/.test(cfg.catalog)) throw new Error(`KICAD_CATALOG must be an http(s) URL, or "off" (got ${JSON.stringify(cfg.catalog)})`);
+const catalog = cfg.dataDir && cfg.catalog !== "off" ? new Catalog(cfg.catalog, join(resolve(cfg.dataDir), "catalog")) : null;
 const appDir = cfg.appDir ? resolve(cfg.appDir) : undefined;
 // Pages link to /source; a server serving them without both values cannot say what it runs
 const sourceUrl = cfg.source && cfg.revision ? `${cfg.source}/tree/${cfg.revision}` : null;
@@ -2291,7 +2298,7 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
 /**
  * GET/PUT /api/viewstate/<key>: the signed-in user's own view of a board (<key>: its id) or a project
  * ("project:<id>"), or of every list ("lists": their thumbnails' kind): app/src/viewstate.ts, which keeps it in the
- * browser when signed out. JSON, at most 64 KB; a document they can't read is a 404.
+ * browser when signed out. JSON, at most 64 KB (viewStateKB()); a document they can't read is a 404.
  */
 async function viewStateApi(req: IncomingMessage, res: ServerResponse, parts: string[]) {
   if (!accounts || !db) return json(res, 400, { error: "this server has no data dir; accounts are off" });
@@ -2303,7 +2310,7 @@ async function viewStateApi(req: IncomingMessage, res: ServerResponse, parts: st
   if (!USER_VIEW_KEYS.has(key)) await allowed(req, docRepoId(docId), "read", key.startsWith("project:") ? "project" : "board");
   if (req.method === "GET") return json(res, 200, { state: (await accounts.viewState(viewer.userId, key)) ?? null });
   if (req.method === "PUT") {
-    const body = await readJson(req, 64);
+    const body = await readJson(req, viewStateKB(key));
     if (!body.state || typeof body.state !== "object" || Array.isArray(body.state)) throw bad(400, "send {state: {...}}");
     await accounts.setViewState(viewer.userId, key, body.state);
     res.writeHead(204, { ...isolation, ...cacheHeaders("private") });
@@ -2459,6 +2466,10 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     if (req.method === "GET" && parts.length === 2) return json(res, 200, templates.index);
     if (req.method === "GET" && (parts[2] === "images" || parts[2] === "sheets") && parts.length === 4 && sendFile(req, res, join(templates.dir, parts[2]), parts[3], "shared")) return;
     return json(res, 404, { error: "not found" });
+  }
+  if (parts[0] === "api" && parts[1] === "catalog") {
+    if (!catalog) return json(res, 404, { error: "this server doesn't use KiCad's catalog" });
+    return catalogRoute(catalog, req, res, parts.slice(2), async () => !auth || !!(await viewerOf(req)));
   }
   if (parts[0] === "api" && parts[1] === "projects") return projectsApi(req, res, parts, url.searchParams);
   // A 3D model that a dialog has, to look at (one that is being embedded, or a library's footprint has)

@@ -16,7 +16,7 @@
 import { currentAccount } from "./account";
 import type { HighContrastMode, NetColorMode, ObjectOpacity, Outlines, RatsnestMode, Renderer, SelectionFilter } from "./protocol";
 import type { PersonalKind } from "./thumbnail-kinds";
-import type { ThemePrefs } from "./theme";
+import type { OwnTheme, ThemePrefs } from "./theme";
 import type { View3DState } from "./view3d/pane";
 import type { Beside, ViewMode } from "./views";
 
@@ -61,6 +61,8 @@ export interface ViewState {
   thumbnail?: PersonalKind;
   /** The viewer's PCB and schematic light/dark theme preferences (kept under PREFS_VIEW_KEY). */
   themes?: ThemePrefs;
+  /** The viewer's color themes (kept under THEMES_VIEW_KEY). */
+  colorThemes?: OwnTheme[];
 }
 
 /** This user's view of a project's schematic. */

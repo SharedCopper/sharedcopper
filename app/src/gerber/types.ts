@@ -4,7 +4,7 @@
 // (sharedcopper.viewer.v1.*, on the "board" surface). What each value means is with the C++ that makes it:
 // core-harness/src/gerber_doc.h and gerber_viewer.h. Lengths are nm, y down.
 
-import type { CanvasTheme } from "../protocol";
+import type { CanvasColors, CanvasTheme } from "../protocol";
 
 export type Vec = [number, number];
 export type Box = [x: number, y: number, w: number, h: number];
@@ -133,7 +133,7 @@ export interface GerberItem {
 export type GerberHighlight = { net: string } | { component: string } | { function: string } | { layer: number; dcode: number };
 
 export interface GerberOptions {
-  theme?: CanvasTheme;
+  theme?: CanvasTheme | CanvasColors;
   /** false: outlines only. */
   fillFlashes?: boolean;
   fillLines?: boolean;

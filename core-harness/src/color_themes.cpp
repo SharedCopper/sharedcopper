@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * Alternate canvas color themes for SharedCopper (see color_themes.h).
+ * SharedCopper's canvas color themes (see color_themes.h).
  */
 
 #include "color_themes.h"
@@ -11,6 +11,11 @@
 #include <settings/color_settings.h>
 #include <settings/settings_manager.h>
 
+#include <nlohmann/json.hpp>
+#include <wx/ffile.h>
+#include <wx/filename.h>
+
+#include <map>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -207,16 +212,80 @@ COLOR_SETTINGS* buildSchDarkTheme()
 
     return s_theme.get();
 }
-} // namespace
-
-
-COLOR_SETTINGS* SHAREDCOPPER::PcbColorSettings( bool aLight )
+/// The themes AddColorTheme() has taken, by name
+std::map<std::string, std::unique_ptr<COLOR_SETTINGS>>& ownThemes()
 {
-    return aLight ? buildPcbLightTheme() : ::GetColorSettings( DEFAULT_THEME );
+    static std::map<std::string, std::unique_ptr<COLOR_SETTINGS>> s_themes;
+    return s_themes;
 }
 
 
-COLOR_SETTINGS* SHAREDCOPPER::SchColorSettings( bool aDark )
+COLOR_SETTINGS* ownTheme( const std::string& aTheme )
 {
-    return aDark ? buildSchDarkTheme() : ::GetColorSettings( DEFAULT_THEME );
+    auto it = ownThemes().find( aTheme );
+    return it == ownThemes().end() ? nullptr : it->second.get();
+}
+} // namespace
+
+
+COLOR_SETTINGS* SHAREDCOPPER::PcbColorSettings( const std::string& aTheme )
+{
+    if( COLOR_SETTINGS* own = ownTheme( aTheme ) )
+        return own;
+
+    return aTheme == "light" ? buildPcbLightTheme() : ::GetColorSettings( DEFAULT_THEME );
+}
+
+
+COLOR_SETTINGS* SHAREDCOPPER::SchColorSettings( const std::string& aTheme )
+{
+    if( COLOR_SETTINGS* own = ownTheme( aTheme ) )
+        return own;
+
+    return aTheme == "dark" ? buildSchDarkTheme() : ::GetColorSettings( DEFAULT_THEME );
+}
+
+
+bool SHAREDCOPPER::IsLightPcbTheme( const std::string& aTheme )
+{
+    return PcbColorSettings( aTheme )->GetColor( LAYER_PCB_BACKGROUND ).GetBrightness() > 0.5;
+}
+
+
+std::string SHAREDCOPPER::AddColorTheme( const std::string& aId, const std::string& aJson )
+{
+    if( aId.empty() || aId.find_first_not_of( "abcdefghijklmnopqrstuvwxyz0123456789-" ) != std::string::npos )
+        return "a theme's id is letters, digits, and dashes";
+
+    const std::string name = "own:" + aId;
+
+    if( ownThemes().count( name ) )
+        return "";
+
+    const nlohmann::json j = nlohmann::json::parse( aJson, nullptr, false );
+
+    if( !j.is_object() )
+        return "the color theme isn't valid JSON";
+
+    // KiCad's own reader, which brings older versions up to date, takes a file
+    wxFileName file( wxFileName::GetTempDir(), wxString::FromUTF8( "theme-" + aId ), wxS( "json" ) );
+
+    {
+        wxFFile out( file.GetFullPath(), wxS( "wb" ) );
+
+        if( !out.IsOpened() || out.Write( aJson.data(), aJson.size() ) != aJson.size() )
+            return "the color theme can't be stored";
+    }
+
+    wxFileName base( file );
+    base.ClearExt();
+    auto theme = std::make_unique<COLOR_SETTINGS>( base.GetFullPath(), true );
+    const bool read = theme->LoadFromFile();
+    wxRemoveFile( file.GetFullPath() );
+
+    if( !read )
+        return "the color theme can't be read";
+
+    ownThemes()[name] = std::move( theme );
+    return "";
 }

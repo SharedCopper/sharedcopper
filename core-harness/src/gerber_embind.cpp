@@ -10,7 +10,7 @@
  *
  * The files (gerber_doc.h has the JSON):
  *   gerberOpen(name, data, options) -> JSON; gerberReread(layer, options) -> JSON
- *   gerberLayers(light) -> JSON; gerberJob() -> JSON; gerberLists() -> JSON; gerberInfo(layer) -> JSON
+ *   addColorTheme(id, json) -> "", or why not (color_themes.h); gerberLayers(theme) -> JSON; gerberJob() -> JSON; gerberLists() -> JSON; gerberInfo(layer) -> JSON
  *   gerberSetLayer(layer, json); gerberMoveLayer(layer, to); gerberSortLayers(); gerberCloseLayer(layer);
  *   gerberCloseAll()
  *   gerberPng(layer, json) -> {"data": Uint8Array} | {"error"}; gerberToBoard(json) -> the same
@@ -25,6 +25,7 @@
  *   gerberMeasure(v, json) -> JSON; gerberCompare(v, json) -> JSON
  */
 
+#include "color_themes.h"
 #include "gerber_app.h"
 #include "gerber_doc.h"
 #include "gerber_viewer.h"
@@ -154,6 +155,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_gerber )
 
     emscripten::function( "gerberOpen", &gerberOpen );
     emscripten::function( "gerberReread", &SHAREDCOPPER::GerberReread );
+    emscripten::function( "addColorTheme", &SHAREDCOPPER::AddColorTheme );
     emscripten::function( "gerberLayers", &SHAREDCOPPER::GerberLayersJson );
     emscripten::function( "gerberJob", &SHAREDCOPPER::GerberJobJson );
     emscripten::function( "gerberLists", &SHAREDCOPPER::GerberLists );

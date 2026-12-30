@@ -98,6 +98,9 @@ step router in_image playwright node "$ROOT/server/test/router-test.ts"
 step router-rules in_image playwright node "$ROOT/server/test/router-rules-test.ts" --core "$BUILD/wasm/kicad/extra/core-harness" --demos "$BUILD/src/kicad/demos"
 # the autoroute runs' metrics (no core, no router)
 step metrics in_image playwright node "$ROOT/server/test/metrics-test.ts"
+# KiCad's catalog of themes and libraries, and the canvases' color themes
+step catalog in_image playwright node --test "$ROOT/server/test/catalog-test.ts"
+step themes bash "$ROOT/scripts/themes-test.sh"
 # other tools' boards (plans/core-size.md)
 step convert bash "$S/convert/suite.sh"
 step convert-test bash "$S/convert-test.sh"

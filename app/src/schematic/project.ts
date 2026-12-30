@@ -20,7 +20,7 @@ import { CollabSession } from "../collab/session";
 import { keepEdits } from "../collab/unsent";
 import { followViewOnly } from "../collab/view-only";
 import { colorFor } from "../collab/identity";
-import type { CanvasTheme, DesignBlockRef, ItemInfo, LibraryKind, LibraryNeed, Renderer, SchAnnotateOptions, SchLink, SheetInfo, TableKind } from "../protocol";
+import type { CanvasColors, CanvasTheme, DesignBlockRef, ItemInfo, LibraryKind, LibraryNeed, Renderer, SchAnnotateOptions, SchLink, SheetInfo, TableKind } from "../protocol";
 import type { BoardView, RendererInfo } from "../view";
 import type { ThemeController } from "../theme";
 import type { ViewMode, Views } from "../views";
@@ -124,7 +124,7 @@ export async function openProject(opts: {
   color?: string;
   board: BoardSide | null;
   renderer: Renderer;
-  theme?: CanvasTheme;
+  theme?: CanvasTheme | CanvasColors;
   themes: ThemeController;
   /** What the page shows: this adds the schematic to it. */
   views: Views;

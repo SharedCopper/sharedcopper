@@ -224,7 +224,8 @@ struct GERBER_VIEWER : public SHAREDCOPPER::GERBER_OBSERVER
     int                                   compareFrom = 0;
     int                                   compareTo = 0;
 
-    bool                   light = false;
+    std::string            theme = "dark";
+    bool                   light = false;             ///< whether the theme is
     std::optional<COLOR4D> background;
     double                 opacity = 1;
     bool                   dcodes = false;
@@ -253,7 +254,7 @@ struct GERBER_VIEWER : public SHAREDCOPPER::GERBER_OBSERVER
 
     COLOR4D canvasColor() const
     {
-        return background ? *background : SHAREDCOPPER::PcbColorSettings( light )->GetColor( LAYER_PCB_BACKGROUND );
+        return background ? *background : SHAREDCOPPER::PcbColorSettings( theme )->GetColor( LAYER_PCB_BACKGROUND );
     }
 
     OPEN_LAYER* activeLayer() const { return active ? SHAREDCOPPER::GerberLayer( active ) : nullptr; }
@@ -264,7 +265,7 @@ struct GERBER_VIEWER : public SHAREDCOPPER::GERBER_OBSERVER
         GERBVIEW_RENDER_SETTINGS& settings = *painter->GetSettings();
         const COLOR4D             canvas = canvasColor();
 
-        settings.LoadColors( SHAREDCOPPER::PcbColorSettings( light ) );
+        settings.LoadColors( SHAREDCOPPER::PcbColorSettings( theme ) );
 
         std::map<int, COLOR4D>& normal = settings.*SETTINGS_COLORS::Normal();
 
@@ -276,7 +277,7 @@ struct GERBER_VIEWER : public SHAREDCOPPER::GERBER_OBSERVER
 
         for( const auto& layer : SHAREDCOPPER::GerberLayers() )
         {
-            COLOR4D color = SHAREDCOPPER::GerberLayerColor( *layer, light );
+            COLOR4D color = SHAREDCOPPER::GerberLayerColor( *layer, theme );
             color.a *= opacity;
             normal[GERBER_DRAW_LAYER( layer->slot )] = color;
         }
@@ -939,7 +940,8 @@ void SHAREDCOPPER::GerberViewerConfigure( int aViewer, const std::string& aJson 
 
     if( j.contains( "theme" ) && j["theme"].is_string() )
     {
-        v->light = j["theme"] == "light";
+        v->theme = j["theme"].get<std::string>();
+        v->light = SHAREDCOPPER::IsLightPcbTheme( v->theme );
         colors = true;
 
         if( v->compare )

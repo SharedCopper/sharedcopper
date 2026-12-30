@@ -967,13 +967,19 @@ export type NetColorMode = "all" | "ratsnest" | "off";
 /** Resolved canvas theme sent to the core viewer: "dark" (darkfield) or "light" (brightfield). */
 export type CanvasTheme = "dark" | "light";
 
+/** A color theme for a canvas: KiCad's JSON (color-theme.ts), and an id that no other colors have. */
+export interface CanvasColors {
+  id: string;
+  colors: string;
+}
+
 export interface ViewerOptions {
   /** Schematic: draw as kicad-cli plots (eeschema's printing mode), for the plot comparison. */
   print?: boolean;
   isolateLayer?: number;
   background?: string;
   /** Canvas color theme ("dark" or "light"): PCB defaults to "dark", schematic to "light". */
-  theme?: CanvasTheme;
+  theme?: CanvasTheme | CanvasColors;
   drawingSheet?: boolean;
   ratsnest?: boolean;
   /** Schematic: the decoupling links overlay (core-harness/src/sch_decoupling.h; on by default). */
@@ -3813,7 +3819,7 @@ export interface Requests extends GerberRequests {
    * live one).
    */
   "sharedcopper.viewer.v1.Attach": [
-    { board: number; width: number; height: number; renderer?: Renderer; theme?: CanvasTheme } & OnSurface,
+    { board: number; width: number; height: number; renderer?: Renderer; theme?: CanvasTheme | CanvasColors } & OnSurface,
     { viewer: number; layers: LayerInfo[]; camera: Camera; renderer: Renderer; gpu?: string; fallback?: string },
   ];
   "sharedcopper.viewer.v1.Resize": [{ width: number; height: number } & OnSurface, Record<string, never>];

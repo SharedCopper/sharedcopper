@@ -48,6 +48,12 @@ export class DisplayPanel {
       (pcb) => void themes.set({ pcb }).catch(failed),
     );
     themes.subscribe((_, prefs) => background.set(prefs.pcb));
+    const colorThemes = document.createElement("button");
+    colorThemes.type = "button";
+    colorThemes.className = "popover-action";
+    colorThemes.textContent = "Color Themes…";
+    colorThemes.setAttribute("aria-haspopup", "dialog");
+    colorThemes.addEventListener("click", () => void import("../theme-dialog").then((d) => d.openThemesDialog(themes)).catch(failed));
 
     const units = new Segmented<GerberUnits>(
       "Units",
@@ -71,6 +77,7 @@ export class DisplayPanel {
       h("div", { className: "gv-switches" }, onOff("showClear", "Show cleared areas"), onOff("dcodes", "Show D-codes"), onOff("xor", "Cancel out overlaps (XOR)")),
       h("div", { className: "gv-rule" }),
       field("Background", background.el),
+      colorThemes,
       field("Units", units.el),
     );
 
