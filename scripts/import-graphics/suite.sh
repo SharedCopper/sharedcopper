@@ -114,6 +114,23 @@ open(sys.argv[1] + ".result", "w", encoding="utf-8").write(json.dumps(r, sort_ke
   unset ok
 done
 
+# An SVG's text: the native core draws it with the system's fonts (Fontconfig), the browser with the pinned ones
+# (web/font/fontconfig_web.cpp), so the outlines differ, but there are as many
+file=qa/data/cli/basic_test/basic_test.svg
+settings='{"scale":1,"layerMode":"current","layer":17}'
+d=$C/runs/text
+mkdir -p "$d"
+cp "$SRC/$file" "$d/text.svg"
+KICAD_CONFIG_HOME=$(config_dir text-native) in_image native env KICAD_WEB_SEED=$SEED \
+  "$NATIVE" import-graphics "$d/text.svg" "$settings" "$d/native.txt" >"$d/native.json" 2>"$d/native.log"
+in_image emsdk env KICAD_WEB_SEED=$SEED \
+  node "$ROOT/core-harness/test/graphics-smoke.mjs" "$MODULE" "$d/text.svg" "$settings" "$d/module.txt" "$d/module.info" \
+  >"$d/module.json" 2>"$d/module.log"
+polys() { grep -c '(gr_poly' "$1" 2>/dev/null || true; }
+[ "$(polys "$d/native.txt")" -gt 300 ] && [ "$(polys "$d/native.txt")" = "$(polys "$d/module.txt")" ] && same=yes || same=NO
+[ "$same" = yes ] || failures=$((failures + 1))
+printf '%s\t-\t-\t-\t%s\t%s\n' "$file (text)" "$(polys "$d/module.txt")" "$same" >>"$C/results.tsv"
+
 column -t -s $'\t' "$C/results.tsv" | tee "$C/summary.txt"
 echo "failures: $failures" | tee -a "$C/summary.txt"
 [ "$failures" -eq 0 ]

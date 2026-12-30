@@ -581,8 +581,8 @@ are grouped and joined if asked, then placed at once (Place at) or following the
 pcbnew's GRAPHICS_IMPORTER_PCBNEW, with the DXF and SVG plugins, runs in the importer module
 (`kicad-web-import.mjs`, `core-harness/src/import_graphics.h`) in the page's graphics worker. Its output is pcbnew's
 clipboard text, which the main core places. The file is read in the browser, not uploaded: B3a keeps only KiCad's own
-files, and pcbnew keeps no copy either. In the browser, SVG text is left out, because nanosvg has no fonts there; the
-dialog warns (ISSUES.md). Copy Courtyard to Edge.Cuts is a footprint menu command (pcbnew has no route to it). It
+files, and pcbnew keeps no copy either. In the browser, an SVG's text is drawn with the pinned
+fonts (since 2026-12-30). Copy Courtyard to Edge.Cuts is a footprint menu command (pcbnew has no route to it). It
 copies the selected footprints' courtyard shapes onto Edge.Cuts, with the board's Edge.Cuts line width, as one commit.
 
 Findings:

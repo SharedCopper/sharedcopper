@@ -14,9 +14,9 @@
  *
  * Family and style names come from FreeType, and the bold/italic classification and the
  * result codes follow KiCad's Fontconfig implementation, so callers see the same behaviour.
- * Matching is simpler than Fontconfig's (no substitution rules, aliases or per-language
- * names): an exact family match wins, otherwise the first font in the index is the
- * substitute. Parity with the native oracle is tracked as risk R6 in docs/build/m0-recipe.md.
+ * Matching is simpler than Fontconfig's (no per-language names): an exact family match wins,
+ * otherwise the family that Fontconfig's own rules would put in its place among the pinned ones
+ * (substituteFamily()), otherwise the first font in the index. Parity with the native oracle is tracked as risk R6 in docs/build/m0-recipe.md.
  * Built through KiCad patch 0005 (KICAD_WEB_LAYER), so it stays under KiCad's license.
  */
 
@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <mutex>
 #include <sstream>
@@ -229,6 +230,33 @@ void ensureScanned()
 }
 
 
+/// The pinned family that stands in for @a aFamily (lower case), as Fontconfig's rules choose one: the Liberation fonts
+/// have the metrics of Arial, Times New Roman, and Courier New (30-metric-aliases.conf), and other names go by their kind
+/// (45-latin.conf), a sans serif when nothing says otherwise (49-sansserif.conf).
+wxString substituteFamily( const wxString& aFamily )
+{
+    auto has = [&]( std::initializer_list<const char*> aWords )
+    {
+        return std::any_of( aWords.begin(), aWords.end(),
+                            [&]( const char* aWord ) { return aFamily.Contains( wxString::FromUTF8( aWord ) ); } );
+    };
+
+    if( has( { "mono", "courier", "consol", "typewriter", "terminal", "fixed", "menlo", "letter gothic", "ocr" } ) )
+        return wxS( "liberation mono" );
+
+    if( has( { "sans", "arial", "helvetica", "gothic" } ) )
+        return wxS( "liberation sans" );
+
+    if( has( { "serif", "times", "roman", "georgia", "garamond", "cambria", "palatino", "antiqua", "bookman", "century",
+               "baskerville", "bodoni", "caslon", "didot", "minion", "constantia", "charter" } ) )
+    {
+        return wxS( "liberation serif" );
+    }
+
+    return wxS( "liberation sans" );
+}
+
+
 void styleFlags( const wxString& aStyle, bool aWantBold, bool& aHasBold, bool& aHasItal )
 {
     wxString lower = aStyle.Lower();
@@ -352,9 +380,10 @@ FONTCONFIG::FF_RESULT FONTCONFIG::FindFont( const wxString& aFontName, wxString&
         return FF_RESULT::FF_ERROR;
     }
 
-    // Best match: same family, then fewest style mismatches. Ties keep index order.
-    const FACE* best = nullptr;
-    int         bestScore = -1;
+    // Best match: same family, else its substitute, then fewest style mismatches. Ties keep index order.
+    const wxString substitute = substituteFamily( lowerName );
+    const FACE*    best = nullptr;
+    int            bestScore = -1;
 
     for( const FACE& face : candidates )
     {
@@ -364,6 +393,8 @@ FONTCONFIG::FF_RESULT FONTCONFIG::FindFont( const wxString& aFontName, wxString&
         int score = 0;
 
         if( face.family.Lower().StartsWith( lowerName ) )
+            score += 8;
+        else if( face.family.Lower() == substitute )
             score += 4;
 
         score += ( hasBold == aBold ) ? 2 : 0;
@@ -413,6 +444,48 @@ FONTCONFIG::FF_RESULT FONTCONFIG::FindFont( const wxString& aFontName, wxString&
     }
 
     return retval;
+}
+
+
+/// Fontconfig's FcFontMatch() for KiCad's nanosvg, which draws an SVG's text through it (web/stubs/fontconfig_stub.c):
+/// the first of @a aFamilies (one per line) that there is, else what stands in for the first. The file's path is
+/// malloc()ed; null when there are no fonts.
+extern "C" char* sharedcopper_match_font( const char* aFamilies, int aBold, int aItalic, int* aIndex )
+{
+    std::vector<wxString> families;
+    std::stringstream     lines( aFamilies );
+
+    for( std::string line; std::getline( lines, line ); )
+        families.push_back( wxString::FromUTF8( line ) );
+
+    if( families.empty() )
+        families.push_back( wxS( "sans-serif" ) );
+
+    wxString wanted = families.front();
+
+    {
+        std::lock_guard lock( g_mutex );
+        ensureScanned();
+
+        auto there = [&]( const wxString& aFamily )
+        {
+            return std::any_of( g_faces.begin(), g_faces.end(),
+                                [&]( const FACE& aFace ) { return aFace.family.IsSameAs( aFamily, false ); } );
+        };
+
+        if( auto it = std::find_if( families.begin(), families.end(), there ); it != families.end() )
+            wanted = *it;
+    }
+
+    wxString file;
+
+    if( Fontconfig()->FindFont( wanted, file, *aIndex, aBold != 0, aItalic != 0, nullptr )
+        == FONTCONFIG::FF_RESULT::FF_ERROR )
+    {
+        return nullptr;
+    }
+
+    return strdup( std::string( file.ToUTF8() ).c_str() );
 }
 
 

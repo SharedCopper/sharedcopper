@@ -5,8 +5,7 @@
 // - include/font/fontconfig.h needs only the types; the web core replaces the code that queries
 //   Fontconfig (common/font/fontconfig.cpp) with web/font/fontconfig_web.cpp (patch 0005).
 // - thirdparty/nanosvg (SVG text) calls the functions below. They are implemented in
-//   web/stubs/fontconfig_stub.c as "no fonts available": matching always fails, so nanosvg
-//   draws no SVG text. SVG import is an editor feature, not part of the headless core.
+//   web/stubs/fontconfig_stub.c, which finds a font as web/font/fontconfig_web.cpp does.
 #ifndef SHAREDCOPPER_FONTCONFIG_H
 #define SHAREDCOPPER_FONTCONFIG_H
 

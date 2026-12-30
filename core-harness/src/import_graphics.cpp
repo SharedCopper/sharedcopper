@@ -25,8 +25,6 @@
 #include <wx/log.h>
 
 #include <cmath>
-#include <fstream>
-#include <sstream>
 #include <limits>
 
 using json = nlohmann::json;
@@ -340,21 +338,6 @@ std::string SHAREDCOPPER::ImportGraphics( const std::string& aPath, const std::s
             text = utf8( saved );
         }
     }
-
-#ifdef __EMSCRIPTEN__
-    // The browser build has no Fontconfig (web/stubs/fontconfig_stub.c matches no font), so nanosvg draws no SVG
-    // text here, where pcbnew draws it with the system's fonts. Say so rather than drop it quietly (ISSUES.md).
-    if( kind == "svg" )
-    {
-        std::ifstream      in( aPath, std::ios::binary );
-        std::ostringstream svg;
-        svg << in.rdbuf();
-
-        if( svg.str().find( "<text" ) != std::string::npos )
-            warnings += _( "SVG text was skipped because it isn't supported in the browser. Convert text to paths or "
-                           "outlines and import again." ) + wxS( "\n" );
-    }
-#endif
 
     json j;
     j["ok"] = true;

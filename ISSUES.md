@@ -248,19 +248,6 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Why it matters:** an intermittent failure of a gate suite; the report reads as if another change reached the
   schematic first.
 
-## The web core's font lookup has no aliases: missing fonts draw monospaced
-
-- **What:** `web/font/fontconfig_web.cpp` takes an exact family name or the first font of its index
-  (FreeMono, by file name). A board's outline text in a font that isn't among the pinned ones (an Altium
-  or Eagle board's "Arial") is drawn with FreeMono's glyphs, and a converted board's cached glyph
-  outlines (`render_cache`) are FreeMono's too. `kicad-cli` with Fontconfig picks a proportional
-  substitute.
-- **Repro:** convert `qa/data/pcbnew/plugins/altium/HiFive/HiFive1.B01.PcbDoc` and compare the
-  silkscreen "DIGITAL" / "GND" texts' `render_cache` with kicad-cli's import of the same file
-  (`scripts/convert/suite.sh` leaves render caches out of that comparison).
-- **Why it matters:** text widths and looks differ from desktop KiCad wherever a font is missing, and a
-  converted board carries those glyphs.
-
 ## The placement test reads the journal mid-write on vme-wren
 
 - **What:** 2026-12-15 (M11 a4+a5 gate, `m10-all.sh`, sentinel tree `8dcf0a9a`, 12:00 PM PST (20:00Z)): the
@@ -299,17 +286,6 @@ before starting on it; remove it or mark it fixed with the commit hash when done
   drawn view since; the others still read the page after a fixed 300 to 600 ms.
 - **Repro:** `scripts/compare/m10-all.sh sch-collab` on sentinel a few times while something else builds.
 - **Why it matters:** a gate can't tell this from a real break, and each red costs a rerun.
-
-## Import Graphics leaves out an SVG's text in the browser
-
-- **What:** 2026-12-16 (M11 c5b): KiCad's `qa/data/cli/basic_test/basic_test.svg` imports 3307 items in the native
-  core and 2969 in the browser's importer module and the wasm CLI: the 338 polygons of its 76 `<text>` elements are
-  missing. KiCad's nanosvg draws SVG text through Fontconfig, and the web build's stand-in
-  (`web/stubs/fontconfig_stub.c`) matches no font. The import says so in its warnings ("The file's text was not
-  imported. ...").
-- **Repro:** `core-harness import-graphics basic_test.svg '{"scale":1,"layerMode":"current","layer":17}' out.txt`,
-  native and `node core-harness.js` (wasm), on sentinel; count `(gr_poly` in each `out.txt`.
-- **Why it matters:** a logo or label drawn as SVG text comes in without its text, where desktop KiCad draws it.
 
 ## Freerouting can run tracks over copper text
 

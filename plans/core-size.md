@@ -111,7 +111,7 @@ harness/registrars 2.11, wx base 0.90, system 0.27.
   started from a `std::set` of pointers (0089: an EasyEDA board end 61 nm apart between two wasm
   programs). Both are in `oracle-det` now. Legacy boards' nil-UUID footprints can be written in
   memory-address order: compared canonically.
-- The web font lookup has no aliases (ISSUES.md): kicad-cli comparison leaves out `render_cache`.
+- The web font lookup knows only the pinned fonts: kicad-cli comparison leaves out `render_cache`.
 - Suite (`scripts/convert/suite.sh`): 27 files of KiCad's importer test data, 13 formats: native ==
   wasm == module byte for byte (one legacy board canonically); == kicad-cli canonically on 25, ==
   `oracle-det` on the two the patches change. No fixtures for Easy-PC, TARGET 3001!, SolidWorks.
