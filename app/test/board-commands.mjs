@@ -537,6 +537,8 @@ try {
     const zoneHint = (await alice.page.locator(".step-hint:not([hidden])").textContent()).trim();
     const same = await chosen();
     await alice.page.keyboard.press("/");
+    // (The core has it first, then the hint)
+    for (let i = 0; i < 50 && (await chosen()) === same; i++) await alice.page.waitForTimeout(100);
     const next = await chosen();
     await shot(alice, "zone-hint");
     await alice.page.keyboard.press("Escape");
