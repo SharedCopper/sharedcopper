@@ -294,8 +294,7 @@ async function account() {
       intoChips(can);
       $("upload-card").hidden = false;
       if (copyPath) {
-        $("repos-title").textContent = "Make a copy";
-        document.title = "Make a copy · SharedCopper";
+        showStart();
         void loadCopy(copyPath).catch((err) => $("copy-about").replaceChildren(h("p", { className: "error", role: "alert", text: `Couldn't load the repository to copy: ${(err as Error).message}` })));
       }
     } else {
@@ -641,6 +640,7 @@ let copyOf: { repo: RepoInfo; name: string; title: string; board: boolean } | nu
 if (copyPath) STARTS.unshift({ value: "copy", label: "Copy" });
 let start: Start = copyPath ? "copy" : (STARTS.find((s) => s.value === new URLSearchParams(location.search).get("start"))?.value ?? "upload");
 const nameInput = $<HTMLInputElement>("name");
+const titleInput = $<HTMLInputElement>("title");
 /** The project name a template gave, which the next one may replace. */
 let suggested = "";
 const templates = new TemplatePicker((t) => {
@@ -672,7 +672,15 @@ function showStart() {
   $("name-field").hidden = upload;
   $("templates").hidden = start !== "template";
   $("copy-about").hidden = start !== "copy";
-  $("name-label").textContent = start === "copy" && copyOf?.board ? "Board name" : "Project name";
+  if (newRepoPage) {
+    $("repos-title").textContent = start === "copy" ? "Make a copy" : "New repository";
+    document.title = `${start === "copy" ? "Make a copy" : "New repository"} · SharedCopper`;
+  }
+  const boardCopy = start === "copy" && !!copyOf?.board;
+  $("name-label").textContent = boardCopy ? "Board name" : "Project name";
+  $("name-files-project").hidden = boardCopy;
+  $("name-files-board").hidden = !boardCopy;
+  $("project-note").hidden = boardCopy;
   $("drop").hidden = !upload;
   $("upload-formats").hidden = !upload;
   if (start === "template") void templates.load();
@@ -689,9 +697,12 @@ $("start").replaceWith(
       start,
       (v) => {
         start = v;
-        // (The copy's name is only the copy's)
+        // (The copy's name and title are only the copy's)
         if (v === "copy") suggestCopyName();
-        else if (nameInput.value === suggested) nameInput.value = suggested = "";
+        else {
+          if (nameInput.value === suggested) nameInput.value = suggested = "";
+          if (copyOf && titleInput.value === copyOf.title) titleInput.value = "";
+        }
         showStart();
         if (v === "empty") nameInput.focus();
       },
@@ -910,15 +921,17 @@ drop.addEventListener("drop", (e) => {
     const out: Chosen[] = [];
     void Promise.all(entries.map((x) => readEntry(x, out)))
       .then(() => choose(out))
-      .catch((err) => tell(`Couldn't read the folder: ${err}`, true));
+      .catch((err) => tell(`Couldn't read the folder: ${(err as Error).message}`, true));
   } else if (e.dataTransfer?.files.length) {
     void choose([...e.dataTransfer.files].map((file) => ({ file, path: "" })));
   }
 });
 
-/** The name a copy starts with: the original's, unless the copy goes beside it. */
+/** The title and the name a copy starts with: the original's, but another name when the copy goes beside it. */
 function suggestCopyName() {
-  if (!copyOf || (nameInput.value.trim() && nameInput.value !== suggested)) return;
+  if (!copyOf) return;
+  if (!titleInput.value.trim()) titleInput.value = copyOf.title;
+  if (nameInput.value.trim() && nameInput.value !== suggested) return;
   const { repo, name } = copyOf;
   nameInput.value = suggested = into === [repo.org, repo.folder].filter(Boolean).join("/") ? `${name}-copy` : name;
 }
@@ -941,8 +954,6 @@ async function loadCopy(path: string) {
     h("p", {}, "Copies ", h("a", { href: repo.url, text: repo.path }), board ? " as it is now. Its history stays with the original." : " as it is now, with its libraries and any other files in the repository. Its history stays with the original."),
     ...(repo.visibility === "private" ? [h("p", { className: "muted small", text: "The original is private, so the copy is private too." })] : []),
   );
-  const title = $<HTMLInputElement>("title");
-  if (!title.value) title.value = copyOf.title;
   if (start !== "copy") return;
   suggestCopyName();
   showStart();
@@ -959,7 +970,7 @@ async function createProject(org: string, folder: string[]) {
     const res = await fetch("/api/projects", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ name: nameInput.value.trim(), title: $<HTMLInputElement>("title").value, org, folder: folder.join("/"), template: start === "template" ? templates.chosen!.id : undefined, copy }),
+      body: JSON.stringify({ name: nameInput.value.trim(), title: titleInput.value, org, folder: folder.join("/"), template: start === "template" ? templates.chosen!.id : undefined, copy }),
     });
     const body = (await res.json()) as { url?: string; error?: string };
     if (!res.ok || !body.url) throw new Error(body.error ?? `HTTP ${res.status}`);
@@ -982,7 +993,7 @@ $<HTMLFormElement>("upload").addEventListener("submit", async (e) => {
   const k = kindOfChoice(chosen);
   if (k.kind === "none") return;
   const form = new FormData();
-  form.append("title", $<HTMLInputElement>("title").value);
+  form.append("title", titleInput.value);
   form.append("org", org);
   if (folder.length) form.append("folder", folder.join("/"));
   submit.disabled = true;

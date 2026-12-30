@@ -1576,6 +1576,11 @@ body.project:not(.showing-board):not(.showing-sch) .right-dock {
   display: none;
 }
 
+/* (The board's backdrop is dark in the light UI too) */
+.stage:not([data-theme="light"]) .no-board .dlg-error {
+  color: #ff7b7b;
+}
+
 .no-board .dlg-note {
   color: inherit;
 }

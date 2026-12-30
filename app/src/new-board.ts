@@ -38,7 +38,11 @@ export function newBoardPane(stage: HTMLElement, project: { id: string; name: st
   create.textContent = "Create Board";
   const drop = document.createElement("p");
   drop.className = "dlg-note";
-  drop.textContent = "Already have one? Drop its .kicad_pcb file here.";
+  const pick = document.createElement("button");
+  pick.type = "button";
+  pick.textContent = "Choose Board File…";
+  const input = Object.assign(document.createElement("input"), { type: "file", accept: ".kicad_pcb", hidden: true });
+  drop.append("Already have one? Drop its .kicad_pcb file here, or ", pick, input);
   const error = document.createElement("div");
   error.className = "dlg-error";
   error.setAttribute("role", "alert");
@@ -61,6 +65,14 @@ export function newBoardPane(stage: HTMLElement, project: { id: string; name: st
     }
   });
 
+  pick.addEventListener("click", () => input.click());
+  input.addEventListener("change", () => {
+    const files = [...(input.files ?? [])].map((file) => ({ file, path: "" }));
+    // (The same file can be chosen again)
+    input.value = "";
+    if (files.length) update(asBoardOf(project.name, files));
+  });
+
   // (Not the page's own drop, which opens a board to look at)
   pane.addEventListener("dragover", (e) => {
     e.preventDefault();
@@ -77,7 +89,7 @@ export function newBoardPane(stage: HTMLElement, project: { id: string; name: st
     if (!e.dataTransfer) return;
     readDrop(e.dataTransfer)
       .then((files) => files.length && update(asBoardOf(project.name, files)))
-      .catch((err) => (error.textContent = `Couldn't read the files: ${err}`));
+      .catch((err) => (error.textContent = `Couldn't read the dropped files: ${(err as Error).message}`));
   });
 }
 
@@ -95,7 +107,7 @@ export class AddSchematicDialog {
   constructor(private readonly board: string, private readonly status: (text: string) => void) {
     this.shell = new DialogShell("add-schematic", "Add a Schematic", "Add Schematic", () => this.add(), "add-schematic");
     for (const text of [
-      "This board becomes a project with an empty schematic beside it. Its link, its history, and everything on it stay as they are.",
+      "This board becomes a project with an empty schematic beside it, and reloads for everyone who has it open. Its link, its history, and everything on it stay as they are.",
       "KiCad can't draw a schematic from a board, so you add the symbols yourself.",
     ]) {
       const p = document.createElement("p");
@@ -106,18 +118,23 @@ export class AddSchematicDialog {
   }
 
   open() {
-    this.shell.ok.disabled = false;
+    this.adding(false);
     this.shell.open();
   }
 
+  private adding(on: boolean) {
+    this.shell.ok.disabled = on;
+    this.shell.ok.textContent = on ? "Adding…" : "Add Schematic";
+  }
+
   private async add() {
-    this.shell.ok.disabled = true;
+    this.adding(true);
     try {
       await post(`/api/boards/${encodeURIComponent(this.board)}/schematic`);
       this.status("Schematic added: reloading…");
       return true;
     } catch (e) {
-      this.shell.ok.disabled = false;
+      this.adding(false);
       this.shell.error.textContent = failure("Couldn't add a schematic", e);
       return false;
     }

@@ -30,7 +30,7 @@ export async function filesPage(main: HTMLElement, me: Me, repoPath: string, at:
   }
   const project = repo.projects[0];
   if (!project) {
-    main.append(h("h1", { text: "No project here" }), h("p", {}, "This repository has a board alone. ", h("a", { href: repo.url, text: "Open the board" })));
+    main.append(h("h1", { text: "No project here" }), repo.boards.length ? h("p", {}, "This repository has a board alone. ", h("a", { href: repo.url, text: "Open the board" })) : h("p", { text: "This repository has no project yet." }));
     return;
   }
   const filesApi = `/api/projects/${encodeURIComponent(project.id)}/files`;
@@ -160,15 +160,20 @@ export async function filesPage(main: HTMLElement, me: Me, repoPath: string, at:
   function deletePrompt(row: FileRow, mine: ProjectFile[]) {
     const what = "files" in row && mine.length > 1 ? `${row.name} and the ${plural(mine.length, "file")} in it` : row.name;
     const has = (re: RegExp) => mine.some((f) => re.test(f.path));
+    const models = mine.filter((f) => f.kind === "model").length;
     const then = has(/lib-table$/)
-      ? "The project loses the libraries it lists."
+      ? "The project stops listing those libraries; their files stay."
       : has(/\.kicad_sym$/i)
         ? "Symbols already placed stay."
         : has(/\.kicad_mod$/i)
           ? "Footprints already placed stay."
-          : mine.some((f) => f.kind === "model")
-            ? "Footprints that use it lose their 3D model."
-            : "";
+          : models
+            ? models > 1
+              ? "Footprints that use them lose their 3D models."
+              : "Footprints that use it lose their 3D model."
+            : has(/\.kicad_(dru|wks)$/i)
+              ? "Pages that have the project open reload."
+              : "";
     return `Delete ${what}?${then && ` ${then}`}`;
   }
 
@@ -208,19 +213,20 @@ export async function filesPage(main: HTMLElement, me: Me, repoPath: string, at:
       const to = placeOf(names[i].slice(own.length), folder);
       return to ? [{ file: c.file, path: to }] : [];
     });
-    if (!write.length) return status.set("There's nothing to add in that folder.", true);
+    if (!write.length) return status.set("There's nothing to add.", true);
+    let writing = false;
     await working(`Checking ${plural(write.length, "file")}…`, "Not added", async () => {
       const plan = await post(write, [], true);
       if (!planChanges(plan) && !plan.warnings.length) return status.set(write.length === 1 ? "That file is already here, just as it is." : "Those files are already here, just as they are.");
       const plain = !plan.documents.schematic?.ops && !plan.documents.board?.ops && !plan.warnings.length && !planReloads(plan) && plan.files.every((f) => f.action === "added" || f.action === "unchanged");
-      if (plain) return apply(write);
+      if (plain) return (writing = true), apply(write);
       status.set("");
       ask(plan, write);
-    });
+    }, () => writing);
   }
 
-  async function apply(write: Chosen[]) {
-    status.set(`Adding ${plural(write.length, "file")}…`);
+  async function apply(write: Chosen[], doing = "Adding") {
+    status.set(`${doing} ${plural(write.length, "file")}…`);
     const r = await post(write, [], false);
     await load();
     render();
@@ -238,15 +244,16 @@ export async function filesPage(main: HTMLElement, me: Me, repoPath: string, at:
       review.hidden = true;
       addButton.focus();
     };
-    const yes = h("button", { type: "button", className: "primary", text: "Update files", hidden: !changes, onclick: () => ((review.hidden = true), void working("", "Not updated", () => apply(write))) });
-    const title = h("h2", { id: "files-review-title", tabindex: "-1", text: changes ? "Check the changes" : "These files can't be added" });
+    const yes = h("button", { type: "button", className: "primary", text: "Update files", hidden: !changes, onclick: () => ((review.hidden = true), void working("", "Not updated", () => apply(write, "Updating"), () => true)) });
+    const title = h("h2", { id: "files-review-title", tabindex: "-1", text: changes ? "Check the changes" : write.length === 1 ? "This file can't be added" : "These files can't be added" });
     review.replaceChildren(title, ...planRows(plan, write.map((c) => c.path), "Files"), h("div", { className: "row-actions" }, yes, h("button", { type: "button", className: "quiet-btn", text: changes ? "Cancel" : "Close", onclick: close })));
     review.hidden = false;
     review.scrollIntoView({ block: "nearest" });
     title.focus();
   }
 
-  async function working(text: string, failed: string, run: () => Promise<void> | void) {
+  /** Run @a run, saying @a text, or why it @a failed (@a writing: it may have changed the project by then). */
+  async function working(text: string, failed: string, run: () => Promise<void> | void, writing: () => boolean) {
     busy = true;
     addButton.disabled = true;
     card.setAttribute("aria-busy", "true");
@@ -254,7 +261,8 @@ export async function filesPage(main: HTMLElement, me: Me, repoPath: string, at:
     try {
       await run();
     } catch (e) {
-      status.set(e instanceof TypeError ? `Lost the connection to the server: ${e.message}. Reload the page to see what it has.` : `${failed}: ${(e as Error).message}`, true);
+      const lost = writing() ? "Lost the connection to the server. Reload the page to see what changed." : "Couldn't reach the server. Check your connection and try again.";
+      status.set(e instanceof TypeError ? lost : `${failed}: ${(e as Error).message}`, true);
     } finally {
       busy = false;
       addButton.disabled = false;
@@ -267,7 +275,8 @@ export async function filesPage(main: HTMLElement, me: Me, repoPath: string, at:
     let depth = 0;
     const has = (e: DragEvent) => !!e.dataTransfer?.types.includes("Files");
     const show = (on: boolean) => {
-      drop.hidden = !on;
+      // (Nothing is taken while the last ones are added)
+      drop.hidden = !on || busy;
       drop.querySelector("span")!.textContent = folder ? `Add to ${folder}` : "Add to the project";
     };
     document.addEventListener("dragenter", (e) => has(e) && (e.preventDefault(), ++depth === 1 && show(true)));
@@ -278,7 +287,7 @@ export async function filesPage(main: HTMLElement, me: Me, repoPath: string, at:
       e.preventDefault();
       depth = 0;
       show(false);
-      readDrop(e.dataTransfer!).then(add, (err: Error) => status.set(`The folder couldn't be read: ${err.message}`, true));
+      readDrop(e.dataTransfer!).then(add, (err: Error) => status.set(`Couldn't read the dropped files: ${err.message}`, true));
     });
   }
 

@@ -12,7 +12,7 @@
 
 import { inDesignBlock } from "../project-files";
 import { DialogShell } from "./dialog-shell";
-import { planChanges, planNote, planReloads, planRows, readDrop, type Chosen, type ImportAnswer } from "./import-plan";
+import { addsBoard, planChanges, planNote, planReloads, planRows, readDrop, type Chosen, type ImportAnswer } from "./import-plan";
 
 /** A line of the project's import log (server/src/import.ts ImportRecord), the parts used here. */
 interface ImportRecord {
@@ -47,7 +47,6 @@ interface Outcome {
   reloaded: boolean;
 }
 
-const addsBoard = (files: { kind: string; action: string }[]) => files.some((f) => f.kind === "board" && f.action === "added");
 
 export class UpdateFilesDialog {
   private readonly shell: DialogShell;
@@ -118,7 +117,7 @@ export class UpdateFilesDialog {
       if (e.dataTransfer)
         readDrop(e.dataTransfer)
           .then((files) => files.length && this.choose(files))
-          .catch((err) => (this.shell.error.textContent = `Couldn't read the folder: ${err}`));
+          .catch((err) => (this.shell.error.textContent = `Couldn't read the dropped files: ${(err as Error).message}`));
     });
   }
 
@@ -247,8 +246,10 @@ export class UpdateFilesDialog {
   }
 
   private showPlan(p: ImportAnswer) {
+    // (A board dropped where the project has none takes the project's name: new-board.ts asBoardOf)
+    const renamed = this.chosen.find((c) => /\.kicad_pcb$/i.test(c.file.name) && c.path && c.path.split("/").at(-1) !== c.file.name);
     this.preview.replaceChildren(
-      ...planRows(p, this.chosen.map((c) => c.path || c.file.name), "Libraries and settings"),
+      ...planRows(p, this.chosen.map((c) => c.path || c.file.name), "Libraries and settings", renamed?.file.name),
       ...(planChanges(p) ? [] : [planNote("These files already match the project. Nothing to update.")]),
     );
   }
@@ -310,6 +311,7 @@ export class UpdateFilesDialog {
         : schematic || o.libraries
           ? "Next, run Update PCB from Schematic to bring new parts and connections onto the board."
           : "";
+    this.shell.ok.focus();
     if (!line || !this.deps.updatePcb || !this.deps.project.hasBoard) return;
     this.next.append(this.note(line, "dlg-question"));
     const b = document.createElement("button");

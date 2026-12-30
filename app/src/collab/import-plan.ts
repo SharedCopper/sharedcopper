@@ -89,10 +89,15 @@ const FILE_VERB: Record<FileAction, string> = { added: "Add", replaced: "Replace
 export const planChanges = (p: ImportAnswer) =>
   (p.documents.schematic?.ops ?? 0) + (p.documents.board?.ops ?? 0) + p.files.filter((f) => f.action !== "unchanged").length;
 
-/** Whether open pages reload for it: files their cores read as they opened, not libraries or 3D models (nor what isn't
- *  KiCad's). */
-export const planReloads = (p: ImportAnswer) =>
-  p.files.some((f) => f.action !== "unchanged" && f.kind !== "other" && !isLibraryFile(f.path) && !isModelFile(f.path));
+/** Whether the files give the project its first board. */
+export const addsBoard = (files: { kind: string; action: string }[]) => files.some((f) => f.kind === "board" && f.action === "added");
+
+/** Whether it changes a file open pages' cores read as they opened: not libraries or 3D models, nor what isn't KiCad's. */
+const planSettings = (p: ImportAnswer) =>
+  p.files.some((f) => f.action !== "unchanged" && f.kind !== "other" && f.kind !== "board" && !isLibraryFile(f.path) && !isModelFile(f.path));
+
+/** Whether open pages reload for it. */
+export const planReloads = (p: ImportAnswer) => addsBoard(p.files) || planSettings(p);
 
 export function planNote(text: string, warning = false) {
   const el = document.createElement("p");
@@ -102,8 +107,8 @@ export function planNote(text: string, warning = false) {
 }
 
 /** @a p in words: what each document the files at @a paths are of would get, the other files (under @a filesTitle), and
- *  its warnings. */
-export function planRows(p: ImportAnswer, paths: string[], filesTitle: string) {
+ *  its warnings. @a boardWas: the name the project's first board had, if the project gives it another. */
+export function planRows(p: ImportAnswer, paths: string[], filesTitle: string, boardWas?: string) {
   const rows: HTMLElement[] = [];
   const box = (title: string) => {
     const el = document.createElement("div");
@@ -127,7 +132,9 @@ export function planRows(p: ImportAnswer, paths: string[], filesTitle: string) {
   };
   doc("Schematic", p.documents.schematic, /\.kicad_sch$/i);
   doc("PCB", p.documents.board, /\.kicad_pcb$/i);
-  const lines = p.files.filter((f) => f.action !== "unchanged").map((f) => `${FILE_VERB[f.action]} ${f.path}`);
+  const board = p.files.find((f) => f.kind === "board" && f.action === "added");
+  if (board) box("PCB").append(Object.assign(document.createElement("span"), { textContent: `Add ${board.path}${boardWas ? ` (renamed from ${boardWas} to match the project)` : ""}` }));
+  const lines = p.files.filter((f) => f.action !== "unchanged" && f !== board).map((f) => `${FILE_VERB[f.action]} ${f.path}`);
   const pro = paths.find((x) => /\.kicad_pro$/i.test(x));
   if (pro && (p.documents.schematic?.projectSettings || p.documents.board?.projectSettings))
     lines.unshift(`Replace ${pro.split("/").at(-1)}${p.documents.board?.projectSettings ? " (the PCB's design rules and net classes with it)" : ""}`);
@@ -141,7 +148,8 @@ export function planRows(p: ImportAnswer, paths: string[], filesTitle: string) {
     }
     box(filesTitle).append(ul);
   }
-  if (planReloads(p)) rows.push(planNote("Settings changes will reload this project for everyone who has it open.", true));
+  const reload = [board ? "adding a board" : "", planSettings(p) ? "changing settings" : ""].filter(Boolean).join(" and ");
+  if (reload) rows.push(planNote(`${reload[0].toUpperCase()}${reload.slice(1)} will reload this project for everyone who has it open.`, true));
   for (const w of p.warnings) rows.push(planNote(w, true));
   return rows;
 }

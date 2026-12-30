@@ -1147,7 +1147,7 @@ function failed(err: unknown, what: string) {
 }
 
 // ---- The page's document menu (⋯ in the toolbar): Board Setup…, Page Settings…, Find…, Net Inspector, Edit Track & Via Properties…, Edit Text and Graphics Properties…,
-// Fabrication Outputs…, Export 3D…, and Link MCAD tool… (a live board), Manage Symbol and Footprint Libraries… and Update Files… (a project), Add a Schematic… (a board alone), Make a Copy… (signed in), Delete board… or Delete project…
+// Fabrication Outputs…, Export 3D…, and Link MCAD tool… (a live board), Manage Symbol and Footprint Libraries… and Update Files… (a project), Add a Schematic… (a board alone), Make a Copy (signed in), Delete board… or Delete project…
 const docMenuBtn = $<HTMLButtonElement>("doc-menu-btn");
 const docMenu = new PopupMenu(document.body);
 let deleteDialog: DeleteDialog | null = null;
@@ -1259,7 +1259,7 @@ function openDocMenu() {
         ...(projectFileDownload ? [{ id: "project-file", label: "Download Project File" }] : []),
         ...(updateFilesDialog ? [{ id: "update-files", label: "Update Files…" }] : []),
         ...(addSchematicDialog ? [{ id: "add-schematic", label: "Add a Schematic…" }] : []),
-        ...(repoInfo && signedInMe?.user ? [{ id: "copy", label: "Make a Copy…" }] : []),
+        ...(repoInfo && signedInMe?.user ? [{ id: "copy", label: "Make a Copy" }] : []),
         ...(dialog ? [{ id: "delete", label: `Delete ${dialog.kind}…`, danger: true, icon: "trash" as const }] : []),
       ],
     ]

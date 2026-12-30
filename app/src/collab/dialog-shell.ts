@@ -68,7 +68,9 @@ export class DialogShell {
   open() {
     this.error.textContent = "";
     if (!this.dialog.open) this.dialog.showModal();
-    (this.body.querySelector("input:not(:disabled), button") as HTMLElement | null)?.focus();
+    // Its first control; with none, its main button (Cancel, when that one deletes), not the heading's help link
+    const first = [...this.body.querySelectorAll<HTMLElement>("input:not(:disabled), button:not(:disabled)")].find((el) => el.getClientRects().length);
+    (first ?? (this.ok.disabled || this.ok.classList.contains("danger-btn") ? this.cancel : this.ok)).focus();
   }
 
   /** Resolves with the dialog's return value when it closes. */

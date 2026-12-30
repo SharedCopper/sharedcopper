@@ -1,8 +1,9 @@
 # Projects, uploads, and downloads
 
 This page explains how to start an empty KiCad project or one from a template, upload KiCad projects and standalone boards, convert designs
-from other tools and older KiCad versions, download designs back to desktop KiCad, bring in desktop edits with
-**Update Files…**, add the board or the schematic a design is missing, and delete items to the server trash.
+from other tools and older KiCad versions, make a copy of a project or a board, download designs back to desktop KiCad,
+bring in desktop edits with **Update Files…**, add the board or the schematic a design is missing, manage all of a
+project's files in **Project Files**, and delete items to the server trash.
 
 ## Starting an empty project
 
@@ -36,8 +37,10 @@ The project is a copy of the template, and yours to change.
 Copy a project to try something without touching the original, to start a variant, or to work on a public project that
 you can view but not change:
 
-1. Open the project or board, and choose **Make a Copy…** from the **⋯** menu. You need to be signed in.
-2. Choose where the copy goes under **Organization**, and give it a **Project name**.
+1. Open the project or board, and choose **Make a Copy** from the `⋯` menu. You need the **Editor** or **Owner** role in
+   at least one organization or folder.
+2. Choose where the copy goes under **Organization** (or **Organization or folder**), and give it a **Project name** (a
+   **Board name** for a board alone). The **Title** starts as the original's.
 3. Click **Copy and open**.
 
 The copy is a new repository with everything as it is now: the schematic and the board with everyone's latest edits, the
@@ -274,14 +277,15 @@ Either way, everyone who has the design open sees both after an automatic reload
 models, and any other files, such as a README, firmware, or datasheets. Open it from the project's `⋯` (**More actions**)
 menu, or with **Files** in the repository's settings.
 
-- **Open a file** by clicking its name. Sheets, the board, libraries, and drawing sheets open in their editors. Files that
-  aren't KiCad's open in a new tab, as Git has them.
+- **Open a file** by clicking its name. Sheets, the board, symbol libraries, footprints, and drawing sheets open in their
+  editors. A `.pretty` or `.kicad_symdir` folder opens its list of files; **Open in Footprint Editor** or **Open in Symbol
+  Editor** beside it opens the library. Files that aren't KiCad's open in a new tab, as Git has them.
 - **Download** is at the right of each file. Sheets, the board, and the project file download in KiCad 10's format, with
   everyone's latest edits.
-- **Add files** with **Choose files…** or **Choose a folder…**, or drop them anywhere on the page. They go into the folder
-  you're looking at. If they would replace a file or change the schematic or the board, SharedCopper shows the changes
-  first, and nothing happens until you click **Update files**. If you drop the project's own folder, its files update the
-  project instead of becoming a second copy in it.
+- **Add files** from the **Add files** menu (**Choose files…** or **Choose a folder…**), or drop them anywhere on the page.
+  They go into the folder you're looking at. If they would replace a file, change the schematic or the board, or reload
+  open pages, SharedCopper shows the changes first, and nothing happens until you click **Update files**. At the top of the
+  repository, dropping the project's own folder updates the project instead of putting a second copy in it.
 - **Delete** removes a library, a 3D model, a settings file, or a file that isn't KiCad's, or a folder of them. Parts
   already placed from a library stay. A sheet's file goes when you delete the sheet in the schematic, and the board and
   the project file go with the project.

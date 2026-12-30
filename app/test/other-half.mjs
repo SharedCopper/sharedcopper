@@ -154,26 +154,35 @@ try {
     const p = await open(alice, "Alice", project.url, schematicUp);
     await p.page.waitForSelector("#view-switch:not([hidden])", { timeout: 60000 });
     await chooseMode(p, "board");
+    const preview = () => p.page.innerText("#update-files-dialog .update-preview");
+    const plans = async () => (await until(async () => /Add complex_hierarchy\.kicad_pcb/.test(await preview()), 60000)) && (await preview());
+    // Chosen with the button, then not
+    const [picker] = await Promise.all([p.page.waitForEvent("filechooser"), p.page.click('.no-board button:text-is("Choose Board File…")')]);
+    await picker.setFiles({ name: "rev-b.kicad_pcb", mimeType: "application/octet-stream", buffer: all[PCB] });
+    const chosen = await plans();
+    await p.page.click('#update-files-dialog button:text-is("Cancel")');
     await p.page.locator(".no-board").evaluate((el, text) => {
       const data = new DataTransfer();
       data.items.add(new File([text], "rev-b.kicad_pcb"));
       el.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: data }));
       el.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: data }));
     }, all[PCB].toString("utf8"));
-    const preview = () => p.page.innerText("#update-files-dialog .update-preview");
-    const planned = await until(async () => /Add complex_hierarchy\.kicad_pcb/.test(await preview()), 60000);
-    const plan = await preview();
+    const plan = await plans();
     await shot(p, "h4-plan");
     await p.page.click('#update-files-dialog button[type=submit]:text-is("Update Files")');
     await bothUp(p);
     const said = await until(async () => /has a board now/.test(await preview()), 60000);
     await shot(p, "h4-added");
     const after = await get(`/api/projects/${project.id}`);
-    step("H4 a dropped .kicad_pcb, whatever its name, is the project's board", {
-      planned, said,
+    const focus = await ev(p, () => document.activeElement?.textContent);
+    step("H4 a .kicad_pcb dropped or chosen, whatever its name, is the project's board", {
+      chosen: !!chosen && chosen === plan,
+      planned: /^PCB\s+Add complex_hierarchy\.kicad_pcb \(renamed from rev-b\.kicad_pcb to match the project\)\s+Adding a board will reload/.test(plan),
+      said,
+      focus: focus === "Close",
       parts: footprints(await boardFile(after.board)) === footprints(all[PCB].toString("utf8")) || footprints(await boardFile(after.board)) > 40,
       shown: (await mode(p)) === "split",
-    }, { plan, now: await preview() });
+    }, { chosen, plan, focus, now: await preview() });
     await p.page.close();
   }
 
@@ -227,6 +236,7 @@ try {
     const items = await menu(p);
     await p.page.click('.popup-menu [role=menuitem][data-label="Add a Schematic…"]');
     await shot(p, "h6-dialog");
+    const focused = await ev(p, () => document.activeElement?.textContent);
     await p.page.click('#add-schematic button[type=submit]:text-is("Add Schematic")');
     await Promise.all([bothUp(p), bothUp(o)]);
     await shot(p, "h6-added");
@@ -240,6 +250,7 @@ try {
     const log = await git(dir, "log", "--format=%s", "--", PCB);
     const undone = await boardFile(b.id, 0);
     step("H6 Add a Schematic: the board is a project at the same address, with its edits, its history, and its rules", {
+      focused: focused === "Add Schematic",
       offered: items.includes("Add a Schematic…") && items.includes("Delete board…"),
       address: new URL(p.page.url()).pathname === b.url && project?.url === b.url,
       board: project?.board === b.id && board.seq === seq && seq > 0,

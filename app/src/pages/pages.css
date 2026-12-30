@@ -750,10 +750,11 @@
   background: var(--panel-2);
 }
 
-/* Each row's own actions stay out of the way until it's pointed at or focused; a touch screen has neither */
-@media (hover: hover) {
-  .file-row:not(:hover, :focus-within) .file-actions > :not(.confirm) {
-    opacity: 0;
+/* On a phone each row's actions get a line of their own, under its name */
+@media (max-width: 640px) {
+  .file-row .file-actions {
+    flex-basis: 100%;
+    padding-left: 40px;
   }
 }
 

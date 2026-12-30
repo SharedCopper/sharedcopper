@@ -43,7 +43,7 @@
 //       named after the one chosen until a name is typed, its files renamed as KiCad renames them; each template makes one
 //   P21c KiCad's archive of a project (File > Archive Project: its files, without a folder of their own) uploads, and the
 //       download has every file of it again, the workbook of the simulator too
-//   P22 Make a Copy… on the ⋯ menu opens /new with the project to copy, named after it ("-copy" beside it): the copy has
+//   P22 Make a Copy on the ⋯ menu opens /new with the project to copy, named after it ("-copy" beside it): the copy has
 //       the live edit no upload had, its files, sheets, and board named after it, the repository's other files (pushed
 //       with git), and no history; the original stays as it was; a name another sheet has is refused
 //   P22b a board alone: copied with its live edits, under the name given
@@ -897,7 +897,7 @@ try {
     await b.ctx.close();
     step({
       name: "P20 editor menu (Board Setup…, the inspection tools, the bulk edits, Fabrication Outputs… and Export 3D… first): Delete project… on a project, Delete board… (dialog, Esc) with a second page open: both pages say so, with a link back",
-      ok: projectMenu.join() === `${EDITS},${MCAD},${LIBRARIES},Share & access…,Project Files,Repository settings,Update Files…,Make a Copy…,Delete project…` && projectMenuClosed && boardMenu.join() === `${EDITS},${MCAD},${SHARE},Download Project File,Add a Schematic…,Make a Copy…,Delete board…` &&
+      ok: projectMenu.join() === `${EDITS},${MCAD},${LIBRARIES},Share & access…,Project Files,Repository settings,Update Files…,Make a Copy,Delete project…` && projectMenuClosed && boardMenu.join() === `${EDITS},${MCAD},${SHARE},Download Project File,Add a Schematic…,Make a Copy,Delete board…` &&
         asked?.open && asked.title === "Delete board" && asked.ok === "Delete board" &&
         asked.text === 'Delete "Menu board"? This removes it for everyone.' && asked.focused === "Cancel" &&
         escaped.dialog?.open === false && escaped.still === 200 && s.status === 200 && s.dialogAfter?.open === false &&
@@ -1063,7 +1063,7 @@ try {
       if (Date.now() > end) throw new Error("the deletion of R302 never reached the server");
 
     await page.click("#doc-menu-btn");
-    await Promise.all([page.waitForURL((u) => u.pathname === "/new", { timeout: 60000 }), page.click('.popup-menu [role=menuitem][data-label="Make a Copy…"]')]);
+    await Promise.all([page.waitForURL((u) => u.pathname === "/new", { timeout: 60000 }), page.click('.popup-menu [role=menuitem][data-label="Make a Copy"]')]);
     await page.click(`#into [data-org="${TEST_ORG}"]`);
     await page.waitForFunction(() => document.getElementById("name").value !== "");
     const form = await page.evaluate(() => ({
@@ -1111,7 +1111,7 @@ try {
       missing: (await post({ copy: `${TEST_ORG}/nothing-here`, name: "x" })).status,
     };
     step({
-      name: "P22 Make a Copy…: the project as it is now, live edits and the repository's other files too, under its new name and without its history",
+      name: "P22 Make a Copy: the project as it is now, live edits and the repository's other files too, under its new name and without its history",
       ok:
         form.heading === "Make a copy" && form.name === "complex_hierarchy-copy" && form.title === "Hierarchy to copy" && form.start === "copy" && form.submit === "Copy and open" && form.about.includes(path) && /private/.test(form.about) &&
         /already has another file named ampli_ht\.kicad_sch/.test(taken) && s.files.join() === s.want.join() && !s.oldNames.length && s.instances && s.sheetfile &&
