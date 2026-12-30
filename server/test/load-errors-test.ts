@@ -41,7 +41,7 @@ const first = core.schLoad({ "a.kicad_sch": bytes(EMPTY) }, "a.kicad_sch"); // (
 core.schFree(first);
 
 fails("a board", "loadBoard: a.kicad_pcb, line 3, offset 4: Unknown token 'nonsense'", () => core.loadBoardNamed(bytes('(kicad_pcb (version 20241229)\n  (generator "pcbnew")\n  (nonsense))'), null, "a"));
-fails("a board that is something else", "loadBoard: it isn't a KiCad board file", () => core.loadBoardNamed(bytes("PCBNEW? No."), null, "a"));
+fails("a board that is something else", "loadBoard: it isn't a KiCad board file (.kicad_pcb)", () => core.loadBoardNamed(bytes("PCBNEW? No."), null, "a"));
 fails("a schematic", "schLoad: a.kicad_sch, line 3, offset 4: …", () => core.schLoad({ "a.kicad_sch": bytes(BROKEN) }, "a.kicad_sch"));
 fails("a schematic cut short", "schLoad: a.kicad_sch, line 2, offset 1: Expecting ''(''", () => core.schLoad({ "a.kicad_sch": bytes(EMPTY.slice(0, 150)) }, "a.kicad_sch"));
 fails("a subsheet", "schLoad: parts/sub.kicad_sch, line 3, offset 4: …", () => core.schLoad({ "a.kicad_sch": bytes(PARENT), "parts/sub.kicad_sch": bytes(BROKEN) }, "a.kicad_sch"));

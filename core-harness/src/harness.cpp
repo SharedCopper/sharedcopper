@@ -257,7 +257,7 @@ int SHAREDCOPPER::LoadBoard( const wxString& aPath, wxString* aError )
 
     if( !project || pluginType == PCB_IO_MGR::FILE_TYPE_NONE )
     {
-        *aError = !project ? wxS( "no project" ) : wxS( "it isn't a KiCad board file" );
+        *aError = !project ? wxS( "no project" ) : wxS( "it isn't a KiCad board file (.kicad_pcb)" );
         return 0;
     }
 

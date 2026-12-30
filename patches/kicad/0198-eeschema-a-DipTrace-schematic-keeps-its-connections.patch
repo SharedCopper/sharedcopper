@@ -25,7 +25,7 @@ its page, gets a page that it fits.
 
 Assisted-by: Claude Code
 ---
- .../sch_io/diptrace/diptrace_sch_parser.cpp   | 1069 +++++++++++++----
+ .../sch_io/diptrace/diptrace_sch_parser.cpp   | 1072 +++++++++++++----
  .../sch_io/diptrace/diptrace_sch_parser.h     |   81 ++
  qa/data/eeschema/plugins/diptrace/README.md   |    2 +
  .../plugins/diptrace/power_supply.nets.json   |   14 +
@@ -33,14 +33,14 @@ Assisted-by: Claude Code
  .../plugins/diptrace/re-arm_pub.nets.json     |  115 ++
  .../plugins/diptrace/z80_board.nets.json      |  101 ++
  .../diptrace/test_diptrace_sch_import.cpp     |  110 +-
- 8 files changed, 1283 insertions(+), 216 deletions(-)
+ 8 files changed, 1286 insertions(+), 216 deletions(-)
  create mode 100644 qa/data/eeschema/plugins/diptrace/power_supply.nets.json
  create mode 100644 qa/data/eeschema/plugins/diptrace/pppp.nets.json
  create mode 100644 qa/data/eeschema/plugins/diptrace/re-arm_pub.nets.json
  create mode 100644 qa/data/eeschema/plugins/diptrace/z80_board.nets.json
 
 diff --git a/eeschema/sch_io/diptrace/diptrace_sch_parser.cpp b/eeschema/sch_io/diptrace/diptrace_sch_parser.cpp
-index f40579f944496409407e822e848f6a8139c19f23..7214e38d557204c4b5fc0a94790ebde9de8d893d 100644
+index f40579f944496409407e822e848f6a8139c19f23..5e453b58ab5772521f20c184ae9206b70c742def 100644
 --- a/eeschema/sch_io/diptrace/diptrace_sch_parser.cpp
 +++ b/eeschema/sch_io/diptrace/diptrace_sch_parser.cpp
 @@ -27,6 +27,7 @@
@@ -1092,7 +1092,7 @@ index f40579f944496409407e822e848f6a8139c19f23..7214e38d557204c4b5fc0a94790ebde9
  void SCH_PARSER::createWires()
  {
      for( const DCH_WIRE& wire : m_wires )
-@@ -4039,6 +4330,331 @@ void SCH_PARSER::createWires()
+@@ -4039,6 +4330,334 @@ void SCH_PARSER::createWires()
  }
  
  
@@ -1413,8 +1413,11 @@ index f40579f944496409407e822e848f6a8139c19f23..7214e38d557204c4b5fc0a94790ebde9
 +
 +    if( lost && m_reporter )
 +    {
-+        m_reporter->Report( wxString::Format( _( "DipTrace import: %d connections of the design's nets have no "
-+                                                 "place in the schematic. Compare it with the original." ),
++        m_reporter->Report( wxString::Format( wxPLURAL( "DipTrace import: %d net connection couldn't be placed in "
++                                                       "the schematic. Compare the schematic with the original.",
++                                                       "DipTrace import: %d net connections couldn't be placed in "
++                                                       "the schematic. Compare the schematic with the original.",
++                                                       lost ),
 +                                              lost ),
 +                            RPT_SEVERITY_WARNING );
 +    }
@@ -1424,7 +1427,7 @@ index f40579f944496409407e822e848f6a8139c19f23..7214e38d557204c4b5fc0a94790ebde9
  void SCH_PARSER::createJunctions()
  {
      // Junctions come from two sources, deduplicated per screen. Must run after wires, labels and
-@@ -4121,6 +4737,50 @@ void SCH_PARSER::createJunctions()
+@@ -4121,6 +4740,50 @@ void SCH_PARSER::createJunctions()
          }
      }
  
@@ -1475,7 +1478,7 @@ index f40579f944496409407e822e848f6a8139c19f23..7214e38d557204c4b5fc0a94790ebde9
      for( const auto& [screen, pts] : junctions )
      {
          for( const std::pair<int, int>& pt : pts )
-@@ -4165,14 +4825,16 @@ void SCH_PARSER::createKiCadObjects()
+@@ -4165,14 +4828,16 @@ void SCH_PARSER::createKiCadObjects()
  
      finalizeFlatSheetOrder();
  
@@ -1499,7 +1502,7 @@ index f40579f944496409407e822e848f6a8139c19f23..7214e38d557204c4b5fc0a94790ebde9
  
          std::set<SCH_SCREEN*> screens;
  
-@@ -4191,11 +4853,13 @@ void SCH_PARSER::createKiCadObjects()
+@@ -4191,11 +4856,13 @@ void SCH_PARSER::createKiCadObjects()
  
      // Index the decoded wire geometry by position so each symbol and label can be routed to the
      // sheet it connects to (DipTrace does not record sheet membership on components).
@@ -1514,7 +1517,7 @@ index f40579f944496409407e822e848f6a8139c19f23..7214e38d557204c4b5fc0a94790ebde9
  
      for( const DCH_COMPONENT& comp : m_components )
      {
-@@ -4218,6 +4882,7 @@ void SCH_PARSER::createKiCadObjects()
+@@ -4218,6 +4885,7 @@ void SCH_PARSER::createKiCadObjects()
      syncEmbeddedLibrarySymbols();
      createNetPortLabels();
      createWires();
