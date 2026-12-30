@@ -354,7 +354,8 @@ export abstract class SetupPanel<P extends string> {
     }
     // (a value gone, as a deleted class or variable, is sent as null: the core removes that key)
     const changes: Record<string, Json> = {};
-    for (const ptr of diff(this.base[page], this.draft[page])) changes[ptr] = getAt(this.draft[page], ptr) ?? null;
+    const sent = clone(this.draft[page]);
+    for (const ptr of diff(this.base[page], sent)) changes[ptr] = getAt(sent, ptr) ?? null;
     if (!Object.keys(changes).length) return { ok: true, ops: [] };
     const res = await this.send(page, changes);
     if (!res.ok) {
@@ -365,7 +366,8 @@ export abstract class SetupPanel<P extends string> {
     }
     this.status.textContent = "";
     this.onMessage(`Applied changes to ${this.pages.find(([p]) => p === page)![1]}.`);
-    this.base[page] = clone(this.draft[page]);
+    // (what was typed while this was under way is still to be applied)
+    this.base[page] = sent;
     await this.refresh();
     return res;
   }
@@ -385,7 +387,35 @@ export abstract class SetupPanel<P extends string> {
     return null;
   }
 
+  /** The control in use in the page, to go on in after the page is drawn again: its focus, its text as typed ("1." reads
+   *  as 1), and the cursor. */
+  private inUse(): () => void {
+    const el = document.activeElement;
+    if (!(el instanceof HTMLElement) || !this.body.contains(el) || this.body.dataset.page !== this.page) return () => {};
+    const key = (e: HTMLElement) => {
+      const label = e.getAttribute("aria-label") ?? e.closest(".entry")?.querySelector("label")?.textContent ?? e.textContent;
+      return JSON.stringify([{ ...e.closest("li")?.dataset }, e.closest<HTMLElement>("[data-ptr]")?.dataset.ptr, e.tagName, label]);
+    };
+    const alike = () => [...this.body.querySelectorAll<HTMLElement>(el.tagName)];
+    const [was, count] = [key(el), alike().length];
+    const typed = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement ? { text: el.value, from: el.selectionStart, to: el.selectionEnd, top: el.scrollTop } : null;
+    return () => {
+      const now = alike().find((e) => key(e) === was);
+      if (!now || document.activeElement === now) return;
+      now.focus({ preventScroll: true });
+      if (!typed || !(now instanceof HTMLInputElement || now instanceof HTMLTextAreaElement)) return;
+      const same = typed.text.trim() !== "" && Number(typed.text.replace(",", ".")) === Number(now.value);
+      if (now.value !== typed.text && (same || (Number.isNaN(Number(typed.text)) && alike().length === count))) {
+        now.value = typed.text;
+        now.dispatchEvent(new Event("input"));
+      }
+      now.setSelectionRange(typed.from, typed.to);
+      now.scrollTop = typed.top;
+    };
+  }
+
   protected render() {
+    const goOn = this.inUse();
     this.numbers = [];
     this.invalid.clear();
     this.pager.set(this.page);
@@ -393,6 +423,7 @@ export abstract class SetupPanel<P extends string> {
     this.body.dataset.page = this.page;
     this.reset.disabled = !this.defaults[this.page];
     this.sync();
+    goOn();
   }
 
   /** What the page's entries still hold that is not a value (the first), as KiCad's grids refuse a cell. */

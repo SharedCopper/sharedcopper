@@ -394,6 +394,39 @@ try {
     });
   }
 
+  // B5b what is typed while Apply is under way, or while someone else's change arrives, stays: the value, the text as
+  // typed, and the cursor
+  {
+    const input = entry(li(alice, "data-netclass", "HighCurrent"), "Via Size (mm)");
+    await input.fill("1.3");
+    const during = await input.evaluate(async (el) => {
+      const s = window.sharedcopper.collab.boardSetup;
+      const applied = s.applyPage();
+      el.focus();
+      el.value = "1.4";
+      el.dispatchEvent(new Event("input"));
+      const { ok } = await applied;
+      return { ok, base: s.base["net-settings"].classes.HighCurrent.via_diameter, draft: s.draft["net-settings"].classes.HighCurrent.via_diameter, apply: !document.querySelector("#board-setup .dlg-actions .primary-btn").disabled };
+    });
+    await input.fill("1.");
+    await entry(li(bob, "data-netclass", "Default"), "Track Width (mm)").fill("0.36");
+    await applyAndWait(bob);
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.boardSetup.base["net-settings"].classes.Default.track_width === 0.36, null, { timeout: 30000 });
+    await alice.page.waitForTimeout(300);
+    await alice.page.keyboard.type("5");
+    const typed = await input.inputValue();
+    await applyAndWait(alice);
+    await settled([alice, bob]);
+    const bobs = (await boardPieces(bob))["net-settings"].classes.HighCurrent.via_diameter;
+    step({
+      name: "B5b what is typed while Apply is under way or while someone else's change arrives stays, with the cursor in its place",
+      ...checked({ applied: during.ok && during.base === 1.3, kept: during.draft === 1.4 && during.apply, typed: typed === "1.5", bobs: bobs === 1.5 }),
+      during,
+      typed,
+      bobs,
+    });
+  }
+
   // B6 Text Variables: Bob's variable reaches the board and the schematic's project file (the project download)
   {
     await openSetup(bob, "Text Variables");

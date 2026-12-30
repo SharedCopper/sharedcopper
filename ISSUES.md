@@ -292,16 +292,6 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Why it matters:** the next schema change through `auth:schema` picks it up unasked, rebuilding `apikey` in an
   unrelated migration. The plugin sets the values on each key, so nothing behaves differently meanwhile.
 
-## Board Setup's two-browser test fails a different step each run
-
-- **What:** 2026-12-16 (M11 c4 gate, sentinel tree `df2b7d74`, the same build twice): the first run failed B19 on
-  WebGPU (`failedChecks: ["mask", "download"]`: Board Finish / Solder Mask/Paste values missing from Alice's page
-  and the downloaded board) with Cairo 23/23; the rerun 8 minutes later stopped on Cairo after B9 (`locator.click:
-  Timeout 30000ms exceeded` waiting for `#board-setup .dlg-actions .primary-btn` "Apply", which stayed disabled) with
-  WebGPU 23/23.
-- **Repro:** `bash scripts/board-setup-test.sh cairo webgpu` on sentinel, a few times (intermittent).
-- **Why it matters:** a full-suite gate goes red for reasons unrelated to the change under test.
-
 ## The schematic collaboration test fails a different step each run on WebGPU, on a busy host
 
 - **What:** 2026-12-21 (M12 b's gate, sentinel at a load of 15 to 25): `sch-collab.mjs` on WebGPU failed D7, then E2 and
