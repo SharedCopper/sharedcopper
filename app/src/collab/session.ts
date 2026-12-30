@@ -86,6 +86,13 @@ const PING_EVERY_MS = 15_000;
 const PING_TIMEOUT_MS = 10_000;
 /** How often the others hear of a moving cursor, a drag, or a shape being drawn, at most. */
 const PRESENCE_MS = 30;
+/** A refill of zones after an edit that takes longer than this is the server's to do: nothing else happens on the page
+ *  meanwhile. */
+const FILL_HERE_MS = 250;
+/** The same for a fill that somebody asked for. */
+const FILL_ASKED_MS = 1000;
+/** How the gid of the server's automatic fills begins (server/src/history.ts). */
+const AUTO_FILL = "fill-auto-";
 /** Reconnect backoff: first retry, ceiling. */
 const RETRY_FIRST_MS = 500;
 const RETRY_MAX_MS = 10_000;
@@ -383,6 +390,10 @@ export class CollabSession {
   private readonly confirmedFiles = new Map<string, Record<string, string>>();
   private readonly undoStack: CapturedOp[][] = [];
   private readonly redoStack: CapturedOp[][] = [];
+  /** How often something other than this page's own edits changed the document here, and how often it had when each group on
+   *  the stacks was made: a group with nothing since goes back exactly as it was, zone fills included. */
+  private others = 0;
+  private readonly madeAt = new WeakMap<CapturedOp[], number>();
   private readonly listeners = new Set<Listener>();
   private dragging = false;
   private deferred: ServerMessage[] = [];
@@ -734,7 +745,10 @@ export class CollabSession {
     if (origin === "edit") this.clearRedo();
     if (origin === "undo") this.redoStack.push(ops);
     if (origin === "retract") this.undoStack.pop();
+    this.madeAt.set(ops, this.others);
+    if (this.toFill.size) this.leftBy.push(ops);
     this.send({ t: "ops", gid: group.gid, baseSeq: group.baseSeq, ops, sentAt: group.sentAt, source });
+    this.sendFills();
     this.note(`${origin}: sent ${ops.map((o) => `${o.kind} ${o.type} ${o.kiid.slice(-8)}${o.props ? ` [${o.props.join(", ")}]` : ""}`).join("; ")} at base ${group.baseSeq}`);
     this.changed();
     return group.gid;
@@ -743,22 +757,75 @@ export class CollabSession {
   /**
    * pcbnew's "Automatically refill zones" (a board page sets it from the user's preference): the
    * zones a local edit leaves stale are filled by this copy and go out in the edit's own group, so
-   * one undo takes back both and the other clients get the fills with the edit.
+   * one undo takes back both and the other clients get the fills with the edit. Where that would hold the page up
+   * (FILL_HERE_MS), the edit goes out at once and the server fills them.
    */
   autoRefill = false;
+  /** What a zone's fill took last, ms. */
+  private readonly fillCosts: Record<string, number> = {};
+  /** The zones the last edits left for the server to fill, until it was told. */
+  private readonly toFill = new Set<string>();
+  /** Those it was told of, until it's done (told again after a reconnect: it may have been restarted). */
+  private readonly filling = new Set<string>();
+  /** The groups that left them (null: a fill that was asked for). */
+  private leftBy: (CapturedOp[] | null)[] = [];
+
+  private fillTook(zones: string[], ms: number) {
+    for (const z of zones) this.fillCosts[z] = ms / zones.length;
+  }
+
+  /** Would filling @a zones (none: all) hold this page up for long? Then the server should, if there is one. */
+  async fillIsSlow(zones: string[]) {
+    if (!this.connected) return false;
+    const r = await this.core.request("sharedcopper.zone.v1.FillCost", { kiids: zones, costs: this.fillCosts });
+    return this.connected && (r.ms ?? 0) > FILL_ASKED_MS;
+  }
+
+  /** The server fills @a zones, as after an edit that left them stale. */
+  fillLater(zones: string[]) {
+    for (const z of zones) this.toFill.add(z);
+    this.leftBy.push(null);
+    this.sendFills();
+  }
+
+  /**
+   * The group that an automatic fill by the server belongs to: the one edit that left it, if nothing happened since. One
+   * undo then takes back both, as when the page fills. @a gid: the fill's.
+   */
+  private takeFill(gid: string): CapturedOp[] | null {
+    if (!gid.startsWith(AUTO_FILL)) return null;
+    const [edit, ...more] = this.leftBy;
+    this.leftBy = [];
+    if (!edit || more.length || this.pending.length || this.madeAt.get(edit) !== this.others) return null;
+    return edit === this.undoStack.at(-1) || edit === this.redoStack.at(-1) ? edit : null;
+  }
+
+  private sendFills() {
+    if (!this.toFill.size || !this.connected || this.holding) return;
+    this.sendNow({ t: "fillLater", zones: [...this.toFill] });
+    for (const z of this.toFill) this.filling.add(z);
+    this.toFill.clear();
+  }
 
   /** @a ops with the fills of the zones they left stale merged in (@a except: zones the edit filled
    *  itself; false: an edit that is itself a fill). */
   private async refill(ops: CapturedOp[], except?: string[] | false): Promise<CapturedOp[]> {
     if (!this.autoRefill || this.kind !== "board" || except === false || !ops.length) return ops;
-    const r = await this.core.request("sharedcopper.zone.v1.RefillStale", { ops, except });
+    const r = await this.core.request("sharedcopper.zone.v1.RefillStale", { ops, except, ...(this.connected ? { limit: FILL_HERE_MS, costs: this.fillCosts } : {}) });
     if (!r.ok) {
       // The edit stands (it is applied already); its zones stay as they were, as after a failed B
       console.warn(`automatic zone refill failed: ${r.error}`);
       this.note(`automatic zone refill failed: ${r.error}`);
       return ops;
     }
-    if (r.refilled) this.note(`refilled ${r.refilled} zone(s) in ${Math.round(r.ms ?? 0)} ms`);
+    if (r.later) {
+      for (const z of r.later) this.toFill.add(z);
+      this.note(`${r.later.length} zone(s) left for the server to fill`);
+    }
+    if (r.refilled) {
+      this.fillTook(r.zones ?? [], r.ms ?? 0);
+      this.note(`refilled ${r.refilled} zone(s) in ${Math.round(r.ms ?? 0)} ms`);
+    }
     return r.ops;
   }
 
@@ -991,7 +1058,10 @@ export class CollabSession {
       this.note(`${origin} failed: ${r.error}`);
       return false;
     }
-    this.commitLocal(r.ops, origin);
+    // With other changes since, the fills in the group were made for the board as it was then. (Undoing a fill, or a zone's
+    // own change, is only that)
+    const as = this.madeAt.get(ops) !== this.others;
+    this.commitLocal(as ? await this.refill(r.ops, r.ops.every((o) => o.type === "ZONE") && r.ops.map((o) => o.kiid)) : r.ops, origin);
     return true;
   }
 
@@ -1393,12 +1463,13 @@ export class CollabSession {
     });
   }
 
-  /** Resolves when everything queued so far has been applied and nothing of ours is pending. */
+  /** Resolves when everything queued so far has been applied and nothing of ours is pending, the zones that the server
+   *  fills after our edits included. */
   async settled(timeoutMs = 10000) {
     const t = performance.now();
     while (performance.now() - t < timeoutMs) {
       await this.queue;
-      if (!this.pending.length && !this.held.length && !this.dragging) return true;
+      if (!this.pending.length && !this.held.length && !this.dragging && !this.filling.size) return true;
       await new Promise((r) => setTimeout(r, 10));
     }
     return false;
@@ -1410,6 +1481,7 @@ export class CollabSession {
       const held = this.held;
       this.held = [];
       for (const m of held) this.sendNow(m);
+      this.sendFills();
     }
   }
 
@@ -1474,6 +1546,12 @@ export class CollabSession {
           return;
         }
         if (msg.kind === "fill") {
+          if (msg.fill?.kiids) this.fillTook(msg.fill.kiids, msg.fill.ms);
+          if (msg.auto && msg.status !== "running") {
+            this.filling.clear();
+            // (after what it filled, which is on the queue)
+            void this.run(async () => void (this.leftBy = []));
+          }
           this.fillJob = { jid: msg.jid, status: msg.status, by: msg.by, seq: msg.seq, error: msg.error, fill: msg.fill };
           this.changed();
           return;
@@ -1647,6 +1725,8 @@ export class CollabSession {
     this.expect([...this.pending, ...waiting], false);
     for (const g of this.pending) this.send({ t: "ops", gid: g.gid, baseSeq: g.baseSeq, ops: g.ops, sentAt: g.sentAt, source: g.source });
     for (const g of waiting) await this.remake(g);
+    for (const z of this.filling) this.toFill.add(z);
+    this.sendFills();
     if (Object.keys(this.myPresence).length) this.sendNow({ t: "presence", ...this.myPresence });
   }
 
@@ -1667,6 +1747,7 @@ export class CollabSession {
       else ops.push({ kind: "modify", kiid, state });
     }
     if (!ops.length) return;
+    this.others++;
     const r = await this.applyCore(ops, false);
     if (r.ok) return;
     this.note(`the server's items did not apply (${r.error}); applying one by one`);
@@ -1703,6 +1784,7 @@ export class CollabSession {
     const own = msg.clientId === this.clientId;
     // A group the server applied for this client: its undo takes it back, as for the client's own
     const adopt = this.adopted.delete(msg.gid);
+    const filled = own ? null : this.takeFill(msg.gid);
     const taken: CapturedOp[] = [];
     if (own) {
       const i = this.pending.findIndex((g) => g.gid === msg.gid);
@@ -1731,8 +1813,10 @@ export class CollabSession {
 
     // Untouched items: apply the server's result as is, in one commit
     if (direct.length) {
-      const r = await this.applyCore(direct, adopt);
+      const r = await this.applyCore(direct, adopt || !!filled);
       if (r.ok && adopt) taken.push(...r.ops);
+      if (r.ok && filled) filled.push(...r.ops);
+      else this.others++;
       if (!r.ok) {
         this.note(`server ops did not apply (${r.error}); applying one by one`);
         for (const op of msg.ops)
@@ -1748,6 +1832,7 @@ export class CollabSession {
       const { state, rounded } = now.get(op.kiid)!;
       if (!changed && !rounded && state === (op.kind === "remove" ? null : (op.state ?? null)) && !this.pendingOn(op.kiid).length) continue;
       // (from here on an item may have changed with another: each is asked for again)
+      if (!changed) this.others++;
       changed = true;
       await this.setTo(op.kiid, op.kind === "remove" ? null : (op.state ?? null), op.parent, op.files);
       await this.reapplyPending(op.kiid);
@@ -1774,6 +1859,7 @@ export class CollabSession {
     const i = this.pending.findIndex((g) => g.gid === gid);
     if (i < 0) return;
     const [group] = this.pending.splice(i, 1);
+    this.others++;
     // Items back to the server's state + our other edits
     this.refused(group, error);
     for (const kiid of new Set(group.ops.map((o) => o.kiid))) {

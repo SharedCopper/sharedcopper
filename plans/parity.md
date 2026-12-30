@@ -2720,6 +2720,7 @@ In order:
 - B8. Collaboration extras: follow mode, soft region locks (KiCad issue #25837's idea), offline
   editing that rebases on reconnect.
 - B9. Remote compute: heavy fills, DRC and the router on server workers (feasibility report §3.4b).
+  Built 2026-12-30: [b9-remote-compute.md](b9-remote-compute.md).
 - B10. Design intent beyond decoupling links: more suggesters filled from the schematic, shown on
   the board ([decoupling-links.md](decoupling-links.md) is the pattern).
 

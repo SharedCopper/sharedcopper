@@ -1835,6 +1835,42 @@ std::string SHAREDCOPPER::ZoneGenerateAreas( int aBoard, const std::string& aJso
 }
 
 
+namespace
+{
+/// The zones that @a aKiidsJson names (none: all of the board's), without rule areas in the second case.
+bool zonesToFill( BOARD* aBoard, const std::string& aKiidsJson, std::vector<ZONE*>& aZones, std::string* aError )
+{
+    json ids = json::parse( aKiidsJson, nullptr, false );
+
+    if( ids.is_array() && !ids.empty() )
+    {
+        for( const json& id : ids )
+        {
+            ZONE* z = id.is_string() ? zoneOf( aBoard, id.get<std::string>() ) : nullptr;
+
+            if( !z )
+            {
+                *aError = "no zone " + id.dump();
+                return false;
+            }
+
+            aZones.push_back( z );
+        }
+
+        return true;
+    }
+
+    for( ZONE* z : aBoard->Zones() )
+    {
+        if( !z->GetIsRuleArea() )
+            aZones.push_back( z );
+    }
+
+    return true;
+}
+} // namespace
+
+
 std::string SHAREDCOPPER::ZoneFill( int aBoard, const std::string& aKiidsJson, bool aUnfill )
 {
     BOARD*        board = GetBoard( aBoard );
@@ -1843,33 +1879,14 @@ std::string SHAREDCOPPER::ZoneFill( int aBoard, const std::string& aKiidsJson, b
     if( !board || !tools )
         return errorJson( "bad board handle" ).dump();
 
+    std::string        err;
     std::vector<ZONE*> zones;
-    json               ids = json::parse( aKiidsJson, nullptr, false );
 
-    if( ids.is_array() && !ids.empty() )
-    {
-        for( const json& id : ids )
-        {
-            ZONE* z = id.is_string() ? zoneOf( board, id.get<std::string>() ) : nullptr;
+    if( !zonesToFill( board, aKiidsJson, zones, &err ) )
+        return errorJson( err ).dump();
 
-            if( !z )
-                return errorJson( "no zone " + id.dump() ).dump();
-
-            zones.push_back( z );
-        }
-    }
-    else
-    {
-        for( ZONE* z : board->Zones() )
-        {
-            if( !z->GetIsRuleArea() )
-                zones.push_back( z );
-        }
-    }
-
-    auto        start = std::chrono::steady_clock::now();
-    EDIT        edit{ aBoard, tools };
-    std::string err;
+    auto start = std::chrono::steady_clock::now();
+    EDIT edit{ aBoard, tools };
 
     if( !fillZones( edit, board, zones, aUnfill, &err ) )
         return errorJson( err ).dump();
@@ -1881,7 +1898,60 @@ std::string SHAREDCOPPER::ZoneFill( int aBoard, const std::string& aKiidsJson, b
 }
 
 
-std::string SHAREDCOPPER::ZoneRefillStale( int aBoard, const std::string& aOpsJson, const std::string& aExceptJson )
+namespace
+{
+
+/// What KiCad's filler takes for each corner of a zone's fill, in ms: 0.01 to 0.035 on KiCad's demo boards (wasm).
+constexpr double FILL_MS_PER_CORNER = 0.02;
+
+/// About how long a fill of @a aZone takes: as long as the last one (@a aCosts), or going by the one it has.
+double fillMs( ZONE* aZone, const json& aCosts )
+{
+    if( auto cost = aCosts.find( utf8( aZone->m_Uuid.AsString() ) ); cost != aCosts.end() && cost->is_number() )
+        return cost->get<double>();
+
+    int corners = 0;
+
+    for( PCB_LAYER_ID layer : aZone->GetLayerSet() )
+    {
+        if( aZone->HasFilledPolysForLayer( layer ) )
+            corners += aZone->GetFilledPolysList( layer )->TotalVertices();
+    }
+
+    return corners * FILL_MS_PER_CORNER;
+}
+
+} // namespace
+
+
+std::string SHAREDCOPPER::ZoneFillCost( int aBoard, const std::string& aKiidsJson, const std::string& aCostsJson )
+{
+    BOARD* board = GetBoard( aBoard );
+
+    if( !board )
+        return errorJson( "bad board handle" ).dump();
+
+    json costs = json::parse( aCostsJson, nullptr, false );
+
+    if( !costs.is_object() )
+        return errorJson( "costs must be an object" ).dump();
+
+    std::string        err;
+    std::vector<ZONE*> zones;
+
+    if( !zonesToFill( board, aKiidsJson, zones, &err ) )
+        return errorJson( err ).dump();
+
+    double ms = 0;
+
+    for( ZONE* zone : zones )
+        ms += fillMs( zone, costs );
+
+    return json{ { "ok", true }, { "ms", ms } }.dump();
+}
+
+
+std::string SHAREDCOPPER::ZoneRefillStale( int aBoard, const std::string& aOpsJson, const std::string& aOptionsJson )
 {
     BOARD*        board = GetBoard( aBoard );
     TOOL_MANAGER* tools = GetToolManager( aBoard );
@@ -1890,33 +1960,54 @@ std::string SHAREDCOPPER::ZoneRefillStale( int aBoard, const std::string& aOpsJs
         return errorJson( "bad board handle" ).dump();
 
     json ops = json::parse( aOpsJson, nullptr, false );
-    json except = json::parse( aExceptJson, nullptr, false );
+    json options = json::parse( aOptionsJson, nullptr, false );
 
     if( !ops.is_array() )
         return errorJson( "ops must be an array" ).dump();
 
+    if( !options.is_object() )
+        return errorJson( "options must be an object" ).dump();
+
     std::set<std::string> skip;
 
-    if( except.is_array() )
+    for( const json& id : options.value( "except", json::array() ) )
     {
-        for( const json& id : except )
-        {
-            if( id.is_string() )
-                skip.insert( id.get<std::string>() );
-        }
+        if( id.is_string() )
+            skip.insert( id.get<std::string>() );
     }
 
+    const json         costs = options.value( "costs", json::object() );
+    const double       limit = options.value( "limit", 0.0 );
     std::vector<ZONE*> zones;
+    json               kiids = json::array();
+    double             ms = 0;
 
     for( ZONE* zone : StaleZones( aBoard, ops ) )
     {
-        if( !skip.count( utf8( zone->m_Uuid.AsString() ) ) )
-            zones.push_back( zone );
+        const std::string kiid = utf8( zone->m_Uuid.AsString() );
+
+        if( skip.count( kiid ) )
+            continue;
+
+        zones.push_back( zone );
+        kiids.push_back( kiid );
+
+        if( limit > 0 )
+            ms += fillMs( zone, costs );
     }
 
     json r;
     r["ok"] = true;
+
+    if( limit > 0 && ms > limit )
+    {
+        r["ops"] = ops;
+        r["later"] = kiids;
+        return r.dump();
+    }
+
     r["refilled"] = zones.size();
+    r["zones"] = kiids;
 
     if( zones.empty() )
     {

@@ -57,7 +57,7 @@ import type {
 import type { ExportReport, KiCadCore } from "./core.ts";
 import { followsFrom } from "./derived.ts";
 import { ItemHistory } from "./item-history.ts";
-import { FILL_AUTHOR, lowerFirst, OWN_SOURCE_WHATS, summaryOf, versionOf, type VersionInfo } from "./history.ts";
+import { AUTO_FILL, FILL_AUTHOR, lowerFirst, OWN_SOURCE_WHATS, summaryOf, versionOf, type VersionInfo } from "./history.ts";
 import type { DrcJob, Jobs, PcbExportOptions, PcbExportResult, SchematicFiles, SchExportKind, SchExportResult } from "./jobs.ts";
 import { AutorouteCancelled, type BoardSwap, type Router, type SesImport } from "./router/router.ts";
 import { checkpointAtOrBelow, MemoryProjectFileStore, MemoryProposalStore, type DocStorage, type JournalEntry, type ProjectFileStore, type ProposalStore, type StoredProposal, type VersionName } from "./journal.ts";
@@ -78,6 +78,11 @@ export const CLOSE_NO_ACCESS = 4403;
 /** Groups kept in memory for the concurrency rule, resent-gid checks and resumes; older ones are
  *  read from the journal when needed. */
 const RECENT_GROUPS = 2048;
+/** Zones that edits left stale are filled once no edit has left any for this long, or this long after the first did. */
+const FILL_QUIET_MS = 400;
+const FILL_MAX_WAIT_MS = 3000;
+
+type JobMessage = Extract<ServerMessage, { t: "job" }>;
 
 /** The longest version name. */
 export const MAX_NAME = 100;
@@ -807,6 +812,9 @@ export class DocSession {
         if (this.model.kind !== "board" || msg.kind === "erc")
           return this.send(c, { t: "error", error: `no ${msg.kind} job for a ${this.model.kind}` });
         return void (msg.kind === "fill" ? this.runFillJob(c, msg.jid) : this.runJob(c, msg.jid));
+      case "fillLater":
+        if (!(this.model instanceof BoardModel) || c.readOnly || !Array.isArray(msg.zones)) return;
+        return this.fillLater(c, msg.zones);
       case "autoroute":
       case "autorouteCancel":
       case "autoroutePlan":
@@ -992,12 +1000,16 @@ export class DocSession {
     return (await this.pcbExports([{ command, options }]))[0];
   }
 
-  /** Several exports of the board as it is, or as it was at a seq (an earlier one has the drawing sheets of now). */
+  /** Several exports of the board as it is, or as it was at a seq (an earlier one has the drawing sheets of now), with
+   *  the zones filled that its last edits left to the server. */
   async pcbExports(exports: { command: string; options: PcbExportOptions }[], at: { seq?: number; jobs?: Pick<Jobs, "pcbExport"> } = {}) {
     if (!(this.model instanceof BoardModel)) throw Object.assign(new Error("not a board"), { status: 400 });
-    const { seq, data: pcb } = this.save(at.seq);
-    const pro = this.proAt(seq);
     return this.job(async () => {
+      await this.filled();
+      let then = at.seq;
+      while (then !== undefined && then < this.seq && this.gidAt(then + 1)?.startsWith(AUTO_FILL)) then++;
+      const { seq, data: pcb } = this.save(then);
+      const pro = this.proAt(seq);
       const sheets = await this.sheets();
       const jobs = at.jobs ?? this.jobs;
       const out: (PcbExportResult & { seq: number })[] = [];
@@ -1087,6 +1099,78 @@ export class DocSession {
       }
     }
     this.broadcast({ t: "job", jid, kind: "fill", status: "error", by, seq: this.seq, error: "the board kept changing during the fill; run it again" });
+  }
+
+  /** Zones that edits left stale for the server to fill, each with the page whose edit it was. */
+  private readonly stale = new Map<string, Client>();
+  private staleAt = { first: 0, last: 0 };
+  private fillingStale = false;
+
+  /** Are there zones that the server still has to fill after an edit? (A check would only find what that settles) */
+  get filling() {
+    return this.fillingStale;
+  }
+
+  /** @a c's edits left @a zones stale: their fill takes too long for a page (plans/b9-remote-compute.md). They are filled
+   *  once no edit has left any for a moment, as an edit of whoever's edit it follows. */
+  private fillLater(c: Client, zones: string[]) {
+    for (const z of zones) if (typeof z === "string") this.stale.set(z, c);
+    const now = Date.now();
+    this.staleAt = { first: this.fillingStale && this.staleAt.first ? this.staleAt.first : now, last: now };
+    if (this.fillingStale) return;
+    this.fillingStale = true;
+    const tell = (rest: Partial<JobMessage>) => this.broadcast({ t: "job", jid: "auto", kind: "fill", status: "done", by: SERVER, seq: this.seq, auto: true, ...rest });
+    tell({ status: "running" });
+    void this.job(async () => {
+      let fill: JobMessage["fill"];
+      while (this.stale.size && !this.closed) fill = (await this.fillStale()) ?? fill;
+      if (!this.closed) tell({ fill });
+    })
+      .catch((e) => {
+        this.stale.clear();
+        const error = String((e as Error)?.message ?? e);
+        this.log(`${this.id}: the zones an edit left weren't filled: ${error}`);
+        tell({ status: "error", error });
+      })
+      .finally(() => (this.fillingStale = false));
+  }
+
+  /** Resolves when no edit's zones are left to fill. */
+  private async filled() {
+    while (this.fillingStale && !this.closed) await new Promise((r) => setTimeout(r, 50));
+  }
+
+  private async fillStale(): Promise<JobMessage["fill"]> {
+    for (;;) {
+      const wait = Math.min(this.staleAt.last + FILL_QUIET_MS, this.staleAt.first + FILL_MAX_WAIT_MS) - Date.now();
+      if (wait <= 0) break;
+      await new Promise((r) => setTimeout(r, wait));
+    }
+    if (this.closed) return;
+    const asked = new Map(this.stale);
+    this.stale.clear();
+    this.staleAt.first = Date.now();
+    // (Whose edit it was may have lost their access since)
+    const may = new Map<Client, boolean>();
+    for (const c of new Set(asked.values())) may.set(c, !c.readOnly && (await c.mayWrite()));
+    if (this.closed) return;
+    const zones = [...asked].filter(([z, c]) => may.get(c) && this.model.stateOf(this.h, z)).map(([z]) => z);
+    if (!zones.length) return;
+    const from = this.seq;
+    const r = await this.jobs.fill({ ...this.snapshot(), zones });
+    if (this.closed) return;
+    // What changed meanwhile left what it made stale to fill again; a zone it changed itself isn't put back as it was
+    const since = new Set(this.recent.filter((g) => g.seq > from).flatMap((g) => g.kiids));
+    if (this.recentFrom > from) for (const z of zones) since.add(z);
+    const by = asked.get(zones[0])!;
+    for (const z of zones) if (since.has(z) && !this.stale.has(z)) this.stale.set(z, asked.get(z)!);
+    if (this.stale.size) this.staleAt.last = Date.now();
+    const ops: ApplyOp[] = r.ops.flatMap((o) => (o.kind === "modify" && o.after && !since.has(o.kiid) ? [{ kind: "modify" as const, kiid: o.kiid, state: o.after }] : []));
+    if (ops.length) {
+      const applied = this.applyServerGroup(`${AUTO_FILL}${randomUUID()}`, ops, by.peer.name);
+      if (!applied.ok) throw new Error(applied.error);
+    }
+    return { seq: from, zones: r.zones, changed: ops.length, ms: r.ms, kiids: zones };
   }
 
   // ---- Autoroute (plans/autoroute.md; router/router.ts)

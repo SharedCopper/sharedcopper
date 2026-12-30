@@ -153,10 +153,10 @@ function drc(c: KiCadCore, job: DrcJob): DrcResult {
   }
 }
 
-function fill(c: KiCadCore, job: { pcb: Uint8Array; pro: Uint8Array | null; stem: string; seq: number }) {
+function fill(c: KiCadCore, job: { pcb: Uint8Array; pro: Uint8Array | null; stem: string; seq: number; zones?: string[] }) {
   const h = c.loadBoardNamed(job.pcb, job.pro, job.stem);
   try {
-    const r = JSON.parse(c.zoneFill(h, "[]", false)) as { ok: boolean; error?: string; ops: unknown[]; ms: number; zones: number };
+    const r = JSON.parse(c.zoneFill(h, JSON.stringify(job.zones ?? []), false)) as { ok: boolean; error?: string; ops: unknown[]; ms: number; zones: number };
     if (!r.ok) throw new Error(r.error ?? "fill failed");
     return { seq: job.seq, ops: r.ops, ms: r.ms, zones: r.zones };
   } finally {

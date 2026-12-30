@@ -128,6 +128,8 @@ export class ContinuousChecks {
   private async check(id: string) {
     const doc = this.opts.peek(id);
     // (With nobody working on it, it waits until somebody opens it: visitors alone don't make the server work)
+    // (Zones still to be filled would only be violations until they are)
+    if (doc?.filling) return this.changed(id);
     if (!doc?.hasEditors || !doc.unchecked || !(await this.opts.enabled(id))) return;
     const began = performance.now();
     const limit = setTimeout(() => {

@@ -4484,6 +4484,9 @@ export interface Requests extends GerberRequests {
   "sharedcopper.zone.v1.SetSettings": [{ kiid: string; settings: ZoneSettings; refill: boolean }, EditResult];
   "sharedcopper.zone.v1.SetOutline": [{ kiid: string; outline: Pt[]; holes?: Pt[][]; refill: boolean }, EditResult];
   "sharedcopper.zone.v1.Fill": [{ kiids: string[]; unfill?: boolean }, EditResult & { ms?: number; zones?: number }];
+  /** About how long that fill (kiids: none is all) takes here, going by @a costs, what zones took before, or the size of
+   *  the fills they have. */
+  "sharedcopper.zone.v1.FillCost": [{ kiids: string[]; costs: Record<string, number> }, { ok: boolean; error?: string; ms?: number }];
   /** The Zone Manager's zones, its order first. */
   "sharedcopper.zone.v1.List": [Record<string, never>, { ok: boolean; error?: string; zones: ZoneRow[] }];
   /** pcbnew's Zone Priority menu: above or below the zones it overlaps. */
@@ -4508,10 +4511,11 @@ export interface Requests extends GerberRequests {
     EditResult & { kiids?: string[] },
   ];
   /** pcbnew's "Automatically refill zones": the zones a local edit's @a ops left stale (but @a except),
-   *  filled and merged with them into one op group. */
+   *  filled and merged with them into one op group. Not if that would take longer than @a limit ms (as FillCost has
+   *  it): `later` has them then. */
   "sharedcopper.zone.v1.RefillStale": [
-    { ops: CapturedOp[]; except?: string[] },
-    EditResult & { refilled?: number; ms?: number },
+    { ops: CapturedOp[]; except?: string[]; limit?: number; costs?: Record<string, number> },
+    EditResult & { refilled?: number; zones?: string[]; ms?: number; later?: string[] },
   ];
 
   /** Footprint libraries (core-harness/src/footprints.h): a library's bundle into the virtual FS. */

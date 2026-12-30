@@ -113,11 +113,16 @@ std::string ZoneGenerateAreas( int aBoard, const std::string& aJson );
 /// Fill (or, @a aUnfill, unfill) zones (JSON array of KIIDs; empty: all), as pcbnew's Fill All Zones.
 /// Returns the ops (the zones' new states) and "ms".
 std::string ZoneFill( int aBoard, const std::string& aKiidsJson, bool aUnfill );
+/// About how long that fill takes here: {"ok", "ms"}. @a aCostsJson: {KIID: ms}, what zones took the last time; the
+/// others' is a guess from the size of the fills they have.
+std::string ZoneFillCost( int aBoard, const std::string& aKiidsJson, const std::string& aCostsJson );
 
 /// pcbnew's "Automatically refill zones" for an edit this copy just made: fill the zones its ops
-/// (JSON array, already applied) left stale, except those in @a aExceptJson (KIIDs the edit filled
-/// itself), and return {"ok", "ops": the edit's ops and the fills merged into one group, "refilled"}.
-std::string ZoneRefillStale( int aBoard, const std::string& aOpsJson, const std::string& aExceptJson );
+/// (JSON array, already applied) left stale, and return {"ok", "ops": the edit's ops and the fills merged
+/// into one group, "refilled", "zones": [KIIDs]}. @a aOptionsJson: {"except"?: [KIIDs the edit filled itself],
+/// "limit"?: ms, "costs"?: {KIID: ms}}. A fill that would take longer than the limit isn't done: "later" has
+/// its zones instead (as ZoneFillCost has it).
+std::string ZoneRefillStale( int aBoard, const std::string& aOpsJson, const std::string& aOptionsJson );
 } // namespace SHAREDCOPPER
 
 #endif

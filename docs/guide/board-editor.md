@@ -516,9 +516,12 @@ deleted zone), the zones it touched are refilled in the same change, so collabor
 one undo takes back both. The **Refill zones after edits** switch in **Copper Zones** turns this off in your browser
 (KiCad's "Automatically refill zones" option); fills are then only explicit.
 
+On a board with large zones, a refill can take seconds. The server does those, so you can keep working: your edit
+shows for everyone at once, and the new fills follow a moment later. One undo still takes back both.
+
 Use the buttons in **Copper Zones** (or the right-click menu) to refill by hand:
 
-- **Fill all** (`B`): fills all zones locally and broadcasts the fill data to collaborators.
+- **Fill all** (`B`): fills all zones, for everyone. If that would take more than about a second, the server does it.
 - **Unfill** (`Ctrl+B`): unfills all zones.
 - **Server fill**: runs zone filling on the server as a shared job and updates every connected browser.
 

@@ -2199,8 +2199,9 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
   }
 
   if (what === "files") {
+    const path = parts.slice(4).join("/");
     const remember = await rememberDownload(req, query, id);
-    const data = await projects.file(id, parts.slice(4).join("/"));
+    const data = await projects.file(id, path);
     if (!data) return json(res, 404, { error: "no such file in the project" });
     // (One to change in KiCad: this browser's own answer, which remembers what it was made from)
     if (query.get("save") === "1") return attachment(res, posix.basename(path), data, remember);

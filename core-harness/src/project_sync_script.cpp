@@ -1154,7 +1154,7 @@ json zoneStep( int aBoard, const json& aStep )
 
         if( aStep.value( "refill", false ) && !ops.empty() )
         {
-            json refill = json::parse( ZoneRefillStale( aBoard, ops.dump(), filled.dump() ) );
+            json refill = json::parse( ZoneRefillStale( aBoard, ops.dump(), json{ { "except", filled } }.dump() ) );
             out["refilled"] = refill.value( "refilled", 0 );
 
             if( refill.value( "ok", false ) )

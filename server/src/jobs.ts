@@ -426,8 +426,8 @@ export class JobRunner {
     return this.run<PcbModelResult>("pcbModel", job);
   }
 
-  /** Fill every zone (KiCad's Fill All Zones) on a snapshot of the document at a seq. */
-  fill(job: DrcJob): Promise<FillResult> {
+  /** Fill every zone (KiCad's Fill All Zones), or only `zones`, on a snapshot of the document at a seq. */
+  fill(job: DrcJob & { zones?: string[] }): Promise<FillResult> {
     return this.run<FillResult>("fill", job);
   }
 

@@ -252,8 +252,9 @@ interface KiCadCore extends CanvasCore {
   zoneSetSettings(board: number, kiid: string, settingsJson: string, refill: boolean): string;
   zoneSetOutline(board: number, kiid: string, outlineJson: string, refill: boolean): string;
   zoneFill(board: number, kiidsJson: string, unfill: boolean): string;
+  zoneFillCost(board: number, kiidsJson: string, costsJson: string): string;
   zonesFromItems(board: number, json: string): string;
-  zoneRefillStale(board: number, opsJson: string, exceptJson: string): string;
+  zoneRefillStale(board: number, opsJson: string, optionsJson: string): string;
   zoneList(board: number): string;
   zonePriority(board: number, kiid: string, move: string): string;
   zoneReorder(board: number, kiid: string, move: string, amongJson: string): string;
@@ -2217,11 +2218,14 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   "sharedcopper.zone.v1.Fill"({ kiids, unfill }) {
     return edit((c, b) => c.zoneFill(b, JSON.stringify(kiids), !!unfill));
   },
+  "sharedcopper.zone.v1.FillCost"({ kiids, costs }) {
+    return JSON.parse(need().zoneFillCost(needBoard(), JSON.stringify(kiids), JSON.stringify(costs)));
+  },
   "sharedcopper.zone.v1.FromItems"(request) {
     return edit((c, b) => c.zonesFromItems(b, JSON.stringify(request)));
   },
-  "sharedcopper.zone.v1.RefillStale"({ ops, except }) {
-    return edit((c, b) => c.zoneRefillStale(b, JSON.stringify(ops), JSON.stringify(except ?? [])));
+  "sharedcopper.zone.v1.RefillStale"({ ops, ...options }) {
+    return edit((c, b) => c.zoneRefillStale(b, JSON.stringify(ops), JSON.stringify(options)));
   },
   "sharedcopper.zone.v1.List"() {
     return JSON.parse(need().zoneList(needBoard()));

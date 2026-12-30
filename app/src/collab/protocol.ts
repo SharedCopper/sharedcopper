@@ -300,6 +300,8 @@ export interface VersionInfo {
   summary: string;
   source?: OpSource;
   name?: string;
+  /** It only filled the zones that the edit before it left. */
+  follows?: true;
 }
 
 /** A page of a document's history, newest first. */
@@ -648,6 +650,8 @@ export type ClientMessage =
   | { t: "ops"; gid: string; baseSeq: number; ops: CapturedOp[]; sentAt: number; source?: OpSource }
   | ({ t: "presence" } & PresenceState)
   | { t: "job"; jid: string; kind: "drc" | "fill" | "erc" }
+  /** Zones that an edit of this page left to fill: in its browser that takes too long. */
+  | { t: "fillLater"; zones: string[] }
   /** Autoroute the board on the server (one run per board at a time). */
   | { t: "autoroute"; jid: string; options: AutorouteOptions }
   | { t: "autorouteCancel"; jid: string }
@@ -733,7 +737,7 @@ export type ServerMessage =
       /** An ERC job's report. */
       erc?: ErcResult;
       /** A fill job: the seq it filled, zones filled, how many changed, fill time on the worker. */
-      fill?: { seq: number; zones: number; changed: number; ms: number };
+      fill?: { seq: number; zones: number; changed: number; ms: number; kiids?: string[] };
       error?: string;
       /** Nobody asked for it (DrcResult's auto). */
       auto?: true;

@@ -84,6 +84,16 @@ async function open(name, path, viewport = { width: 1400, height: 900 }, touch =
 
 const ev = (p, fn, arg) => p.page.evaluate(fn, arg);
 const seqOf = (p) => ev(p, () => window.sharedcopper.collab.session.serverSeq);
+/** The edits after @a seq (without the fills that the server did after them). */
+const editsSince = (p, seq) =>
+  ev(
+    p,
+    async (seq) => {
+      const { versions } = await (await fetch(`/api/boards/${window.sharedcopper.collab.session.doc}/history`)).json();
+      return versions.filter((v) => v.seq > seq && !v.follows).length;
+    },
+    seq,
+  );
 async function settled(pages) {
   await Promise.all(pages.map((p) => ev(p, () => window.sharedcopper.collab.session.settled(20000))));
   const t = Date.now();
@@ -198,7 +208,7 @@ try {
     await settled([alice, bob]);
     const closed = !(await dialog.evaluate((d) => d.open));
     const after = await segments(bob);
-    const one = (await seqOf(bob)) === s0 + 1;
+    const one = (await editsSince(bob, s0)) === 1;
     const again = await dryRun(bob, ALL);
     const s1 = await seqOf(alice);
     await ev(alice, () => window.sharedcopper.collab.session.undo());
@@ -254,7 +264,7 @@ try {
     const after = await teardropsOf(bob);
     step({
       name: "D1 Edit Teardrops: add with default values on pads and vias, teardrops on Bob's board, one group",
-      ...checked({ count: last?.ok === true && last.count > 0, added: after.zones > before.zones, one: (await seqOf(bob)) === s0 + 1 }),
+      ...checked({ count: last?.ok === true && last.count > 0, added: after.zones > before.zones, one: (await editsSince(bob, s0)) === 1 }),
       before: before.zones,
       after: after.zones,
       last,
@@ -283,7 +293,7 @@ try {
     const after = await teardropsOf(bob, "(best_length_ratio 0.7)");
     step({
       name: "D2 Existing teardrops only: Set with specified values (best length 70 %, curved edges), a negative length refused: every one set for Bob",
-      ...checked({ set, count: last?.ok === true && last.count > 0, params: after.params === last?.count, one: (await seqOf(bob)) === s0 + 1 }),
+      ...checked({ set, count: last?.ok === true && last.count > 0, params: after.params === last?.count, one: (await editsSince(bob, s0)) === 1 }),
       params: after.params,
       last,
     });
@@ -329,7 +339,7 @@ try {
     await nextSeq(alice, s0);
     await settled([alice, bob]);
     const after = await teardropsOf(bob);
-    const one = (await seqOf(bob)) === s0 + 1;
+    const one = (await editsSince(bob, s0)) === 1;
     const s1 = await seqOf(alice);
     await ev(alice, () => window.sharedcopper.collab.session.undo());
     await nextSeq(alice, s1);

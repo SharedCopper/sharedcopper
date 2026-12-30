@@ -8,9 +8,10 @@
 import type { CoreClient } from "../client";
 import type {
   BoardTableKind,
+  DesignBlockRef,
+  EditResult,
   FieldChange,
   FootprintExchangeRequest,
-  DesignBlockRef,
   ItemInfo,
   PcbDrawToolName,
   PcbFindShown,
@@ -839,15 +840,19 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   zoneSelectedHook = zoneSelected;
   let zoneManager: ZoneManagerPanel;
 
+  /** @a kiid's settings, with a fill to go with them: the one that follows every edit, if that is on. */
+  const setZoneSettings = (kiid: string, settings: ZoneSettings) =>
+    session.edit(
+      () => page.client.request("sharedcopper.zone.v1.SetSettings", { kiid, settings, refill: !session.autoRefill }),
+      session.autoRefill ? {} : { refill: [kiid] },
+    );
   // A change to the selected zone's settings applies at once (refilled); with none selected, the next zone's
   function applyZoneSettings() {
     if (!selectedZone) return;
     const kiid = selectedZone;
-    void session
-      .edit(() => page.client.request("sharedcopper.zone.v1.SetSettings", { kiid, settings: readZoneSettings(), refill: true }), {
-        refill: [kiid],
-      })
-      .then((r) => page.status(r.ok ? (zoneRuleArea ? "Rule area updated" : "Zone updated and refilled") : `Could not update zone: ${r.error}`));
+    void setZoneSettings(kiid, readZoneSettings()).then((r) =>
+      page.status(r.ok ? (zoneRuleArea ? "Rule area updated" : "Zone updated") : `Could not update zone: ${r.error}`),
+    );
   }
 
   // pcbnew's Copper Zone Properties and Rule Area Properties (Properties…, E; All settings…)
@@ -858,7 +863,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     const { info } = await page.client.request("sharedcopper.zone.v1.Info", { kiid });
     if (!info) return;
     const done = await zoneDialog.ask(info.settings, async (settings) => {
-      const r = await session.edit(() => page.client.request("sharedcopper.zone.v1.SetSettings", { kiid, settings, refill: true }), { refill: [kiid] });
+      const r = await setZoneSettings(kiid, settings);
       return r.ok ? "" : asSentence(r.error, "Could not change the zone.");
     });
     if (done && selectedZone === kiid) await zoneSelected(kiid);
@@ -939,6 +944,11 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     return r;
   };
   const fillSelected = async (kiids: string[], unfill: boolean) => {
+    if (!unfill && (await session.fillIsSlow(kiids))) {
+      session.fillLater(kiids);
+      page.status(`Filling ${kiids.length} zone${kiids.length === 1 ? "" : "s"} on the server…`);
+      return;
+    }
     const r = await session.edit(() => page.client.request("sharedcopper.zone.v1.Fill", { kiids, unfill }), { refill: false });
     page.status(r.ok ? `${unfill ? "Unfilled" : "Filled"} ${kiids.length} zone${kiids.length === 1 ? "" : "s"}` : `Fill failed: ${r.error}`);
   };
@@ -951,7 +961,13 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   zoneForm.addEventListener("change", applyZoneSettings);
   zoneForm.addEventListener("submit", (e) => e.preventDefault());
 
-  const fillAll = async (unfill = false) => {
+  /** @a here: on this page, however long it takes. */
+  const fillAll = async (unfill = false, here = false): Promise<EditResult> => {
+    if (!unfill && !here && (await session.fillIsSlow([]))) {
+      session.fillOnServer();
+      page.status("Filling zones on the server…");
+      return { ok: true, ops: [] };
+    }
     page.status(unfill ? "Unfilling zones…" : "Filling zones…");
     const r = await session.edit(() => page.client.request("sharedcopper.zone.v1.Fill", { kiids: [], unfill }), { refill: false });
     page.status(
@@ -1618,7 +1634,9 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
         ? "Filling zones on server…"
         : fj.status === "error"
           ? `Server fill failed: ${fj.error}`
-          : `Filled ${fj.fill?.zones} zones (${fj.fill?.changed} changed, ${fj.fill?.ms.toFixed(0)} ms)`;
+          : fj.fill
+            ? `Filled ${fj.fill.zones} zones (${fj.fill.changed} changed, ${fj.fill.ms.toFixed(0)} ms)`
+            : "";
 
     const drc = session.drc;
     const job = session.job;
@@ -1775,7 +1793,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       await view.setViewport(v.x - (r.width / 2) * nmPerCss, v.y - (r.height / 2) * nmPerCss, nmPerCss);
       await tool.select(v.items.filter((i) => i.description !== undefined).map((i) => i.kiid));
     },
-    fillAll: () => fillAll(),
+    fillAll: () => fillAll(false, true),
     libraries: async () => {
       await fplib.libraries.ready();
       const { libs = [] } = await page.client.request("sharedcopper.pcbdrc.v1.Libraries", {});

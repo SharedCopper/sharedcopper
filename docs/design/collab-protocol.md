@@ -218,6 +218,16 @@ current seq; if the session is still at that seq the zones' states are applied a
 newer snapshot. The job's `job` messages carry `fill: {seq, zones, changed, ms}`. A zone drawn in
 progress goes out as presence `polygon: {points, leader}`.
 
+The zones that an edit leaves stale are normally filled by the client that made it, in the edit's own group. Where
+that would take longer than 250 ms (going by what they took before, or the size of their fills), the group goes out
+without them and `fillLater {zones}` follows (`plans/b9-remote-compute.md`). The server gathers these until no edit
+has left any for 400 ms, 3 s at the most, and fills them as a job on a snapshot. Fills are applied as a group
+`fill-auto-…` by the author of the edit they follow, and history marks its version as following (`follows`). A zone
+that was itself edited meanwhile is filled again instead. The `job` messages have `auto: true`. The client
+that made the edit adds the fill to the edit's entry on its undo stack, so one undo takes back both exactly, if
+nothing else changed the board in between; otherwise an undo leaves the zones stale as an edit does. Automatic checks
+wait until nothing is left to fill. A client that is offline fills them itself.
+
 A footprint placed from a library is an `add` op whose state is the whole footprint (pads,
 graphics, fields, its `LIB_ID`), so collaborators never need the library; "update from library" is
 a `modify` (or remove + add) of the footprint like any edit. A footprint being placed shows to the

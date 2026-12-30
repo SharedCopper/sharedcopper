@@ -14,6 +14,8 @@ export type { VersionInfo } from "../../app/src/collab/protocol.ts";
 
 /** The author of groups the server makes itself (a fill job's result). */
 export const FILL_AUTHOR = "Automatic";
+/** The groups (their ids' start) of the fills that follow an edit whose page left them to the server: its author's. */
+export const AUTO_FILL = "fill-auto-";
 
 /** A noun for each kind of item: KiCad class names (captured ops) and IPC-API message names
  *  (journaled states). [singular, plural] */
@@ -379,6 +381,7 @@ export function versionOf(doc: string, e: JournalEntry, names: Map<number, Versi
     summary: e.summary ?? summaryOf(doc, e.ops, { source: e.source, fill }),
   };
   if (e.source) v.source = e.source;
+  if (fill && e.gid.startsWith(AUTO_FILL)) v.follows = true;
   const own = sourceText(doc, e.source, (s) => names.get(s)?.name);
   if (own) v.summary = own;
   const n = names.get(e.seq);

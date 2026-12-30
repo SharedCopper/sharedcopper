@@ -289,9 +289,16 @@ try {
     await shot(A, "03-drc");
     step({ name: "DRC job on the server, markers for both", ok: drc.markers > 0, clickToResultMs: Date.now() - t, ...drc });
     // Alice moves something: the markers are now stale on both
+    // (watched for: the check that follows an edit soon makes them current again)
+    const seen = [A, B].map((c) => ev(c, async () => {
+      const s = window.sharedcopper.collab.session;
+      for (const t = performance.now(); performance.now() - t < 20000; await new Promise((r) => setTimeout(r, 20)))
+        if (s.drc.seq < s.serverSeq && document.getElementById("drc-summary").textContent.includes("stale")) return true;
+      return false;
+    }));
     await ev(A, ([k]) => window.sharedcopper.collab.moveBy([k], 1000000, 0), [F7]);
+    const stale = await Promise.all(seen);
     await settle();
-    const stale = await Promise.all([A, B].map((c) => ev(c, () => { const s = window.sharedcopper.collab.session; return s.drc.seq < s.serverSeq && document.getElementById("drc-summary").textContent.includes("stale"); })));
     await B.page.waitForTimeout(100);
     await shot(B, "04-drc-stale");
     step({ name: "DRC markers marked stale after an edit", ok: stale.every(Boolean) });

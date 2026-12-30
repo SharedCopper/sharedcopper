@@ -474,7 +474,9 @@ export class HistoryPanel {
     const when = row.length > 1 ? localRange(oldest.at, head.at) : localTime(head.at);
     const top = el("span", { className: "history-row-top" }, swatch, el("span", { className: "history-author" }, author), el("span", { className: "history-time" }, when));
     if (replaying) top.prepend(el("span", { className: "history-check" }));
-    const summary = row.length > 1 ? `${this.summaryOf(head)} · ${row.length} versions` : this.summaryOf(head);
+    // (The zones filled after an edit aren't what the row is about)
+    const did = this.summaryOf(row.find((v) => !v.follows) ?? head);
+    const summary = row.length > 1 ? `${did} · ${row.length} versions` : did;
     const parts: Node[] = [top, el("span", { className: "history-summary" }, summary)];
     if (head.name) parts.unshift(el("span", { className: "history-name" }, head.name));
     const meta = el("span", { className: "history-seq" }, live ? `Version ${head.seq} · live` : `Version ${head.seq}`);
