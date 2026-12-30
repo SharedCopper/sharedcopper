@@ -657,6 +657,9 @@ Appending is one undo step, including any added layers.
 
 - **Update**: select a footprint and click **Update** under **Library Footprint** in the **Inspector** (or right-click
   and choose **Update from Library**) to refresh it from its library (the project's own, yours, or KiCad's official one).
+- **Compare with Library**: right-click a footprint and choose **Compare with Library…** to see it next to its library's
+  version at the same scale, with a list of what differs. Press `/` to switch between the two in the same place. A DRC
+  violation about a footprint that doesn't match its library has the same command in its `⋯` menu.
 - **Change Footprint**: select one or more footprints and click **Change…** (or **Change footprints…** for a
   multi-selection, or right-click and choose **Change Footprint…**). In the **Change Footprint** dialog, choose the
   footprints to change at the top (only this one, all with the same library footprint, or all with the same value),

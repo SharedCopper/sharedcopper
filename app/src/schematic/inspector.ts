@@ -36,6 +36,8 @@ export interface InspectorActions {
   tableProperties(kiid: string): void;
   /** eeschema's Change Symbol… / Update Symbol… (the dialog on the selection). */
   changeSymbols(mode: "change" | "update"): void;
+  /** eeschema's Compare Symbol with Library. */
+  compareSymbol(kiid: string): void;
   /** Follow a link of the selected item (links.ts). */
   openLink(link: SchLink): unknown;
   openDatasheet(): unknown;
@@ -112,6 +114,7 @@ export function selectionActions(a: SchSelectionActions, kiids: string[], run: I
   if (a.symbols > 0) {
     out.push({ id: "changeSymbols", label: `Change Symbol${s}…`, icon: "changeSymbols", run: () => run.changeSymbols("change") });
     out.push({ id: "updateSymbols", label: `Update Symbol${s}…`, icon: "refresh", run: () => run.changeSymbols("update") });
+    if (kiids.length === 1) out.push({ id: "compareSymbol", label: "Compare with Library…", icon: "compare", run: () => run.compareSymbol(kiids[0]) });
   }
   if (a.symbols === 1 && kiids.length === 1) out.push(...run.plugins().map((p) => ({ ...p, icon: "plugin" as const })));
   for (const { id, label, key, icon } of groupingActions(run.grouping)) out.push({ id, label, key, icon: icon ?? "group", run: () => runGrouping(run.grouping, id) });

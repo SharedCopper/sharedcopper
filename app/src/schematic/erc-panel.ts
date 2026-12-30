@@ -29,6 +29,8 @@ export interface ErcPanelHost {
   libraries(): Promise<void>;
   /** The files of the project that simulation models are in, by their paths, as they are now. */
   simulationModels(): Promise<Record<string, ArrayBuffer>>;
+  /** Compare a symbol with its library's (a violation about that). */
+  compare(kiid: string): void;
   onMessage(text: string): void;
 }
 
@@ -342,6 +344,14 @@ export class ErcPanel {
     if (this.commenting?.row === v.key) {
       li.append(this.commenting.place());
       return li;
+    }
+    // As eeschema's Inspect does for it
+    if (v.code === "lib_symbol_mismatch" && v.items.length) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = "Compare with Library…";
+      b.addEventListener("click", () => this.ui.compare(v.items[0].kiid));
+      actions.append(b);
     }
     if (v.excluded) {
       const b = document.createElement("button");

@@ -603,6 +603,7 @@ button:disabled {
 }
 
 .rules-messages .link-btn,
+.link-others .link-btn,
 .report-body .link-btn {
   background: none;
   border: 0;
@@ -6571,6 +6572,114 @@ body:has(.popup-menu:not([hidden])) .touch-bar {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(10em, 1fr));
   gap: 2px 8px;
+}
+
+/* Edit Symbol Library Links */
+.link-rows {
+  display: grid;
+  gap: 10px;
+}
+
+.link-row {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.link-from {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  align-items: baseline;
+}
+
+.link-id {
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+.link-lost {
+  color: var(--danger);
+  font-size: 11px;
+}
+
+.link-refs,
+.link-others {
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.link-row .entry-box {
+  display: flex;
+  gap: 6px;
+}
+
+.link-row .entry-box input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Compare with Library: both at one scale, side by side or one in the other's place */
+.compare-library-dialog {
+  width: min(860px, 94vw);
+}
+
+.compare-name {
+  overflow-wrap: anywhere;
+}
+
+.compare-pictures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 10px;
+}
+
+.compare-pictures.one {
+  grid-template-columns: 1fr;
+}
+
+.compare-picture {
+  margin: 0;
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.compare-picture figcaption {
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+.compare-drawing {
+  height: min(38vh, 320px);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.compare-drawing canvas,
+.compare-drawing img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.compare-drawing img {
+  background: #f5f4ef;
+}
+
+.compare-drawing [hidden] {
+  display: none;
+}
+
+.compare-differences {
+  max-height: min(24vh, 200px);
+  overflow: auto;
 }
 
 /* Design variants */

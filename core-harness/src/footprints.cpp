@@ -12,6 +12,7 @@
 #include "capture.h"
 #include "harness.h"
 #include "project_libs.h"
+#include "report_collector.h"
 #include "headless_app.h"
 #include "viewer.h"
 
@@ -112,24 +113,10 @@ json polysJson( const SHAPE_POLY_SET& aPolys )
     return out;
 }
 
-} // namespace
 
-
-std::unique_ptr<FOOTPRINT> SHAREDCOPPER::LoadLibraryFootprint( const std::string& aLibDir, const std::string& aName,
-                                                              std::string* aError )
+/// What the page draws of a footprint (FootprintPreview() in footprints.h).
+json previewJson( FOOTPRINT& aFootprint )
 {
-    return loadFootprint( aLibDir, aName, aError );
-}
-
-
-std::string SHAREDCOPPER::FootprintPreview( const std::string& aLibDir, const std::string& aName )
-{
-    std::string                err;
-    std::unique_ptr<FOOTPRINT> fp = loadFootprint( aLibDir, aName, &err );
-
-    if( !fp )
-        return errorJson( err ).dump();
-
     const int maxError = 5000; // 5 µm: plenty for a preview
     struct LAYER_CLASS
     {
@@ -148,13 +135,13 @@ std::string SHAREDCOPPER::FootprintPreview( const std::string& aLibDir, const st
 
         for( PCB_LAYER_ID layer : lc.layers )
         {
-            for( PAD* pad : fp->Pads() )
+            for( PAD* pad : aFootprint.Pads() )
             {
                 if( pad->IsOnLayer( layer ) )
                     pad->TransformShapeToPolygon( polys, layer, 0, maxError, ERROR_INSIDE );
             }
 
-            for( BOARD_ITEM* item : fp->GraphicalItems() )
+            for( BOARD_ITEM* item : aFootprint.GraphicalItems() )
             {
                 if( item->IsOnLayer( layer ) )
                     item->TransformShapeToPolygon( polys, layer, 0, maxError, ERROR_INSIDE );
@@ -165,16 +152,98 @@ std::string SHAREDCOPPER::FootprintPreview( const std::string& aLibDir, const st
         layers[lc.name] = polysJson( polys );
     }
 
-    BOX2I bb = fp->GetBoundingBox( false );
+    BOX2I bb = aFootprint.GetBoundingBox( false );
     json  j;
     j["ok"] = true;
-    j["lib"] = nicknameOf( aLibDir );
-    j["name"] = aName;
-    j["descr"] = utf8( fp->GetLibDescription() );
-    j["tags"] = utf8( fp->GetKeywords() );
-    j["pads"] = fp->GetPadCount();
+    j["descr"] = utf8( aFootprint.GetLibDescription() );
+    j["tags"] = utf8( aFootprint.GetKeywords() );
+    j["pads"] = aFootprint.GetPadCount();
     j["bbox"] = { bb.GetX(), bb.GetY(), bb.GetWidth(), bb.GetHeight() };
     j["layers"] = layers;
+    return j;
+}
+
+} // namespace
+
+
+std::unique_ptr<FOOTPRINT> SHAREDCOPPER::LoadLibraryFootprint( const std::string& aLibDir, const std::string& aName,
+                                                              std::string* aError )
+{
+    return loadFootprint( aLibDir, aName, aError );
+}
+
+
+std::string SHAREDCOPPER::FootprintPreview( const std::string& aLibDir, const std::string& aName )
+{
+    std::string                err;
+    std::unique_ptr<FOOTPRINT> fp = loadFootprint( aLibDir, aName, &err );
+
+    if( !fp )
+        return errorJson( err ).dump();
+
+    json j = previewJson( *fp );
+    j["lib"] = nicknameOf( aLibDir );
+    j["name"] = aName;
+    return j.dump();
+}
+
+
+std::string SHAREDCOPPER::CompareFootprint( int aBoard, int aSch, const std::string& aKiid, const std::string& aLibRoot )
+{
+    BOARD*      board = GetBoard( aBoard );
+    BOARD_ITEM* item = board ? board->ResolveItem( KIID( wxString::FromUTF8( aKiid ) ), true ) : nullptr;
+
+    if( !item || item->Type() != PCB_FOOTPRINT_T )
+        return errorJson( "no footprint " + aKiid ).dump();
+
+    // BOARD_INSPECTION_TOOL::DiffFootprint()
+    FOOTPRINT*     fp = static_cast<FOOTPRINT*>( item );
+    const LIB_ID   id = fp->GetFPID();
+    const wxString lib = id.GetLibNickname();
+    const wxString name = id.GetLibItemName();
+    json           j = { { "ok", true },
+                         { "reference", utf8( fp->GetReference() ) },
+                         { "lib", utf8( lib ) },
+                         { "name", utf8( name ) },
+                         { "differences", json::array() } };
+
+    // As FOOTPRINT_DIFF_WIDGET shows it: turned and flipped back to how the library has it
+    std::unique_ptr<FOOTPRINT> placed( static_cast<FOOTPRINT*>( fp->Clone() ) );
+    placed->Move( -placed->GetPosition() );
+
+    if( placed->IsFlipped() )
+        placed->Flip( { 0, 0 }, FLIP_DIRECTION::TOP_BOTTOM );
+
+    if( placed->GetOrientation() != ANGLE_0 )
+        placed->Rotate( { 0, 0 }, -placed->GetOrientation() );
+
+    j["placed"] = previewJson( *placed );
+
+    if( lib.IsEmpty() )
+    {
+        j["missing"] = "This footprint doesn't name a library.";
+        return j.dump();
+    }
+
+    LIBRARY_SOURCE source( LibProject( aSch ), aLibRoot );
+    j["library"] = json::parse( LibNeed( source.Libraries(), lib ) );
+
+    if( !source.Libraries().Available( lib ) )
+        return j.dump();
+
+    std::string                err;
+    std::unique_ptr<FOOTPRINT> saved = loadFootprint( source.Libraries().Path( lib ), utf8( name ), &err );
+
+    if( !saved )
+    {
+        j["missing"] = "The library no longer has " + utf8( name ) + ".";
+        return j.dump();
+    }
+
+    REPORT_COLLECTOR reporter;
+    j["same"] = !fp->FootprintNeedsUpdate( saved.get(), 0, &reporter );
+    j["differences"] = reporter.Json();
+    j["saved"] = previewJson( *saved );
     return j.dump();
 }
 

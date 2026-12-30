@@ -28,6 +28,12 @@ std::unique_ptr<FOOTPRINT> LoadLibraryFootprint( const std::string& aLibDir, con
 /// "back": [[x0, y0, x1, y1, ...] polygon outlines]}}. @a aLibDir is the .pretty directory.
 std::string FootprintPreview( const std::string& aLibDir, const std::string& aName );
 
+/// pcbnew's Compare Footprint with Library for the footprint @a aKiid: {"ok", "reference", "lib", "name", "placed": it as
+/// FootprintPreview() has one, turned and flipped back, "library": what the page has to fetch first (LibNeed()), "missing"?:
+/// why there is nothing to compare it with, "same", "differences": [{"severity", "text"}] (KiCad's words), "saved": the
+/// library's, as "placed"}. @a aSch: the project's open schematic, whose library tables count, or 0.
+std::string CompareFootprint( int aBoard, int aSch, const std::string& aKiid, const std::string& aLibRoot );
+
 /// Place a library footprint at (@a aX, @a aY), as pcbnew's Add Footprint: JSON options
 /// {"lib": nickname, "side": "front"|"back", "rotation": degrees}. Returns {"ok", "ops", "kiid"}.
 std::string EditAddFootprint( int aBoard, const std::string& aLibDir, const std::string& aName, double aX,

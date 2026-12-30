@@ -2951,6 +2951,38 @@ export interface ChangeSymbolsInfo {
   libraries: LibraryNeed[];
 }
 
+/** A library symbol the schematic's symbols name (eeschema's Edit Symbol Library Links). */
+export interface SymbolLink {
+  /** "library:symbol" */
+  libId: string;
+  symbols: number;
+  references: string[];
+  /** Whether its library has it; left out while that still has to be fetched. */
+  found?: boolean;
+}
+
+/** A placed symbol or footprint beside its library's (Compare with Library). */
+interface Comparison<Drawing> {
+  ok: true;
+  reference: string;
+  lib: string;
+  name: string;
+  library?: LibraryNeed;
+  /** Why there is nothing to compare it with. */
+  missing?: string;
+  same?: boolean;
+  /** Only a symbol's fields differ: most have a value and a footprint of their own. */
+  fieldsOnly?: boolean;
+  /** What differs, in KiCad's words. */
+  differences: ReportLine[];
+  placed?: Drawing;
+  saved?: Drawing;
+}
+
+/** The drawings are SVGs of one size. */
+export type SymbolComparison = Comparison<string> | { ok: false; error: string };
+export type FootprintComparison = Comparison<FootprintPreview> | { ok: false; error: string };
+
 /** The project's design variants and the one this browser views ("" is KiCad's default). */
 export interface SchVariants {
   ok: boolean;
@@ -4168,6 +4200,11 @@ export interface Requests extends GerberRequests {
    *  it needs; the official ones not yet in the core are fetched first), then the change (one group). */
   "sharedcopper.schchange.v1.Info": [ChangeSymbolsRequest, ChangeSymbolsInfo];
   "sharedcopper.schchange.v1.Apply": [ChangeSymbolsRequest, EditResult & { processed?: number; messages?: ReportLine[] }];
+  /** eeschema's Edit Symbol Library Links: the library symbols in use, and other ones for them (one group). */
+  "sharedcopper.schchange.v1.Links": [Record<string, never>, { ok: true; links: SymbolLink[]; libraries: LibraryNeed[] } | { ok: false; error: string }];
+  "sharedcopper.schchange.v1.EditLinks": [{ links: { from: string; to: string }[]; updateFields: boolean }, EditResult & { processed?: number; messages?: ReportLine[] }];
+  /** eeschema's Compare Symbol with Library. */
+  "sharedcopper.schchange.v1.Compare": [{ kiid: string }, SymbolComparison];
   /** Design variants: the project's (an op group per change) and the one this browser views (not an op). */
   "sharedcopper.schvariant.v1.List": [Record<string, never>, SchVariants];
   "sharedcopper.schvariant.v1.Edit": [SchVariantEditRequest, EditResult & Partial<SchVariants>];
@@ -4718,6 +4755,8 @@ export interface Requests extends GerberRequests {
   "sharedcopper.edit.v1.ExchangeFootprints": [FootprintExchangeRequest, FootprintExchangeResult];
   /** A footprint in detail, by KIID or reference. */
   "sharedcopper.edit.v1.FootprintInfo": [{ kiid: string } | { ref: string }, { info: FootprintDetails | null }];
+  /** pcbnew's Compare Footprint with Library. */
+  "sharedcopper.edit.v1.CompareFootprint": [{ kiid: string }, FootprintComparison];
   "sharedcopper.edit.v1.FootprintLibId": [{ kiid: string }, { id: { lib: string; name: string } | null }];
 
   /** Render now (synchronously) and return the RGBA frame; for tests and exports. */

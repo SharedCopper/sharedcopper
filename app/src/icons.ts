@@ -120,6 +120,7 @@ export const ICONS = {
   flip: `<path d="M8 2v12" ${DASH}/>` + line("M5.2 4.4v7.2H2z") + `<path d="M10.8 4.4v7.2H14z" ${TINT}/>`,
   lock: box(3.5, 7, 9, 6.5, 1.5) + line("M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7"),
   unlock: box(3.5, 7, 9, 6.5, 1.5) + line("M5.5 7V5.2a2.5 2.5 0 0 1 4.7-1.2"),
+  compare: line("M2.2 4h4.3v8H2.2zM9.5 4h4.3v8H9.5zM8 1.8v12.4"),
   changeTo: box(2, 2, 5.4, 5.4) + ring(11.3, 11.3, 2.7) + line("M10 4.4h1.6v2.4M9.9 5.4l1.7 1.6 1.7-1.6"),
   swap: line("M3 5.3h10M10.5 2.8 13 5.3l-2.5 2.5M13 10.7H3M5.5 8.2 3 10.7l2.5 2.5"),
   clarify: dot(3.4, 4.2) + dot(3.4, 8) + dot(3.4, 11.8) + line("M6.8 4.2h6.7M6.8 8h6.7M6.8 11.8h6.7"),

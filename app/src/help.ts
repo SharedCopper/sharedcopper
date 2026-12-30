@@ -69,6 +69,8 @@ export const HELP = {
   "symbol-fields": "schematic-editor#symbol-fields-table-and-bom-export",
   "sheet-pins": "schematic-editor#hierarchical-sheets-and-sync-sheet-pins",
   "change-symbols": "schematic-editor#update-symbols-from-library-and-change-symbols",
+  "compare-symbol": "schematic-editor#comparing-a-symbol-with-its-library",
+  "compare-footprint": "board-editor#updating-and-changing-footprints",
   variants: "schematic-editor#design-variants",
   "schematic-setup": "schematic-editor#schematic-setup",
   find: "schematic-editor#find-and-replace-and-net-navigator",

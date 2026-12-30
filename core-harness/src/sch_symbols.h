@@ -15,6 +15,8 @@
 #include <memory>
 #include <string>
 
+#include <math/box2.h>
+
 class LIB_SYMBOL;
 
 namespace SHAREDCOPPER
@@ -38,6 +40,10 @@ std::string LibSymbolCatalog( int aSch, const std::string& aLibRoot );
 /// unit and body style drawn by eeschema's SVG plotter, PlotSymbolToSVG()).
 std::string SchLibSymbolPreview( const std::string& aLibPath, const std::string& aLib, const std::string& aName,
                                  int aUnit, int aBodyStyle );
+
+/// A unit and body style of @a aSymbol as SchLibSymbolPreview() draws it, in @a aBox; and the box around it.
+std::string SchSymbolSvg( const LIB_SYMBOL& aSymbol, int aUnit, int aBodyStyle, const BOX2I& aBox );
+BOX2I       SchSymbolBox( const LIB_SYMBOL& aSymbol, int aUnit, int aBodyStyle );
 
 /// Write a library bundle (scripts/symlib/: {"symbols": {"<name>": "<file text>"}}) as a
 /// .kicad_symdir under @a aRoot: the path to load it from (hosts without a browser's fetch: the

@@ -6,13 +6,15 @@
 // labels and its defaults for each mode. The change itself is KiCad's code in the core
 // (core-harness/src/sch_symbol_edits.h): library symbols come from the project's own libraries, the
 // user's, then the official ones, which the page fetches first; it is one edit of the schematic's collaboration
-// session (one undo step), and KiCad's report lines are listed under it.
+// session (one undo step), and KiCad's report lines are listed under it. A third action edits the library links of all
+// symbols at once (symbol-links.ts).
 
 import type { CoreClient } from "../client";
 import { Segmented, Switch } from "../collab/controls";
 import type { CollabSession } from "../collab/session";
 import type { ChangeSymbolsInfo, ChangeSymbolsOptions, ChangeSymbolsRequest, ReportLine, SchSymbolPick } from "../protocol";
 import type { SymbolLibrary } from "./symbol-chooser";
+import { SymbolLinks } from "./symbol-links";
 import { ReportView, group, panelFrame } from "./update-panel";
 import { reveal } from "../phone-panes";
 
@@ -28,7 +30,7 @@ export interface ChangeSymbolsDeps {
   onMessage(text: string): void;
 }
 
-type Mode = ChangeSymbolsRequest["mode"];
+type Mode = ChangeSymbolsRequest["mode"] | "links";
 type Match = ChangeSymbolsRequest["match"];
 
 // The dialog's option checkboxes, in its order, with its labels for each mode
@@ -85,6 +87,9 @@ export class ChangeSymbolsPanel {
   private readonly valEntry: HTMLElement;
   private readonly libEntry: HTMLElement;
   private readonly newRow: HTMLElement;
+  /** What only Update and Change Symbols have. */
+  private readonly groups: HTMLElement[];
+  readonly links: SymbolLinks;
   private readonly fieldsGroup: HTMLElement;
   private readonly fields: HTMLDivElement;
   private readonly fieldSwitches = new Map<string, Switch>();
@@ -108,6 +113,7 @@ export class ChangeSymbolsPanel {
     this.modeSwitch = new Segmented<Mode>("Action", [
       ["update", "Update from Library"],
       ["change", "Change Symbols"],
+      ["links", "Edit Library Links"],
     ], "update", (m) => void this.setMode(m));
     this.modeSwitch.el.classList.add("wrap");
 
@@ -175,13 +181,25 @@ export class ChangeSymbolsPanel {
     this.status.setAttribute("role", "status");
 
     this.fieldsGroup = group("Update/Reset Fields", this.fields, fieldActions);
+    this.groups = [group("Symbols", this.match.el, ref.row, val.row, lib.row, this.matches), group("New Symbol", this.newRow), this.fieldsGroup, group("Update Options", opts, optActions)];
+    this.links = new SymbolLinks(
+      {
+        core: deps.core,
+        schematic: deps.schematic,
+        library: deps.library,
+        chooseSymbol: deps.chooseSymbol,
+        say: (text) => (this.status.textContent = text),
+        report: (lines) => this.showReport(lines),
+      },
+      () => {
+        if (this.mode === "links") this.applyButton.disabled = !this.links.changes().length;
+      },
+    );
     host.append(
       head,
       group("Action", this.modeSwitch.el),
-      group("Symbols", this.match.el, ref.row, val.row, lib.row, this.matches),
-      group("New Symbol", this.newRow),
-      this.fieldsGroup,
-      group("Update Options", opts, optActions),
+      ...this.groups,
+      this.links.el,
       actions,
       this.status,
       this.report.el,
@@ -223,6 +241,17 @@ export class ChangeSymbolsPanel {
   private async setMode(mode: Mode) {
     this.mode = mode;
     this.modeSwitch.set(mode);
+    this.status.textContent = "";
+    const links = mode === "links";
+    for (const g of this.groups) g.hidden = links;
+    this.links.el.hidden = !links;
+    this.applyButton.disabled = links;
+    if (links) {
+      this.title.textContent = "Edit Symbol Library Links";
+      this.applyButton.textContent = "Apply";
+      this.report.set("", []);
+      return this.links.refresh();
+    }
     const change = mode === "change";
     this.title.textContent = change ? "Change Symbols" : "Update Symbols from Library";
     this.applyButton.textContent = change ? "Change" : "Update";
@@ -242,7 +271,7 @@ export class ChangeSymbolsPanel {
   }
 
   private request(): ChangeSymbolsRequest {
-    const r: ChangeSymbolsRequest = { mode: this.mode, match: this.match.get() };
+    const r: ChangeSymbolsRequest = { mode: this.mode === "change" ? "change" : "update", match: this.match.get() };
     if (this.symbol) r.kiid = this.symbol;
     if (r.match === "reference") r.reference = this.reference.value;
     if (r.match === "value") r.value = this.value.value;
@@ -297,6 +326,11 @@ export class ChangeSymbolsPanel {
       : "No symbols match.";
   }
 
+  private showReport(lines: ReportLine[]) {
+    this.lastReport = lines;
+    this.report.set(lines.length ? "Messages" : "", lines);
+  }
+
   private async chooseNew() {
     const pick = await this.deps.chooseSymbol();
     if (!pick) return;
@@ -307,6 +341,7 @@ export class ChangeSymbolsPanel {
   /** The dialog's Update / Change button: one edit; KiCad's report under it. */
   async apply() {
     this.lastReport = [];
+    if (this.mode === "links") return this.links.apply();
     if (this.mode === "change" && !this.newId.value.includes(":")) {
       this.status.textContent = "Enter a library identifier (library:symbol) or choose a symbol.";
       this.newId.focus();
@@ -327,8 +362,7 @@ export class ChangeSymbolsPanel {
       processed = res.processed ?? 0;
       return res;
     });
-    this.lastReport = report;
-    this.report.set("Messages", report);
+    this.showReport(report);
     const verb = this.mode === "change" ? "changed" : "updated";
     this.status.textContent = !r.ok
       ? `Could not ${this.mode === "change" ? "change" : "update"} symbols: ${r.error ?? "refused"}`

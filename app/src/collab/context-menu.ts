@@ -85,6 +85,7 @@ export interface ContextMenuDeps {
   openChangeFootprint(target: ItemInfo | ItemInfo[]): void;
   openFootprintModels(kiid: string): void;
   updateFootprint(kiid: string): void;
+  compareFootprint(kiid: string): void;
   /** The link to the selected footprint in its library's editor, or null. */
   libraryPage(): HTMLAnchorElement | null;
   fillZones(unfill?: boolean): void;
@@ -308,6 +309,7 @@ export class BoardContextMenu {
         "separator",
         { id: "change-fp", label: "Change Footprint…", icon: "swap", disabled: item.locked },
         { id: "update-fp", label: "Update from Library", icon: "refresh", disabled: item.locked },
+        { id: "compare-fp", label: "Compare with Library…", icon: "compare" },
         { id: "fp-models", label: "3D Models…", icon: "model" },
         { id: "open-lib-fp", label: "Open in Footprint Editor", key: "Ctrl+Shift+E", accel: "", icon: "edit", disabled: !this.deps.libraryPage() },
         { id: "courtyard-outline", label: "Copy Courtyard to Edge.Cuts", icon: "outline" },
@@ -771,6 +773,9 @@ export class BoardContextMenu {
         return;
       case "update-fp":
         if (target && !Array.isArray(target)) this.deps.updateFootprint(target.kiid);
+        return;
+      case "compare-fp":
+        if (target && !Array.isArray(target)) this.deps.compareFootprint(target.kiid);
         return;
       case "fp-models":
         if (target && !Array.isArray(target)) this.deps.openFootprintModels(target.kiid);

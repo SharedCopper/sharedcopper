@@ -228,20 +228,31 @@ std::string SHAREDCOPPER::SchLibSymbolPreview( const std::string& aLibPath, cons
     int unit = std::max( 1, std::min( aUnit, sym->GetUnitCount() ) );
     int bodyStyle = std::max( 1, std::min( aBodyStyle, std::max( 1, sym->GetBodyStyleCount() ) ) );
 
+    j["svg"] = SchSymbolSvg( *sym, unit, bodyStyle, SchSymbolBox( *sym, unit, bodyStyle ) );
+    return j.dump();
+}
+
+
+BOX2I SHAREDCOPPER::SchSymbolBox( const LIB_SYMBOL& aSymbol, int aUnit, int aBodyStyle )
+{
+    return GetSymbolPlotBBox( aSymbol, aUnit, aBodyStyle, false );
+}
+
+
+std::string SHAREDCOPPER::SchSymbolSvg( const LIB_SYMBOL& aSymbol, int aUnit, int aBodyStyle, const BOX2I& aBox )
+{
     // The symbol editor's Export SVG (SYMBOL_EDIT_FRAME::SVGPlotSymbol), in colour, into a scratch file
-    LIB_SYMBOL          drawn( *sym );
+    LIB_SYMBOL          drawn( aSymbol );
     SCH_RENDER_SETTINGS renderSettings;
     renderSettings.LoadColors( ::GetColorSettings( DEFAULT_THEME ) );
     renderSettings.SetDefaultPenWidth( schIUScale.MilsToIU( DEFAULT_LINE_WIDTH_MILS ) );
 
-    BOX2I    bbox = GetSymbolPlotBBox( drawn, unit, bodyStyle, false );
     wxString file = wxFileName::CreateTempFileName( wxS( "sharedcopper-symbol" ) );
 
-    if( !PlotSymbolToSVG( drawn, drawn, unit, bodyStyle, bbox, renderSettings, false, file ) )
+    if( !PlotSymbolToSVG( drawn, drawn, aUnit, aBodyStyle, aBox, renderSettings, false, file ) )
     {
         wxRemoveFile( file );
-        j["svg"] = "";
-        return j.dump();
+        return "";
     }
 
     wxFFile  in( file, wxS( "rb" ) );
@@ -252,8 +263,7 @@ std::string SHAREDCOPPER::SchLibSymbolPreview( const std::string& aLibPath, cons
 
     in.Close();
     wxRemoveFile( file );
-    j["svg"] = utf8( svg );
-    return j.dump();
+    return utf8( svg );
 }
 
 

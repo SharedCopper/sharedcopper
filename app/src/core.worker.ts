@@ -282,6 +282,7 @@ interface KiCadCore extends CanvasCore {
   zonePotentialAreas(board: number): string;
   zoneGenerateAreas(board: number, json: string): string;
   footprintPreview(libDir: string, name: string): string;
+  compareFootprint(board: number, sch: number, kiid: string, libRoot: string): string;
   editAddFootprint(board: number, libDir: string, name: string, x: number, y: number, optsJson: string): string;
   editExchangeFootprints(board: number, libRoot: string, requestJson: string): string;
   projectUpdatePcbDefaults(): string;
@@ -471,6 +472,9 @@ interface KiCadCore extends CanvasCore {
   schEditSetPinAlt(sch: number, pinKiid: string, alt: string): string;
   schChangeSymbolsInfo(sch: number, json: string): string;
   schChangeSymbols(sch: number, json: string): string;
+  schSymbolLinks(sch: number, libRoot: string): string;
+  schEditSymbolLinks(sch: number, json: string): string;
+  schCompareSymbol(sch: number, kiid: string, libRoot: string): string;
   schVariants(sch: number): string;
   schVariantEdit(sch: number, json: string): string;
   schSetCurrentVariant(sch: number, name: string): string;
@@ -1315,6 +1319,15 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   },
   "sharedcopper.schchange.v1.Apply"(request) {
     return schEdit((c, s) => c.schChangeSymbols(s, JSON.stringify({ ...request, libRoot: LIB_ROOT.symbol })));
+  },
+  "sharedcopper.schchange.v1.Links"() {
+    return JSON.parse(need().schSymbolLinks(needSch(), LIB_ROOT.symbol));
+  },
+  "sharedcopper.schchange.v1.EditLinks"(request) {
+    return schEdit((c, s) => c.schEditSymbolLinks(s, JSON.stringify({ ...request, libRoot: LIB_ROOT.symbol })));
+  },
+  "sharedcopper.schchange.v1.Compare"({ kiid }) {
+    return JSON.parse(need().schCompareSymbol(needSch(), kiid, LIB_ROOT.symbol));
   },
   "sharedcopper.schvariant.v1.List"() {
     return JSON.parse(need().schVariants(needSch()));
@@ -2240,6 +2253,9 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   },
   "sharedcopper.edit.v1.FootprintInfo"(who) {
     return { info: JSON.parse(need().footprintInfo(needBoard(), "kiid" in who ? who.kiid : who.ref)) };
+  },
+  "sharedcopper.edit.v1.CompareFootprint"({ kiid }) {
+    return JSON.parse(need().compareFootprint(needBoard(), sch, kiid, LIB_ROOT.footprint));
   },
   "sharedcopper.edit.v1.FootprintLibId"({ kiid }) {
     return { id: JSON.parse(need().footprintLibId(needBoard(), kiid)) };

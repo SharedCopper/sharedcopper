@@ -182,7 +182,7 @@
  *   editApplyBlockLayout(h, sch, kiidsJson) (its layout given to the groups linked to it)
  *
  * Footprints from libraries (footprints.h; libraries are .pretty directories in the virtual FS):
- *   footprintPreview(libDir, name), editAddFootprint(h, libDir, name, x, y, optsJson) -> ops,
+ *   footprintPreview(libDir, name), compareFootprint(h, sch, kiid, libRoot), editAddFootprint(h, libDir, name, x, y, optsJson) -> ops,
  *   editExchangeFootprints(h, libRoot, requestJson) -> ops (Change/Update Footprints),
  *   footprintInfo(h, kiidOrRef), footprintLibId(h, kiid), boardOutlineFromCourtyards(h, json) -> ops
  *
@@ -931,6 +931,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "mcadApply", &SHAREDCOPPER::McadApply );
 
     emscripten::function( "footprintPreview", &SHAREDCOPPER::FootprintPreview );
+    emscripten::function( "compareFootprint", &SHAREDCOPPER::CompareFootprint );
     emscripten::function( "editAddFootprint", &SHAREDCOPPER::EditAddFootprint );
     emscripten::function( "editExchangeFootprints", &SHAREDCOPPER::EditExchangeFootprints );
     emscripten::function( "footprintInfo", &SHAREDCOPPER::FootprintInfo );

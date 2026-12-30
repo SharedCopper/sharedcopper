@@ -497,6 +497,13 @@ export abstract class LibraryList<Row extends LibraryRow, Index extends FpIndex 
     return rows.filter(([lib]) => lib === nickname).map(([, name, descr]) => ({ name, descr }));
   }
 
+  /** The libraries that have a part called @a name: the project's own first, as they are listed. */
+  named(name: string): string[] {
+    const scope = (lib: string) => this.own.get(lib)?.scope ?? "official";
+    const libs = [...this.ownRows, ...this.officialRows].filter((r) => r[1] === name).map(([lib]) => lib);
+    return libs.sort((a, b) => RANK[scope(a)] - RANK[scope(b)] || a.localeCompare(b));
+  }
+
   /** How many rows there are to list. */
   total(keep: (r: Row) => boolean = () => true) {
     return this.ownRows.filter(keep).length + this.officialRows.filter(keep).length;

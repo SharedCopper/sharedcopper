@@ -29,11 +29,13 @@
 #include <project.h>
 #include <sch_commit.h>
 #include <sch_pin.h>
+#include <sch_reference_list.h>
 #include <sch_screen.h>
 #include <sch_sheet.h>
 #include <sch_symbol.h>
 #include <schematic.h>
 #include <schematic_settings.h>
+#include <settings/color_settings.h>
 #include <settings/settings_manager.h>
 #include <string_utils.h>
 #include <template_fieldnames.h>
@@ -425,6 +427,323 @@ std::string SHAREDCOPPER::SchChangeSymbols( int aSch, const std::string& aJson )
     }
 
     return json{ { "ok", true }, { "ops", ops }, { "processed", processed }, { "messages", reporter.Json() } }.dump();
+}
+
+
+namespace
+{
+
+/// DIALOG_EDIT_SYMBOLS_LIBID's symbols: each one with its references (a sheet used twice has two), in their order.
+struct LINKED_SYMBOL
+{
+    SCH_SYMBOL*           symbol;
+    SCH_SCREEN*           screen;
+    std::vector<wxString> references;
+};
+
+
+std::vector<LINKED_SYMBOL> linkedSymbols( SCHEMATIC& aSch )
+{
+    SCH_REFERENCE_LIST references;
+    aSch.Hierarchy().GetSymbols( references, SYMBOL_FILTER_ALL, true /* include orphan symbols */ );
+
+    std::vector<LINKED_SYMBOL>    out;
+    std::map<SCH_SYMBOL*, size_t> at;
+
+    for( unsigned ii = 0; ii < references.GetCount(); ii++ )
+    {
+        SCH_REFERENCE& item = references[ii];
+        SCH_SYMBOL*    symbol = item.GetSymbol();
+        auto [it, added] = at.try_emplace( symbol, out.size() );
+
+        if( added )
+            out.push_back( { symbol, item.GetSheetPath().LastScreen(), {} } );
+
+        out[it->second].references.push_back( symbol->GetRef( &item.GetSheetPath() ) );
+    }
+
+    return out;
+}
+
+
+std::string libIdText( const LIB_ID& aId )
+{
+    return utf8( UnescapeString( aId.Format() ) );
+}
+
+} // namespace
+
+
+std::string SHAREDCOPPER::SchSymbolLinks( int aSch, const std::string& aLibRoot )
+{
+    SCHEMATIC* sch = GetSchematic( aSch );
+
+    if( !sch )
+        return errorReply( "bad schematic handle" ).dump();
+
+    struct USES
+    {
+        int                symbols = 0;
+        std::set<wxString> references;
+    };
+
+    SYMBOL_LIBS            libs( *sch, aLibRoot );
+    std::map<LIB_ID, USES> links;
+    std::set<wxString>     nicknames;
+
+    for( const LINKED_SYMBOL& s : linkedSymbols( *sch ) )
+    {
+        USES& uses = links[s.symbol->GetLibId()];
+        uses.symbols++;
+        uses.references.insert( s.references.begin(), s.references.end() );
+    }
+
+    json out = json::array();
+
+    for( const auto& [id, uses] : links )
+    {
+        std::vector<wxString> sorted( uses.references.begin(), uses.references.end() );
+        std::sort( sorted.begin(), sorted.end(),
+                   []( const wxString& a, const wxString& b )
+                   {
+                       return StrNumCmp( a, b, CMP_T::IGNORE_CASE ) < 0;
+                   } );
+        json references = json::array();
+
+        for( const wxString& r : sorted )
+            references.push_back( utf8( r ) );
+
+        json link = { { "libId", libIdText( id ) }, { "symbols", uses.symbols }, { "references", references } };
+
+        // Found in its library, or not; neither while the page still has to fetch that
+        if( !id.IsValid() )
+        {
+            link["found"] = false;
+        }
+        else
+        {
+            const wxString nickname = id.GetLibNickname();
+
+            if( libs.Libraries().Available( nickname ) )
+                link["found"] = libs.Get( id ) != nullptr;
+            else if( !json::parse( LibNeed( libs.Libraries(), nickname ) ).contains( "official" ) )
+                link["found"] = false;
+
+            nicknames.insert( nickname );
+        }
+
+        out.push_back( link );
+    }
+
+    json needs = json::array();
+
+    for( const wxString& nick : nicknames )
+        needs.push_back( json::parse( LibNeed( libs.Libraries(), nick ) ) );
+
+    return json{ { "ok", true }, { "links", out }, { "libraries", needs } }.dump();
+}
+
+
+std::string SHAREDCOPPER::SchEditSymbolLinks( int aSch, const std::string& aJson )
+{
+    SCHEMATIC* sch = GetSchematic( aSch );
+
+    if( !sch || !SchToolManager( aSch ) )
+        return errorReply( "bad schematic handle" ).dump();
+
+    json in = json::parse( aJson, nullptr, false );
+
+    if( !in.is_object() || !in.value( "links", json() ).is_array() )
+        return errorReply( "links: a list of {from, to}" ).dump();
+
+    std::map<LIB_ID, LIB_ID> to;
+
+    for( const json& link : in["links"] )
+    {
+        const LIB_ID from = parseLibId( link.value( "from", std::string() ) );
+        const LIB_ID id = parseLibId( link.value( "to", std::string() ) );
+
+        if( !id.IsValid() )
+        {
+            return errorReply( utf8( wxString::Format( _( "Symbol library identifier %s is not valid." ),
+                                                       wx( link.value( "to", std::string() ) ) ) ) )
+                    .dump();
+        }
+
+        if( from != id )
+            to[from] = id;
+    }
+
+    // DIALOG_EDIT_SYMBOLS_LIBID::TransferDataFromWindow()
+    const SYMBOL_LIBS           libs( *sch, in.value( "libRoot", std::string( "/symlib" ) ) );
+    const bool                  updateFields = in.value( "updateFields", false );
+    std::unique_ptr<SCH_COMMIT> commit = SchMakeCaptureCommit( aSch );
+    std::set<LIB_ID>            reported;
+    REPORT_COLLECTOR            reporter;
+    int                         processed = 0;
+
+    auto getName = []( const LIB_ID& aLibId )
+    {
+        return UnescapeString( aLibId.GetLibItemName().wx_str() );
+    };
+
+    for( const LINKED_SYMBOL& s : linkedSymbols( *sch ) )
+    {
+        auto it = to.find( s.symbol->GetLibId() );
+
+        if( it == to.end() )
+            continue;
+
+        const LIB_ID&     id = it->second;
+        const LIB_SYMBOL* symbol = libs.Get( id );
+
+        if( !symbol )
+        {
+            if( reported.insert( id ).second )
+            {
+                reporter.Report( wxString::Format( _( "Symbol %s not found in any library." ), wx( libIdText( id ) ) ),
+                                 RPT_SEVERITY_ERROR );
+            }
+
+            continue;
+        }
+
+        if( symbol->GetUnitCount() < s.symbol->GetUnit() )
+        {
+            reporter.Report( wxString::Format( _( "Cannot remap symbol %s to '%s': the new symbol has too few units." ),
+                                               s.references.front(), wx( libIdText( id ) ) ),
+                             RPT_SEVERITY_ERROR );
+            continue;
+        }
+
+        commit->Modify( s.symbol, s.screen );
+        s.screen->Remove( s.symbol );
+
+        // If value is a proxy for the itemName then make sure it gets updated
+        if( getName( s.symbol->GetLibId() ) == s.symbol->GetField( FIELD_T::VALUE )->GetText() )
+            s.symbol->SetValueFieldText( getName( id ) );
+
+        s.symbol->SetLibId( id );
+        s.symbol->SetLibSymbol( symbol->Flatten().release() );
+        s.screen->Append( s.symbol );
+        s.screen->SetContentModified();
+
+        if( updateFields )
+        {
+            s.symbol->UpdateFields( nullptr, false, /* update style */
+                                    false,          /* update ref */
+                                    false,          /* update other fields */
+                                    false,          /* reset ref */
+                                    true /* reset other fields */ );
+        }
+
+        processed++;
+    }
+
+    json ops = json::array();
+
+    if( processed && !commit->Empty() )
+        ops = SchPushCaptured( aSch, *commit, wxS( "Edit Symbol Library Links" ) );
+
+    return json{ { "ok", true }, { "ops", ops }, { "processed", processed }, { "messages", reporter.Json() } }.dump();
+}
+
+
+std::string SHAREDCOPPER::SchCompareSymbol( int aSch, const std::string& aKiid, const std::string& aLibRoot )
+{
+    SCHEMATIC*  sch = GetSchematic( aSch );
+    SCH_SYMBOL* symbol =
+            sch ? dynamic_cast<SCH_SYMBOL*>( sch->ResolveItem( KIID( wx( aKiid ) ), nullptr, true ) ) : nullptr;
+
+    if( !symbol )
+        return errorReply( "no symbol " + aKiid ).dump();
+
+    // SCH_INSPECTION_TOOL::DiffSymbol()
+    const LIB_ID      id = symbol->GetLibId();
+    const wxString    nickname = id.GetLibNickname();
+    const std::string name = utf8( UnescapeString( wxString( id.GetLibItemName() ) ) );
+    const int         unit = std::max( 1, symbol->GetUnit() );
+    const int         bodyStyle = std::max( 1, symbol->GetBodyStyle() );
+    json              j = { { "ok", true },
+                            { "reference", utf8( symbol->GetRef( &sch->CurrentSheet() ) ) },
+                            { "lib", utf8( UnescapeString( nickname ) ) },
+                            { "name", name },
+                            { "differences", json::array() } };
+
+    std::unique_ptr<LIB_SYMBOL> placed;
+
+    if( symbol->GetLibSymbolRef() )
+    {
+        placed = symbol->GetLibSymbolRef()->Flatten();
+        std::vector<SCH_FIELD> fields;
+
+        for( SCH_FIELD& field : symbol->GetFields() )
+        {
+            fields.emplace_back( SCH_FIELD( placed.get(), field.GetId(), field.GetName( false ) ) );
+            fields.back().CopyText( field );
+            fields.back().SetAttributes( field );
+            fields.back().Move( -symbol->GetPosition() );
+        }
+
+        placed->SetFields( fields );
+    }
+
+    BOX2I             box = placed ? SchSymbolBox( *placed, unit, bodyStyle ) : BOX2I();
+    const LIB_SYMBOL* saved = nullptr;
+
+    if( nickname.IsEmpty() )
+    {
+        j["missing"] = "This symbol doesn't name a library.";
+    }
+    else
+    {
+        SYMBOL_LIBS libs( *sch, aLibRoot );
+        j["library"] = json::parse( LibNeed( libs.Libraries(), nickname ) );
+
+        if( libs.Libraries().Available( nickname ) )
+        {
+            saved = libs.Get( id );
+
+            if( !saved )
+                j["missing"] = "The library no longer has " + name + ".";
+        }
+    }
+
+    if( saved && placed )
+    {
+        std::unique_ptr<LIB_SYMBOL> library = saved->Flatten();
+        REPORT_COLLECTOR            reporter;
+        using FLAGS = SCH_ITEM::COMPARE_FLAGS;
+        const int flags = sch->Settings().SymbolCompareFlags();
+        const int fields = FLAGS::MISSING_FIELDS | FLAGS::EXTRA_FIELDS | FLAGS::FIELD_TEXT | FLAGS::FIELD_VISIBILITY
+                           | FLAGS::FIELD_SIZE_AND_STYLE | FLAGS::FIELD_POSITIONS;
+        j["same"] = placed->Compare( *library, flags, &reporter ) == 0;
+        j["fieldsOnly"] = !j["same"].get<bool>() && placed->Compare( *library, flags & ~fields ) == 0;
+        j["differences"] = reporter.Json();
+        box.Merge( SchSymbolBox( *library, unit, bodyStyle ) );
+        j["saved"] = SchSymbolSvg( *library, unit, bodyStyle, box );
+    }
+
+    if( placed )
+    {
+        // (A library symbol's reference is drawn as "C?": here it reads as on the sheet)
+        SCH_FIELD& reference = placed->GetReferenceField();
+        SCH_FIELD  asPlaced( placed.get(), FIELD_T::USER, wxS( "Placed reference" ) );
+        asPlaced.SetAttributes( reference );
+        asPlaced.SetPosition( reference.GetPosition() );
+        asPlaced.SetText( symbol->GetRef( &sch->CurrentSheet(), true ) );
+        asPlaced.SetVisible( reference.IsVisible() );
+
+        if( asPlaced.GetTextColor() == COLOR4D::UNSPECIFIED )
+            asPlaced.SetTextColor( ::GetColorSettings( DEFAULT_THEME )->GetColor( LAYER_REFERENCEPART ) );
+
+        reference.SetVisible( false );
+        placed->AddField( asPlaced );
+
+        j["placed"] = SchSymbolSvg( *placed, unit, bodyStyle, box );
+    }
+
+    return j.dump();
 }
 
 

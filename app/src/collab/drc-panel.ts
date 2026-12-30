@@ -27,6 +27,8 @@ export interface DrcPanelHost {
   goTo(v: DrcViolation): Promise<void>;
   /** Fill every zone as an edit everyone gets (pcbnew's Refill all zones before performing DRC). */
   fillAll(): Promise<{ ok: boolean; error?: string }>;
+  /** Compare a footprint with its library's (a violation about that). */
+  compare(kiid: string): void;
   /** Have the libraries the board's footprints name, which DRC compares them with. */
   libraries(): Promise<void>;
   /** Open Board Setup at a page. */
@@ -566,6 +568,7 @@ export class DrcPanel {
         ];
     const inspect = this.inspectCodes[v.code];
     if (inspect) items.push("separator", { id: "inspect", label: INSPECT_LABELS[inspect] });
+    if (v.code === "lib_footprint_mismatch" && v.items.length) items.push("separator", { id: "compare", label: "Compare with Library…" });
     // (A plugin's have no severity in the project's settings)
     if (v.code && !v.by) {
       items.push("separator");
@@ -611,6 +614,8 @@ export class DrcPanel {
         return this.ui.boardSetup("board-severities");
       case "inspect":
         return this.ui.inspect(v);
+      case "compare":
+        return this.ui.compare(v.items[0].kiid);
     }
   }
 

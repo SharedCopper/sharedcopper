@@ -16,7 +16,7 @@
 # Targets: step names, `@area`, `all`, `none`. Paths under `kicad:` are KiCad's files that the changed patches in
 # patches/kicad/ touch. A path no rule matches runs everything: when in doubt, run the step.
 
-area pcb: board-module-smoke asserts-smoke view3d-smoke view3d pcb-drawing-smoke import-graphics pcb-drawing item-properties-smoke item-properties track-edit-smoke track-via cleanup-edit-smoke cleanup-teardrops board-commands-smoke board-commands board-moves-smoke board-moves place-vias-smoke place-vias via-stitch-smoke via-stitch generator-edit-smoke generator-edit board-setup-smoke board-setup import-settings page-settings pcb-exports-smoke pcb-exports drc-smoke drc net-find-smoke net-find find-properties-smoke find-properties compare-file board-files-smoke board-files inspect-smoke inspect measure-smoke measure layer-pairs-smoke layer-pairs saved-views-smoke saved-views board-tables-smoke board-tables board-reannotate-smoke board-reannotate board-append-smoke board-append repeat-layout-smoke repeat-layout net-colors-smoke net-colors collab-smoke router-smoke router-rules zones-smoke zone-edits zone-manager constraints-smoke constraints basics-smoke selection-smoke placement-smoke collab collab-webgpu layout selection placement viewstate zoom gpu decoupling exchange app app-webgpu remote-fill
+area pcb: board-module-smoke asserts-smoke view3d-smoke view3d pcb-drawing-smoke import-graphics pcb-drawing item-properties-smoke item-properties track-edit-smoke track-via cleanup-edit-smoke cleanup-teardrops board-commands-smoke board-commands board-moves-smoke board-moves place-vias-smoke place-vias via-stitch-smoke via-stitch generator-edit-smoke generator-edit board-setup-smoke board-setup import-settings page-settings pcb-exports-smoke pcb-exports drc-smoke drc net-find-smoke net-find find-properties-smoke find-properties compare-file board-files-smoke board-files library-links-smoke library-links inspect-smoke inspect measure-smoke measure layer-pairs-smoke layer-pairs saved-views-smoke saved-views board-tables-smoke board-tables board-reannotate-smoke board-reannotate board-append-smoke board-append repeat-layout-smoke repeat-layout net-colors-smoke net-colors collab-smoke router-smoke router-rules zones-smoke zone-edits zone-manager constraints-smoke constraints basics-smoke selection-smoke placement-smoke collab collab-webgpu layout selection placement viewstate zoom gpu decoupling exchange app app-webgpu remote-fill
 area sch: library-tables-smoke library-tables library-editor-smoke library-editor footprint-editor-smoke footprint-editor browsers library-loop org-libraries project-files other-half sharing follow areas checks sch-history history merge-copy offline touch drawing-sheet-smoke drawing-sheet sch-groups-smoke sch-shapes-smoke sch-commands-smoke sheet-drawing design-blocks-smoke design-blocks project-sync-smoke project-sync-oracle project-sync pin-swap-smoke pin-swap cvpcb-smoke cvpcb sch-decoupling-smoke sch-decoupling fields-table-smoke fields-table sch-symbols-smoke sch-symbols sch-setup-smoke sch-setup sch-find-smoke sch-find sch-exports-smoke sch-exports sch-collab-smoke sch-collab project schview
 area gerber: gerber-smoke gerbers
 area corpus: convert convert-test sch m0 plotrefs
@@ -131,6 +131,12 @@ scripts/board-files/** -> board-files-smoke
 scripts/board-files-test.sh -> board-files
 app/test/board-files.mjs -> board-files
 app/src/collab/board-imports.ts -> board-files
+core-harness/test/library-links-* -> library-links-smoke
+scripts/library-links/** -> library-links-smoke
+scripts/library-links-test.sh -> library-links
+app/test/library-links.mjs -> library-links
+app/src/schematic/symbol-links.ts -> library-links
+app/src/collab/compare-library.ts -> library-links
 core-harness/test/find-properties-* -> find-properties-smoke
 scripts/find-properties/** -> find-properties-smoke
 scripts/find-properties-test.sh -> find-properties
@@ -271,7 +277,7 @@ core-harness/test/sch-groups-smoke.mjs -> sch-groups-smoke
 core-harness/src/groups.* -> selection footprint-editor
 core-harness/src/sch_setup.cpp -> sch-setup
 core-harness/src/sch_fields_table.cpp -> fields-table
-core-harness/src/sch_symbols.cpp -> sch-symbols
+core-harness/src/sch_symbols.cpp -> sch-symbols library-links-smoke
 core-harness/src/sch_exports.cpp -> sch-exports sch
 core-harness/src/sch_decoupling.cpp -> sch-decoupling
 core-harness/src/decoupling.cpp -> decoupling
@@ -313,7 +319,7 @@ app/src/placed.ts -> library-loop
 app/src/collab/footprints-placed.ts -> library-loop
 app/src/schematic/symbols-placed.ts -> library-loop
 server/src/library-parts.ts -> library-loop org-libraries
-app/test/library-harness.mjs -> library-editor footprint-editor library-loop design-blocks org-libraries drawing-sheet project-files other-half sharing follow areas offline touch plugins
+app/test/library-harness.mjs -> library-links board-files compare-file find-properties library-editor footprint-editor library-loop design-blocks org-libraries drawing-sheet project-files other-half sharing follow areas checks remote-fill sch-history merge-copy offline touch plugins
 app/src/loading.ts -> loading app
 app/src/pages/file{name}.ts -> project-files
 app/src/collab/import-plan.ts -> project-files library-tables project other-half
@@ -421,7 +427,7 @@ app/src/collab/autoroute.ts -> pin-swap
 app/test/swap-router.mjs -> pin-swap
 core-harness/src/*swap*.* -> pin-swap
 app/src/schematic/symbol-chooser.ts -> sch-symbols
-app/src/schematic/change-symbols-panel.ts -> sch-symbols
+app/src/schematic/change-symbols-panel.ts -> sch-symbols library-links
 
 # Lists every feature registers in: lines only added
 core-harness/src/embind.cpp +> none

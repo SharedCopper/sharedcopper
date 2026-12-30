@@ -425,6 +425,21 @@ Pin and gate swaps belong to the router's thread. Not started without a yes, bec
 - [x] Gemini review. 16 points, nearly all taken. Not: listing the `.txt` and `.asc` netlist extensions in the guide
 - [ ] The gate, merge
 
+### Decisions in 9d3
+
+- **Edit Library Links is the third action of the Change Symbols panel**, not a dialog of its own: it asks the same question (which library symbol) for all symbols at once.
+- **Compare with Library shows both drawings at one scale**, and `/` puts one in the other's place: a small change is easier to see as a jump than side by side.
+- Nearly every placed symbol has a value and a footprint of its own, so when only fields differ, the dialog says that the drawing and pins match.
+- **Pins are personal** (KiCad keeps them with the user's settings too), beside the ones a project's `.kicad_pro` has.
+- Found on the way, both on `master` since M12 d: Update Symbols from Library made no edit that others got when only the drawing had changed, and undoing Change Symbols lost the old drawing when no other symbol used it. A symbol's state took its definition from the sheet file as it was after the edit. Now it has its own, and a group that covers every symbol of a definition replaces it (`core-harness/src/sch_collab.cpp`).
+
+### Steps in 9d3
+
+- [x] a: Edit Library Links; b: Compare with Library: core, page, guide, a core test (`library-links-smoke`), a browser test (`library-links`), a unit test, gate steps
+- [ ] c: Pinned libraries
+- [ ] Gemini review
+- [ ] The gate, merge
+
 ### Steps in 9d1
 
 - [x] Core (`properties_tools`), page, guide, a core test (`find-properties-smoke`: every property of every kind of item, and the expression each search makes, on whole boards), a browser test (`find-properties`), gate steps

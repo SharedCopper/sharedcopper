@@ -20,13 +20,14 @@ import { CollabSession } from "../collab/session";
 import { keepEdits } from "../collab/unsent";
 import { followViewOnly } from "../collab/view-only";
 import { colorFor } from "../collab/identity";
-import type { CanvasColors, CanvasTheme, DesignBlockRef, ItemInfo, LibraryKind, LibraryNeed, Renderer, SchAnnotateOptions, SchLink, SheetInfo, TableKind } from "../protocol";
+import type { SymbolComparison, CanvasColors, CanvasTheme, DesignBlockRef, ItemInfo, LibraryKind, LibraryNeed, Renderer, SchAnnotateOptions, SchLink, SheetInfo, TableKind } from "../protocol";
 import type { BoardView, RendererInfo } from "../view";
 import type { ThemeController } from "../theme";
 import type { ViewMode, Views } from "../views";
 import { ViewStateController, viewStateStore, type SchematicView } from "../viewstate";
 import { AnnotatePanel } from "./annotate-panel";
 import { ChangeSymbolsPanel } from "./change-symbols-panel";
+import { CompareLibraryDialog } from "../collab/compare-library";
 import { VariantsPanel } from "./variants-panel";
 import { SchematicNetlistPanel, SchematicPlotPanel } from "./export-panel";
 import { NetNavigatorPanel, SchematicFindPanel } from "./find-panel";
@@ -386,6 +387,7 @@ export async function openProject(opts: {
     imageToOutlines: (kiid) => void outlinesDialog.open(kiid),
     tableProperties: (kiid) => void tools.drawing.tableDialog.open(kiid),
     changeSymbols: (mode) => void changeSymbols?.show(mode),
+    compareSymbol: (kiid) => void compareSymbol.open(kiid),
     openLink: (link) => openLink(link),
     openDatasheet: async () => {
       const link = await tools.datasheet();
@@ -453,6 +455,15 @@ export async function openProject(opts: {
       await pane.setViewport({ cx: v.x, cy: v.y, nmPerCssPixel: 12700 });
     },
     checks: opts.checks,
+    compare: (kiid) => void compareSymbol.open(kiid),
+    libraries: async () => {
+      await libraries.ready();
+      const { symbols: parts = [], footprints = [] } = await client.request("sharedcopper.scherc.v1.Libraries", {});
+      // One the server doesn't have stays missing: ERC reports its parts
+      const fetched = (list: LibraryNeed[], from: SymbolLibrary | FootprintLibrary) =>
+        list.filter((l) => l.official && !l.available).map((l) => from.fetch(l.official!).catch(() => undefined));
+      await Promise.all([...fetched(parts, symbols), ...fetched(footprints, footprintLibrary)]);
+    },
     simulationModels: async () => {
       const api = `/api/projects/${encodeURIComponent(project.id)}/files`;
       const list = await fetch(api);
@@ -544,7 +555,26 @@ export async function openProject(opts: {
     },
     panelHost("sch-change-symbols"),
   );
-  offerPlaced(symbolsPlaced({ core: client, session, symbols, project: project.id }));
+  const placedSymbols = symbolsPlaced({ core: client, session, symbols, project: project.id });
+  offerPlaced(placedSymbols);
+  const compareSymbol = new CompareLibraryDialog<SymbolComparison>({
+    kind: "symbol",
+    compare: async (kiid) => {
+      await symbols.libraries.ready();
+      return client.request("sharedcopper.schchange.v1.Compare", { kiid });
+    },
+    fetch: (official) => symbols.fetch(official),
+    update: async (kiid) => {
+      const part = (await placedSymbols.placed()).find((p) => p.kiids.includes(kiid));
+      if (!part) return { ok: false, error: "the symbol is gone" };
+      return placedSymbols.update([part]).then(
+        () => ({ ok: true }),
+        (e: Error) => ({ ok: false, error: e.message }),
+      );
+    },
+    readOnly: () => session.locked,
+    status: opts.status,
+  });
   // KiCad's Manage Symbol Libraries, Manage Footprint Libraries, and Manage Design Block Libraries
   const manage = new Map<TableKind, LibraryTablesDialog>();
   const manageLibraries = (kind: TableKind) => {
@@ -1020,6 +1050,7 @@ export async function openProject(opts: {
     decoupling,
     /** eeschema's Update Symbols from Library / Change Symbols, and the design variants. */
     changeSymbols,
+    compareSymbol,
     variants,
     /** eeschema's Schematic Setup. */
     setup,

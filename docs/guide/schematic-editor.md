@@ -258,7 +258,8 @@ Click **Update Symbols from Library** in the schematic toolbar — or select sym
 **Change Symbol…** (**Update Symbols…** / **Change Symbols…** for several) in the **Selection** group of the right
 dock — to open the **Update Symbols from Library** (or **Change Symbols**) panel:
 
-1. Choose **Update from Library** or **Change Symbols** under **Action**.
+1. Choose **Update from Library** or **Change Symbols** under **Action**. (For **Edit Library Links**, see
+   [below](#editing-library-links).)
 2. Under **Symbols**, choose which symbols to target: all symbols (Update mode only), selected symbols, or symbols
    matching a reference designator, value, or library identifier (supporting `*` and `?` wildcards).
 3. In **Change Symbols** mode, enter the **New library identifier** (`library:symbol`) or click **Choose…** to pick one
@@ -266,6 +267,31 @@ dock — to open the **Update Symbols from Library** (or **Change Symbols**) pan
    own libraries first, then in [your library table](libraries.md), which includes KiCad's.
 4. Choose which fields and update options to apply, then click **Update** or **Change**. The panel displays KiCad's
    report and applies the change as one undoable edit for everyone.
+
+### Editing library links
+
+Each symbol names the library symbol it came from, for example `Device:R`. If a library was renamed or a symbol moved,
+those links no longer lead anywhere. To repair or change them for the whole schematic, choose **Edit Library Links**
+under **Action**:
+
+1. The panel lists every library symbol the schematic uses, with the references of the symbols that use it. The ones that
+   can't be found come first.
+2. Click **Find Missing Symbols** to look for symbols with the same names in the other libraries. If several libraries
+   have one, the panel lists them, so you can pick another. Or enter a new link as `library:symbol`, or click
+   **Choose…**.
+3. Click **Apply**. The symbols take the new library symbol's drawing and pins, and keep their own references, values, and
+   other fields. Turn on **Also update fields from the new library symbols** to update those too. It's one undoable edit.
+
+A symbol whose new link can't be found, or doesn't have enough units, stays as it is, and the report says so.
+
+### Comparing a symbol with its library
+
+A placed symbol keeps the drawing its library had when you placed it. To see what has changed since, select the symbol and
+click **Compare with Library…**. An ERC violation about a symbol that doesn't match its library has the same button.
+
+The dialog shows both drawings at the same scale, and lists what differs. Press `/` to switch between the two in the same
+place, so that small changes stand out. Click **Update from Library** to take the library's version. Which differences
+count is set in **Schematic Setup** under **Compare Symbol with Library**.
 
 ## Swaps, groups, pin functions, and symbol attributes
 

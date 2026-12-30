@@ -11,6 +11,7 @@ import type {
   DesignBlockRef,
   EditResult,
   FieldChange,
+  FootprintComparison,
   FootprintExchangeRequest,
   ItemInfo,
   PcbDrawToolName,
@@ -38,6 +39,7 @@ import { TextGraphicsDialog } from "./text-graphics-dialog";
 import { TrackSizeDialog } from "./track-size-dialog";
 import { TrackViaDialog } from "./track-via-dialog";
 import { CleanupDialog } from "./cleanup-dialog";
+import { CompareLibraryDialog } from "./compare-library";
 import { ReannotateDialog } from "./reannotate-dialog";
 import { AppendBoardDialog } from "./append-board-dialog";
 import { ImportSettingsDialog } from "./import-settings-dialog";
@@ -1070,6 +1072,17 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     }
   };
 
+  const compareFootprint = new CompareLibraryDialog<FootprintComparison>({
+    kind: "footprint",
+    compare: async (kiid) => {
+      await fplib.libraries.ready();
+      return page.client.request("sharedcopper.edit.v1.CompareFootprint", { kiid });
+    },
+    fetch: (official) => fplib.fetch(official),
+    update: (kiid) => session.edit(() => page.client.request("sharedcopper.edit.v1.UpdateFootprint", { kiid })),
+    readOnly: () => session.locked,
+    status: page.status,
+  });
   const updateFootprintById = async (kiid: string) => {
     const { id } = await page.client.request("sharedcopper.edit.v1.FootprintLibId", { kiid });
     if (!id) return page.status("This footprint isn't from a library");
@@ -1598,6 +1611,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     openChangeFootprint: (target) => void exchangeDialog.open(target),
     openFootprintModels: (kiid) => void openFootprintModels(kiid),
     updateFootprint: (kiid) => void updateFootprintById(kiid),
+    compareFootprint: (kiid) => void compareFootprint.open(kiid),
     libraryPage: () => inspector.libraryPage,
     fillZones: (unfill) => void fillAll(unfill),
     zones: {
@@ -1805,6 +1819,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       await tool.select(v.items.filter((i) => i.description !== undefined).map((i) => i.kiid));
     },
     fillAll: () => fillAll(false, true),
+    compare: (kiid) => void compareFootprint.open(kiid),
     libraries: async () => {
       await fplib.libraries.ready();
       const { libs = [] } = await page.client.request("sharedcopper.pcbdrc.v1.Libraries", {});
@@ -2516,6 +2531,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     reannotate,
     appendBoard,
     importNetlist,
+    compareFootprint,
     importSession,
     importSettings,
     teardrops,

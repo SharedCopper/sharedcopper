@@ -49,6 +49,21 @@ std::string SchChangeSymbolsInfo( int aSch, const std::string& aJson );
 /// "processed", "messages": [{"severity", "text"}]}.
 std::string SchChangeSymbols( int aSch, const std::string& aJson );
 
+/// eeschema's Edit Symbol Library Links: the library symbols the schematic's symbols name, by library and name: {"ok",
+/// "links": [{"libId", "symbols": how many, "references", "found"?: the library has it (left out while the page still
+/// has to fetch the library)}], "libraries": what they need (LibNeed())}.
+std::string SchSymbolLinks( int aSch, const std::string& aLibRoot );
+
+/// Point symbols to other library symbols, whose drawing and pins they take: {"links": [{"from", "to"}], "updateFields"
+/// (their fields' texts too), "libRoot"?}. Replies as SchChangeSymbols(). One that isn't found, or has too few units, is
+/// in "messages" and changes nothing.
+std::string SchEditSymbolLinks( int aSch, const std::string& aJson );
+
+/// eeschema's Compare Symbol with Library: {"ok", "reference", "lib", "name", "library"?: what the page has to fetch first
+/// (LibNeed()), "missing"?: why there is nothing to compare it with, "same", "fieldsOnly": only its fields differ, "differences":
+/// [{"severity", "text"}] (KiCad's words), "placed", "saved": the unit and body style in the schematic and in the library, as SVGs of one size}.
+std::string SchCompareSymbol( int aSch, const std::string& aKiid, const std::string& aLibRoot );
+
 /// Set a symbol pin's alternate function ("" or the pin's own name: the default). The ops.
 std::string SchEditSetPinAlt( int aSch, const std::string& aPinKiid, const std::string& aAlt );
 

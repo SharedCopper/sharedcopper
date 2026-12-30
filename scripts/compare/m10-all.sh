@@ -139,6 +139,8 @@ step find-properties bash "$S/find-properties-test.sh" cairo webgpu
 step compare-file bash "$S/compare-file-test.sh" cairo webgpu
 step board-files-smoke bash "$S/board-files/smoke.sh"
 step board-files bash "$S/board-files-test.sh" cairo webgpu
+step library-links-smoke bash "$S/library-links/smoke.sh"
+step library-links bash "$S/library-links-test.sh" cairo webgpu
 step inspect-smoke bash "$S/inspect/smoke.sh"
 step inspect bash "$S/inspect-test.sh" cairo webgpu
 step measure-smoke bash "$S/measure/smoke.sh"
