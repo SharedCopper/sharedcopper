@@ -41,7 +41,11 @@ while IFS= read -r f; do
   lines=$(diff "$d/exported/$rel" "$f" | grep -c '^[<>]' || true)
   printf '%s\t%s\tresave_exit=%s\tversion=%s\texported_version=%s\tdiff_lines=%s\n' "$name" "$rel" "$st" "$ver" "$exported" "$lines" |
     tee -a "$OUT/summary.tsv"
-  [ "$st" = 0 ] && [ "$ver" = "$exported" ] || status=1
+  # (A design block library's files are downloaded as they were uploaded, so theirs may be older)
+  case $rel in
+    *.kicad_blocks/*) [ "$st" = 0 ] && [ "$exported" -le "$ver" ] || status=1 ;;
+    *) [ "$st" = 0 ] && [ "$ver" = "$exported" ] || status=1 ;;
+  esac
 done < <(find "$d/project" -name '*.kicad_sch' | sort)
 
 erc=0

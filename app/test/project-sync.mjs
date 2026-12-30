@@ -183,7 +183,7 @@ try {
     step({
       name: "U1 F8 opens Update PCB from Schematic: KiCad's options, a preview, nothing sent",
       ok: shown && Array.isArray(report) && report.some((l) => /Total warnings/.test(l.text)) && /Changes to Be Applied/.test(text) &&
-        switches.length === 7 && switches.find(([t]) => /Replace footprints/.test(t))?.[1] === "true" && (await boardSeq()) === seq0,
+        switches.length === 8 && switches.find(([t]) => /Replace footprints/.test(t))?.[1] === "true" && (await boardSeq()) === seq0,
       switches,
       report: report?.slice(-6),
     });
