@@ -39,7 +39,15 @@ build() {
 }
 
 case $what in
-  harness*) build; exit ;;
+  harness*)
+    build
+    # A KiCad function its libraries don't export is only missed when the harness starts
+    status=0 dir=core
+    [ "$what" = harness ] || dir=core-clang
+    in_image native env LD_BIND_NOW=1 "$BUILD/native/$dir/extra/core-harness/core-harness" >"$LOGS/native-start.log" 2>&1 || status=$?
+    [ $status != 127 ] || die "the harness doesn't start: $(grep -a 'lookup error\|cannot open' "$LOGS/native-start.log" | tail -1)"
+    exit
+    ;;
 esac
 
 variant=${what#oracle}

@@ -3,16 +3,17 @@ From: Cameron Tacklind <cameron@tacklind.com>
 Date: Tue, 29 Dec 2026 18:26:58 -0800
 Subject: [PATCH] common: export the view presets' layer names from kicommon
 
-VisibilityLayerFromRenderLayer() and VisibilityLayerToString() name the
-objects of a layer preset. Only code inside kicommon could call them.
+VisibilityLayerFromRenderLayer(), VisibilityLayerToString(), and
+RenderLayerFromVisbilityString() name the objects of a layer preset. Only
+code inside kicommon could call them.
 
 Assisted-by: Claude Code
 ---
- include/settings/layer_settings_utils.h | 5 +++--
- 1 file changed, 3 insertions(+), 2 deletions(-)
+ include/settings/layer_settings_utils.h | 7 ++++---
+ 1 file changed, 4 insertions(+), 3 deletions(-)
 
 diff --git a/include/settings/layer_settings_utils.h b/include/settings/layer_settings_utils.h
-index 6425794a9fd00d5e8d71f07378bf3ed38da3c194..99e057c5183c186f58e22eca5a0f156382693007 100644
+index 6425794a9fd00d5e8d71f07378bf3ed38da3c194..9922c0c5695a9291df458d6b1f70aaa6dd583e47 100644
 --- a/include/settings/layer_settings_utils.h
 +++ b/include/settings/layer_settings_utils.h
 @@ -21,6 +21,7 @@
@@ -30,8 +31,9 @@ index 6425794a9fd00d5e8d71f07378bf3ed38da3c194..99e057c5183c186f58e22eca5a0f1563
 -std::optional<VISIBILITY_LAYER> VisibilityLayerFromRenderLayer( GAL_LAYER_ID aLayerId );
 +KICOMMON_API std::optional<VISIBILITY_LAYER> VisibilityLayerFromRenderLayer( GAL_LAYER_ID aLayerId );
  
- std::optional<GAL_LAYER_ID> RenderLayerFromVisbilityString( const std::string& aLayer );
+-std::optional<GAL_LAYER_ID> RenderLayerFromVisbilityString( const std::string& aLayer );
 -std::string VisibilityLayerToString( VISIBILITY_LAYER aLayerId );
++KICOMMON_API std::optional<GAL_LAYER_ID> RenderLayerFromVisbilityString( const std::string& aLayer );
 +KICOMMON_API std::string VisibilityLayerToString( VISIBILITY_LAYER aLayerId );
  
  
