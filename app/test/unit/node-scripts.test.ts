@@ -30,10 +30,13 @@ function loaded(entries: string[]) {
 test("what the scripts load from the app runs in plain Node", () => {
   const files = loaded(ENTRIES.map((f) => join(root, f)));
   expect(files.length).toBeGreaterThan(20);
-  const check = `import { stripTypeScriptTypes } from "node:module"; import { readFileSync } from "node:fs";
-    const bad = []; for (const f of JSON.parse(readFileSync(0, "utf8"))) try { stripTypeScriptTypes(readFileSync(f, "utf8")); } catch (e) { bad.push([f, e.message.split("\\n")[0]]); }
-    console.log(JSON.stringify(bad));`;
-  const r = spawnSync("node", ["--input-type=module", "-e", check], { input: JSON.stringify(files), encoding: "utf8", windowsHide: true });
-  expect(r.status, r.stderr).toBe(0);
-  expect((JSON.parse(r.stdout) as [string, string][]).map(([f, why]) => `${relative(root, f)}: ${why}`)).toEqual([]);
+  // (the compiler says it, not Node: a distribution's Node can come without its TypeScript support)
+  const tsc = join(root, "app/node_modules/typescript/bin/tsc");
+  const args = ["--ignoreConfig", "--noEmit", "--erasableSyntaxOnly", "--allowImportingTsExtensions", "--skipLibCheck", "--target", "es2022", "--module", "esnext", "--moduleResolution", "bundler", "--pretty", "false"];
+  const r = spawnSync(process.execPath, [tsc, ...args, ...files], { cwd: root, encoding: "utf8", windowsHide: true, maxBuffer: 1 << 26 });
+  expect(r.error).toBeUndefined();
+  const ours = new Set(files.map((f) => relative(root, f).replaceAll("\\", "/")));
+  // TS1294: "This syntax is not allowed when 'erasableSyntaxOnly' is enabled." (Types that don't resolve this way don't matter here)
+  const told = r.stdout.split("\n").filter((l) => / error TS1294: /.test(l) && ours.has(l.replace(/\(.*$/, "").replaceAll("\\", "/")));
+  expect(told).toEqual([]);
 });

@@ -249,16 +249,18 @@ try {
       await A.page.waitForTimeout(400);
       const second = await sel();
       await ev(A, () => [...document.querySelectorAll("button")].find((b) => b.offsetParent && !b.disabled && b.tabIndex >= 0)?.focus());
-      const focusedBefore = await ev(A, () => document.activeElement?.id || document.activeElement?.tagName);
+      const focusedBefore = await ev(A, () => ((window.focusedBefore = document.activeElement), document.activeElement?.id || document.activeElement?.tagName));
       await A.page.keyboard.press("Tab");
       await A.page.waitForTimeout(200);
       const focusedAfter = await ev(A, () => document.activeElement?.id || document.activeElement?.tagName);
+      // (two buttons without ids are told apart by what they are)
+      const moved = await ev(A, () => document.activeElement !== window.focusedBefore);
       const third = await sel();
       await A.page.evaluate(() => document.activeElement?.blur());
       tab = {
-        track: t.kiid, layer, first: first.length, firstLayers, second: second.length, third: third.length, focusedBefore, focusedAfter,
+        track: t.kiid, layer, first: first.length, firstLayers, second: second.length, third: third.length, focusedBefore, focusedAfter, moved,
         ok: first.includes(t.kiid) && firstLayers.length === 1 && firstLayers[0] === layer && first.every((k) => second.includes(k)) &&
-          third.length === second.length && focusedBefore !== focusedAfter,
+          third.length === second.length && moved,
       };
       await shot(A, "s18-tab");
       await A.page.keyboard.press("Escape");
