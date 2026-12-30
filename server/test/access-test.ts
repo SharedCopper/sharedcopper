@@ -11,7 +11,8 @@
 //     × git fetch and push (a token as the basic-auth password; 401 + WWW-Authenticate signed out)
 //     × the WebSocket (the hello: a document they can't read is "no document"; a viewer's welcome is
 //       read-only and their ops are rejected; the peer is the account: its name and user id)
-//   uploads (into an org they can add repos to), view state per user (/api/viewstate)
+//   uploads (into an org they can add repos to), copies (of what they can read; a private repo's is private), view state
+//   per user (/api/viewstate)
 //   public: an owner makes the repo public: the edge purged (repo and org tags), its data class `public`
 //     with Cache-Tag and no cookie, read signed out (a guest watcher on the WebSocket); the org's owner
 //     turns public repos off through better-auth's organization update: the org's tag purged, private again
@@ -232,6 +233,24 @@ try {
   check("mirror: an editor can't set one (403)", (await as(people.editor, `/api/projects/${id}/mirror`, { method: "PUT", body: JSON.stringify({ kind: "token", url: "https://example.com/a/b.git", token: "x" }) })).status === 403);
   check("delete: an editor can't (403)", (await as(people.editor, `/api/projects/${id}`, { method: "DELETE" })).status === 403);
 
+  // ---- Copies (POST /api/projects with `copy`): of any repo one can read, into an org they can add repos to; a private
+  // one's copy is private, whatever that org's new repos are
+  const copy = async (who: TestAccount | null, org?: string) => {
+    const r = await as(who, "/api/projects", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ copy: `${TEST_ORG}/${slug}`, name: "Copied", org }) });
+    return { status: r.status, body: (await r.json()) as { url: string; error?: string } };
+  };
+  /** @a who's own org makes new repos public. */
+  const publicByDefault = async (who: TestAccount) => {
+    const orgs = (await (await as(who, "/api/auth/organization/list", { headers: { origin: base } })).json()) as { id: string; slug: string }[];
+    const organizationId = orgs.find((o) => o.slug !== TEST_ORG)!.id;
+    return (await as(who, "/api/auth/organization/update", { method: "POST", headers: { "content-type": "application/json", origin: base }, body: JSON.stringify({ organizationId, data: { defaultVisibility: "public" } }) })).status;
+  };
+  const refusedCopies = { "other org": (await copy(people["other org"])).status, "signed out": (await copy(null)).status, "viewer, into the org": (await copy(people.viewer, TEST_ORG)).status };
+  check("copy: not of a repo one can't see (404), signed out (401), or into an org one can't add repos to (403)", Object.values(refusedCopies).join() === "404,401,403", refusedCopies);
+  const defaults = [await publicByDefault(people.viewer), await publicByDefault(people["other org"])];
+  const vics = await copy(people.viewer);
+  check("copy: a viewer's, into their own org: private as the original is, though new repos there are public", defaults.join() === "200,200" && vics.status === 201 && (await as(people.viewer, `/api/repos${vics.body.url}`)).status === 200 && (await as(null, `/api/repos${vics.body.url}`)).status === 404, { defaults, vics });
+
   // ---- View state: each user's own
   const vs = `/api/viewstate/${created.board}`;
   const put = await as(people.editor, vs, { method: "PUT", body: JSON.stringify({ state: { grid: 254000, polar: true } }) });
@@ -272,6 +291,9 @@ try {
   check("public: git fetch signed out works; push asks for credentials", (await gitRefs(null, created.gitUrl, "git-upload-pack")).status === 200 && (await gitRefs(null, created.gitUrl, "git-receive-pack")).status === 401);
   const access = (await (await as(null, `/api/repos/${TEST_ORG}/${slug}/-/access`)).json()) as { level: string; write: boolean };
   check("public: /-/access for the signed out says read only", access.level === "read" && access.write === false, access);
+
+  const bobs = await copy(people["other org"]);
+  check("copy: a public repo's, by another org's owner: as their org's new repos are (public)", bobs.status === 201 && (await as(null, `/api/repos${bobs.body.url}`)).status === 200, bobs);
 
   // ---- The org's owner turns public repos off (better-auth's organization update: the org's tag purged)
   purges.length = 0;

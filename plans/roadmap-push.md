@@ -408,7 +408,7 @@ Pin and gate swaps belong to the router's thread.
 ### Steps
 
 - [x] a: git side: list, add, delete, and copy the repository's other files (`FileGitBridge`), checks in `git-overlay-test`
-- [ ] b: Make a Copy: server, New repository, menu, guide, tests
+- [x] b: Make a Copy: server (`copy-project.ts`, `copyApi`), New repository (`/new?copy=`), menu, guide, checks in `project` (P22), `access-test`, and `git-overlay-test`
 - [ ] c: Project Files: server, page, guide, tests
 - [ ] d: add a board or a schematic: server, page, guide, tests
 - [ ] Gemini review

@@ -195,6 +195,14 @@
   font-weight: 400;
 }
 
+.copy-about {
+  font-weight: 400;
+}
+
+.copy-about p {
+  margin: 0;
+}
+
 .drop {
   display: grid;
   justify-items: center;

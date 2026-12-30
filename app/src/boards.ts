@@ -5,7 +5,8 @@
 // Download menu), delete one (confirmed inline in its row; a project's board goes with its project). /new makes a
 // new repo in one of the user's orgs or folders (chips; ?org=<slug>[&folder=<path>] picks it), starting from an
 // empty KiCad project (?start=empty picks it) or an upload: a board or a whole KiCad project (a folder, or its zip),
-// or another tool's design (converted to KiCad in this browser or on the server).
+// or another tool's design (converted to KiCad in this browser or on the server). ?copy=<a repo's path> (Make a Copy, in
+// the editor's menu) starts from that repo as it is now.
 
 // (First: the feedback dialog's recent errors start here)
 import "./feedback/errors";
@@ -14,6 +15,7 @@ import { deletedStatus, deleteDocument, deleteFailure, deletePrompt, type Delete
 import { conversionNotes, convertHere, hasNotes, zipNames, type DesignFile } from "./convert";
 import { COMPANION_EXTENSIONS, convertedDesign, importFailure, isOlderKicadDesign, isOtherToolDesign, OLDER_KICAD_EXTENSIONS, OTHER_TOOL_EXTENSIONS, summaryOf, usedInConversion, type ImportChoice, type ImportSummary } from "./convert-formats";
 import type { InvitationForMe, Me, RepoList, RepoSummary } from "./account-types";
+import type { RepoInfo } from "./repo-urls";
 import { helpUrl } from "./help";
 import { icon } from "./icons";
 import { inDesignBlock } from "./libraries";
@@ -132,6 +134,7 @@ function intoChips(can: Target[]) {
     into,
     (v) => {
       into = v;
+      if (start === "copy") suggestCopyName();
       try {
         localStorage.setItem(INTO_KEY, v);
       } catch {
@@ -290,6 +293,11 @@ async function account() {
     if (can.length) {
       intoChips(can);
       $("upload-card").hidden = false;
+      if (copyPath) {
+        $("repos-title").textContent = "Make a copy";
+        document.title = "Make a copy · SharedCopper";
+        void loadCopy(copyPath).catch((err) => $("copy-about").replaceChildren(h("p", { className: "error", role: "alert", text: `Couldn't load the repository to copy: ${(err as Error).message}` })));
+      }
     } else {
       $("repos-card").hidden = false;
       $("repos").replaceChildren(h("p", { className: "muted", text: "You're not an editor or owner of any organization or folder, so you can't add repositories yet. Ask an organization's owner to invite you." }));
@@ -619,15 +627,19 @@ function kindOfChoice(list: Chosen[]) {
 }
 
 // ---- what the new repo starts from: files, or an empty project or one of KiCad's templates (POST /api/projects with JSON;
-// ?start=empty and ?start=template pick them)
+// ?start=empty and ?start=template pick them), or a copy of another repo (?copy=)
 
-const STARTS = [
+type Start = "copy" | "upload" | "empty" | "template";
+const STARTS: { value: Start; label: string }[] = [
   { value: "upload", label: "Upload files" },
   { value: "empty", label: "Empty project" },
   { value: "template", label: "Template" },
-] as const;
-type Start = (typeof STARTS)[number]["value"];
-let start: Start = STARTS.find((s) => s.value === new URLSearchParams(location.search).get("start"))?.value ?? "upload";
+];
+const copyPath = newRepoPage ? new URLSearchParams(location.search).get("copy") : null;
+/** The repo to copy, once its record is here. */
+let copyOf: { repo: RepoInfo; name: string; title: string; board: boolean } | null = null;
+if (copyPath) STARTS.unshift({ value: "copy", label: "Copy" });
+let start: Start = copyPath ? "copy" : (STARTS.find((s) => s.value === new URLSearchParams(location.search).get("start"))?.value ?? "upload");
 const nameInput = $<HTMLInputElement>("name");
 /** The project name a template gave, which the next one may replace. */
 let suggested = "";
@@ -641,8 +653,8 @@ $("templates").append(templates.el, templates.about);
 /** The submit button and the convert choice, for what starts the repo now. */
 function showSubmit() {
   if (start !== "upload") {
-    submit.disabled = !nameInput.value.trim() || (start === "template" && !templates.chosen);
-    submit.textContent = "Create and open";
+    submit.disabled = !nameInput.value.trim() || (start === "template" && !templates.chosen) || (start === "copy" && !copyOf);
+    submit.textContent = start === "copy" ? "Copy and open" : "Create and open";
     $("convert").hidden = true;
     $("convert-design").hidden = true;
     return;
@@ -659,6 +671,8 @@ function showStart() {
   const upload = start === "upload";
   $("name-field").hidden = upload;
   $("templates").hidden = start !== "template";
+  $("copy-about").hidden = start !== "copy";
+  $("name-label").textContent = start === "copy" && copyOf?.board ? "Board name" : "Project name";
   $("drop").hidden = !upload;
   $("upload-formats").hidden = !upload;
   if (start === "template") void templates.load();
@@ -671,10 +685,13 @@ $("start").replaceWith(
   Object.assign(
     segmented<Start>(
       "Start from",
-      [...STARTS],
+      STARTS,
       start,
       (v) => {
         start = v;
+        // (The copy's name is only the copy's)
+        if (v === "copy") suggestCopyName();
+        else if (nameInput.value === suggested) nameInput.value = suggested = "";
         showStart();
         if (v === "empty") nameInput.focus();
       },
@@ -899,21 +916,56 @@ drop.addEventListener("drop", (e) => {
   }
 });
 
-/** Make the project named in the form, empty or from the chosen template, and open it. */
+/** The name a copy starts with: the original's, unless the copy goes beside it. */
+function suggestCopyName() {
+  if (!copyOf || (nameInput.value.trim() && nameInput.value !== suggested)) return;
+  const { repo, name } = copyOf;
+  nameInput.value = suggested = into === [repo.org, repo.folder].filter(Boolean).join("/") ? `${name}-copy` : name;
+}
+
+/** Look up the repo ?copy= names, and say what a copy of it has. */
+async function loadCopy(path: string) {
+  const about = $("copy-about");
+  about.replaceChildren(h("p", { className: "muted", text: "Loading…" }));
+  const res = await fetch(`/api/repos/${path.split("/").map(encodeURIComponent).join("/")}`);
+  const repo = res.ok ? ((await res.json()) as RepoInfo) : null;
+  const of = repo?.projects[0] ?? repo?.boards[0];
+  if (!repo || repo.rest || !of) {
+    if (!res.ok && res.status !== 404) throw new Error(`HTTP ${res.status}`);
+    about.replaceChildren(h("p", { className: "error", role: "alert", text: repo && !of ? "That repository is empty, so there is nothing to copy." : "The repository to copy isn't there, or you can't view it." }));
+    return;
+  }
+  const board = !repo.projects.length;
+  copyOf = { repo, name: of.name, title: of.title ?? "", board };
+  about.replaceChildren(
+    h("p", {}, "Copies ", h("a", { href: repo.url, text: repo.path }), board ? " as it is now. Its history stays with the original." : " as it is now, with its libraries and any other files in the repository. Its history stays with the original."),
+    ...(repo.visibility === "private" ? [h("p", { className: "muted small", text: "The original is private, so the copy is private too." })] : []),
+  );
+  const title = $<HTMLInputElement>("title");
+  if (!title.value) title.value = copyOf.title;
+  if (start !== "copy") return;
+  suggestCopyName();
+  showStart();
+  nameInput.focus();
+  nameInput.select();
+}
+
+/** Make the project named in the form (empty, from the chosen template, or a copy), and open it. */
 async function createProject(org: string, folder: string[]) {
   submit.disabled = true;
-  tell("Creating the project…");
+  const copy = start === "copy" ? copyOf!.repo.path : undefined;
+  tell(!copy ? "Creating the project…" : copyOf!.board ? "Copying the board…" : "Copying the project…");
   try {
     const res = await fetch("/api/projects", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ name: nameInput.value.trim(), title: $<HTMLInputElement>("title").value, org, folder: folder.join("/"), template: start === "template" ? templates.chosen!.id : undefined }),
+      body: JSON.stringify({ name: nameInput.value.trim(), title: $<HTMLInputElement>("title").value, org, folder: folder.join("/"), template: start === "template" ? templates.chosen!.id : undefined, copy }),
     });
     const body = (await res.json()) as { url?: string; error?: string };
     if (!res.ok || !body.url) throw new Error(body.error ?? `HTTP ${res.status}`);
     location.href = body.url;
   } catch (err) {
-    tell(`Couldn't create the project: ${(err as Error).message}`, true);
+    tell(`Couldn't ${copy ? "make the copy" : "create the project"}: ${(err as Error).message}`, true);
     submit.disabled = false;
   }
 }

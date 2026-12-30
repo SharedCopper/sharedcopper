@@ -45,7 +45,6 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
 import { join, posix } from "node:path";
-import { zipSync, type Zippable } from "fflate";
 import { putAddressed, sha256, type BlobStore } from "./blobs.ts";
 import type { KiCadCore } from "./core.ts";
 import type { MetaDb, StoredFile } from "./db.ts";
@@ -484,17 +483,17 @@ export class ProjectStore {
   }
 
   /**
-   * The project as a zip: `<name>/` with every file as uploaded, the board replaced by @a board (the
+   * The project's files as they are now, by path: each as uploaded, the board replaced by @a board (the
    * live document's save) when given, and the schematic files (schematicFiles()) in place of the
    * uploaded ones. @a rules, the board's custom rules (rules.ts), replace `<name>.kicad_dru` ("" leaves
    * it out; null keeps the project's).
    */
-  async zip(id: string, board: Uint8Array | null, sch: Record<string, string>, rules: string | null): Promise<Uint8Array> {
+  async filesNow(id: string, board: Uint8Array | null, sch: Record<string, string>, rules: string | null): Promise<Map<string, Uint8Array>> {
     const meta = this.meta(id);
     const druPath = `${meta.name}.kicad_dru`;
     const files = rules === null ? sch : { ...sch, ...(rules ? { [druPath]: rules } : {}) };
     const shas = new Map(this.db.projectFiles(id).map((f) => [f.path, f.sha256]));
-    const entries: Zippable = {};
+    const now = new Map<string, Uint8Array>();
     const enc = new TextEncoder();
     for (const f of meta.files) {
       if (f.kind === "schematic" && !(f.path in files)) continue; // a sheet file no sheet shows any more
@@ -503,11 +502,11 @@ export class ProjectStore {
         f.kind === "board" && board ? board
         : f.path in files ? enc.encode(files[f.path])
         : await this.need(id, shas.get(f.path)!, f.path);
-      entries[`${meta.name}/${f.path}`] = [data, { mtime: new Date() }];
+      now.set(f.path, data);
     }
     for (const [path, text] of Object.entries(files))
-      if (!meta.files.some((f) => f.path === path)) entries[`${meta.name}/${path}`] = [enc.encode(text), { mtime: new Date() }];
-    return zipSync(entries, { level: 6 });
+      if (!meta.files.some((f) => f.path === path)) now.set(path, enc.encode(text));
+    return now;
   }
 
   /** The seq of the project's schematic now, without opening it. */

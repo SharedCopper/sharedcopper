@@ -197,12 +197,13 @@ import { decodeSheets } from "./model.ts";
 import { splitRules, withRules } from "./rules.ts";
 import { convertedDesign, importFailure, summaryOf } from "../../app/src/convert-formats.ts";
 import { ConversionFailed, Converter, importerModule } from "./convert.ts";
+import { copiedFiles } from "./copy-project.ts";
 import { emptyProjectFiles, projectName } from "./new-project.ts";
 import { Templates } from "./templates.ts";
 import { libraryDocId, libraryOf, ownedLibraryDocId, parseLibraryDoc, parseOwnedLibraryDoc, type OwnerKind } from "./library-docs.ts";
 import { OwnedLibraries } from "./owned-libs.ts";
 import { OwnedLibraryDocs, type OwnedLibraryDocsOptions } from "./owned-library-docs.ts";
-import { cleanPath, isModelFile, isProjectPath, MAX_MODEL_BYTES, SCH_DOC_PREFIX, selectProject } from "./projects.ts";
+import { cleanPath, isModelFile, isProjectPath, MAX_MODEL_BYTES, SCH_DOC_PREFIX, selectProject, type ProjectMeta } from "./projects.ts";
 import { AccountsDb, agentIdentity, type Repo } from "./accounts-db.ts";
 import { Access, atLeast, cachePurgerFromEnv, publicReposPolicy, type AccessScope, type CachePurger, type Level, type Viewer } from "./access.ts";
 import { Auth, authSecret, oidcProviders, SetupCode, signInMethods, signupPolicy } from "./auth.ts";
@@ -975,7 +976,7 @@ const uploadBytes = (req: IncomingMessage) => Number(req.headers["content-length
  * or one above it); an org or folder they can't see is a 404, as one that doesn't exist. The org's quotas must have
  * room for it: a private repo (its default visibility), and @a bytes more storage.
  */
-async function inNewRepo<T>(viewer: Viewer | null, where: { org?: string; folder?: string }, name: string, bytes: number, create: (repo: string) => Promise<T>): Promise<T> {
+async function inNewRepo<T>(viewer: Viewer | null, where: { org?: string; folder?: string; visibility?: "private"; description?: string | null }, name: string, bytes: number, create: (repo: string) => Promise<T>): Promise<T> {
   if (!accounts || !access) throw bad(400, "this server has no data dir; uploads are off");
   if (!viewer) throw bad(401, "sign in to upload");
   const { org, folder } = where;
@@ -995,12 +996,12 @@ async function inNewRepo<T>(viewer: Viewer | null, where: { org?: string; folder
     if (!sees) throw unseen();
     throw bad(403, `you can't add repos to "${shown}" (its editors and owners can)`);
   }
-  const visibility = (await accounts.orgSettings(o.id))?.defaultVisibility ?? "private";
+  const visibility = where.visibility ?? (await accounts.orgSettings(o.id))?.defaultVisibility ?? "private";
   if (quotas) {
     if (visibility === "private") await quotas.checkPrivateRepos(o.id);
     await quotas.checkStorage(o.id, bytes);
   }
-  const repo = await accounts.createRepo({ orgId: o.id, folderId, name, visibility, createdBy: viewer.userId });
+  const repo = await accounts.createRepo({ orgId: o.id, folderId, name, description: where.description, visibility, createdBy: viewer.userId });
   try {
     return await create(repo.id);
   } catch (e) {
@@ -1591,6 +1592,83 @@ const PLOT_TYPES: Record<string, string> = {
   png: "image/png",
 };
 
+/** @a meta's project as it is now, live edits included, in @a format ("native": this KiCad's; "kicad10", "kicad9"). */
+async function projectNow(
+  meta: ProjectMeta,
+  format: string,
+  force: boolean,
+): Promise<{ ok: true; files: Map<string, Uint8Array>; sheets: Set<string>; headers: Record<string, string> } | { ok: false; status: number; body: object }> {
+  await projects!.settleLibraries(meta.id);
+  let board: Uint8Array | null = null;
+  // The board's .kicad_pro (Board Setup's settings) as of the same moment as its save
+  let boardPro: Uint8Array | null = null;
+  const headers: Record<string, string> = {};
+  if (meta.board) {
+    const r = await withDoc(host, meta.board, (doc) => {
+      boardPro = doc.pro;
+      return boardFile(doc, format, force);
+    });
+    if (!r) return { ok: false, status: 500, body: { error: "the project's board is missing" } };
+    if (!r.ok) return r;
+    board = r.data;
+    Object.assign(headers, r.headers);
+  }
+  const sch = await withDoc(host, `${SCH_DOC_PREFIX}${meta.id}`, (doc) => projects!.schematicFiles(doc, format, force, boardPro));
+  if (!sch) return { ok: false, status: 404, body: { error: "no such project" } };
+  if (!sch.ok) return sch;
+  if (sch.format) headers["X-SharedCopper-Schematic-Format"] = sch.format;
+  const rules = boardPro ? splitRules(core, boardPro).rules : null;
+  const files = await projects!.filesNow(meta.id, board, sch.files, rules);
+  return { ok: true, files, sheets: new Set(Object.keys(sch.files).filter((p) => p.endsWith(".kicad_sch"))), headers };
+}
+
+/**
+ * Make a Copy (POST /api/projects with a JSON body's `copy`, a repo's path): the project or the board alone there as it
+ * is now, with the repository's other files, in a new repo. Anyone who can read it can. A private one's copy starts
+ * private, whatever its organization's new repos are.
+ */
+async function copyApi(res: ServerResponse, viewer: Viewer, b: Record<string, unknown>) {
+  const found = typeof b.copy === "string" ? await accounts!.resolve(b.copy.split("/").filter(Boolean)) : null;
+  const from = found?.kind === "repo" && !found.rest.length && (await access!.can(viewer, found.repo, "read")) ? found.repo : null;
+  if (!from) return json(res, 404, { error: "The repository to copy isn't there, or you can't view it." });
+  const { projects: held, boards } = db!.repoContent(from.id);
+  const source = held.length ? projects!.meta(held[0].id) : boards.length ? store!.meta(boards[0].id) : null;
+  if (!source) return json(res, 400, { error: "This repository is empty, so there is nothing to copy." });
+  // (Its own name stays good, whatever characters its upload had)
+  const name = b.name === source.name ? source.name : projectName(b.name);
+  if (name instanceof Error) return json(res, 400, { error: name.message });
+  const text = (v: unknown) => (typeof v === "string" && v ? v : undefined);
+  const where = { org: text(b.org), folder: text(b.folder), visibility: (await access!.isPublic(from)) ? undefined : ("private" as const), description: from.description };
+  const as = { title: text(b.title), uploadedBy: viewer.name };
+  try {
+    if (!held.length) {
+      const now = await withDoc(host, source.id, (doc) => ({ pcb: doc.save().data, pro: doc.pro }));
+      if (!now) return json(res, 404, { error: "no such board" });
+      const meta = await inNewRepo(viewer, where, name, now.pcb.length, (repo) => store!.create({ ...as, ...now, fileName: `${name}.kicad_pcb`, repo }));
+      return json(res, 201, (await boardsWithUrls([meta]))[0]);
+    }
+    const now = await projectNow(projects!.meta(source.id), "native", false);
+    if (!now.ok) return json(res, now.status, now.body);
+    const others = gitBridge ? await gitBridge.otherFiles(source.id) : [];
+    const files = copiedFiles(now.files, now.sheets, others.map((f) => f.path), source.name, name);
+    const bytes = [...files.values()].reduce((n, f) => n + f.length, 0) + others.reduce((n, f) => n + f.bytes, 0);
+    const meta = await inNewRepo(viewer, where, name, bytes, (repo) => projects!.create({ ...as, files, repo }));
+    if (others.length) {
+      try {
+        await gitBridge!.copyOtherFiles(source.id, meta.id, viewer.name, "Add the copied project's other files");
+      } catch (e) {
+        // (Never a copy with files missing)
+        await repoHttp!.trashRepo((await accounts!.repo(meta.repo))!);
+        throw e;
+      }
+      quotas?.storageChanged(meta.repo);
+    }
+    return json(res, 201, (await projectsWithUrls([meta]))[0]);
+  } catch (e) {
+    return uploadError(res, e);
+  }
+}
+
 async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: string[], query: URLSearchParams) {
   if (!projects || !store) return json(res, 400, { error: "this server has no data dir; projects are off" });
   if (parts.length === 2) {
@@ -1599,8 +1677,9 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
       const viewer = await viewerOf(req);
       if (!viewer) return json(res, 401, { error: "sign in to upload" });
       if (/^application\/json\b/i.test(req.headers["content-type"] ?? "")) {
-        // A new project: empty (new-project.ts), or from one of KiCad's templates (templates.ts)
+        // A new project: empty (new-project.ts), from one of KiCad's templates (templates.ts), or a copy (copyApi)
         const b = await readJson(req);
+        if (b.copy !== undefined) return copyApi(res, viewer, b);
         const name = projectName(b.name);
         if (name instanceof Error) return json(res, 400, { error: name.message });
         const template = b.template === undefined ? null : templates?.find(b.template);
@@ -1882,28 +1961,11 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
   }
 
   if (what === "download") {
-    await projects.settleLibraries(id);
-    let board: Uint8Array | null = null;
-    // The board's .kicad_pro (Board Setup's settings) as of the same moment as its save
-    let boardPro: Uint8Array | null = null;
-    const headers: Record<string, string> = {};
-    if (meta.board) {
-      const r = await withDoc(host, meta.board, (doc) => {
-        boardPro = doc.pro;
-        return boardFile(doc, query.get("format") ?? "kicad10", query.get("force") === "1");
-      });
-      if (!r) return json(res, 500, { error: "the project's board is missing" });
-      if (!r.ok) return json(res, r.status, r.body);
-      board = r.data;
-      Object.assign(headers, r.headers);
-    }
-    return onSchematic(async (doc) => {
-      const sch = projects!.schematicFiles(doc, query.get("format") ?? "kicad10", query.get("force") === "1", boardPro);
-      if (!sch.ok) return json(res, sch.status, sch.body);
-      if (sch.format) headers["X-SharedCopper-Schematic-Format"] = sch.format;
-      const rules = boardPro ? splitRules(core, boardPro).rules : null;
-      return attachment(res, `${meta.name}.zip`, await projects!.zip(id, board, sch.files, rules), headers);
-    });
+    const r = await projectNow(meta, query.get("format") ?? "kicad10", query.get("force") === "1");
+    if (!r.ok) return json(res, r.status, r.body);
+    const mtime = new Date();
+    const zip = zipSync(Object.fromEntries([...r.files].map(([path, data]) => [`${meta.name}/${path}`, [data, { mtime }]])), { level: 6 });
+    return attachment(res, `${meta.name}.zip`, zip, r.headers);
   }
 
   if (what === "export") {

@@ -97,10 +97,10 @@ class FakeSource implements GitProjectSource {
     return seq;
   }
   has(id: string) {
-    return id === "p1";
+    return id === "p1" || id === "p2";
   }
-  dir() {
-    return join(out, "p1");
+  dir(id: string) {
+    return join(out, id);
   }
   title() {
     return "Fake Board";
@@ -205,26 +205,27 @@ class FakeSource implements GitProjectSource {
   }
 }
 
+/** Of p1, unless another project is named (p2: a copy). */
 class MemCommits implements GitCommitStore {
-  rows: GitCommitRecord[] = [];
-  pend: GitCommitRecord | null = null;
-  last() {
-    return this.rows[this.rows.length - 1] ?? null;
+  readonly rows = new Map<string, GitCommitRecord[]>();
+  readonly pend = new Map<string, GitCommitRecord | null>();
+  last(p = "p1") {
+    return this.rows.get(p)?.at(-1) ?? null;
   }
-  list() {
-    return [...this.rows];
+  list(p = "p1") {
+    return [...(this.rows.get(p) ?? [])];
   }
-  append(_p: string, r: GitCommitRecord) {
-    this.rows.push(r);
+  append(p: string, r: GitCommitRecord) {
+    this.rows.set(p, [...this.list(p), r]);
   }
-  clear() {
-    this.rows = [];
+  clear(p: string) {
+    this.rows.delete(p);
   }
-  pending() {
-    return this.pend;
+  pending(p = "p1") {
+    return this.pend.get(p) ?? null;
   }
-  setPending(_p: string, r: GitCommitRecord | null) {
-    this.pend = r;
+  setPending(p: string, r: GitCommitRecord | null) {
+    this.pend.set(p, r);
   }
 }
 
@@ -477,6 +478,20 @@ try {
   const tip7 = await head(c1);
   await gitOk(c1, ["pull", "-q"]);
   check("and then nothing: no churn", (await head(c1)) === tip7 && source.renders === 0);
+
+  // Make a Copy: another project's repository gets them, in one commit after its first
+  await bridge.copyOtherFiles("p1", "p2", "Erin", "Add the copied project's other files");
+  const c2p = join(out, "c2p");
+  await gitOk(out, ["clone", "-q", url.replace("p1.git", "p2.git"), c2p]);
+  const stage = async (cwd: string) => (await gitOk(cwd, ["ls-tree", "-r", "HEAD"])).split("\n").filter((l) => l && !/\t(fake\.kicad_\w+|README\.md)$/.test(l)).join("\n");
+  const readmes = [read(c1, "README.md")!, read(c2p, "README.md")!];
+  check(
+    "a copy: the other files, each as it was (links and scripts too), in one commit by who made it",
+    (await stage(c2p)) === (await stage(c1)) && (await gitOk(c2p, ["log", "--format=%an|%s"])).trim().split("\n")[0] === "Erin|Add the copied project's other files" && (await subjects(c2p)).filter((l) => /other files/.test(l)).length === 1,
+    { log: await subjects(c2p), was: await stage(c1), is: await stage(c2p) },
+  );
+  check("a copy: README.md keeps its text, and its section is the copy's", readmes[1].includes("https://sc.example/alice/p2") && !readmes[1].includes("alice/p1") && readmes[1].replaceAll("alice/p2", "alice/p1") === readmes[0], readmes);
+  await gitOk(join(out, "p2/git/repo.git"), ["fsck", "--strict", "--no-dangling"]);
 
   // ---- 7a. a 3D model: a file like any other when only the repository has it, the project's when the project does
   write(c1, "lib/3d/J9.step", "J9 v1\n");

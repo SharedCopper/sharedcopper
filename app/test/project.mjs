@@ -42,17 +42,21 @@
 //       named after the one chosen until a name is typed, its files renamed as KiCad renames them; each template makes one
 //   P21c KiCad's archive of a project (File > Archive Project: its files, without a folder of their own) uploads, and the
 //       download has every file of it again, the workbook of the simulator too
+//   P22 Make a Copy… on the ⋯ menu opens /new with the project to copy, named after it ("-copy" beside it): the copy has
+//       the live edit no upload had, its files, sheets, and board named after it, the repository's other files (pushed
+//       with git), and no history; the original stays as it was; a name another sheet has is refused
+//   P22b a board alone: copied with its live edits, under the name given
 // Run once per renderer (--renderer cairo | webgpu).
 //
 //   node project.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist> --templates <dir>
 //                    --demos <kicad demos dir> --out <dir> [--renderer cairo|webgpu] [--port 8772]
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { createRequire } from "node:module";
 import { WEBGPU_FLAGS } from "./webgpu-flags.mjs";
-import { TEST_ORG, signedIn, withTestAccount } from "../../server/test/test-org.ts";
+import { TEST_ORG, signedIn, testSession, withTestAccount } from "../../server/test/test-org.ts";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
 
@@ -814,7 +818,7 @@ try {
     await p.click("#doc-menu-btn");
     // (the ⋯ menu's setup, inspection and editing entries, in their order)
     const INSPECT = "Find…,Net Inspector,Zone Manager,Geometric Constraints,Board Statistics,Clearance Resolution,Constraints Resolution,Measure Tool";
-    const EDITS = `Board Setup…,Page Settings…,${INSPECT},Edit Track & Via Properties…,Edit Teardrops…,Cleanup Tracks & Vias…,Edit Text and Graphics Properties…,Generate Placement Rule Areas…,Fabrication Outputs…,Export 3D…`;
+    const EDITS = `Board Setup…,Page Settings…,${INSPECT},Edit Track & Via Properties…,Edit Teardrops…,Cleanup Tracks & Vias…,Edit Text and Graphics Properties…,Reannotate by Position…,Generate Placement Rule Areas…,Repeat Layout…,Fabrication Outputs…,Export 3D…`;
     const MCAD = "Link MCAD tool…";
     const LIBRARIES = "Manage Symbol Libraries…,Manage Footprint Libraries…,Manage Design Block Libraries…,Symbol Library Browser,Footprint Library Browser";
     const SHARE = "Share & access…,Repository settings";
@@ -862,7 +866,7 @@ try {
     await b.ctx.close();
     step({
       name: "P20 editor menu (Board Setup…, the inspection tools, the bulk edits, Fabrication Outputs… and Export 3D… first): Delete project… on a project, Delete board… (dialog, Esc) with a second page open: both pages say so, with a link back",
-      ok: projectMenu.join() === `${EDITS},${MCAD},${LIBRARIES},${SHARE},Update Files…,Delete project…` && projectMenuClosed && boardMenu.join() === `${EDITS},${MCAD},${SHARE},Download Project File,Delete board…` &&
+      ok: projectMenu.join() === `${EDITS},${MCAD},${LIBRARIES},${SHARE},Update Files…,Make a Copy…,Delete project…` && projectMenuClosed && boardMenu.join() === `${EDITS},${MCAD},${SHARE},Download Project File,Make a Copy…,Delete board…` &&
         asked?.open && asked.title === "Delete board" && asked.ok === "Delete board" &&
         asked.text === 'Delete "Menu board"? This removes it for everyone.' && asked.focused === "Cancel" &&
         escaped.dialog?.open === false && escaped.still === 200 && s.status === 200 && s.dialogAfter?.open === false &&
@@ -986,6 +990,114 @@ try {
       skipped: project.skipped,
       files: Object.keys(archive),
       differ,
+    });
+  }
+
+  // ---- P22 Make a Copy
+  {
+    const post = (body) => fetch(`${base}/api/projects`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ org: TEST_ORG, ...body }) });
+    const bare = async (project) =>
+      Object.fromEntries(
+        Object.entries(unzipSync(new Uint8Array(await (await fetch(`${base}/api/projects/${project}/download?format=native`)).arrayBuffer()))).map(([p, d]) => [p.replace(/^[^/]+\//, ""), Buffer.from(d).toString("utf8")]),
+      );
+    const connected = (pg) => pg.waitForFunction(() => window.sharedcopper?.collab?.session?.connected, null, { timeout: 180000 });
+    const upload = new FormData();
+    upload.set("org", TEST_ORG);
+    upload.set("title", "Hierarchy to copy");
+    upload.set("zip", new Blob([await readFile(zipPath)]), "complex_hierarchy.zip");
+    const original = await (await fetch(`${base}/api/projects`, { method: "POST", body: upload })).json();
+    const path = original.url.slice(1);
+
+    // A file outside the project, pushed with git
+    const clone = join(out, "copy-source");
+    const git = (...a) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "core.autocrlf=false", "-c", `http.extraHeader=Authorization: Basic ${Buffer.from(`git:${testSession().token}`).toString("base64")}`, ...a], { encoding: "utf8", windowsHide: true });
+    git("clone", "-q", `${base}${original.gitUrl}`, clone);
+    await mkdir(join(clone, "docs"));
+    await writeFile(join(clone, "docs", "bring-up.md"), "Power first.\n");
+    git("-C", clone, "add", "docs/bring-up.md");
+    git("-C", clone, "commit", "-q", "-m", "Notes");
+    git("-C", clone, "push", "-q", "origin", "HEAD:master");
+
+    // A live edit: R302 deleted on the board
+    const { ctx, page } = await newPage();
+    await page.goto(`${base}${original.url}?renderer=${renderer}`);
+    await projectReady(page);
+    await connected(page);
+    const kiid = await page.evaluate(async () => (await window.sharedcopper.collab.footprintInfo("R302"))?.kiid);
+    await page.evaluate((k) => window.sharedcopper.collab.select([k]), kiid);
+    await page.click('#view-switch [data-mode="board"]');
+    await page.keyboard.press("Delete");
+    // (Playwright's waitForFunction doesn't wait for a promise)
+    for (const end = Date.now() + 30000; (await (await fetch(`${base}/api/boards/${original.board}`)).json()).seq === 0; await page.waitForTimeout(100))
+      if (Date.now() > end) throw new Error("the deletion of R302 never reached the server");
+
+    await page.click("#doc-menu-btn");
+    await Promise.all([page.waitForURL((u) => u.pathname === "/new", { timeout: 60000 }), page.click('.popup-menu [role=menuitem][data-label="Make a Copy…"]')]);
+    await page.click(`#into [data-org="${TEST_ORG}"]`);
+    await page.waitForFunction(() => document.getElementById("name").value !== "");
+    const form = await page.evaluate(() => ({
+      heading: document.getElementById("repos-title").textContent,
+      name: document.getElementById("name").value,
+      title: document.getElementById("title").value,
+      about: document.getElementById("copy-about").textContent,
+      start: document.querySelector('#start [aria-checked="true"]').dataset.value,
+      submit: document.getElementById("submit").textContent,
+    }));
+    await shot(page, "make-a-copy");
+    // A name one of its sheets has
+    await page.fill("#name", "ampli_ht");
+    await page.click("#submit");
+    await page.waitForSelector("#upload-status.error");
+    const taken = await page.textContent("#upload-status");
+    await page.fill("#name", "Second try");
+    await Promise.all([page.waitForURL((u) => onRepoPage(u) && u.pathname !== original.url, { timeout: 120000 }), page.click("#submit")]);
+    const at = await repoAt(page);
+    const id = at.info.projects[0]?.id;
+    await projectReady(page);
+    await connected(page);
+    const opened = await page.evaluate(async () => ({ sheets: document.querySelectorAll("#sheet-tree [role=treeitem]").length, r302: (await window.sharedcopper.collab.footprintInfo("R302"))?.kiid ?? null }));
+    await shot(page, "make-a-copy-open");
+    await ctx.close();
+
+    const [was, now] = [await bare(original.id), await bare(id)];
+    const renamed = (p) => p.replace(/^complex_hierarchy\.(?=kicad_(pro|sch|pcb|prl|dru)$)/, "Second try.");
+    const copyClone = join(out, "copy-clone");
+    git("clone", "-q", `${base}${at.info.gitUrl}`, copyClone);
+    const s = {
+      form,
+      taken,
+      path: at.path,
+      files: Object.keys(now).sort(),
+      want: Object.keys(was).map(renamed).sort(),
+      oldNames: Object.entries(now).filter(([p, d]) => /\.kicad_(sch|pcb|pro)$/.test(p) && /\(project "complex_hierarchy"|complex_hierarchy\.kicad_(sch|pro)"/.test(d)).map(([p]) => p),
+      instances: /\(project "Second try"/.test(now["ampli_ht.kicad_sch"] ?? ""),
+      sheetfile: (now["Second try.kicad_pcb"] ?? "").includes('(sheetfile "Second try.kicad_sch")') || !(was["complex_hierarchy.kicad_pcb"] ?? "").includes('(sheetfile "complex_hierarchy.kicad_sch")'),
+      opened,
+      notes: await readFile(join(copyClone, "docs", "bring-up.md"), "utf8").catch((e) => String(e)),
+      log: git("-C", copyClone, "log", "--format=%s").trim().split("\n"),
+      original: (await bare(original.id))["complex_hierarchy.kicad_pro"] === was["complex_hierarchy.kicad_pro"] && !!was["complex_hierarchy.kicad_pcb"],
+      seq: (await (await fetch(`${base}/api/projects/${id}`)).json()).seq,
+      missing: (await post({ copy: `${TEST_ORG}/nothing-here`, name: "x" })).status,
+    };
+    step({
+      name: "P22 Make a Copy…: the project as it is now, live edits and the repository's other files too, under its new name and without its history",
+      ok:
+        form.heading === "Make a copy" && form.name === "complex_hierarchy-copy" && form.title === "Hierarchy to copy" && form.start === "copy" && form.submit === "Copy and open" && form.about.includes(path) && /private/.test(form.about) &&
+        /already has another file named ampli_ht\.kicad_sch/.test(taken) && s.files.join() === s.want.join() && !s.oldNames.length && s.instances && s.sheetfile &&
+        opened.sheets === 3 && opened.r302 === null && s.notes === "Power first.\n" && s.log.length === 2 && s.original && s.seq === 0 && s.missing === 404,
+      ...s,
+    });
+
+    // P22b a board alone
+    const { id: boardId, url: boardUrl } = await uploadBoard("Copied alone");
+    const made = await post({ copy: boardUrl.slice(1), name: "Alone too", title: "Alone too" });
+    const copied = await made.json();
+    const native = async (b) => (await (await fetch(`${base}/api/boards/${b}/download?format=native`)).text()).replace(/\s+/g, " ");
+    step({
+      name: "P22b a board alone copied: the same board under its new name, in a repository of its own",
+      ok: made.status === 201 && copied.name === "Alone too" && copied.id !== boardId && copied.url !== boardUrl && (await native(copied.id)) === (await native(boardId)),
+      status: made.status,
+      copied,
     });
   }
 } catch (e) {

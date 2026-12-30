@@ -31,6 +31,25 @@ Arduino shields, Raspberry Pi HATs, and Eurocards:
 
 The project is a copy of the template, and yours to change.
 
+## Making a copy
+
+Copy a project to try something without touching the original, to start a variant, or to work on a public project that
+you can view but not change:
+
+1. Open the project or board, and choose **Make a Copy…** from the **⋯** menu. You need to be signed in.
+2. Choose where the copy goes under **Organization**, and give it a **Project name**.
+3. Click **Copy and open**.
+
+The copy is a new repository with everything as it is now: the schematic and the board with everyone's latest edits, the
+project's libraries, settings, and 3D models, and the repository's other files, such as documents and firmware. The
+original's history, members, and mirror aren't copied. A copy of a private repository is private, and a copy of a public
+one gets the visibility your organization gives new repositories.
+
+With a new name, the project's files are renamed as KiCad's **File → Save As…** renames them. Its libraries keep
+their names, so nothing that uses them breaks. Libraries that belong to the original's organization aren't copied: the
+symbols and footprints already in the design stay as they are, but a copy in another organization can't place new ones
+from them.
+
 ## Uploading a KiCad project or standalone board
 
 You need editor or owner access in at least one organization to upload. Click **New repository** on the home page

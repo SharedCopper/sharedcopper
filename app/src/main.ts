@@ -1138,7 +1138,7 @@ function failed(err: unknown, what: string) {
 }
 
 // ---- The page's document menu (⋯ in the toolbar): Board Setup…, Page Settings…, Find…, Net Inspector, Edit Track & Via Properties…, Edit Text and Graphics Properties…,
-// Fabrication Outputs…, Export 3D…, and Link MCAD tool… (a live board), Manage Symbol and Footprint Libraries… and Update Files… (a project), Delete board… or Delete project…
+// Fabrication Outputs…, Export 3D…, and Link MCAD tool… (a live board), Manage Symbol and Footprint Libraries… and Update Files… (a project), Make a Copy… (signed in), Delete board… or Delete project…
 const docMenuBtn = $<HTMLButtonElement>("doc-menu-btn");
 const docMenu = new PopupMenu(document.body);
 let deleteDialog: DeleteDialog | null = null;
@@ -1246,6 +1246,7 @@ function openDocMenu() {
       [
         ...(projectFileDownload ? [{ id: "project-file", label: "Download Project File" }] : []),
         ...(updateFilesDialog ? [{ id: "update-files", label: "Update Files…" }] : []),
+        ...(repoInfo && signedInMe?.user ? [{ id: "copy", label: "Make a Copy…" }] : []),
         ...(dialog ? [{ id: "delete", label: `Delete ${dialog.kind}…`, danger: true, icon: "trash" as const }] : []),
       ],
     ]
@@ -1275,6 +1276,7 @@ function openDocMenu() {
       else if (id === "mcad") mcad?.openLink();
       else if (id === "share") void shareDialog?.open();
       else if (id === "repo-settings" && repoInfo) location.href = `${repoInfo.url}/-/settings`;
+      else if (id === "copy" && repoInfo) location.href = `/new?copy=${encodeURIComponent(repoInfo.path)}`;
       else if (id === "project-file") projectFileDownload?.();
       else if (id === "symbol-libraries") manageLibraries?.("symbol");
       else if (id === "footprint-libraries") manageLibraries?.("footprint");
