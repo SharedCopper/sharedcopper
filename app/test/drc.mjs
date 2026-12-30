@@ -4,7 +4,7 @@
 // KiCad's complex_hierarchy board alone.
 //   R1  the DRC button opens the panel; Run DRC finds violations in the browser, with markers on the board, and
 //       lists them by tab (the counts on the tabs, the chips filter by severity); KiCad's own libraries are there,
-//       fetched for it, so none of their footprints is flagged as from a library that isn't
+//       fetched for it, so only the footprints of the demo's own library are flagged as from one that isn't
 //   R2  choosing a violation centres the view on its marker and selects its items
 //   X1  Exclude with comment… (the row's ⋯ menu): one group; Bob's DRC finds it excluded with the comment
 //   X2  Bob removes the exclusion: Alice's list follows; Bob's undo puts it back
@@ -128,7 +128,10 @@ const waitExcluded = (p, key, excluded) =>
 
 try {
   const f = new FormData();
-  f.append("pcb", new Blob([await readFile(join(demos, BOARD, `${BOARD}.kicad_pcb`))]), `${BOARD}.kicad_pcb`);
+  // (the demo's footprints are all in its project's own library, which a board alone doesn't have: some go back to KiCad's)
+  const official = { R_Axial: "Resistor_THT", C_Disc: "Capacitor_THT", D_DO: "Diode_THT" };
+  const pcb = (await readFile(join(demos, BOARD, `${BOARD}.kicad_pcb`), "utf8")).replace(/\(footprint "complex_hierarchy:(R_Axial|C_Disc|D_DO)/g, (_, name) => `(footprint "${official[name]}:${name}`);
+  f.append("pcb", new Blob([pcb]), `${BOARD}.kicad_pcb`);
   f.append("pro", new Blob([await readFile(join(demos, BOARD, `${BOARD}.kicad_pro`))]), `${BOARD}.kicad_pro`);
   f.append("title", "DRC");
   f.append("by", "Alice");
@@ -138,6 +141,9 @@ try {
   if (!r.ok) throw new Error(`upload failed: ${JSON.stringify(board)}`);
   const alice = await open("Alice", board.url);
   const bob = await open("Bob", board.url);
+
+  /** The libraries that footprints are flagged for as unknown. */
+  const missingLibraries = (r) => [...new Set((r?.violations ?? []).map((v) => /does not include the footprint library '?([^']+?)'?\.?$/.exec(v.description)?.[1]).filter(Boolean))].join();
 
   // R1
   let first;
@@ -169,7 +175,7 @@ try {
         tabCount: tab === `Violations (${first?.violations.length})`,
         chips: withoutErrors === listed - errors,
         inBrowser: status.includes("in the browser"),
-        libraries: !first?.violations.some((v) => /does not include the footprint library/.test(v.description)),
+        libraries: missingLibraries(first) === BOARD,
       }),
       ms,
       errors: first?.errors,
@@ -316,7 +322,7 @@ try {
       ...checked({
         same: JSON.stringify(a.violations) === JSON.stringify(b.violations),
         asLocal: a.violations.length === local.violations.length,
-        libraries: !a.violations.some((v) => /does not include the footprint library/.test(v.description)),
+        libraries: missingLibraries(a) === BOARD,
         excluded: a.violations.find((v) => v.key === excludedKey)?.excluded === true,
         status: status.includes("on the server"),
       }),
