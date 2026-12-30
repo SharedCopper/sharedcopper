@@ -227,7 +227,13 @@ if (oracle) {
       continue;
     }
     const theirs = J(readFileSync(`${oracle}/${name}.json`, "utf8"));
-    const [layer] = openFile(path).opened;
+    const read = openFile(path);
+    if (!theirs.item_count && !theirs.aperture_count) {
+      // (cut off before its first aperture: kicad-cli reads nothing from it, and the page says what it is)
+      check(`${name}: nothing in it`, !read.opened.length && read.messages[0]?.kind === "unknown", read);
+      continue;
+    }
+    const [layer] = read.opened;
     const info = J(core.gerberInfo(layer));
     const b = theirs.bounding_box;
     const mine = [info.items, info.apertures, ...info.bbox.map((x) => x / 1e6), info.area];
