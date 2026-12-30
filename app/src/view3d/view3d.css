@@ -177,7 +177,7 @@
   padding: 0;
   border: 0;
   background: none;
-  color: var(--text);
+  color: var(--accent);
   font: inherit;
   text-align: start;
   white-space: normal;
@@ -185,8 +185,8 @@
   cursor: pointer;
 }
 
-.missing-file:hover {
-  color: var(--accent);
+.missing-file:hover:not(:disabled) {
+  background: none;
   text-decoration: underline;
 }
 

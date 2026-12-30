@@ -358,7 +358,7 @@ try {
 
   if (wanted("L6")) {
     await show(CH1);
-    await toggle("Keep the layouts linked, to update them together later").click();
+    await toggle("Keep layouts linked to update together").click();
     await idle();
     await apply();
     const linked = await file(alice);
@@ -404,7 +404,7 @@ try {
     for (const { kiid } of (await request(alice, "sharedcopper.zone.v1.List", {})).zones ?? []) if ((await request(alice, "sharedcopper.edit.v1.LinkedLayouts", { kiids: [kiid] })).areas) areas.push(kiid);
     await show([areas[0]]);
     const r = await result();
-    const loose = await toggle("Include circuits with a footprint missing").count();
+    const loose = await toggle("Include circuits missing a footprint").count();
     await cancel();
     step(
       "L7 from a placement rule area; with nothing selected it says what to select",

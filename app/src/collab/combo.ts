@@ -3,6 +3,7 @@
 // One of many choices, picked by typing part of its name: a text input (role="combobox") with the matches under it. For
 // up to five choices use a Segmented, for a few dozen a MenuPick.
 
+import { icon } from "../icons";
 import { h } from "../pages/ui";
 
 /** Matches shown at once. */
@@ -29,13 +30,13 @@ export class Combo {
     const id = `combo-${++ids}`;
     this.list = h("div", { id, className: "combo-list", role: "listbox", "aria-label": label, hidden: true });
     this.input = h("input", { type: "text", role: "combobox", "aria-controls": id, "aria-expanded": "false", "aria-autocomplete": "list", autocomplete: "off", spellcheck: "false", value, ...(placeholder && { placeholder }) });
-    this.el = h("div", { className: "combo" }, h("label", { className: "field" }, h("span", { text: label }), this.input), this.list);
-    this.input.addEventListener("input", () => this.show());
+    this.el = h("div", { className: "combo" }, h("label", { className: "field" }, h("span", { text: label }), h("div", { className: "combo-box" }, this.input, icon("chevronDown"))), this.list);
+    this.input.addEventListener("input", () => this.show(true));
     this.input.addEventListener("focus", () => {
       this.input.select();
       if (placeholder) this.show();
     });
-    this.input.addEventListener("click", () => placeholder && this.list.hidden && this.show());
+    this.input.addEventListener("click", () => this.list.hidden && this.show());
     this.input.addEventListener("blur", () => this.close());
     this.input.addEventListener("keydown", (e) => this.key(e));
     // (Before the blur: the click would come too late)
@@ -53,8 +54,10 @@ export class Combo {
     return this.names.find((n) => n === text) ?? this.names.find((n) => n.toLowerCase() === text.toLowerCase()) ?? null;
   }
 
-  private show() {
-    const text = this.input.value.trim().toLowerCase();
+  /** @a typed: for what was typed, even when that is a whole name. */
+  private show(typed = false) {
+    // (opened on the one picked: every choice)
+    const text = typed || !this.get() ? this.input.value.trim().toLowerCase() : "";
     // (the name itself first, then those that begin with it)
     const rank = (n: string) => (n === text ? 0 : n.startsWith(text) ? 1 : 2);
     const found = this.names
@@ -63,7 +66,7 @@ export class Combo {
       .sort((a, b) => rank(a.low) - rank(b.low))
       .map(({ name }) => name);
     this.matches = found.slice(0, SHOWN);
-    this.at = this.matches.length ? 0 : -1;
+    this.at = this.matches.length ? Math.max(0, this.matches.indexOf(this.get() ?? "")) : -1;
     const more = found.length - this.matches.length;
     this.list.replaceChildren(
       ...this.matches.map((n, i) => h("div", { role: "option", id: `${this.list.id}-${i}`, className: "combo-option", "data-at": i, text: n })),

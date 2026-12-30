@@ -303,6 +303,8 @@ try {
     await parts("Model bounding boxes").click();
     const boxed = await at();
     await key(alice, "Home");
+    // (It glides there)
+    await alice.page.waitForFunction((d) => window.v3.state().distance > d / 0.6, near, { timeout: 5000 }).catch(() => {});
     const far = await ev(alice, () => window.v3.state().distance);
     await alice.page.screenshot({ path: join(out, "boxes.png") });
     await parts("Blocks for missing models").click();

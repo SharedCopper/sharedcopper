@@ -115,7 +115,7 @@ const TURN_MS = 380;
 const WHOLE = 0.95;
 
 const COPPER: Rgba = [0.75, 0.47, 0.25, 1];
-const BOXES = 0x35c46a;
+const BOXES = 0x38bdf8;
 const MISSING = 0xf5a524;
 
 /** The corners of a box from its lowest one along its sides, and the pairs of them that its edges join. */

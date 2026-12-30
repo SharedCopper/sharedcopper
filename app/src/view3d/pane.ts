@@ -363,7 +363,7 @@ export class Pane3D {
       const parts = m.references.length > 6 ? `${m.references.slice(0, 5).join(", ")}, and ${m.references.length - 5} more` : m.references.join(", ");
       const file = Object.assign(document.createElement("button"), { type: "button", className: "missing-file", textContent: m.file.split(/[/\\]/).pop() ?? m.file });
       file.addEventListener("click", () => this.view?.focus(m.ids));
-      attachTooltip(file, m.ids.length === 1 ? "Show the part" : "Show the parts", document.body);
+      attachTooltip(file, m.ids.length === 1 ? "Zoom to part" : "Zoom to parts", document.body);
       li.append(file, Object.assign(document.createElement("span"), { className: "missing-why", textContent: `${sentence(m.why)} For ${parts}.` }));
       list.append(li);
     }

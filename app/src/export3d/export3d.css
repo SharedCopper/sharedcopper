@@ -40,6 +40,17 @@
   align-content: start;
 }
 
+.export3d-form .dlg-labelled.stacked {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+
+/* (Its longest choice on one line) */
+.export3d-form .segmented[data-option="parts"] button {
+  flex-basis: auto;
+  white-space: nowrap;
+}
+
 .export3d-text {
   width: 100%;
   min-width: 0;

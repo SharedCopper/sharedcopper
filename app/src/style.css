@@ -1806,6 +1806,25 @@ body:not(.collab) .inspector {
   gap: 2px;
 }
 
+.combo-box {
+  position: relative;
+  display: grid;
+}
+
+.combo-box > input {
+  padding-inline-end: 26px;
+}
+
+.combo-box > svg {
+  position: absolute;
+  inset: 0 8px 0 auto;
+  width: 12px;
+  height: 12px;
+  margin: auto 0;
+  color: var(--muted);
+  pointer-events: none;
+}
+
 .combo-list {
   padding: 4px;
   border: 1px solid var(--border);
@@ -5255,6 +5274,14 @@ dialog::backdrop {
   margin: 0;
 }
 
+.side-dialog .dlg-actions {
+  border-top: 1px solid var(--border);
+}
+
+.side-dialog .switch.dependent {
+  margin-inline-start: 24px;
+}
+
 .side-dialog::backdrop {
   background: none;
   backdrop-filter: none;
@@ -5322,7 +5349,7 @@ dialog::backdrop {
   }
 
   .rl-list {
-    max-height: none;
+    max-height: 26dvh;
   }
 }
 

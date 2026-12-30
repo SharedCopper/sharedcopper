@@ -52,11 +52,17 @@ export class RepeatLayoutDialog {
   private readonly list = h("div", { className: "is-list rl-list", role: "group", "aria-label": "Copy to" });
   private readonly info = h("div", { className: "dlg-note is-info", role: "status" });
   private readonly all = h("button", { type: "button", text: "Select All" });
-  private readonly loose = new Switch("Include circuits with a footprint missing", false, () => this.changed());
+  private readonly loose = new Switch("Include circuits missing a footprint", false, () => this.changed());
   private readonly group = new Switch("Group each copy", false, () => this.changed());
-  private readonly locked = new Switch("Change locked items too", false, () => this.changed());
-  private readonly link = new Switch("Keep the layouts linked, to update them together later", false, () => this.changed());
-  private readonly options = new Map(OPTIONS.map(([key, label]) => [key, new Switch(label, false, () => this.changed())]));
+  private readonly locked = new Switch("Change locked items", false, () => this.changed());
+  private readonly link = new Switch("Keep layouts linked to update together", false, () => this.changed());
+  private readonly options = new Map(
+    OPTIONS.map(([key, label, needs]) => {
+      const sw = new Switch(label, false, () => this.changed());
+      sw.el.classList.toggle("dependent", !!needs);
+      return [key, sw];
+    }),
+  );
   private readonly anchorHost = h("div", {});
   private anchor: Combo | null = null;
   private kiids: string[] = [];
@@ -90,8 +96,8 @@ export class RepeatLayoutDialog {
         { className: "dlg-group", role: "group", "aria-label": "What to copy" },
         h("span", { className: "dlg-note", text: "What to copy" }),
         ...[...this.options.values()].map((s) => s.el),
-        this.anchorHost,
       ),
+      this.anchorHost,
       this.group.el,
       this.locked.el,
       this.link.el,
@@ -269,7 +275,7 @@ export class RepeatLayoutCommands {
       ],
       select: parts
         ? [
-            { id: "repeat:grow", label: "Neighbors That Repeat Too" },
+            { id: "repeat:grow", label: "Repeating Neighbors" },
             { id: "repeat:largest", label: "Whole Repeating Circuit" },
           ]
         : [],
@@ -293,7 +299,7 @@ export class RepeatLayoutCommands {
       }
       case "repeat:unlink": {
         const r = await session.edit(() => client.request("sharedcopper.edit.v1.UnlinkLayouts", { kiids }));
-        status(r.ok ? "Unlinked: this layout no longer changes with the others" : (r.error ?? "The layout can't be unlinked."));
+        status(r.ok ? "Unlinked from the other layouts" : (r.error ?? "The selected layouts can't be unlinked."));
         return true;
       }
       case "repeat:grow":

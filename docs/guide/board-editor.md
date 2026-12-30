@@ -82,8 +82,9 @@ a project, upload it with the project or with **Update Files…**, in the folder
 `${KIPRJMOD}/3d/`. STEP, IGES, VRML, and X3D files up to 50 MB work.
 
 If a model can't be shown, a see-through block stands where the part is, and **Models not shown** in the panel gives the
-file, the reason, and the parts that use it. Click the file to see those parts. **Blocks for missing models** turns the
-blocks off, and **Model bounding boxes** draws the box around each model. Your view and settings are saved for you alone.
+file, the reason, and the parts that use it. Click the file to zoom to those parts. Turn off **Blocks for missing models**
+to hide the blocks, and turn on **Model bounding boxes** to draw a box around each model. Your view and settings are saved
+for you alone.
 
 ### A part's 3D models
 
@@ -141,9 +142,10 @@ Most often that's **STEP** for mechanical CAD, **GLB** for the web and other 3D 
 - **Parts**: all of them, the ones you selected, some **By name** (`U1, J*, R1?`), or none.
 - **Origin**: what is at 0, 0, 0 in the file: the board's center, the drill/place file origin, the grid origin, or a
   point you enter, measured from the top left corner of the drawing sheet.
-- **Units**, for VRML and IDF: VRML files don't say their unit, so choose the one the other software expects.
-- **Heights from 3D models**, for IDF: how tall a part is comes from its model, unless its footprint has a height of its
-  own. A part with neither is left out. **Part number from** names the footprint field that has the part numbers.
+- **Units**, for VRML and IDF: VRML files don't include a unit, so choose the one the other software expects.
+- **Heights from 3D models**, for IDF: uses the 3D model's height for a part whose footprint doesn't set one. A part with
+  neither is left out.
+- **Part number from**, for IDF: the footprint field to take part numbers from. A part without it uses its value.
 - **More options**: only some nets' copper, how the copper is made, a compressed STEP file (`.stpz`), how fine a mesh
   is, and how large a gap in the board outline is closed.
 
@@ -550,7 +552,7 @@ When a board has the same circuit several times, such as the channels of an ampl
 layout to the others:
 
 1. Select the finished circuit's footprints. To find them from one footprint, right-click it and choose **Select** >
-   **Whole Repeating Circuit**, or **Neighbors That Repeat Too** to add only the ones next to it.
+   **Whole Repeating Circuit**, or **Repeating Neighbors** to add only the ones next to it.
 2. Right-click the selection and choose **Repeat Layout…** (also in the `⋯` (**More actions**) menu).
 3. The dialog lists the circuits with the same footprints and connections, and the board shows a preview. You can pan
    and zoom the board while the dialog is open. Point at a circuit to see where it is, and turn off the ones to leave
@@ -558,15 +560,15 @@ layout to the others:
 4. Click **Repeat Layout**. All copies are one undo step. Collaborators see nothing until then, and **Cancel** leaves
    the board as it was.
 
-**What to copy** chooses between footprint placement, tracks and vias, and zones, shapes, and text. Each copy is
-placed so that the footprint under **Align copies by** stays where it is in its own circuit. To leave locked
-footprints and tracks as they are, turn off **Change locked items too**. **Include circuits with a footprint missing** also
-lists circuits that lack a footprint, and says which one.
+**What to copy** chooses footprint placement, tracks and vias (all of them, or only those connected to the footprints),
+and zones, shapes, and text. Each copy is placed so that the footprint under **Align copies by** stays where it is in its
+own circuit. To leave locked footprints and tracks as they are, turn off **Change locked items**. **Include circuits
+missing a footprint** also lists circuits that lack one, and says which.
 
 Every circuit gets a [placement rule area](#placement-rule-areas) around it. To repeat the layout of an area you
 already have, select the area instead of the footprints.
 
-**Linked layouts**: with **Keep the layouts linked** on, you can change one of the circuits later, right-click it, and
+**Linked layouts**: with **Keep layouts linked to update together** on, you can change one of the circuits later, right-click it, and
 choose **Update Linked Layouts** to copy the change to the others. **Unlink Layout** takes a circuit out, so it no
 longer changes with the others.
 

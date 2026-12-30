@@ -24,7 +24,7 @@ const FORMATS: [Format3D, string, string][] = [
   ["u3d", "U3D", "A mesh with colors, for placing in a PDF document with Adobe Acrobat."],
   ["brep", "BREP", "Exact shapes without colors, in OpenCASCADE's own format."],
   ["xao", "XAO", "Exact shapes with the names of nets and parts, for simulation in Gmsh or SALOME."],
-  ["vrml", "VRML", "A mesh of the board and its parts with colors, for older 3D software. It holds every layer that shows."],
+  ["vrml", "VRML", "A mesh of the board and its parts with colors, for older 3D software. It always has every layer."],
   ["idf", "IDF", "The board's outline and holes, and each part as a block of its height, for mechanical CAD that reads IDF 3.0. The board file (.emn) and its library (.emp) come in a zip."],
 ];
 
@@ -148,6 +148,11 @@ export class Export3DDialog {
       input.addEventListener("input", () => this.change({ [key]: input.value }));
       return labelled(label, input);
     };
+    /** @a control's label above it, not beside it. */
+    const stacked = (control: HTMLElement) => {
+      control.classList.add("stacked");
+      return control;
+    };
     const copper = COPPER.some((k) => layersOf(o)[k]);
     const note = (what: string) => Object.assign(document.createElement("div"), { className: "dlg-note", textContent: what });
 
@@ -217,18 +222,18 @@ export class Export3DDialog {
       ),
     );
 
-    const kinds = [flag("dnp", "Do Not Populate parts"), flag("unspecified", "Other parts (not surface mount or through hole)")];
+    const kinds = [flag("dnp", "Do not populate parts"), flag("unspecified", "Other parts (not surface mount or through hole)")];
     const columns = document.createElement("div");
     columns.className = "export3d-columns";
     if (o.format === "idf")
       columns.append(
         fieldset("Parts", flag("modelHeights", "Heights from 3D models"), note("For parts without a height in their footprint's properties. A part with neither is left out."), ...kinds),
-        fieldset("File", labelled("Units", choice("idfUnits", "Units", [["mm", "mm"], ["mils", "mils"]]).el), text("partNumber", "Part number from", "Value"), note("The name of a footprint field. Parts that don't have it use their value.")),
+        fieldset("File", stacked(labelled("Units", choice("idfUnits", "Units", [["mm", "mm"], ["mils", "mils"]]).el)), stacked(text("partNumber", "Part number from", "Value")), note("The name of a footprint field. Parts that don't have it use their value.")),
       );
     else if (o.format === "vrml")
       columns.append(
         fieldset("Parts", parts.el, ...(o.parts === "some" ? [text("filter", "Names", "U1, J*, R1?")] : []), ...(o.parts === "none" ? [] : kinds)),
-        fieldset("File", labelled("Units", choice("vrmlUnits", "Units", [["mm", "mm"], ["m", "m"], ["in", "in"], ["tenths", "0.1\u00a0in"]]).el), note("VRML files don't say their unit: choose what the other software expects. KiCad's own VRML models are in 0.1\u00a0in.")),
+        fieldset("File", stacked(labelled("Units", choice("vrmlUnits", "Units", [["mm", "mm"], ["m", "m"], ["in", "in"], ["tenths", "0.1\u00a0in"]]).el)), note("VRML files don't include a unit: choose what the other software expects. KiCad's own VRML models use 0.1\u00a0in.")),
       );
     else columns.append(
       fieldset("Board", flag("body", "Board body"), layer("tracks", "Tracks and vias"), layer("pads", "Pads"), layer("zones", "Zones"), layer("inner", "Inner copper layers"), layer("silkscreen", "Silkscreen"), layer("soldermask", "Solder mask"), ...(mesh ? [] : [note("Copper, silkscreen, and solder mask make the file much larger.")])),
