@@ -3,8 +3,10 @@
 // A plugin that runs: its box, what it can call, its panels, and its layers. It starts with its first action and ends when
 // its last panel is closed and its last layer removed. Loaded with the first plugin that runs.
 
+import type { PickName } from "../../../plugins/api/src/picks";
 import { DesignAccess, type Designs } from "./design";
 import { PluginHost, Refusal, type Method } from "./host";
+import { Curves } from "./curves";
 import type { Kept } from "./keep";
 import { Layers } from "./layers";
 import { copyText, openFile, saveFile } from "./files";
@@ -48,7 +50,12 @@ export class Running {
   private readonly host: Promise<PluginHost>;
   private readonly design: DesignAccess;
   private readonly layers: Layers;
+  private readonly curves = new Curves();
   private readonly owner: { name: string; gone(layer: string): void };
+  /** Ends the picking of places for it. */
+  private picking: (() => void) | null = null;
+  /** The last place that it was asked to name, and where its answer goes. */
+  private naming: { n: number; resolve(name: PickName | null): void } | null = null;
   /** The person is asked something, and their answer goes here. */
   private question: ((yes: boolean) => void) | null = null;
   private started: PluginHost | null = null;
@@ -87,6 +94,7 @@ export class Running {
 
   private window(): PluginPanel {
     const panel: PluginPanel = new PluginPanel({
+      curves: this.curves,
       plugin: { key: this.plugin.key, name: this.plugin.manifest.name },
       onInput: (m) => this.started?.event("panel.input", m),
       onClose: () => {
@@ -118,6 +126,26 @@ export class Running {
           this.panels.get(id)?.close();
           this.panels.delete(id);
           this.rest();
+        },
+      },
+      "numbers.set": {
+        needs: free,
+        run: (body, data) => {
+          const { from = 0 } = fields(body);
+          if (!data || data.byteLength % 8 || data.byteOffset % 8) throw new Refusal("bad-request", "The data must be numbers of 64 bits");
+          try {
+            this.curves.set(wanted(body, "name", 200), from as number, new Float64Array(data.buffer as ArrayBuffer, data.byteOffset, data.byteLength / 8));
+          } catch (e) {
+            throw new Refusal("bad-request", (e as Error).message);
+          }
+        },
+      },
+      "numbers.drop": {
+        needs: free,
+        run: (body) => {
+          const { names } = fields(body);
+          if (!Array.isArray(names)) throw new Refusal("bad-request", '"names" must be a list');
+          this.curves.drop(names);
         },
       },
       "keep.get": { needs: free, run: async (body) => ({ body: (await kept.get(wanted(body, "key", 200))) ?? "null" }) },
@@ -154,6 +182,17 @@ export class Running {
       "findings.show": { needs: read, run: (body) => this.design.found(body).then(() => void (this.elsewhere = true)) },
       "design.request": { needs: read, run: async (_, data, signal) => ({ data: await this.design.request(data, signal) }) },
       "design.circuit": { needs: read, run: async (body) => ({ body: JSON.stringify(await this.design.circuit(body)) }) },
+      "pick.start": { needs: read, run: (body) => this.pick(wanted(body, "hint", 200)) },
+      "pick.name": {
+        needs: read,
+        run: (body) => {
+          const { n, name } = fields(body);
+          if (this.naming?.n !== n) return;
+          const { text, on } = fields(name);
+          this.naming!.resolve(typeof text === "string" && text ? { text: text.slice(0, 200), on: on === true } : null);
+        },
+      },
+      "pick.end": { needs: read, run: () => this.picking?.() },
       "file.open": { needs: () => "files", run: openFile },
       "file.save": { needs: () => "files", run: saveFile },
       "clipboard.write": { needs: () => "clipboard", run: copyText },
@@ -209,6 +248,36 @@ export class Running {
     });
   }
 
+  /** Let the person pick places on the schematic for it. */
+  private async pick(hint: string) {
+    this.picking?.();
+    const design = this.design.document("schematic");
+    let n = 0;
+    const over = () => {
+      this.picking = null;
+      this.naming?.resolve(null);
+    };
+    const end = await design.pick!({
+      hint,
+      name: (place) =>
+        new Promise((resolve) => {
+          this.naming?.resolve(null);
+          this.naming = { n: ++n, resolve };
+          this.started?.event("pick.over", { n, place });
+        }),
+      pick: (place) => this.started?.event("pick.picked", place),
+      ended: () => {
+        over();
+        this.started?.event("pick.ended");
+      },
+    });
+    if (this.over) return end();
+    this.picking = () => {
+      over();
+      end();
+    };
+  }
+
   private show(body: unknown) {
     let p;
     try {
@@ -258,6 +327,7 @@ export class Running {
     this.over = true;
     clearTimeout(this.idle);
     this.question?.(false);
+    this.picking?.();
     this.started?.end();
     this.layers.close(this.owner);
     void this.design.end();

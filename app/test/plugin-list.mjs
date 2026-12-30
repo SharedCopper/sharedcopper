@@ -230,7 +230,7 @@ try {
         "no script": /main\.js, which isn't there/.test(why.noScript),
         "one of ours": /comes with SharedCopper/.test(why.ours),
         "too large": /60 MB at most/.test(why.large),
-        "nothing changed": rows === 2,
+        "nothing changed": rows === 3,
       },
       { why, rows },
     );
@@ -378,7 +378,7 @@ try {
     });
     await shot(phone, "phone");
     await phone.page.close();
-    step("I8 the settings, and a phone", { "the same there": names.join() === "Hello Plugin,PCB Calculator", "the editor hears of it": before && !!heard, "as wide as a phone": wide <= 390, "the dialog too": fits }, { names, wide });
+    step("I8 the settings, and a phone", { "the same there": names.join() === "Hello Plugin,PCB Calculator,Simulator", "the editor hears of it": before && !!heard, "as wide as a phone": wide <= 390, "the dialog too": fits }, { names, wide });
   }
 
   if (runs("I9")) {
@@ -400,7 +400,7 @@ try {
       db.close();
       return all.flat().filter((id) => id[1] === "com.example.hello").length;
     });
-    step("I9 removed", { asks: /what it keeps/.test(asks), "Escape keeps it, and the dialog": open === 1, removed: !!removed && rows === 1 && !has(await menu(alice), "Say Hello"), "nothing is left": left === 0 }, { asks, open, rows, left });
+    step("I9 removed", { asks: /what it keeps/.test(asks), "Escape keeps it, and the dialog": open === 1, removed: !!removed && rows === 2 && !has(await menu(alice), "Say Hello"), "nothing is left": left === 0 }, { asks, open, rows, left });
   }
 
   step("no page errors", { none: !pageErrors.length }, { pageErrors });

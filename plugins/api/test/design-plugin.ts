@@ -15,7 +15,7 @@ let runs = 0;
 
 /** An action: what @a does gives, or why it was refused, is in the panel. */
 const action = (name: string, does: () => Promise<object>) => async (app: App) => {
-  panel ??= app.panel("said", "Said", () => [text(said)], () => (panel = null));
+  panel ??= app.panel("said", "Said", () => [text(said)], { onClose: () => (panel = null) });
   let r: object;
   try {
     r = await does();

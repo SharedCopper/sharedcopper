@@ -29,7 +29,7 @@ const { values: args, positionals: roots } = parseArgs({
   },
 });
 const only = new RegExp(args.only);
-/** What the native ngspice has, by "<project> <command>": its points, and of each voltage the mean, the RMS, and the largest value. */
+/** What the native ngspice has, by "<directory>/<project> <command>": its points, and of each voltage the mean, the RMS, and the largest value. */
 const expectedPath = new URL("simulation-expected.json", import.meta.url);
 const expected = existsSync(expectedPath) ? JSON.parse(readFileSync(expectedPath, "utf8")) : {};
 const enginePath = resolve(args.engine);
@@ -147,13 +147,21 @@ function shape(x, v) {
   return span ? { mean: area / span, rms: Math.sqrt(square / span) } : { mean: v[0], rms: Math.abs(v[0]) };
 }
 
-/** Of KiCad's own test schematics, those that KiCad leaves out itself: their models are in a form that it doesn't read now. */
-const OLD = new Set(["chirp", "sources", "instance_params"]);
+const LEFT_OUT = new Set([
+  // KiCad's tests leave these out, too: their models are in a form that it doesn't read now
+  "chirp",
+  "sources",
+  "instance_params",
+  // A demo whose library KiCad 10 itself can't read ("all_devices.lib:306:50: expected newline")
+  "Q17ng",
+  // Runs for seven minutes, and for more than five in the native ngspice
+  "hv_converter",
+]);
 
 for (const root of roots) {
   for (const pro of projects(resolve(root))) {
     const name = basename(pro, ".kicad_pro");
-    if (!only.test(name) || OLD.has(name)) continue;
+    if (!only.test(name) || LEFT_OUT.has(name)) continue;
     const dir = dirname(pro);
     let sch = 0;
     try {
@@ -194,7 +202,7 @@ for (const root of roots) {
         const none = currents.filter((c) => !branch(c));
         check("C2", `${name}: names`, !lost.length && nodes.length > 0 && (!options.currents || none.length < currents.length), `${nodes.length} of ${circuit.nets.length} nets, ${currents.length} currents${lost.length ? `; not in the results: ${lost.join(" ").slice(0, 300)}` : ""}${options.currents && none.length ? `; no current ${none.join(" ").slice(0, 300)}` : ""}`);
 
-        const key = `${name} ${command.replaceAll("\n", " ") || ".op"}`;
+        const key = `${basename(resolve(root))}/${name} ${command.replaceAll("\n", " ") || ".op"}`;
         const compare = (theirs, how) => {
           let [worst, which] = [0, ""];
           let compared = 0;

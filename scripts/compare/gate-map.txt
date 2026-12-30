@@ -82,6 +82,7 @@ app/src/templates.ts -> project
 # A feature's tests: its steps
 scripts/{name}/** -> {name}
 scripts/{name}-test.sh -> {name}
+app/test/simulator.mjs -> plugins
 app/test/{name}.mjs -> {name}
 core-harness/test/import-check.mjs -> convert convert-test
 core-harness/test/import-nets.mjs -> convert

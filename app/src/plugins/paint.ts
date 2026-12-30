@@ -115,19 +115,29 @@ export class LayerArt {
    *  seen from behind. */
   paint(ctx: CanvasRenderingContext2D, [a, b, c, d, e, f]: Placing, text: { size: number; behind?: boolean } = { size: 12 }) {
     const scale = Math.hypot(a, b);
+    /** Where a text is already: another one there would make both unreadable, so it waits for more zoom. */
+    const taken: [x: number, y: number, w: number][] = [];
     for (const p of this.parts) {
       ctx.save();
       if ("text" in p) {
-        ctx.translate(a * p.at[0] + c * p.at[1] + e, b * p.at[0] + d * p.at[1] + f);
+        const [x, y] = [a * p.at[0] + c * p.at[1] + e, b * p.at[0] + d * p.at[1] + f];
+        ctx.translate(x, y);
         if (text.behind) ctx.scale(-1, 1);
         ctx.font = `600 ${text.size}px system-ui, sans-serif`;
+        const w = ctx.measureText(p.text).width + text.size * 1.2;
+        if (taken.some(([tx, ty, tw]) => Math.abs(ty - y) < text.size * 1.6 && x < tx + tw && tx < x + w)) {
+          ctx.restore();
+          continue;
+        }
+        taken.push([x, y, w]);
         ctx.textBaseline = "middle";
-        ctx.lineJoin = "round";
-        ctx.lineWidth = text.size / 4;
-        ctx.strokeStyle = "#000000b0";
-        ctx.strokeText(p.text, text.size / 2, 0);
+        // (Readable on a light sheet, a dark one, and copper)
+        ctx.fillStyle = "#1a2029e0";
+        ctx.beginPath();
+        ctx.roundRect(text.size / 2, -text.size * 0.75, w - text.size / 2, text.size * 1.5, text.size / 3);
+        ctx.fill();
         ctx.fillStyle = "#ffffff";
-        ctx.fillText(p.text, text.size / 2, 0);
+        ctx.fillText(p.text, text.size * 0.85, text.size * 0.05);
         ctx.fillStyle = p.color;
         ctx.beginPath();
         ctx.arc(0, 0, text.size / 4, 0, 2 * Math.PI);

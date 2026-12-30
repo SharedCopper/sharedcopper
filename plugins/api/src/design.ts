@@ -26,12 +26,14 @@ import { KiCadObjectType as Type } from "./messages/common/types/enums_pb";
 import * as schCommands from "./messages/schematic/schematic_commands_pb";
 import * as sch from "./messages/schematic/schematic_types_pb";
 import type { Circuit, CircuitOptions } from "./circuit";
+import type { PickOptions, Picked } from "./picks";
 import type { At, Document, Finding, LayerContent, LayerShow } from "./layers";
 import { ask, on, Refused } from "./port";
 
 export { Refused };
 export type * from "./layers";
 export type * from "./circuit";
+export type * from "./picks";
 
 /** The kinds of items there are, by what KiCad calls them. */
 const KINDS = [
@@ -213,6 +215,19 @@ on.set("design.changed", (body) => {
   for (const w of [...watching]) if (w.kind === (body as { document: Document }).document) w.heard();
 });
 
+/** What the person picks places for now. */
+let picking: PickOptions | null = null;
+on.set("pick.over", (body) => {
+  const { n, place } = body as { n: number; place: Picked };
+  ask("pick.name", { n, name: picking?.name(place) ?? null }).catch((e) => console.error(e));
+});
+on.set("pick.picked", (body) => picking?.onPick(body as Picked));
+on.set("pick.ended", () => {
+  const was = picking;
+  picking = null;
+  was?.onEnd?.();
+});
+
 /** An open board or schematic. */
 export class Design {
   /** What KiCad's messages call it. */
@@ -361,6 +376,17 @@ export class Schematic extends Design {
   /** It as a circuit for a simulator: KiCad's SPICE netlist, and the model files that it includes. */
   async circuit(options: CircuitOptions = {}): Promise<Circuit> {
     return JSON.parse((await ask("design.circuit", options)).body!) as Circuit;
+  }
+
+  /** Let the person pick places on the sheets, as many as they want, until they end it, or what this returns does. */
+  async pick(options: PickOptions): Promise<() => void> {
+    picking = options;
+    await ask("pick.start", { hint: options.hint });
+    return () => {
+      if (picking !== options) return;
+      picking = null;
+      ask("pick.end").catch((e) => console.error(e));
+    };
   }
 }
 

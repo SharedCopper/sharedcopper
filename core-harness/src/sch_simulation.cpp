@@ -16,6 +16,8 @@
 #include <paths.h>
 #include <project.h>
 #include <richio.h>
+#include <sch_line.h>
+#include <sch_pin.h>
 #include <sch_screen.h>
 #include <sch_sheet_path.h>
 #include <sch_symbol.h>
@@ -121,6 +123,20 @@ public:
         }
 
         m_missing.insert( aName );
+    }
+
+    /// What is in a file of the project's that isn't for the simulator ("": there is none, or not yet).
+    std::string Read( const std::string& aName )
+    {
+        const std::string path = m_directory + "/" + aName;
+
+        if( wxFileExists( wxString::FromUTF8( path ) ) )
+            return readFile( path );
+
+        if( !m_absent.contains( path ) )
+            m_wants[path] = { { "path", path }, { "name", aName } };
+
+        return "";
     }
 
     /// Take in the file at @a aPath, and what it names.
@@ -261,16 +277,17 @@ json itemsOf( const SPICE_CIRCUIT_MODEL& aCircuit )
 
             // As SCH_EDITOR_CONTROL::SimProbe() finds it
             if( currents.size() == 1 )
-            {
                 pin["current"] = currents[0];
-            }
-            else
+
+            for( int jj = 0; jj < item.model->GetPinCount(); jj++ )
             {
-                for( int jj = 0; jj < item.model->GetPinCount() && jj < (int) currents.size(); jj++ )
-                {
-                    if( item.model->GetPin( jj ).symbolPinNumber == item.pinNumbers[ii] )
-                        pin["current"] = currents[jj];
-                }
+                if( item.model->GetPin( jj ).symbolPinNumber != item.pinNumbers[ii] )
+                    continue;
+
+                pin["position"] = jj;
+
+                if( currents.size() > 1 && jj < (int) currents.size() )
+                    pin["current"] = currents[jj];
             }
 
             pins.push_back( std::move( pin ) );
@@ -305,6 +322,78 @@ json netsOf( int aSch )
 
     return nets;
 }
+
+
+/// Where a value of the circuit can be written on the sheets: for each net on a sheet, the middle of its longest wire
+/// there, or else one of its pins; and each pin.
+json placesOf( SCHEMATIC& aSch )
+{
+    constexpr double NM_PER_IU = 100.0;
+    json             places = json::array();
+
+    for( const SCH_SHEET_PATH& sheet : aSch.Hierarchy() )
+    {
+        struct PLACE
+        {
+            double   length;
+            VECTOR2I at;
+        };
+
+        std::map<wxString, PLACE> nets;
+        const std::string         path = utf8( sheet.Path().AsString() );
+
+        const auto offer = [&]( const std::optional<wxString>& aNet, double aLength, const VECTOR2I& aAt )
+        {
+            if( !aNet || aNet->IsEmpty() )
+                return;
+
+            const auto [it, added] = nets.try_emplace( *aNet, PLACE{ aLength, aAt } );
+
+            if( !added && aLength > it->second.length )
+                it->second = { aLength, aAt };
+        };
+
+        const auto add = [&]( json aWhat, const VECTOR2I& aAt )
+        {
+            aWhat["sheet"] = path;
+            aWhat["at"] = { aAt.x * NM_PER_IU, aAt.y * NM_PER_IU };
+            places.push_back( std::move( aWhat ) );
+        };
+
+        for( SCH_ITEM* item : sheet.LastScreen()->Items() )
+        {
+            if( item->Type() == SCH_LINE_T )
+            {
+                const SCH_LINE& line = static_cast<const SCH_LINE&>( *item );
+
+                if( line.IsWire() )
+                    offer( line.GetConnectionName( &sheet ), line.GetLength(), line.GetMidPoint() );
+            }
+            else if( item->Type() == SCH_SYMBOL_T )
+            {
+                SCH_SYMBOL& symbol = static_cast<SCH_SYMBOL&>( *item );
+                const bool  power = symbol.GetLibSymbolRef() && symbol.GetLibSymbolRef()->IsPower();
+
+                for( SCH_PIN* pin : symbol.GetPins( &sheet ) )
+                {
+                    offer( pin->GetConnectionName( &sheet ), 0, pin->GetPosition() );
+
+                    if( !power )
+                    {
+                        add( { { "reference", utf8( symbol.GetRef( &sheet, false ) ) },
+                               { "pin", utf8( pin->GetShownNumber() ) } },
+                             pin->GetPosition() );
+                    }
+                }
+            }
+        }
+
+        for( const auto& [net, place] : nets )
+            add( { { "net", utf8( net ) } }, place.at );
+    }
+
+    return places;
+}
 } // namespace
 
 
@@ -319,6 +408,12 @@ std::string SHAREDCOPPER::SchSimulationCircuit( int aSch, const std::string& aOp
     MODEL_FILES files( *SchProject( aSch ), options.value( "absent", json::array() ) );
 
     needLibraries( *sch, files );
+
+    const NGSPICE_SETTINGS* settings = sch->Settings().m_NgspiceSettings.get();
+    std::string             workbook;
+
+    if( settings && !settings->GetWorkbookFilename().IsEmpty() )
+        workbook = files.Read( utf8( settings->GetWorkbookFilename() ) );
 
     if( const json wants = files.Wants(); !wants.empty() )
         return json( { { "ok", true }, { "wants", wants } } ).dump();
@@ -352,16 +447,16 @@ std::string SHAREDCOPPER::SchSimulationCircuit( int aSch, const std::string& aOp
     for( const std::string& name : files.Missing() )
         problems.push_back( { { "severity", "error" }, { "text", "The project has no model file \"" + name + "\"" } } );
 
-    const NGSPICE_SETTINGS* settings = sch->Settings().m_NgspiceSettings.get();
     const json reply{ { "ok", true },
                       { "netlist", netlist },
                       { "directory", files.Directory() },
                       { "files", files.Files() },
                       { "command", utf8( circuit.GetSchTextSimCommand() ) },
                       { "compatibility", settings ? compatibilityName( settings->GetCompatibilityMode() ) : "user" },
-                      { "workbook", settings ? utf8( settings->GetWorkbookFilename() ) : "" },
+                      { "workbook", workbook },
                       { "nets", netsOf( aSch ) },
                       { "items", itemsOf( circuit ) },
+                      { "places", placesOf( *sch ) },
                       { "problems", problems } };
 
     // (An old model file's comments can be in Latin-1)

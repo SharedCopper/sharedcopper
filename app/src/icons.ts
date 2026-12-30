@@ -35,6 +35,10 @@ export const ICONS = {
   ruleArea: line("M3 4 12 2.8l1.2 9L4.3 13.2zM6.4 6.4l3.4 3.4M9.8 6.4 6.4 9.8"),
   draw: PENCIL,
   measure: line("M1.8 10.7 10.7 1.8l3.5 3.5-8.9 8.9zM4.4 8.1l1.4 1.4M6.8 5.7l1.8 1.8M9.1 3.4l1.4 1.4"),
+  // The tip of a test lead
+  probe: line("M13.6 2.4 7.4 8.6M9.7 3.9l2.4 2.4M7.9 5.7l2.4 2.4-3 3-3.1.7.7-3.1zM4.4 11.6 2.2 13.8"),
+  toWindow: box(2, 2.5, 12, 11, 1.4) + `<rect x="5" y="5.2" width="6" height="5" rx="0.8" ${TINT}/>`,
+  toUnder: box(2, 2.5, 12, 11, 1.4) + `<path d="M2 8.6h12v3.5a1.4 1.4 0 0 1-1.4 1.4H3.4A1.4 1.4 0 0 1 2 12.1z" ${TINT}/>`,
   simulator: line("M2.2 2.2v11.6h11.6M4.4 9.4c.7-6.4 2.9-6.4 4.2-1.4s3.3 4.6 4.6-3.4"),
   text: line("M3.2 5V3h9.6v2M8 3v10M6 13h4"),
   textBox: box(2, 2.5, 12, 11) + line("M5.3 6.6V5.8h5.4v.8M8 5.8v4.7"),
@@ -184,6 +188,9 @@ export const ICONS = {
 
   // ---- What every page has
   close: line("M4 4l8 8M12 4l-8 8"),
+  play: line("M5 3.2v9.6L12.8 8z"),
+  stop: box(3.8, 3.8, 8.4, 8.4),
+  cursors: line("M5 2.2v11.6M11 2.2v11.6M7 8h2"),
   check: line("M3.2 8.4 6.5 11.6 12.8 4.6"),
   plus: line("M8 3.2v9.6M3.2 8h9.6"),
   equal: line("M3.2 5.8h9.6M3.2 10.2h9.6"),

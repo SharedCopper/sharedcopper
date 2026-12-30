@@ -25,6 +25,9 @@ export const LIMITS = {
   layerPoints: 100_000,
   /** What it finds wrong with the design, at once. */
   findings: 2_000,
+  /** The numbers it has given for charts, at once: bytes, and sets of them. */
+  numbersBytes: 512 * 1024 * 1024,
+  numbers: 1_000,
   /** Its panels at once. */
   panels: 8,
   /** Its package: the zip it comes in, and what is in it, bytes and files. */

@@ -89,6 +89,8 @@ export interface ChoiceView {
   label: string;
   value: string;
   options: { value: string; label: string }[];
+  /** The label is for a screen reader only: what it is says itself. */
+  quiet?: boolean;
 }
 
 export interface SwitchView {
@@ -104,6 +106,9 @@ export interface ButtonView {
   label: string;
   primary?: boolean;
   disabled?: boolean;
+  icon?: "play" | "stop" | "probe";
+  /** It is on (a button that turns something on and off). */
+  pressed?: boolean;
 }
 
 /** A value to read: a text, or a number with its unit. A press copies it. */
@@ -138,6 +143,8 @@ export interface Axis {
   label: string;
   unit?: string;
   log?: boolean;
+  /** Its values get SI prefixes (default: where the unit is a plain one, such as V). */
+  si?: boolean;
 }
 
 /** Lines over one pair of axes. */
@@ -150,6 +157,62 @@ export interface PlotView {
   series: { label: string; points: [number, number][] }[];
   /** Points to point out, on the series of that number. */
   marks?: { x: number; y: number; label: string; series?: number }[];
+}
+
+/** A chart's line: its numbers are what the plugin gave the app (app.numbers) under the names in `x` and `y`. */
+export interface ChartLine {
+  id: string;
+  label: string;
+  x: string;
+  y: string;
+  /** 0 to 7 (default: its place): a line that keeps its number keeps its color. */
+  color?: number;
+  dashed?: boolean;
+}
+
+/** Charts over one x axis, one under the other, with as many points as there are. A person zooms, moves, and reads values
+ *  without the plugin hearing of it. Each has its own y axis. */
+export interface ChartView {
+  type: "chart";
+  id: string;
+  label: string;
+  /** From where to where, when it is known before the numbers are (default: what the lines have). */
+  x: Axis & { from?: number; to?: number };
+  charts: { y: Axis; lines: ChartLine[] }[];
+  /** A line can be taken out here ("remove", with its id). */
+  removable?: boolean;
+  /** What to say where there is no line. */
+  empty?: string;
+}
+
+/** Things to pick from, any number of them, with a field to find one. */
+export interface ListView {
+  type: "list";
+  id: string;
+  label: string;
+  groups: { label?: string; items: { value: string; label: string; note?: string; picked?: boolean; color?: number }[] }[];
+  /** What to say where there is nothing. */
+  empty?: string;
+}
+
+/** Views at the side of the others, which fill the rest of the window. */
+export interface SplitView {
+  type: "split";
+  side: View[];
+  items: View[];
+}
+
+/** Views in a row, as in a toolbar. */
+export interface BarView {
+  type: "bar";
+  items: View[];
+}
+
+/** How far something is, 0 to 1; null: nobody knows, but it goes on. */
+export interface ProgressView {
+  type: "progress";
+  label: string;
+  value: number | null;
 }
 
 /** What a shape is, for its color in the light and the dark theme; or a color of its own, "#rrggbb". */
@@ -188,6 +251,11 @@ export type View =
   | ResultsView
   | TableView
   | PlotView
+  | ChartView
+  | ListView
+  | SplitView
+  | BarView
+  | ProgressView
   | DrawingView;
 
 /** What a person did in a panel. `n` counts them: a panel says with `seen` which it has taken in, so that an answer
@@ -196,8 +264,9 @@ export interface PanelInput {
   panel: string;
   id: string;
   n: number;
-  /** change: a new value (number | string | boolean | null); press; pick: a table's row, or one of a text's presets. */
-  kind: "change" | "press" | "pick";
+  /** change: a new value (number | string | boolean | null); press; pick: a table's row, one of a text's presets, or what
+   *  was turned on or off in a list; remove: a chart's line. */
+  kind: "change" | "press" | "pick" | "remove";
   value?: number | string | boolean | null;
 }
 
@@ -207,6 +276,10 @@ export interface PanelShow {
   title: string;
   seen: number;
   items: View[];
+  /** The window's size when it first opens, CSS px. */
+  size?: { width: number; height: number };
+  /** It starts under the design, and not in a window over it. */
+  below?: boolean;
 }
 
 /** The version of all this, in the "ready" event and in what the app answers. */

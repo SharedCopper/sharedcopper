@@ -381,6 +381,11 @@ export class SchematicPane {
     if (!quiet) this.events.onNet?.(net);
   }
 
+  /** Light up @a net while the pointer is on it ("": what is highlighted, again). */
+  async lightNet(net: string) {
+    await this.client.request("sharedcopper.sch.v1.HighlightNet", { net: net || this.net });
+  }
+
   /** Select these items (UUIDs on the sheet shown) with eeschema's selection tool. */
   async select(uuids: string[]) {
     this.selected = uuids;

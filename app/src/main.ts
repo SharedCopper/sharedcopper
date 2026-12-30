@@ -1016,6 +1016,12 @@ const designs: Designs = {
         select: (kiids) => tools.select(kiids),
         // (KiCad has no command of its own for a schematic's)
         found: async (findings, show) => void (findings && (await ercPanel.found(findings, show))),
+        pick: async (o) => {
+          const { PlacePicker } = await import("./schematic/place-picker");
+          if (!views.shows("sch")) views.set("sch");
+          const picker = new PlacePicker(pane, tools, $("sch-canvas"), $("sch-stage"), o);
+          return () => picker.end();
+        },
       });
     }
     return views.active === "sch" ? open.reverse() : open;

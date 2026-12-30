@@ -3,13 +3,16 @@
 // A plugin's views (view.ts) with the app's own controls. The plugin sends the whole panel each time; what is there
 // already is kept and brought up to date, so that a field keeps its focus and what is being typed in it.
 
-import type { ButtonView, ChoiceView, ColumnsView, EntryView, GroupView, NumberView, PagesView, PanelInput, ResultsView, Shown, SwitchView, TableView, TextView, View } from "../../../plugins/api/src/views";
+import type { BarView, ButtonView, ChoiceView, ColumnsView, EntryView, GroupView, NumberView, PagesView, PanelInput, ProgressView, ResultsView, Shown, SplitView, SwitchView, TableView, TextView, View } from "../../../plugins/api/src/views";
 import { Segmented, Switch, unitSpan } from "../collab/controls";
 import { MenuPick } from "../collab/menu-pick";
 import type { MenuItem, PopupMenu } from "../collab/menu";
 import { icon } from "../icons";
 import { h } from "../pages/ui";
+import { Chart } from "./chart";
+import type { Curves } from "./curves";
 import { Drawing } from "./drawing";
+import { Listed } from "./listed";
 import { Plot } from "./plot";
 import { parseQuantity, show, significant } from "./quantity";
 
@@ -24,12 +27,16 @@ export interface Room {
   /** The unit that a number is shown in, where a person picked one. */
   units: Map<string, string>;
   unitPicked(): void;
+  /** The numbers that the plugin gave. */
+  curves: Curves;
 }
 
 /** A view on the page. */
 export interface Drawn<V> {
   readonly el: HTMLElement;
   update(v: V): void;
+  /** It is off the page for good. */
+  gone?(): void;
 }
 
 let ids = 0;
@@ -65,7 +72,14 @@ export class Items {
       if (d.el === at) at = at.nextElementSibling;
       else this.el.insertBefore(d.el, at);
     });
-    for (const d of before.values()) d.el.remove();
+    for (const d of before.values()) {
+      d.el.remove();
+      d.gone?.();
+    }
+  }
+
+  gone() {
+    for (const d of this.drawn.values()) d.gone?.();
   }
 }
 
@@ -83,6 +97,11 @@ function make(v: View, room: Room): Drawn<View> {
     results: () => new Results(),
     table: () => new Table(room),
     plot: () => new Plot(),
+    chart: () => new Chart(room),
+    list: () => new Listed(room),
+    split: () => new Split(room),
+    bar: () => new Bar(room),
+    progress: () => new Progress(),
     drawing: () => new Drawing(),
   };
   return kinds[v.type]() as Drawn<View>;
@@ -110,6 +129,56 @@ class Group implements Drawn<GroupView> {
     this.title.hidden = !v.title;
     this.items.update(v.items);
   }
+  gone() {
+    this.items.gone();
+  }
+}
+
+class Split implements Drawn<SplitView> {
+  readonly el = h("div", { className: "pv-split" });
+  private readonly side: Items;
+  private readonly items: Items;
+  constructor(room: Room) {
+    this.side = new Items(room, "pv-stack pv-side");
+    this.items = new Items(room, "pv-stack pv-main");
+    this.el.append(this.side.el, this.items.el);
+  }
+  update(v: SplitView) {
+    this.side.update(v.side);
+    this.items.update(v.items);
+  }
+  gone() {
+    this.side.gone();
+    this.items.gone();
+  }
+}
+
+class Bar implements Drawn<BarView> {
+  readonly el: HTMLElement;
+  private readonly items: Items;
+  constructor(room: Room) {
+    this.items = new Items(room, "pv-bar");
+    this.el = this.items.el;
+  }
+  update(v: BarView) {
+    this.items.update(v.items);
+  }
+  gone() {
+    this.items.gone();
+  }
+}
+
+class Progress implements Drawn<ProgressView> {
+  private readonly bar = h("i");
+  readonly el = h("div", { className: "pv-progress", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100" }, this.bar);
+  update({ label, value }: ProgressView) {
+    this.el.setAttribute("aria-label", label);
+    this.el.classList.toggle("is-unknown", value === null);
+    const at = Math.min(100, Math.max(0, (value ?? 0) * 100));
+    if (value === null) this.el.removeAttribute("aria-valuenow");
+    else this.el.setAttribute("aria-valuenow", at.toFixed(0));
+    this.bar.style.width = value === null ? "" : `${at.toFixed(1)}%`;
+  }
 }
 
 class Columns implements Drawn<ColumnsView> {
@@ -121,6 +190,9 @@ class Columns implements Drawn<ColumnsView> {
   }
   update(v: ColumnsView) {
     this.items.update(v.items);
+  }
+  gone() {
+    this.items.gone();
   }
 }
 
@@ -193,6 +265,10 @@ class Pages implements Drawn<PagesView> {
       this.items.el.scrollTop = 0;
       this.nav.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" });
     }
+  }
+
+  gone() {
+    this.items.gone();
   }
 }
 
@@ -377,6 +453,7 @@ class Choice implements Drawn<ChoiceView> {
 
   private build(v: ChoiceView) {
     setText(this.label, v.label);
+    this.label.classList.toggle("visually-hidden", !!v.quiet);
     const focused = this.control.contains(document.activeElement);
     const tell = (value: string) => (this.n = this.room.input(this.v!.id, "change", value));
     const inline = v.options.length <= 5 && v.options.reduce((n, o) => n + o.label.length + 3, 0) <= 48;
@@ -414,8 +491,10 @@ class Toggle implements Drawn<SwitchView> {
 }
 
 class Button implements Drawn<ButtonView> {
-  readonly el = h("button", { type: "button", className: "pv-button" });
+  private readonly name = h("span");
+  readonly el = h("button", { type: "button", className: "pv-button" }, this.name);
   private id = "";
+  private icon: ButtonView["icon"];
   constructor(room: Room) {
     this.el.addEventListener("click", () => room.input(this.id, "press"));
   }
@@ -423,7 +502,11 @@ class Button implements Drawn<ButtonView> {
     this.id = v.id;
     this.el.classList.toggle("primary-btn", !!v.primary);
     this.el.disabled = !!v.disabled;
-    setText(this.el, v.label);
+    if (v.pressed === undefined) this.el.removeAttribute("aria-pressed");
+    else this.el.setAttribute("aria-pressed", String(v.pressed));
+    if (this.icon !== v.icon) this.el.replaceChildren(...(v.icon ? [icon(v.icon)] : []), this.name);
+    this.icon = v.icon;
+    setText(this.name, v.label);
   }
 }
 

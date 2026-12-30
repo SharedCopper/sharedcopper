@@ -16,7 +16,7 @@ export default defineConfig({
   // The user guide's pages (../docs/guide/*.md) are modules (guide-plugin.ts), and so are the tool pointers' images
   // (pointer-plugin.ts); the HTML's icons are drawn from src/icons.ts (icon-plugin.ts); ../plugins has the plugins that
   // come with the app (plugin-bundles.ts)
-  plugins: [guidePlugin(), iconPlugin(), pointerPlugin(), pluginBundles({ calculator: { "calc.wasm": "/core/kicad-web-calc.wasm" } })],
+  plugins: [guidePlugin(), iconPlugin(), pointerPlugin(), pluginBundles({ calculator: { "calc.wasm": "/core/kicad-web-calc.wasm" }, simulator: { "ngspice.wasm": "/core/ngspice.wasm" } })],
   server: { headers: isolation, fs: { allow: [".", "../docs/guide", "../plugins"] } },
   preview: { headers: isolation },
   worker: { format: "es" },

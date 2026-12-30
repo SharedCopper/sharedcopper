@@ -10,6 +10,7 @@
 import type { CoreClient } from "../client";
 import type { Document } from "../../../plugins/api/src/layers";
 import type { CollabSession } from "../collab/session";
+import type { Picking } from "../schematic/place-picker";
 import type { Circuit, CircuitOptions } from "../../../plugins/api/src/circuit";
 import type { PluginAnswer, PluginFindings, WantedFile } from "../protocol";
 import { Refusal } from "./host";
@@ -24,6 +25,8 @@ export interface OpenDesign extends LayerPlace {
   select(kiids: string[]): Promise<unknown>;
   /** What a plugin found goes into the rules checker's list (null: it's there already). @a show: open that. */
   found(findings: PluginFindings | null, show: boolean): Promise<void>;
+  /** Let the person pick places on it; what is returned ends that. (Only a schematic has it) */
+  pick?(o: Picking): Promise<() => void>;
 }
 
 /** What the page has for its plugins. */

@@ -26,7 +26,7 @@ export interface Circuit {
   command: string;
   /** Whose dialect the models are in, as the project's settings say it. */
   compatibility: "user" | "ngspice" | "pspice" | "ltspice" | "ltpspice" | "hspice";
-  /** The project's simulation workbook, or "". */
+  /** What is in the project's simulation workbook (KiCad's .wbk, JSON), or "". */
   workbook: string;
   nets: {
     /** KiCad's name for it. */
@@ -42,10 +42,20 @@ export interface Circuit {
     pins: {
       number: string;
       node: string;
-      /** What the current into it is called: "I(R1)", "I(Q1:c)". */
+      /** Its place among the model's pins, from 0. */
+      position?: number;
+      /** What the current into it is called: "I(R1)" (the one into the model's first pin), "I(Q1:c)". */
       current?: string;
     }[];
   }[];
+  /** Where to write a value on the sheets: for each net on a sheet, the middle of its longest wire (or one of its pins), and
+   *  each pin of a part. */
+  places: ({
+    /** The sheet's path, as a layer has it. */
+    sheet: string;
+    /** Nanometers. */
+    at: [x: number, y: number];
+  } & ({ net: string } | { reference: string; pin: string }))[];
   /** What KiCad says about the models. An "error": the netlist lacks something. */
   problems: { severity: "error" | "warning" | "action" | "info" | "undefined"; text: string }[];
 }

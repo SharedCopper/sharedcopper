@@ -1,0 +1,15 @@
+{
+  "identifier": "com.sharedcopper.simulator",
+  "name": "Simulator",
+  "description": "Run the schematic as a circuit with ngspice, and see its voltages and currents.",
+  "runtime": { "type": "web" },
+  "sharedcopper": { "main": "main.js", "permissions": ["design:read"] },
+  "actions": [
+    {
+      "identifier": "simulator",
+      "name": "Simulator",
+      "description": "Simulate the open schematic.",
+      "scopes": ["schematic"]
+    }
+  ]
+}

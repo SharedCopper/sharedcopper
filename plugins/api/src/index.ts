@@ -20,7 +20,7 @@
 // A panel is a function that says what it holds now. It is asked again after everything a person does in it.
 
 import { ask, listen, on, send, type Message } from "./port";
-import { VERSION, type ButtonView, type ChoiceView, type ColumnsView, type DrawingView, type EntryView, type GroupView, type NumberView, type PagesView, type PanelInput, type PanelShow, type PlotView, type ResultsView, type SwitchView, type TableView, type TextView, type Tone, type View } from "./views";
+import { VERSION, type BarView, type ButtonView, type ChartView, type ChoiceView, type ColumnsView, type DrawingView, type EntryView, type GroupView, type ListView, type NumberView, type PagesView, type PanelInput, type PanelShow, type PlotView, type ProgressView, type ResultsView, type SplitView, type SwitchView, type TableView, type TextView, type Tone, type View } from "./views";
 
 export * from "./views";
 
@@ -51,6 +51,11 @@ export const button = (o: With<ButtonView, { onPress(): void }>) => built("butto
 export const results = (rows: ResultsView["rows"]) => built("results", { rows });
 export const table = (o: With<TableView, { onPick?(row: number): void }>) => built("table", plain(o), o.onPick && { pick: o.onPick as Handler });
 export const plot = (o: Omit<PlotView, "type">) => built("plot", o);
+export const chart = (o: With<ChartView, { onRemove?(line: string): void }>) => built("chart", { id: "chart", ...plain(o), removable: !!o.onRemove }, { remove: o.onRemove as Handler });
+export const list = (o: With<ListView, { onPick(value: string): void }>) => built("list", plain(o), { pick: o.onPick as Handler });
+export const split = (side: Items, items: Items) => built("split", { side, items } satisfies Record<keyof Omit<SplitView, "type">, Items>);
+export const bar = (items: Items) => built("bar", { items } satisfies Record<keyof Omit<BarView, "type">, Items>);
+export const progress = (label: string, value: number | null) => built("progress", { label, value } satisfies Omit<ProgressView, "type">);
 export const drawing = (o: Omit<DrawingView, "type">) => built("drawing", o);
 
 /** Units to give a number; the plugin then counts in the SI unit. */
@@ -80,10 +85,23 @@ export interface Panel {
   close(): void;
 }
 
+export interface PanelOptions {
+  /** The person closed it. */
+  onClose?(): void;
+  /** Its size when it first opens, CSS px. */
+  size?: { width: number; height: number };
+  /** It is used together with the design, so it starts under it, where both are seen; the person can make it a window. */
+  below?: boolean;
+}
+
 /** What a plugin can do. */
 export interface App {
-  /** Open a panel (or bring it back to the front) that holds what @a view gives. @a onClose: the person closed it. */
-  panel(id: string, title: string, view: () => Items, onClose?: () => void): Panel;
+  /** Open a panel (or bring it back to the front) that holds what @a view gives. */
+  panel(id: string, title: string, view: () => Items, options?: PanelOptions): Panel;
+  /** Give the app the numbers that a chart names @a name: @a values take the place of what there is from @a from on. */
+  numbers(name: string, values: Float64Array, from?: number): Promise<void>;
+  /** The app can let these go. */
+  forget(names: string[]): Promise<void>;
   /** What this plugin kept for this person in this browser; null: nothing. */
   recall<T>(key: string): Promise<T | null>;
   /** Keep @a value (anything JSON can hold; null: forget it). */
@@ -112,7 +130,7 @@ function wire(items: Items, on: Map<string, NonNullable<Built["on"]>>): View[] {
   return items
     .filter((v) => !!v)
     .map(({ on: does, ...view }) => {
-      if (Array.isArray(view.items)) view.items = wire(view.items as Items, on);
+      for (const inside of ["side", "items"]) if (Array.isArray(view[inside])) view[inside] = wire(view[inside] as Items, on);
       if (!does) return view as unknown as View;
       const name = (view.id as string | undefined) ?? `${view.type}:${view.label}`;
       let id = name;
@@ -122,7 +140,7 @@ function wire(items: Items, on: Map<string, NonNullable<Built["on"]>>): View[] {
     });
 }
 
-function openPanel(id: string, title: string, view: () => Items, onClose?: () => void): Panel {
+function openPanel(id: string, title: string, view: () => Items, { onClose, size, below }: PanelOptions = {}): Panel {
   let on = new Map<string, NonNullable<Built["on"]>>();
   let seen = 0;
   let due = false;
@@ -137,7 +155,7 @@ function openPanel(id: string, title: string, view: () => Items, onClose?: () =>
         const now: typeof on = new Map();
         const items = wire(view(), now);
         on = now;
-        ask("panel.show", { panel: id, title, seen, items } satisfies PanelShow).catch((e) => console.error(e));
+        ask("panel.show", { panel: id, title, seen, items, size, below } satisfies PanelShow).catch((e) => console.error(e));
       });
     },
     input(m) {
@@ -162,10 +180,22 @@ function openPanel(id: string, title: string, view: () => Items, onClose?: () =>
   };
 }
 
+/** Numbers in one message: well under what it may have. */
+const PART = 1 << 20;
+
 const app: App = {
   panel: openPanel,
   recall: async <T>(key: string) => JSON.parse((await ask("keep.get", { key })).body ?? "null") as T | null,
   keep: (key, value) => ask("keep.set", { key, value }).then(() => undefined),
+  async numbers(name, values, from = 0) {
+    let at = 0;
+    do {
+      const part = values.slice(at, at + PART);
+      await ask("numbers.set", { name, from: from + at }, new Uint8Array(part.buffer), true);
+      at += PART;
+    } while (at < values.length);
+  },
+  forget: (names) => ask("numbers.drop", { names }).then(() => undefined),
   file: async (path) => (await ask("package.read", { path })).data!,
   async open(accept = []) {
     const { body, data } = await ask("file.open", { accept });

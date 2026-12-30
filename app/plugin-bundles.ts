@@ -30,7 +30,10 @@ export function pluginBundles(plugins: Record<string, Record<string, string>>): 
       const bundle = await rolldown({
         input: at(`${id.slice(ONE.length + 1)}/src/main.ts`),
         platform: "browser",
-        resolve: { alias: { "@sharedcopper/plugin/design": at("api/src/design.ts"), "@sharedcopper/plugin": at("api/src/index.ts") } },
+        // (What Emscripten writes for Node.js, which a plugin never runs in)
+        external: ["node:module"],
+        transform: { define: { "import.meta": "{}" } },
+        resolve: { alias: { "@sharedcopper/ngspice": at("../build/wasm/spice/ngspice.mjs"), "@sharedcopper/plugin/design": at("api/src/design.ts"), "@sharedcopper/plugin": at("api/src/index.ts") } },
         onLog: (level, log) => {
           if (level === "warn") this.warn(log);
         },

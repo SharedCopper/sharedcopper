@@ -73,9 +73,11 @@ async function open(app: App): Promise<Panel> {
         }),
       ];
     },
-    () => {
-      panel = null;
-      save();
+    {
+      onClose() {
+        panel = null;
+        save();
+      },
     },
   );
 }

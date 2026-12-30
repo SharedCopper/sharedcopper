@@ -27,17 +27,18 @@ let port: MessagePort | undefined;
 let calls = 0;
 const waiting = new Map<number, { resolve(m: Message): void; reject(e: Error): void }>();
 
-export function send(m: Message) {
-  port!.postMessage(m);
+export function send(m: Message, give: Transferable[] = []) {
+  port!.postMessage(m, give);
 }
 
-/** Call the app. */
-export function ask(method: string, body?: unknown, data?: Uint8Array): Promise<Message> {
+/** Call the app. @a gives: @a data is all of its buffer, and nobody needs it here any more. */
+export function ask(method: string, body?: unknown, data?: Uint8Array, gives = false): Promise<Message> {
   return new Promise((resolve, reject) => {
     const id = ++calls;
     waiting.set(id, { resolve, reject });
     // (Bytes go with all of their buffer: only these)
-    send({ t: "call", id, method, body: JSON.stringify(body), ...(data ? { data: new Uint8Array(data) } : {}) });
+    const bytes = data && (gives ? (data as Uint8Array<ArrayBuffer>) : new Uint8Array(data));
+    send({ t: "call", id, method, body: JSON.stringify(body), ...(bytes ? { data: bytes } : {}) }, bytes ? [bytes.buffer] : []);
   });
 }
 

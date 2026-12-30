@@ -12,9 +12,11 @@ import { show } from "./quantity";
 const HEIGHT = 220;
 const PAD = { top: 12, right: 14, bottom: 38 };
 const seriesColor = (i: number) => `var(--series-${(i % 8) + 1})`;
+/** Do @a axis's values get prefixes? */
+export const prefixed = (axis: Axis) => axis.si ?? (!!axis.unit && !/[%°²³/]|^dB/.test(axis.unit));
 /** A value with its unit, and the prefix that suits it. */
-const read = (v: number, axis: Axis, digits = 4) => {
-  const r = show(v, axis.unit, !!axis.unit && !/[%°²³/]/.test(axis.unit), digits);
+export const read = (v: number, axis: Axis, digits = 4) => {
+  const r = show(v, axis.unit, prefixed(axis), digits);
   return r.unit ? `${r.number} ${r.unit}` : r.number;
 };
 
@@ -22,7 +24,7 @@ const read = (v: number, axis: Axis, digits = 4) => {
 const tick = (v: number, axis: Axis) => (v === 0 ? "0" : read(v, axis, 3));
 
 /** One axis: where a value goes (0 to 1), and round values on it. */
-class Scale {
+export class Scale {
   private readonly from: number;
   private readonly to: number;
   private readonly log: boolean;

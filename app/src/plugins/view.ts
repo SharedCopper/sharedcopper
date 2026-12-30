@@ -8,7 +8,7 @@ import type { PanelShow, View } from "../../../plugins/api/src/views";
 import { above0, bool, isObject, list, may, num, nums, object, one, orNull, text, wrong, type Check, type Json, type Shape } from "./check";
 
 /** A panel's limits. */
-const MOST = { views: 2000, depth: 8, rows: 2000, cells: 20_000, points: 20_000, shapes: 2000, options: 1000 };
+const MOST = { views: 2000, depth: 8, rows: 2000, cells: 20_000, points: 20_000, listed: 10_000, shapes: 2000, options: 1000 };
 
 const LABEL = text(200);
 const ID = text(200);
@@ -24,7 +24,9 @@ const shown: Shape = {
   tone: TONE,
 };
 const cell: Check<unknown> = (v, at) => (typeof v === "string" ? text(1000)(v, at) : object(shown)(v, at));
-const axis = object({ label: LABEL, unit: UNIT, log: may(bool) });
+const axes: Shape = { label: LABEL, unit: UNIT, log: may(bool), si: may(bool) };
+const axis = object(axes);
+const color: Check<number> = (v, at) => (Number.isInteger(num(v, at)) && (v as number) >= 0 && (v as number) < 8 ? (v as number) : wrong(at, "must be from 0 to 7"));
 const INKS = ["ink", "muted", "copper", "copper2", "substrate", "mask", "metal", "paper", "accent"];
 const ink: Check<string> = (v, at) => (typeof v === "string" && (INKS.includes(v) || /^#[0-9a-f]{6}$/i.test(v)) ? v : wrong(at, `must be one of ${INKS.join(", ")}, or #rrggbb`));
 const look: Shape = { fill: may(ink), stroke: may(ink), width: may(num), dashed: may(bool) };
@@ -44,7 +46,7 @@ const shape: Check<unknown> = (v, at) => {
 /** Reads one panel, and counts what is in it. */
 class Reader {
   private views = 0;
-  private readonly count = { cells: 0, points: 0 };
+  private readonly count = { cells: 0, points: 0, listed: 0 };
   private readonly ids = new Set<string>();
 
   private readonly id: Check<string> = (v, at) => {
@@ -55,7 +57,7 @@ class Reader {
   };
 
   /** @a c, whose lists count toward what the whole panel may have. */
-  private counted<T>(c: Check<T[]>, what: "cells" | "points"): Check<T[]> {
+  private counted<T>(c: Check<T[]>, what: "cells" | "points" | "listed"): Check<T[]> {
     return (v, at) => {
       const l = c(v, at);
       this.count[what] += l.length;
@@ -88,9 +90,9 @@ class Reader {
       problem: HINT,
     }),
     entry: () => ({ id: this.id, label: LABEL, value: text(4000), placeholder: may(LABEL), presets: may(list(LABEL, 1000)), problem: HINT }),
-    choice: () => ({ id: this.id, label: LABEL, value: ID, options: list(object({ value: ID, label: LABEL }), MOST.options) }),
+    choice: () => ({ id: this.id, label: LABEL, value: ID, options: list(object({ value: ID, label: LABEL }), MOST.options), quiet: may(bool) }),
     switch: () => ({ id: this.id, label: LABEL, value: bool }),
-    button: () => ({ id: this.id, label: LABEL, primary: may(bool), disabled: may(bool) }),
+    button: () => ({ id: this.id, label: LABEL, primary: may(bool), disabled: may(bool), icon: may(one("play", "stop", "probe")), pressed: may(bool) }),
     results: () => ({ rows: list(object({ label: LABEL, ...shown }), 200) }),
     table: () => ({
       label: LABEL,
@@ -105,6 +107,23 @@ class Reader {
       series: list(object({ label: LABEL, points: this.counted(list(nums(2), 5000), "points") }), 8),
       marks: may(list(object({ x: num, y: num, label: LABEL, series: may(num) }), 50)),
     }),
+    chart: () => ({
+      id: this.id,
+      label: LABEL,
+      x: object({ ...axes, from: may(num), to: may(num) }),
+      charts: list(object({ y: axis, lines: list(object({ id: ID, label: LABEL, x: ID, y: ID, color: may(color), dashed: may(bool) }), 50) }), 8),
+      removable: may(bool),
+      empty: HINT,
+    }),
+    list: () => ({
+      id: this.id,
+      label: LABEL,
+      groups: list(object({ label: may(LABEL), items: this.counted(list(object({ value: ID, label: LABEL, note: may(LABEL), picked: may(bool), color: may(color) }), MOST.listed), "listed") }), 50),
+      empty: HINT,
+    }),
+    split: (depth) => ({ side: this.items(depth), items: this.items(depth) }),
+    bar: (depth) => ({ items: this.items(depth) }),
+    progress: () => ({ label: LABEL, value: orNull(num) }),
     drawing: () => ({ label: text(500), width: above0, height: above0, shapes: list(shape, MOST.shapes) }),
   };
 
@@ -124,5 +143,5 @@ class Reader {
 
 /** @a body of a panel.show, as a panel; throws what is wrong with it. */
 export function readPanel(body: unknown): PanelShow {
-  return object({ panel: ID, title: LABEL, seen: num, items: new Reader().items(0) })(body, "panel") as unknown as PanelShow;
+  return object({ panel: ID, title: LABEL, seen: num, items: new Reader().items(0), size: may(object({ width: above0, height: above0 })), below: may(bool) })(body, "panel") as unknown as PanelShow;
 }

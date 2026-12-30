@@ -375,7 +375,7 @@ dialog > .area-question {
 /* Following somebody (collab/follow.ts): their color around the canvases, and who it is */
 .follow-frame {
   position: absolute;
-  inset: 0;
+  inset: 0 0 var(--under, 0) 0;
   z-index: 30;
   border: 2px solid var(--follow);
   pointer-events: none;
@@ -1962,10 +1962,15 @@ body.project:not(.showing-board):not(.showing-sch) .right-dock {
   display: none;
 }
 
+/* A plugin's panel under the canvases (plugins/panel.ts) */
+.stages.has-under {
+  padding-bottom: var(--under);
+}
+
 /* The canvas not shown keeps its size under the one shown, so switching never resizes either (views.ts) */
 .stages > .stage.stage-under {
   position: absolute;
-  inset: 0;
+  inset: 0 0 var(--under, 0) 0;
   visibility: hidden;
 }
 
@@ -2129,6 +2134,31 @@ body.project:not(.showing-board):not(.showing-sch) .right-dock {
 }
 
 .sch-draw-hint[hidden] {
+  display: none;
+}
+
+/* What a click gives, beside the pointer (schematic/place-picker.ts) */
+.pick-tip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 6;
+  max-width: 260px;
+  padding: 2px 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  box-shadow: var(--shadow);
+  font-size: 12px;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.pick-tip[hidden] {
   display: none;
 }
 

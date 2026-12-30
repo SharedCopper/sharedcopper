@@ -141,7 +141,7 @@ export class Follow {
       d.stages.addEventListener(
         type,
         (e) => {
-          if (!this.frame.contains(e.target as Node)) this.stop();
+          if (!(e.target as Element).closest(".follow-frame, .plugin-panel")) this.stop();
         },
         { capture: true, passive: true },
       );

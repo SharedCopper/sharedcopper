@@ -185,6 +185,8 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
         // (KiCad selects what it drew: with the Select tool back, its points show)
         if (tool && !s.tool) void this.refresh();
         if (s.tool) this.notePoints(undefined);
+        // (A drawing tool takes the canvas)
+        if (s.tool) this.picker?.cancel();
         tool = s.tool;
         this.events.onDrawState?.(s);
       },
@@ -201,6 +203,8 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
   }
 
   set picker(p: SchematicPicker | null) {
+    // (One at a time: the one before hears that it's over)
+    if (p && this.pickerNow && this.pickerNow !== p) this.pickerNow.cancel();
     this.pickerNow = p;
     this.events.onHold?.();
   }

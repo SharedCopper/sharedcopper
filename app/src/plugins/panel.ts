@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // The window that a plugin's panel is in: over the page, which goes on working beside it. It can be moved and sized, and
-// is there again the next time; on a phone it has the whole screen. Its heading names the plugin, so that what a plugin
-// shows is never taken for the app's own.
+// is there again the next time; on a phone it has the whole screen. One that is used together with the design is under it
+// instead, and shares its room. Its heading names the plugin, so that what a plugin shows is never taken for the app's own.
 
 import "./plugins.css";
 import type { PanelInput, PanelShow } from "../../../plugins/api/src/views";
@@ -10,16 +10,24 @@ import { PopupMenu } from "../collab/menu";
 import { icon } from "../icons";
 import { h } from "../pages/ui";
 import { PHONE } from "../phone-panes";
+import { attachTooltip } from "../tooltip";
+import type { Curves } from "./curves";
 import { Items, type Room } from "./draw";
 
 /** What a panel is asked to remember: its place, and the units picked in it. */
 interface Remembered {
   place?: { x: number; y: number; w: number; h: number };
+  /** The person made it a window. */
+  window?: boolean;
+  /** How high it is under the design, as a part of the room for both. */
+  share?: number;
   units?: Record<string, string>;
 }
 
 export interface PanelOptions {
   plugin: { key: string; name: string };
+  /** The numbers it gave for its charts. */
+  curves: Curves;
   onInput(m: PanelInput): void;
   /** The person closed it. */
   onClose(): void;
@@ -33,8 +41,19 @@ const LEAST = { w: 300, h: 180 };
 /** What of a window stays on the page, so that it can be moved back. */
 const EDGE = 60;
 
+/** Under the design it has this part of the room at first, at least so much, and leaves the design at least so much, px. */
+const SHARE = 0.46;
+const UNDER = { least: 150, leaves: 140 };
+/** What an arrow key moves the edge between them, px. */
+const STEP = 24;
+
 /** Open windows, the one in front last. */
 const open: PluginPanel[] = [];
+/** The one that is under the design. */
+let under: PluginPanel | null = null;
+
+/** Where an editor's page has its canvases; null: this page has none, or is a phone's, where one thing has the screen. */
+const roomForBoth = () => (matchMedia(PHONE).matches ? null : document.getElementById("stages"));
 
 export class PluginPanel {
   readonly el: HTMLElement;
@@ -54,7 +73,13 @@ export class PluginPanel {
   private drawn = false;
   /** Shows what the person is asked; it stays until they answer. */
   private question: (() => void) | null = null;
-  private readonly fit = () => this.place(this.el.getBoundingClientRect());
+  private readonly fit = () => (under === this ? this.share() : this.place(this.el.getBoundingClientRect()));
+  /** For one that is used with the design: to be a window, or under it. */
+  private readonly moves = {
+    window: h("button", { type: "button", className: "icon-btn", "aria-label": "Move to a window", hidden: true }, icon("toWindow")),
+    under: h("button", { type: "button", className: "icon-btn", "aria-label": "Move under the design", hidden: true }, icon("toUnder")),
+  };
+  private readonly edge = h("div", { className: "plugin-panel-edge", role: "separator", tabindex: "0", "aria-orientation": "horizontal", "aria-label": "Height" });
 
   constructor(o: PanelOptions) {
     this.o = o;
@@ -63,6 +88,7 @@ export class PluginPanel {
       seen: 0,
       last: 0,
       units: new Map(),
+      curves: o.curves,
       input: (id, kind, value) => {
         const n = ++this.room.last;
         if (this.id !== null) o.onInput({ panel: this.id, id, n, kind, value });
@@ -72,23 +98,42 @@ export class PluginPanel {
     };
     this.items = new Items(this.room, "pv-stack");
     const close = h("button", { type: "button", className: "icon-btn", "aria-label": `Close ${o.plugin.name}`, onclick: () => this.dismiss() }, icon("close"));
-    const head = h("header", {}, h("div", { className: "plugin-panel-names" }, this.title, this.from), close);
-    this.el = h("section", { className: "plugin-panel", role: "dialog", "aria-labelledby": this.title.id, tabindex: "-1" }, head, this.message, this.body, ...["e", "s", "se"].map((edge) => h("div", { className: "plugin-panel-size", "data-edge": edge })));
+    const head = h("header", {}, h("div", { className: "plugin-panel-names" }, this.title, this.from), h("div", { className: "plugin-panel-actions" }, this.moves.window, this.moves.under, close));
+    this.el = h("section", { className: "plugin-panel", role: "dialog", "aria-labelledby": this.title.id, tabindex: "-1" }, this.edge, head, this.message, this.body, ...["e", "s", "se"].map((edge) => h("div", { className: "plugin-panel-size", "data-edge": edge })));
     this.body.append(this.items.el);
     this.title.textContent = o.plugin.name;
     // What is typed here isn't for the editors' shortcuts
     this.el.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && !e.defaultPrevented) this.dismiss();
+      // (Under the design it's a part of the page: Esc only gives the keys back to the canvas)
+      if (e.key === "Escape" && !e.defaultPrevented) {
+        if (under === this) (document.activeElement as HTMLElement).blur();
+        else this.dismiss();
+      }
       e.stopPropagation();
     });
     for (const type of ["paste", "copy", "cut"]) this.el.addEventListener(type, (e) => e.stopPropagation());
     this.el.addEventListener("pointerdown", () => this.toFront(), true);
     this.el.addEventListener("focusin", () => this.toFront());
-    head.addEventListener("pointerdown", (e) => !(e.target as Element).closest("button") && this.drag(e, (r, dx, dy) => ({ ...r, x: r.x + dx, y: r.y + dy })));
+    head.addEventListener("pointerdown", (e) => under !== this && !(e.target as Element).closest("button") && this.drag(e, (r, dx, dy) => ({ ...r, x: r.x + dx, y: r.y + dy })));
     for (const size of this.el.querySelectorAll<HTMLElement>(".plugin-panel-size")) {
       const edge = size.dataset.edge!;
       size.addEventListener("pointerdown", (e) => this.drag(e, (r, dx, dy) => ({ ...r, w: edge.includes("e") ? r.w + dx : r.w, h: edge.includes("s") ? r.h + dy : r.h })));
     }
+    for (const [to, button] of Object.entries(this.moves)) {
+      attachTooltip(button, button.getAttribute("aria-label")!, this.el);
+      button.addEventListener("click", () => {
+        this.setUnder(to === "under");
+        this.remember({ window: to === "window" });
+        this.moves[to === "under" ? "window" : "under"].focus({ focusVisible: false } as FocusOptions);
+      });
+    }
+    this.edge.addEventListener("pointerdown", (e) => this.dragEdge(e));
+    this.edge.addEventListener("keydown", (e) => {
+      const by = { ArrowUp: STEP, ArrowDown: -STEP }[e.key];
+      if (!by) return;
+      e.preventDefault();
+      this.share(this.el.offsetHeight + by, true);
+    });
     document.body.append(this.el);
     open.push(this);
     this.toFront();
@@ -100,11 +145,15 @@ export class PluginPanel {
 
   /** What it holds now. Several in one frame are drawn once, as the last one says. */
   show(p: PanelShow) {
+    this.next = p;
     if (this.id === null) {
       this.id = p.panel;
-      this.recall();
+      this.recall(p.size);
+      if (p.below && roomForBoth()) {
+        if (this.remembered.window) this.moves.under.hidden = false;
+        else this.setUnder(true);
+      }
     }
-    this.next = p;
     this.frame ||= requestAnimationFrame(() => {
       this.frame = 0;
       this.draw(this.next!);
@@ -182,10 +231,15 @@ export class PluginPanel {
 
   close() {
     if (!this.el.isConnected) return;
+    this.items.gone();
     const focused = this.el.contains(document.activeElement);
     cancelAnimationFrame(this.frame);
     removeEventListener("resize", this.fit);
     this.room.menu.close();
+    if (under === this) {
+      under = null;
+      this.el.parentElement!.classList.remove("has-under");
+    }
     this.el.remove();
     open.splice(open.indexOf(this), 1);
     if (!focused) return;
@@ -203,11 +257,58 @@ export class PluginPanel {
 
   // ---- Its place
 
+  /** Under the design, or a window again. */
+  private setUnder(on: boolean) {
+    if (on && under && under !== this) under.setUnder(false);
+    const focused = this.el.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null;
+    const both = roomForBoth();
+    under = on ? this : null;
+    this.el.classList.toggle("is-under", on);
+    this.el.setAttribute("role", on ? "region" : "dialog");
+    both?.classList.toggle("has-under", on);
+    (on ? both! : document.body).append(this.el);
+    this.moves.window.hidden = !on;
+    this.moves.under.hidden = on;
+    if (on) this.share();
+    else {
+      both?.style.removeProperty("--under");
+      const p = this.remembered.place;
+      this.place(p ? new DOMRect(p.x, p.y, p.w, p.h) : this.next?.size);
+    }
+    // (It has another parent, and lost the focus with that)
+    focused?.focus();
+  }
+
+  /** Give it @a height of the room that the design and it have, px (or what it had). */
+  private share(height?: number, keep = false) {
+    const both = roomForBoth()!;
+    const all = both.clientHeight;
+    const part = Math.min(all - UNDER.leaves, Math.max(UNDER.least, height ?? all * (this.remembered.share ?? SHARE)));
+    both.style.setProperty("--under", `${Math.round(part)}px`);
+    this.edge.setAttribute("aria-valuenow", String(Math.round((part / all) * 100)));
+    if (keep) this.remember({ share: part / all });
+  }
+
+  private dragEdge(e: PointerEvent) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    this.edge.setPointerCapture(e.pointerId);
+    const from = this.el.offsetHeight + e.clientY;
+    const move = (m: PointerEvent) => this.share(from - m.clientY);
+    const stop = () => {
+      this.edge.removeEventListener("pointermove", move);
+      this.edge.removeEventListener("lostpointercapture", stop);
+      this.share(this.el.offsetHeight, true);
+    };
+    this.edge.addEventListener("pointermove", move);
+    this.edge.addEventListener("lostpointercapture", stop);
+  }
+
   private get key() {
     return `sharedcopper-plugin-panel:${this.o.plugin.key}:${this.id}`;
   }
 
-  private recall() {
+  private recall(size?: PanelShow["size"]) {
     try {
       this.remembered = (JSON.parse(localStorage.getItem(this.key) ?? "{}") as Remembered) ?? {};
     } catch {
@@ -216,6 +317,7 @@ export class PluginPanel {
     for (const [id, unit] of Object.entries(this.remembered.units ?? {})) this.room.units.set(id, unit);
     const p = this.remembered.place;
     if (p && [p.x, p.y, p.w, p.h].every(Number.isFinite)) this.place(new DOMRect(p.x, p.y, p.w, p.h));
+    else if (size) this.place({ width: size.width, height: size.height });
   }
 
   private remember(what: Remembered) {
@@ -227,8 +329,8 @@ export class PluginPanel {
     }
   }
 
-  /** At @a r, as far as that is on the page; without one, in the middle, a bit beside the window in front of it. */
-  private place(r?: DOMRect) {
+  /** At @a r, as far as that is on the page; without a place, in the middle, a bit beside the window in front of it. */
+  private place(r?: { x?: number; y?: number; width: number; height: number }) {
     const w = Math.min(innerWidth - 16, Math.max(LEAST.w, r?.width ?? 760));
     const height = Math.min(innerHeight - 16, Math.max(LEAST.h, r?.height ?? 580));
     const beside = 28 * ((open.length - 1) % 6);
