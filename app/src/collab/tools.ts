@@ -52,6 +52,10 @@ interface MoveDrag {
   box: Box;
   began: Promise<boolean>;
   hover: boolean;
+  /** It may go on (nobody else keeps the items): the others see it from here. */
+  granted?: boolean;
+  /** How far the items are from where they began. */
+  moved?: [dx: number, dy: number];
 }
 
 /** What of the items jumps to the pointer when they are picked up (nothing: they keep their distance), and whether
@@ -310,7 +314,9 @@ export class SelectMoveTool implements ToolHandler {
     window.addEventListener("keydown", track, true);
     window.addEventListener("keyup", track, true);
     core.on("sharedcopper.edit.v1.DragAt", ({ dx, dy }) => {
-      if (this.drag) this.showDrag(this.drag, dx, dy);
+      if (!this.drag) return;
+      this.drag.moved = [dx, dy];
+      this.showDrag(this.drag);
     });
   }
 
@@ -508,9 +514,10 @@ export class SelectMoveTool implements ToolHandler {
     this.core.notify("sharedcopper.edit.v1.DragTo", { x: at.x, y: at.y, mods: this.heldMods });
   }
 
-  /** A move's items at (dx, dy) from where they began, to the other clients. */
-  private showDrag(d: MoveDrag, dx: number, dy: number) {
-    this.session.presence({ drag: { kiids: d.kiids, bbox: d.box, dx, dy } });
+  /** Where a move's items are, to the other clients: not before it is granted, as nobody would take back what they saw. */
+  private showDrag(d: MoveDrag) {
+    if (!d.granted || !d.moved || this.drag !== d) return;
+    this.session.presence({ drag: { kiids: d.kiids, bbox: d.box, dx: d.moved[0], dy: d.moved[1] } });
   }
 
   async dragEnd(world: Point) {
@@ -991,6 +998,7 @@ export class SelectMoveTool implements ToolHandler {
       d.kiids = kiids;
       d.box = await this.boxOf(d.kiids);
       await this.select(d.kiids);
+      d.granted = true;
       this.dragTo(d);
       return true;
     })();
@@ -1205,6 +1213,8 @@ export class SelectMoveTool implements ToolHandler {
         return begun;
       }, () => this.core.request("sharedcopper.edit.v1.DragCancel", {}));
       if (r.ok) {
+        d.granted = true;
+        this.showDrag(d);
         this.dragTo(d);
         return true;
       }

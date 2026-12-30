@@ -168,7 +168,7 @@ try {
     await alice.page.keyboard.press("m");
     const key = await asked(alice, "This is in Bob's area.");
     await alice.page.mouse.move(c.x + 60, c.y + 60, { steps: 3 });
-    const held = await ev(alice, () => window.sharedcopper.collab.tool.holding);
+    const held = !(await until(() => ev(alice, () => !window.sharedcopper.collab.tool.holding), 4000));
     await alice.page.mouse.click(c.x + 90, c.y + 90);
     const closed = (await question(alice)) === "";
     await select(alice, one.kiid);
@@ -328,7 +328,19 @@ try {
     await alice.page.keyboard.press("m");
     const free = await until(() => ev(alice, () => window.sharedcopper.collab.tool.holding), 4000);
     await alice.page.keyboard.press("Escape");
-    step("A6 what Bob is moving stays in his hands", { moving, says, over, free });
+    // Both take it at once: whatever comes of it, nobody is said to move it once both have let go
+    const at2 = await pointAt(bob, ...middle(one.bbox));
+    await select(bob, one.kiid);
+    await Promise.all([bob.page.mouse.move(at2.x, at2.y), alice.page.mouse.move(at.x, at.y)]);
+    await Promise.all([bob.page.keyboard.press("m"), alice.page.keyboard.press("m")]);
+    await Promise.all([bob.page.mouse.move(at2.x + 30, at2.y + 30, { steps: 5 }), alice.page.mouse.move(at.x + 30, at.y + 30, { steps: 5 })]);
+    await sleep(400);
+    await Promise.all([bob.page.keyboard.press("Escape"), alice.page.keyboard.press("Escape")]);
+    const dragging = (p) => ev(p, () => [...window.sharedcopper.collab.session.peers.values()].some((q) => q.presence.drag));
+    const both = !!(await until(async () => !(await dragging(alice)) && !(await dragging(bob)), 4000));
+    await dismiss(alice);
+    await dismiss(bob);
+    step("A6 what Bob is moving stays in his hands", { moving, says, over, free, both });
   }
 
   if (runs("A7")) {
