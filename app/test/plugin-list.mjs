@@ -9,7 +9,7 @@
 //   I4  what isn't a plugin, or can't be taken, says why, and nothing changes
 //   I5  the project: added to it, others are offered it, off; each turns it on alone; changed by somebody, it's off again;
 //       who may only view can turn it on and not take it away; taken away, it's gone for everyone
-//   I6  files and the clipboard: only right after a press
+//   I6  files and the clipboard: only right after a press; a request to a host that it may send to
 //   I7  the page ended while it ran: it's off, and both the page and its row say so
 //   I8  the account's settings have the same view, and a change there is on the editor's page at once; a phone's width
 //   I9  removed, with what it kept
@@ -102,7 +102,7 @@ try {
     const was = await on(alice, "PCB Calculator", "Built in");
     const may = await row(alice, "PCB Calculator").innerText();
     await flip(alice, "PCB Calculator");
-    const said = await says(alice, /is off/);
+    const said = await says(alice, /turned off/);
     const kept = await ev(alice, () => document.activeElement?.getAttribute("aria-label"));
     await alice.page.keyboard.press("Escape");
     const without = await menu(alice);
@@ -112,14 +112,14 @@ try {
     const still = await menu(alice);
     await dialog(alice);
     await flip(alice, "PCB Calculator");
-    await says(alice, /is on/);
+    await says(alice, /turned on/);
     await shut(alice);
     const back = await menu(alice);
     step(
       "I1 the calculator, on and off",
       {
         "it is on": has(first, "PCB Calculator") && was,
-        "needs nothing": /can't see your designs/.test(may),
+        "needs nothing": /can't access your designs/.test(may),
         off: !!said && !has(without, "PCB Calculator") && has(without, "Plugins…"),
         "the focus stays": kept === "PCB Calculator",
         "after a reload": !has(still, "PCB Calculator"),
@@ -132,7 +132,7 @@ try {
   if (["I2", "I3", "I4", "I5", "I6", "I7", "I8", "I9"].some(runs)) {
     await dialog(alice);
     await choose(alice, zip({ "hello/plugin.json": manifest(["design:write", "net:parts.example.com", "files", "clipboard"]), "hello/main.js": script, "hello/about.txt": "first", "__MACOSX/hello/._main.js": "x" }));
-    const said = await says(alice, /is installed/);
+    const said = await says(alice, /Hello Plugin installed/);
     const asks = await row(alice, "Hello Plugin", "Installed by you").innerText();
     const focus = await ev(alice, () => document.activeElement?.textContent);
     await shot(alice, "asks");
@@ -140,7 +140,7 @@ try {
     const cancelled = !(await on(alice, "Hello Plugin"));
     await flip(alice, "Hello Plugin");
     await press(alice, "Hello Plugin", "Turn on");
-    await says(alice, /is on/);
+    await says(alice, /turned on/);
     const isOn = await on(alice, "Hello Plugin");
     await shot(alice, "installed");
     await shut(alice);
@@ -157,8 +157,8 @@ try {
       "I2 a zip",
       {
         installed: !!said,
-        "what it may do": /Read and change the project/.test(asks) && /Send data to parts\.example\.com/.test(asks) && /Open files that you choose/.test(asks) && /Copy to your clipboard/.test(asks),
-        "what that means": /can send your design to parts\.example\.com/.test(asks) && /Nobody at SharedCopper has checked it/.test(asks),
+        "what it may do": /Read and change the project/.test(asks) && /Send data to parts\.example\.com/.test(asks) && /Open files you choose/.test(asks) && /Copy to your clipboard/.test(asks),
+        "what that means": /can send your design and the files you open with it to parts\.example\.com/.test(asks) && /SharedCopper hasn't reviewed this plugin/.test(asks),
         "the safe answer first": focus === "Cancel",
         cancelled,
         on: isOn,
@@ -192,7 +192,7 @@ try {
     const more = await says(alice, /turn it on again/);
     const off = !(await on(alice, "Hello Plugin"));
     await press(alice, "Hello Plugin", "Turn on");
-    await says(alice, /is on/);
+    await says(alice, /turned on/);
     await shut(alice);
     await pickMenu(alice, "Say Hello");
     const third = await text(alice);
@@ -227,9 +227,9 @@ try {
         "not a zip": /isn't a zip/.test(why.notZip),
         damaged: /damaged/.test(why.damaged),
         "another kind": /"runtime\.type" must be "web"/.test(why.python),
-        "no script": /main\.js, which isn't there/.test(why.noScript),
+        "no script": /"main\.js", the script that plugin\.json names, isn't in the package/.test(why.noScript),
         "one of ours": /comes with SharedCopper/.test(why.ours),
-        "too large": /60 MB at most/.test(why.large),
+        "too large": /at most 60 MB/.test(why.large),
         "nothing changed": rows === 3,
       },
       { why, rows },
@@ -241,7 +241,7 @@ try {
     await press(alice, "Hello Plugin", "Add to this project…");
     const asks = await row(alice, "Hello Plugin", "Installed by you").locator(".confirm-text").innerText();
     await row(alice, "Hello Plugin", "Installed by you").locator(".danger-btn").click();
-    const added = await says(alice, /in this project now/, 30000);
+    const added = await says(alice, /added to this project/, 30000);
     const offered = await until(async () => (await row(alice, "Hello Plugin", "From this project").count()) === 1, 10000);
     await shot(alice, "in-project");
     await shut(alice);
@@ -251,7 +251,7 @@ try {
     await flip(bob, "Hello Plugin");
     const hisAsks = await row(bob, "Hello Plugin").innerText();
     await press(bob, "Hello Plugin", "Turn on");
-    await says(bob, /is on/);
+    await says(bob, /turned on/);
     await shut(bob);
     await pickMenu(bob, "Say Hello");
     const ran = await text(bob);
@@ -283,18 +283,18 @@ try {
     await dialog(bob);
     await press(bob, "Hello Plugin", "Remove from this project…");
     await row(bob, "Hello Plugin").locator(".danger-btn").click();
-    const removed = await says(bob, /no longer in this project/, 30000);
+    const removed = await says(bob, /removed from this project/, 30000);
     await shut(bob);
     const left = (await api("/files")).files.map((f) => f.path).filter((p) => p.startsWith("plugins/"));
     step(
       "I5 a project's plugins",
       {
-        asks: /Everyone in this project will be offered it/.test(asks),
+        asks: /Everyone in the project will see it/.test(asks),
         added: !!added && !!offered && paths.length === 3,
-        "offered to others, off": hisOff && /trust the people in this project/.test(hisAsks),
+        "offered to others, off": hisOff && /trust it and the people who edit this project/.test(hisAsks),
         "on for him": ran.startsWith("third"),
         "changed, only the one he agreed to runs": changed.status === 200 && !stale.startsWith("changed"),
-        "off until he agrees again": !!offAgain && /changed since you turned it on/.test(note),
+        "off until he agrees again": !!offAgain && /Updated in this project since you turned it on/.test(note),
         "a viewer is offered it, and can't take it away": hers.off && hers.buttons === 1,
         "taken away": !!removed && left.length === 0,
       },
@@ -321,8 +321,11 @@ try {
     await press("Copy");
     const copied = await says(/copied/);
     const clip = await clipboardText(alice);
+    await alice.page.route("https://other.example.com/**", (r) => r.fulfill({ headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*" }, json: { of: r.request().postData() } }));
+    await press("Price");
+    const price = await says(/json|not-allowed/);
     await close(alice);
-    step("I6 files and the clipboard", { opened: opened === "data.csv: 3,4", saved: !!saved && download.suggestedFilename() === "result.csv", "not on its own": /not-allowed/.test(late), "a name, not a path": !!bad, copied: !!copied && clip === "copied by a plugin" }, { opened, late, bad, clip });
+    step("I6 files and the clipboard", { opened: opened === "data.csv: 3,4", saved: !!saved && download.suggestedFilename() === "result.csv", "not on its own": /not-allowed/.test(late), "a name, not a path": !!bad, copied: !!copied && clip === "copied by a plugin", "asks a host": price === "true 200 application/json: 4.7k" || !runs("I3") }, { opened, late, bad, clip, price });
   }
 
   if (runs("I7")) {
@@ -332,14 +335,14 @@ try {
     await ev(alice, () => ["setItem", "removeItem"].forEach((what) => (Storage.prototype[what] = () => {})));
     await alice.page.reload();
     await ready(alice);
-    const said = await until(() => ev(alice, () => /This page stopped while Hello Plugin ran.*/.exec(document.getElementById("status").textContent)?.[0]), 8000);
+    const said = await until(() => ev(alice, () => /This tab closed unexpectedly while Hello Plugin was running.*/.exec(document.getElementById("status").textContent)?.[0]), 8000);
     const gone = !has(await menu(alice), "Say Hello");
     await dialog(alice);
     const off = !(await on(alice, "Hello Plugin"));
     const note = await row(alice, "Hello Plugin").innerText();
     await flip(alice, "Hello Plugin");
     await press(alice, "Hello Plugin", "Turn on");
-    await says(alice, /is on/);
+    await says(alice, /turned on/);
     await shut(alice);
     // One that ends as it should says nothing
     await pickMenu(alice, "Say Hello");
@@ -348,7 +351,7 @@ try {
     await ready(alice);
     await sleep(1000);
     const fine = has(await menu(alice), "Say Hello");
-    step("I7 the page ended while it ran", { said: !!said, off: gone && off, "its row says why": /page stopped while it ran/.test(note), "not after a reload": fine }, { said, note });
+    step("I7 the page ended while it ran", { said: !!said, off: gone && off, "its row says why": /closed unexpectedly while it was running/.test(note), "not after a reload": fine }, { said, note });
   }
 
   if (runs("I8")) {
@@ -366,7 +369,7 @@ try {
     await flip(settings, "Hello Plugin");
     await settings.page.locator("#plugins").screenshot({ path: join(out, "settings-phone.png") });
     await press(settings, "Hello Plugin", "Turn on");
-    await says(settings, /is on/);
+    await says(settings, /turned on/);
     await settings.page.close();
     const phone = await open("Alice", { ctx: await context("Alice", { viewport: { width: 390, height: 800 }, hasTouch: true }) });
     await dialog(phone);
@@ -391,7 +394,7 @@ try {
     const open = await alice.page.locator(DIALOG).count();
     await press(alice, "Hello Plugin", "Remove…");
     await row(alice, "Hello Plugin").locator(".danger-btn").click();
-    const removed = await says(alice, /is removed/);
+    const removed = await says(alice, /removed\./);
     const rows = await alice.page.locator(".plugin-row").count();
     await shut(alice);
     const left = await ev(alice, async () => {
@@ -400,7 +403,7 @@ try {
       db.close();
       return all.flat().filter((id) => id[1] === "com.example.hello").length;
     });
-    step("I9 removed", { asks: /what it keeps/.test(asks), "Escape keeps it, and the dialog": open === 1, removed: !!removed && rows === 2 && !has(await menu(alice), "Say Hello"), "nothing is left": left === 0 }, { asks, open, rows, left });
+    step("I9 removed", { asks: /its saved data/.test(asks), "Escape keeps it, and the dialog": open === 1, removed: !!removed && rows === 2 && !has(await menu(alice), "Say Hello"), "nothing is left": left === 0 }, { asks, open, rows, left });
   }
 
   step("no page errors", { none: !pageErrors.length }, { pageErrors });

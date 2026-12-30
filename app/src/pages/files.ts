@@ -172,7 +172,7 @@ export async function filesPage(main: HTMLElement, me: Me, repoPath: string, at:
               ? "Footprints that use them lose their 3D models."
               : "Footprints that use it lose their 3D model."
             : mine.some((f) => f.kind === "simulation")
-              ? "Parts that use it can't be simulated until they have another."
+              ? "Parts that use it can't be simulated until you give them another model."
               : has(/\.kicad_(dru|wks)$/i)
                 ? "Pages that have the project open reload."
                 : "";

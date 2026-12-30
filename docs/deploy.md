@@ -765,6 +765,9 @@ Core board and project endpoints (see the feature sections below for exports, au
 - `GET /api/projects/<id>/files` (every file of the repository as it is now: `{files: [{path, kind, bytes, special?}]}`,
   `kind` being `project`, `schematic`, `board`, `library`, `settings`, `model` (3D), `simulation` (SPICE and IBIS models,
   and the data they name), or `other` for a file that isn't KiCad's)
+- `GET /api/projects/<id>/bases` (what changed files may have been made from, each a `base` for the import below: `{now,
+  names: [{doc, seq, name, state, at}], downloads: [{state, at}]}`, `state` being `{schematic, board, imports}` and
+  `downloads` this browser's own)
 - `GET /api/projects/<id>/plugins` (the plugins that the project offers, the folders `plugins/<name>/` of its repository
   with a `plugin.json`: `{plugins: [{folder, manifest, files, version}]}`, `version` being a hash over all of its files),
   `GET /api/projects/<id>/plugins/<name>/<path>` (one of their files)

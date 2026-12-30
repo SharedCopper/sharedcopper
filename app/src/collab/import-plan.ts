@@ -4,6 +4,7 @@
 // Files (pages/files.ts): the server's answer to POST /api/projects/<id>/files (a dry run, or the change itself) as lines
 // to read, and the files of a drop.
 
+import type { PlanConflict } from "./protocol";
 import { inDesignBlock, isLibraryFile, isModelFile, isWorkbook } from "../project-files";
 
 /** One document's part of an answer (server/src/import.ts ImportResult), the parts shown. */

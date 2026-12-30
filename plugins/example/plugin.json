@@ -1,0 +1,15 @@
+{
+  "identifier": "com.example.thin-tracks",
+  "name": "Thin Tracks",
+  "description": "Find the tracks that are thinner than you want, and widen them.",
+  "runtime": { "type": "web" },
+  "sharedcopper": { "main": "main.js", "permissions": ["design:read", "design:write"] },
+  "actions": [
+    {
+      "identifier": "thin",
+      "name": "Thin Tracks",
+      "description": "Find thin tracks on the open board.",
+      "scopes": ["pcb"]
+    }
+  ]
+}

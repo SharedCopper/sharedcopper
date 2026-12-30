@@ -409,7 +409,7 @@ function kind({ name, copies, run, take, save, apply, stateOf, documentType, hea
     documentType: types.DocumentType.DOCTYPE_SCHEMATIC,
     header: { document },
     checker: {
-      run: (h) => J(core.schErcRun(h)),
+      run: (h) => J(core.schErcRun(h, "{}")),
       report: (h) => J(core.schErcReport(h)),
       show: (h, report) => J(core.schErcShow(h, JSON.stringify(report))),
       found: (h, o) => J(core.schErcFindings(h, JSON.stringify(o))),

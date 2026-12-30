@@ -7,7 +7,8 @@
 // grouped by severity (errors, warnings, excluded), each violation goes to its marker (showing its
 // sheet), and excluding one (with a comment) or including it again is an edit of the project's
 // exclusions everyone gets and can undo. A result older than the document is marked stale. What plugins find is in the
-// list too, as on the board (collab/drc-panel.ts).
+// list too, as on the board (collab/drc-panel.ts), and so is what the server finds by itself while people work
+// (collab/auto-check.ts).
 
 import type { CoreClient } from "../client";
 import { type CheckSource, CommentEditor, checkStatus, refill, replaces } from "../collab/auto-check";
@@ -24,6 +25,8 @@ export interface ErcPanelHost {
   goTo(v: ErcViolation): Promise<void>;
   /** Run the plugins that check schematics. */
   checks(): Promise<unknown>;
+  /** Bring the libraries that the schematic names into the core. */
+  libraries(): Promise<void>;
   /** The files of the project that simulation models are in, by their paths, as they are now. */
   simulationModels(): Promise<Record<string, ArrayBuffer>>;
   onMessage(text: string): void;
@@ -161,7 +164,7 @@ export class ErcPanel {
     this.status.textContent = "Running ERC…";
     this.runButton.disabled = true;
     try {
-      const models = await this.ui.simulationModels();
+      const [models] = await Promise.all([this.ui.simulationModels(), this.ui.libraries()]);
       const r = await this.session.exclusive(() => this.core.request("sharedcopper.scherc.v1.Run", { models }, Object.values(models)));
       if (!r.ok) throw new Error(r.error ?? "ERC failed");
       this.report = r;
@@ -204,11 +207,12 @@ export class ErcPanel {
   async showServer(wanted = () => true) {
     const erc = this.session.erc;
     if (!erc) return;
-    const r = await this.session.exclusive(() => this.core.request("sharedcopper.scherc.v1.Show", { report: { violations: erc.violations } }));
-    const asked = this.waiting;
-    this.waiting = false;
+    const r = await this.session.exclusive(async () => (wanted() ? this.core.request("sharedcopper.scherc.v1.Show", { report: { violations: erc.violations } }) : null));
+    if (!r) return;
+    const asked = this.waiting && !erc.auto;
+    if (asked) this.waiting = false;
     this.report = r;
-    this.source = { seq: erc.seq, where: "server" };
+    this.source = { seq: erc.seq, where: "server", ...(erc.auto ? { auto: true } : {}) };
     if (asked) await this.checks();
     this.render();
   }
@@ -262,8 +266,8 @@ export class ErcPanel {
     if (this.running) return;
     if (!r || !this.source) {
       const found = r?.violations.filter((v) => v.by).length;
-      const plugins = found ? ` ${found} from plugins.` : "";
-      this.status.textContent = (this.session.erc ? `The server's last ERC was at revision ${this.session.erc.seq}.` : "Not run yet.") + plugins;
+      const plugins = found ? ` Plugins found ${found}.` : "";
+      this.status.textContent = (this.session.checking ? "Checking…" : this.session.erc ? `Last server ERC: version ${this.session.erc.seq}.` : "Not run yet.") + plugins;
       return;
     }
     const counts = `${r.errors} error${r.errors === 1 ? "" : "s"}, ${r.warnings} warning${r.warnings === 1 ? "" : "s"}, ${r.excluded} excluded`;

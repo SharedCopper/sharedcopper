@@ -1611,6 +1611,7 @@ async function startProject(id: string) {
 }
 
 if (repoPage || docParam) {
+  const opened = () => void (repoInfo && mergeCopy.opened(repoInfo.path));
   opening = pageTarget.then(
     (target) => {
       if (target?.kind === "project") return startProject(target.id).then(opened).catch((err) => failed(err, "Failed to load project"));

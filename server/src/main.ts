@@ -2235,6 +2235,7 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
 
   if (what === "files") {
     const path = parts.slice(4).join("/");
+    const remember = await rememberDownload(req, query, id);
     // The project's own, else one that came to its repository with a push
     const data = (await projects.file(id, path)) ?? (await gitBridge?.file(id, `refs/heads/${GIT_BRANCH}`, path))?.bytes ?? null;
     if (!data) return json(res, 404, { error: "no such file in the project" });

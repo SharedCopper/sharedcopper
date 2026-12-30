@@ -56,7 +56,7 @@ test("another content is another version, and so is another name for it", async 
 
 test("what isn't a plugin", async () => {
   await expect(readPackage([{ path: "readme.txt", data: bytes("x") }])).rejects.toThrow("no plugin.json");
-  await expect(readPackage(files().slice(0, 1))).rejects.toThrow("main.js, which isn't there");
-  await expect(readPackage([...files(), ...Array.from({ length: LIMITS.packageFiles }, (_, i) => ({ path: `${i}`, data: bytes("") }))])).rejects.toThrow("2,000 files at most");
-  await expect(readPackage([...files(), { path: "big", data: new Uint8Array(LIMITS.packageBytes) }])).rejects.toThrow("60 MB at most");
+  await expect(readPackage(files().slice(0, 1))).rejects.toThrow("\"main.js\", the script that plugin.json names, isn't in the package");
+  await expect(readPackage([...files(), ...Array.from({ length: LIMITS.packageFiles }, (_, i) => ({ path: `${i}`, data: bytes("") }))])).rejects.toThrow("at most 2,000 files");
+  await expect(readPackage([...files(), { path: "big", data: new Uint8Array(LIMITS.packageBytes) }])).rejects.toThrow("at most 60 MB");
 });

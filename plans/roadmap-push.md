@@ -1,6 +1,6 @@
 # Roadmap push: build everything that's approved and not built
 
-Status (2026-12-29): **M12 d is on `master`. M12 e to P2 (items 2 to 11) are written, reviewed, and pass on this machine; one gate for all of them is running on the build host** (`all4`). P5 is written and reviewed too, with a gate of its own to come. B8 (together) is written and reviewed, with a gate to come. **M18 is next** ([m18-plugins.md](m18-plugins.md)): Cameron said "Probably" to its sandbox, so it is built on the branch and shown before it merges; its steps a to e (the box, panels and the calculator, the design API, layers and findings, and installing) and the simulator (M15) are there, with the guide's pages. **B6 is being built** ([b6-continuous-checks.md](b6-continuous-checks.md)); it doesn't wait for M18. After the gates: the history crash. Branch `t3/sharedcopper-build-out-the-rest-of-the`, with M12 d alone on `m12d`; each increment merges to `master` on its own.
+Status (2026-12-30): **The first landing is on `master`**: M12, M13, M14, M17, M16's dialogs, items 9a to 9c4, P6, P2, P5, and B8. **The second is next**: B6, B1's and B3's leftovers, B9, B10, the catalog's themes and libraries, 9d1, and 9d2, all written and reviewed, without M18 and M15 (branch `land2`). M18's steps a to h (all but f2) and the simulator are built on the thread's branch, `t3/sharedcopper-build-out-the-rest-of-the`, and stay there until Cameron says yes to the sandbox (so far "Probably").
 
 ## Goal
 
@@ -20,8 +20,8 @@ This file says what is left, in what order, and what the code showed. The detail
 Checked against the code on 2026-12-28.
 
 1. **M12 d: library browsers, Save as copy, Edit in Library, the footprint chooser for symbols.** Merged.
-2. **M12 e: design blocks.** Written, with the groups they sit on. Steps below.
-3. **M12 f: organizations' libraries.** Written. Steps below.
+2. **M12 e: design blocks.** Merged, with the groups they sit on. Steps below.
+3. **M12 f: organizations' libraries.** Merged. Steps below.
 4. **Issues that people using the site meet** ([ISSUES.md](../ISSUES.md)): the phone-width header, contrast, the focus outline, and the wall of library warnings in a first DRC are written. Left: the page crash in the history test, which happens only in the Linux test container (four runs on Windows were fine). The test now prints the crash's code.
 5. **M13: the 3D viewer.** The view, Render Image, and Export 3D are written. So are a footprint's models, and presence. Steps below.
 6. **M14: the Gerber viewer.** Written; the gate is left. Steps below.
@@ -84,7 +84,7 @@ A design block is a named piece of a design that can be placed again: a sheet's 
 - [x] e4. The Design Blocks panel in both editors: search, preview, place (as a group, as loose items, or on a sheet as a sheet), save the selection or the whole sheet or board as a block, update a block, its properties, delete it
 - [x] e5. A placed block's layout: Apply Design Block Layout on a board's group, and its link through Update PCB
 - [x] The guide, and a Gemini review
-- [ ] The gate, merge
+- [x] The gate, merge: passed 2026-12-30
 
 ## M12 f: organizations' libraries
 
@@ -106,7 +106,7 @@ A shared organization has library tables and libraries of its own, for every pro
 - [x] What the published core can run passes on this machine (2026-12-28): the tab, saving and its conflict, who may do what, the library's page with two people, Save a Copy
 - [x] The core built (on this machine), and every step on it
 - [x] A Gemini review
-- [ ] The gate, merge
+- [x] The gate, merge: passed 2026-12-30
 
 ## M13: the 3D viewer
 
@@ -136,7 +136,7 @@ A shared organization has library tables and libraries of its own, for every pro
 - [x] The guide for a to e, and a Gemini review of a to c
 - [x] A Gemini review of d and e
 - [x] A Gemini review of f
-- [ ] The gate, merge (a to e first, then f and g)
+- [x] The gate, merge (a to e first, then f and g): passed 2026-12-30
 
 ## M14: the Gerber viewer
 
@@ -159,7 +159,7 @@ A shared organization has library tables and libraries of its own, for every pro
 - [x] d. From a board, export to a board, save as PNG, compare two layers
 - [x] The guide, a browser test (`app/test/gerbers.mjs`, `scripts/gerbers-test.sh`: all of it passes on this machine with Cairo, and with WebGPU in the installed Chrome), and a step in the gate
 - [x] A Gemini review (with M13 g's one new line in the guide)
-- [ ] The gate, merge
+- [x] The gate, merge: passed 2026-12-30
 
 ## M17: imports
 
@@ -179,7 +179,8 @@ A shared organization has library tables and libraries of its own, for every pro
 - [x] b. The home page and the server: files, folders, and zips; which board; the report of what didn't come along
 - [x] c. Older KiCad projects (`import_kicad.cpp`, `UpgradeSchematic()`)
 - [x] The guide, tests (against `kicad-cli import`), a step in the gate, and a Gemini review
-- [ ] The gate, merge
+- [x] d. DipTrace, checked against the files' own lists of nets (patches 0198 and 0199). KiCad's schematic reader kept 36 of 99 nets of `z80_board` whole and 6 of 113 of `re-arm_pub`; now all are. Its board reader dropped six parts on three of KiCad's eight sample boards. `import-nets.mjs` compares the nets in the conversion suite, and `z80_board`'s schematic and board agree now, but for four small differences that are in the source files. Schematics in the older format 31 (`pppp.dch`) came in without pins and wires; they are whole now too.
+- [x] The gate, merge: passed 2026-12-30
 
 ## M16: utilities
 
@@ -212,7 +213,7 @@ What the code showed (2026-12-29): KiCad's `master` has no separate Image Conver
 - [x] g. The drawing sheet editor: core (`drawing-sheet-smoke.mjs`), page (`app/test/drawing-sheet.mjs`), and the way in from Page Settings
 - [x] The guide (`drawing-sheets.md`), tests, and gate steps (`drawing-sheet-smoke`, `drawing-sheet`)
 - [x] A Gemini review of all of M16. Taken: buttons that stay in view on long dialogs, tabs on a phone, "All sheets" over its column, plainer texts and errors, the origin marked on the page. Not taken: that DRC doesn't read the drawing sheet (it does: it looks for variables with no value)
-- [ ] The gate, merge
+- [x] The gate, merge: passed 2026-12-30
 
 ## Item 9: KiCad's own tools that no milestone names
 
@@ -249,7 +250,7 @@ Pin and gate swaps belong to the router's thread. Not started without a yes, bec
 - [x] The page: tools, hints, pointers, dialogs, images dropped and pasted
 - [x] Guide, shortcuts, browser test (`sheet-drawing`), a core test (`sch-shapes-smoke`), gate steps
 - [x] Gemini review
-- [ ] The gate, merge
+- [x] The gate, merge: passed 2026-12-30
 
 ### Decisions in 9b1
 
@@ -267,7 +268,7 @@ Pin and gate swaps belong to the router's thread. Not started without a yes, bec
 - [x] The page: menu, keys, align buttons
 - [x] Guide, shortcuts, browser steps (`sheet-drawing` D12 to D16), a core test (`sch-commands-smoke`), gate step
 - [x] Gemini review. Taken: a hint with Cancel while a key's move goes on, a Paste Special menu that says what each choice does, icons for every command, Break and Slice next to the moves, plainer names, guide wording. Not taken: another word for a symbol's "Reference" field (it is the field's name in the file)
-- [ ] The gate, merge
+- [x] The gate, merge: passed 2026-12-30
 
 ### Decisions in 9b2
 
@@ -286,7 +287,7 @@ Pin and gate swaps belong to the router's thread. Not started without a yes, bec
 - [x] The page: tools, menu, keys, the net class dialog, View
 - [x] Guide, shortcuts, browser steps (`sheet-drawing` D17 to D22), more of `sch-commands-smoke`, gate map
 - [x] Gemini review. Taken: a hint for the lasso with what each direction selects, only Cancel until an unfolded label is placed, the sheet pin's name in its hint, the View button pressed while something hidden shows, a tidier net class dialog, wording. Not taken: a scroll cue for the toolbar (its edge fades already)
-- [ ] The gate, merge
+- [x] The gate, merge: passed 2026-12-30
 
 ### Decisions in 9c1
 
@@ -303,7 +304,7 @@ Pin and gate swaps belong to the router's thread. Not started without a yes, bec
 - [x] The page: menus, dialogs, keys, the footprint editor
 - [x] Guide, shortcuts, browser tests (`board-commands`, `footprint-editor` G7), a core test (`board-commands-smoke`), gate steps
 - [x] Gemini review: applied, except lowercase "from" in "Route Selected From Other End" (KiCad's name, used elsewhere too)
-- [ ] The gate, merge
+- [x] The gate, merge: passed 2026-12-30
 
 ### Decisions in 9c2a: ways to move
 
@@ -319,7 +320,7 @@ Pin and gate swaps belong to the router's thread. Not started without a yes, bec
 - [x] The page: Move menu, notes on what the next click does, Get and Move Footprint, Set Offset Between Points, Snap to
 - [x] Guide, shortcuts, a core test (`board-moves-smoke`), a browser test (`board-moves`), gate steps
 - [x] Gemini review. All 15 points taken: the footprint list was unstyled on boards, "All layers" is off until something snaps, the first picked point is marked, clearer prompts and guide wording
-- [ ] The gate (with 9c1's), merge
+- [x] The gate (with 9c1's), merge: passed 2026-12-30
 
 ### Decisions in 9c2b: shapes, zones, and barcodes
 
@@ -341,7 +342,7 @@ Pin and gate swaps belong to the router's thread. Not started without a yes, bec
 - [x] Copy as text, increment
 - [x] Guide, tests
 - [x] Gemini review. 17 points taken; not "…" on Add Barcode, a tool whose first step is a click
-- [ ] The gate (with 9c1's), merge
+- [x] The gate (with 9c1's), merge: passed 2026-12-30
 
 ### Decisions in 9c3: how a board is shown
 
@@ -358,7 +359,7 @@ Pin and gate swaps belong to the router's thread. Not started without a yes, bec
 - [x] The page: Layers and Display panels, menus, `K`, the footprint editor's Flip View and outlines
 - [x] Guide, shortcuts, unit test, a core test (`saved-views-smoke`), a browser test (`saved-views`), `footprint-editor` G10, gate steps
 - [x] Gemini review. All 14 points taken, some in other words
-- [ ] The gate (with 9c1's), merge
+- [x] The gate (with 9c1's), merge: passed 2026-12-30
 
 ### Decisions in 9c4: the rest of the board editor
 
@@ -392,7 +393,7 @@ Pin and gate swaps belong to the router's thread. Not started without a yes, bec
 - [x] d: Edit Teardrops starts with the highlighted net
 - [x] e: VRML and IDF export (KiCad patches 0187 to 0189, 0191; `export-3d-smoke`, `view3d` D15), bounding boxes and missing model blocks (`view3d` D18), courtyard conflicts during moves (`board-moves` V11, `board-moves-smoke`)
 - [x] c, e: Gemini review. All 15 points taken
-- [ ] The gate (with 9c1's), merge
+- [x] The gate (with 9c1's), merge: passed 2026-12-30
 
 ### Decisions in 9d1
 
@@ -452,7 +453,7 @@ Pin and gate swaps belong to the router's thread. Not started without a yes, bec
 - [x] c: Project Files: server, page (`pages/files.ts`, `pages/file-list.ts`), guide, tests (`project-files`, unit `file-list`). A project file exactly as downloaded no longer counts as a change of settings, in Update Files too
 - [x] d: add a board or a schematic: server (`newBoard`, `addSchematic`; an import or a push may add the board), page (`new-board.ts`), guide, tests (`other-half`)
 - [x] Gemini review of all of it. Taken: row actions that always show, a first board named as the PCB it is, a button to choose a board, focus on a dialog's main button, contrast, titles that follow the choice on New repository, plainer errors, guide gaps
-- [ ] The gate, merge
+- [x] The gate, merge: passed 2026-12-30
 
 ## P2: sharing one project
 
@@ -475,7 +476,7 @@ Pin and gate swaps belong to the router's thread. Not started without a yes, bec
 - [x] Server: tables, access, routes (`repo-share.ts`), checks in `access-test`
 - [x] The Share dialog (`share-people.ts`) and the link's page (`pages/join.ts`), guide, a browser test (`sharing`)
 - [x] Gemini review: the people first and the addresses last, a newcomer on an invite-only server told what they need, plainer errors, the dialog closes when access ends
-- [ ] The gate, merge
+- [x] The gate, merge: passed 2026-12-30
 
 ## P5: touch, Safari and Firefox, load time
 
@@ -487,7 +488,7 @@ Pin and gate swaps belong to the router's thread. Not started without a yes, bec
 - [x] d1. Size: the board module without eeschema, and the dead weight below
 - [ ] d2. Measure the first load with the gate's build, then the phase 0 benchmark (results in `plans/private/`)
 - [x] Guide and Gemini review
-- [ ] The gate, and merge
+- [x] The gate, and merge: passed 2026-12-30
 
 ### Decisions
 
@@ -520,7 +521,7 @@ Pin and gate swaps belong to the router's thread. Not started without a yes, bec
 - [x] b. Offline: edits made offline survive a closed or crashed tab (`app/src/collab/unsent.ts`, `app/test/offline.mjs`, gate step `offline`), and an edit that others got in the way of is made again on the document as it is (`collabRedo()` in the core)
 - [x] c. Soft locks: an area that somebody reserves, and whatever somebody is moving (`app/src/collab/areas.ts`, `app/test/areas.mjs`, gate step `areas`)
 - [x] Guide (`docs/guide/together.md`), Gemini review
-- [ ] The gate, merge
+- [x] The gate, merge: passed 2026-12-30
 
 ### Decisions
 

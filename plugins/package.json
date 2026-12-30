@@ -5,11 +5,13 @@
   "license": "AGPL-3.0-or-later",
   "type": "module",
   "scripts": {
-    "messages": "buf generate"
+    "messages": "buf generate",
+    "pack": "node pack.mjs"
   },
   "devDependencies": {
     "@bufbuild/buf": "^1.76.0",
-    "@bufbuild/protoc-gen-es": "^2.17.0"
+    "@bufbuild/protoc-gen-es": "^2.17.0",
+    "rolldown": "~1.2.18"
   },
   "dependencies": {
     "@bufbuild/protobuf": "^2.17.0"

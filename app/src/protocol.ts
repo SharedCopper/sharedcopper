@@ -4295,6 +4295,7 @@ export interface Requests extends GerberRequests {
    * excluded or included again (an op on the project's exclusion set).
    */
   /** With the project's simulation models, by their paths in it (they aren't loaded with the sheets). */
+  "sharedcopper.scherc.v1.Libraries": [Record<string, never>, { ok: boolean; symbols?: LibraryNeed[]; footprints?: LibraryNeed[] }];
   "sharedcopper.scherc.v1.Run": [{ models?: Record<string, ArrayBuffer> }, SchErcReport];
   "sharedcopper.scherc.v1.Report": [Record<string, never>, SchErcReport];
   "sharedcopper.scherc.v1.Show": [{ report: { violations: ErcViolation[] } }, SchErcReport];

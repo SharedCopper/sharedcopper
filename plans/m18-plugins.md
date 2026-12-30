@@ -155,7 +155,7 @@ It is KiCad's own `plugin.json` (`api/schemas/api.v1.schema.json` there), so KiC
 }
 ```
 
-`checks` beside them (optional) names the actions that also run with DRC or ERC.
+`checks` beside them (optional) names the actions that also run with DRC or ERC, and `symbol` those for one selected symbol, which are among its actions and not in the menu.
 
 A `net:` permission names one public host: no wildcard, port, or address. Requests are HTTPS, without cookies or a referrer, and don't follow a redirect, which could lead to another host.
 
@@ -179,9 +179,9 @@ Some plugins can't run in a browser: those with native code, those that start ot
 - [x] d. Layers over the canvas and the 3D view; checks that land in the violations panels. Tests: `plugin-smoke`, G10 to G13 of `app/test/plugin-design.mjs`, and `app/test/unit/plugin-marks.test.ts`
 - [x] e. Installing from a file, the Plugins view, and a project's plugins. Tests: `app/test/plugin-list.mjs` (in the step `plugins`) and `app/test/unit/plugin-package.test.ts`
 - [ ] f. Python: Pyodide in the box, `kicad-python` unchanged, tried on real plugins from KiCad's catalog
-- [ ] g. The simulator (M15): [m15-simulator.md](m15-simulator.md)
+- [x] g. The simulator (M15): [m15-simulator.md](m15-simulator.md)
 - [ ] h. KiCad's catalog: themes and libraries first, then plugins that can run here
-- [ ] The guide, a page for people who write plugins, and a Gemini review
+- [x] The guide (`docs/guide/plugins.md`), a page for people who write plugins (`docs/guide/writing-plugins.md`, with `plugins/example` and `plugins/pack.mjs`), and Gemini reviews of both and of the Plugins view. Test: G14 of `app/test/plugin-design.mjs` packs the example, installs it, and uses it
 
 The calculator needs only a and b, and the simulator a to c, so both come early. **The simulator goes before Python (2026-12-30):** most of the plugins in KiCad's catalog that use its IPC API open wxWidgets or Qt windows ([plugin-ecosystem.md](../docs/research/plugin-ecosystem.md), section 3), which no browser runs, so Python gives people less today than a simulator does.
 

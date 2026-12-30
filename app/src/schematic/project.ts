@@ -805,7 +805,7 @@ export async function openProject(opts: {
       if (!schematicKeys()) return;
       const t = e.target as HTMLElement | null;
       if (t && (t.closest("input, textarea, select, [contenteditable], dialog, [role=tree], [role=radiogroup], .popup-menu, .plugin-panel"))) return;
-      if (session.readOnly) {
+      if (session.locked) {
         // (Nothing edits; the board's keys stay out too)
         e.stopImmediatePropagation();
         if (history.active && e.key === "Escape") void history.backToLive();

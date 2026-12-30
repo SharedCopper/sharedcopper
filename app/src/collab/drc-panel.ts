@@ -7,7 +7,8 @@
 // Schematic Parity, Ignored Tests) filtered by severity; a violation goes to its marker and selects its items, and
 // its menu is the dialog's: exclude (with a comment) or include again, one violation or all of a custom rule's,
 // and the check's severity. Exclusions and severities are the project's settings: an edit everyone gets and can
-// undo. A result older than the document is marked outdated. What plugins find is among the violations, with their names;
+// undo. The server also checks by itself while people work; those results come quietly (auto-check.ts). A result older than
+// the document is marked outdated. What plugins find is among the violations, with their names;
 // those that check boards run after DRC.
 
 import type { CoreClient } from "../client";
@@ -326,12 +327,14 @@ export class DrcPanel {
   async showServer(wanted = () => true) {
     const drc = this.session.drc;
     if (!drc?.report) return;
-    const r = await this.session.exclusive(() => this.core.request("sharedcopper.pcbdrc.v1.Show", { report: drc.report! }));
-    const asked = this.waiting;
-    this.waiting = false;
+    const r = await this.session.exclusive(async () => (wanted() ? this.core.request("sharedcopper.pcbdrc.v1.Show", { report: drc.report! }) : null));
+    if (!r) return;
+    const asked = this.waiting && !drc.auto;
+    if (asked) this.waiting = false;
     if (!r.ok) return;
-    this.report = r;
-    this.source = { seq: drc.seq, where: "server" };
+    // (Whether the parity tests ran isn't in the markers)
+    this.report = { ...r, parity: drc.report.parity, parityError: drc.report.parityError };
+    this.source = { seq: drc.seq, where: "server", ...(drc.auto ? { auto: true } : {}) };
     // (Only where the person asked for it: on the others' pages theirs would start by themselves)
     if (asked) await this.checks();
     this.render();
@@ -428,8 +431,8 @@ export class DrcPanel {
     if (this.running) return;
     if (!r || !this.source) {
       const found = r?.violations.filter((v) => v.by).length;
-      const plugins = found ? ` ${found} from plugins.` : "";
-      this.status.textContent = (this.session.drc ? `Last server DRC: revision ${this.session.drc.seq}.` : "Not run yet.") + plugins;
+      const plugins = found ? ` Plugins found ${found}.` : "";
+      this.status.textContent = (this.session.checking ? "Checking…" : this.session.drc ? `Last server DRC: version ${this.session.drc.seq}.` : "Not run yet.") + plugins;
       this.status.classList.remove("stale");
       return;
     }

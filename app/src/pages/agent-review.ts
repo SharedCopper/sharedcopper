@@ -8,7 +8,7 @@
 import type { AgentReviewRule } from "../account-types";
 import { h, statusLine, toggle } from "./ui";
 
-export const AGENT_REVIEW_LABEL = "Agents' and plugins' edits wait for review";
+export const AGENT_REVIEW_LABEL = "Require review for agent and plugin edits";
 
 const where = (r: AgentReviewRule) =>
   r.level === "org" ? `the ${r.name} organization` : r.level === "folder" ? `the ${r.name} folder` : r.level === "repo" ? `the ${r.name} repository` : r.level === "app" ? `the app ${r.name}` : `the token ${r.name}`;
@@ -31,7 +31,7 @@ export function agentReviewControl(on: boolean, inherited: AgentReviewRule[], sa
   });
   const el = h("div", { className: "agent-review" }, sw.el);
   if (hint) el.append(h("p", { className: "muted small", text: hint }));
-  if (inherited.length) el.append(h("p", { className: "muted small", text: `Already on for ${inherited.map(where).join(", ")}: they wait here either way.` }));
+  if (inherited.length) el.append(h("p", { className: "muted small", text: `Already on for ${new Intl.ListFormat("en-US").format(inherited.map(where))}, so edits here wait for review even when this is off.` }));
   el.append(saved.el);
   return { el, set: sw.set };
 }

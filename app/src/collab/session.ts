@@ -747,7 +747,10 @@ export class CollabSession {
     if (origin === "edit") this.clearRedo();
     if (origin === "undo") this.redoStack.push(ops);
     if (origin === "retract") this.undoStack.pop();
+    this.madeAt.set(ops, this.others);
+    if (this.toFill.size) this.leftBy.push(ops);
     this.send({ t: "ops", gid: group.gid, baseSeq: group.baseSeq, ops, sentAt: group.sentAt, source, via });
+    this.sendFills();
     this.note(`${origin}: sent ${ops.map((o) => `${o.kind} ${o.type} ${o.kiid.slice(-8)}${o.props ? ` [${o.props.join(", ")}]` : ""}`).join("; ")} at base ${group.baseSeq}`);
     this.changed();
     return group.gid;

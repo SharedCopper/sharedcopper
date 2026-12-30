@@ -457,7 +457,7 @@ try {
   // and each API token; the repo's settings say where else it's on
   {
     const { ctx, page } = await open(testCookie);
-    const sw = (scope, name = "Agents' and plugins' edits wait for review") => page.locator(scope).getByRole("switch", { name }).first();
+    const sw = (scope, name = "Require review for agent and plugin edits") => page.locator(scope).getByRole("switch", { name }).first();
     const flip = async (scope, name) => {
       await sw(scope, name).click();
       await page.locator(`${scope} .agent-review`).first().getByText("Saved.").waitFor();

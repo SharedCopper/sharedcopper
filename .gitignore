@@ -18,6 +18,7 @@ __pycache__/
 
 # The plugins' messages, made from plugins/api/proto (`bun run messages` in plugins/)
 /plugins/api/src/messages/
+/plugins/*/dist/
 
 # Agent worktrees
 /.claude/worktrees/

@@ -1607,6 +1607,9 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   "sharedcopper.sch.v1.Sheets"() {
     return { sheets: JSON.parse(need().schSheets(needSch())) as SheetInfo[] };
   },
+  "sharedcopper.scherc.v1.Libraries"() {
+    return JSON.parse(need().schErcLibraryNeeds(needSch(), LIB_ROOT.symbol, LIB_ROOT.footprint));
+  },
   "sharedcopper.scherc.v1.Run"({ models = {} }) {
     return schEdit((c, s) => {
       const dir = c.schProjectDir(s);
@@ -1617,7 +1620,7 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
         return path;
       });
       try {
-        return c.schErcRun(s);
+        return c.schErcRun(s, JSON.stringify({ symbolRoot: LIB_ROOT.symbol, footprintRoot: LIB_ROOT.footprint }));
       } finally {
         // (They can be others by the next time)
         for (const path of paths) c.FS.unlink(path);

@@ -20,7 +20,7 @@ area pcb: board-module-smoke asserts-smoke view3d-smoke view3d pcb-drawing-smoke
 area sch: library-tables-smoke library-tables library-editor-smoke library-editor footprint-editor-smoke footprint-editor browsers library-loop org-libraries project-files other-half sharing follow areas checks sch-history history merge-copy offline touch drawing-sheet-smoke drawing-sheet sch-groups-smoke sch-shapes-smoke sch-commands-smoke sheet-drawing design-blocks-smoke design-blocks project-sync-smoke project-sync-oracle project-sync pin-swap-smoke pin-swap cvpcb-smoke cvpcb sch-decoupling-smoke sch-decoupling fields-table-smoke fields-table sch-symbols-smoke sch-symbols sch-setup-smoke sch-setup sch-find-smoke sch-find sch-exports-smoke sch-exports sch-collab-smoke sch-collab project schview
 area gerber: gerber-smoke gerbers
 area corpus: convert convert-test sch m0 plotrefs
-area service: jobs router metrics loading plugin-smoke plugins simulator-smoke image deploy
+area service: jobs load-errors router metrics catalog themes loading plugin-smoke plugins simulator-smoke image deploy
 
 # app: the viewer in two browsers, a minute: a wasm module that won't start shows here
 always: *-smoke jobs app image deploy
@@ -327,7 +327,8 @@ core-harness/calc/** -> plugins image
 app/test/plugin-panel.mjs -> plugins
 app/test/plugin-design.mjs -> plugins
 app/test/plugin-list.mjs -> plugins
-app/src/unzip.ts -> plugins
+app/test/plugin-python.mjs -> plugins
+app/src/unzip.ts -> plugins library-tables
 server/src/project-plugins.ts -> plugins
 app/test/calculator-engine.mjs -> plugins
 app/public/plugin-box.html -> plugins
@@ -365,7 +366,38 @@ app/src/collab/measure.ts -> measure
 app/src/collab/constraints-panel.ts -> constraints
 app/src/collab/layer-pairs.ts -> layer-pairs
 app/src/collab/inspect-report.ts -> inspect
-app/src/collab/drc-panel.ts -> drc plugins
+app/src/collab/drc-panel.ts -> drc checks plugins
+app/src/schematic/erc-panel.ts -> sch-collab checks plugins
+app/src/collab/auto-check.ts -> checks drc sch-collab
+server/src/checks.ts -> checks
+server/src/fabrication.ts -> checks
+server/test/checks-test.ts -> checks
+app/test/checks.mjs -> checks
+scripts/checks-test.sh -> checks
+app/test/remote-fill.mjs -> remote-fill
+scripts/remote-fill-test.sh -> remote-fill
+app/src/schematic/history.ts -> sch-history
+app/src/collab/history-dock.ts -> compare-file sch-history history project
+app/src/collab/history-subject.ts -> sch-history history
+app/src/collab/history-panel.ts -> compare-file sch-history history merge-copy
+app/src/collab/history-report.ts -> sch-history history merge-copy
+app/test/history.mjs -> history
+scripts/history-test.sh -> history
+server/test/history-bench.ts -> history
+server/test/history-ops.ts -> history
+server/src/derived.ts -> history merge-copy remote-fill
+app/test/step-passed.mjs -> collab decoupling deploy exchange history layout placement project selection viewstate
+app/test/edits-since.mjs -> find-properties board-append board-commands board-moves board-setup board-tables cleanup-teardrops constraints drc generator-edit history import-settings item-properties net-find pcb-drawing place-vias repeat-layout saved-views touch track-via via-stitch zone-manager
+app/test/sch-history.mjs -> sch-history
+scripts/sch-history-test.sh -> sch-history
+app/src/collab/merge-copy.ts -> merge-copy
+server/src/merge.ts -> merge-copy
+server/test/merge-test.ts -> merge-copy
+server/test/merge-files-test.ts -> merge-copy
+server/src/project-json.ts -> merge-copy
+server/src/import.ts -> merge-copy project-files other-half library-tables
+app/test/merge-copy.mjs -> merge-copy
+scripts/merge-copy-test.sh -> merge-copy
 app/src/collab/board-setup*.ts -> board-setup
 app/src/collab/export-report.ts -> pcb-exports
 app/src/collab/fab-outputs.ts -> pcb-exports board-files checks

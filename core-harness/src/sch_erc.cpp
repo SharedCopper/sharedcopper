@@ -271,6 +271,29 @@ void removeMarkers( int aSchHandle, SCHEMATIC& aSch, const std::function<bool( c
 }
 
 
+/// Whether @a aMarker says something about one of @a aSheets, or about what is in it.
+bool isAboutSheets( const SCH_MARKER& aMarker, const std::set<const SCH_SHEET*>& aSheets )
+{
+    const auto item = std::dynamic_pointer_cast<ERC_ITEM>( aMarker.GetRCItem() );
+
+    const auto goesThrough = [&]( const SCH_SHEET_PATH& aPath )
+    {
+        for( unsigned i = 0; i < aPath.size(); ++i )
+        {
+            if( aSheets.contains( aPath.at( i ) ) )
+                return true;
+        }
+
+        return false;
+    };
+
+    return item
+           && ( ( item->IsSheetSpecific() && goesThrough( item->GetSpecificSheetPath() ) )
+                || ( item->MainItemHasSheetPath() && goesThrough( item->GetMainItemSheetPath() ) )
+                || ( item->AuxItemHasSheetPath() && goesThrough( item->GetAuxItemSheetPath() ) ) );
+}
+
+
 /// The markers follow the exclusion set (excluded or not, with its comment).
 void applyExclusionsToMarkers( SCHEMATIC& aSch )
 {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// The plugin of app/test/plugin-list.mjs: it says what is in its package, and uses the person's files and clipboard.
+// The plugin of app/test/plugin-list.mjs: it says what is in its package, uses the person's files and clipboard, and
+// asks a host.
 
 import { button, plugin, text, type App, type Panel, type Refused } from "@sharedcopper/plugin";
 
@@ -33,6 +34,13 @@ plugin({
       button({ label: "Later", onPress: does(() => new Promise((r) => setTimeout(r, 6000)).then(() => app.save("late.csv", "1,2")).then(() => "saved late")) }),
       button({ label: "Bad name", onPress: does(() => app.save("../x.csv", "1,2").then(() => "saved")) }),
       button({ label: "Copy", onPress: does(() => app.copy("copied by a plugin").then(() => "copied")) }),
+      button({
+        label: "Price",
+        onPress: does(async () => {
+          const r = await app.fetch("https://other.example.com/price", { method: "POST", headers: { "content-type": "text/plain" }, body: "4.7k" });
+          return `${r.ok} ${r.status} ${r.headers["content-type"]}: ${r.json<{ of: string }>().of}`;
+        }),
+      }),
     ]);
   },
 });

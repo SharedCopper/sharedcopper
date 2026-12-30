@@ -76,12 +76,17 @@ Follow these steps to bring a KiCad design into SharedCopper, edit it with a tea
 - [Drawing sheet editor](drawing-sheets.md): the border and title block around your boards and schematics.
 - [Schematic and board sync](sync.md): cross-probing, **Update PCB from Schematic** (`F8`), **Update Schematic from
   PCB**, **Assign Footprints**, and placement links across both editors.
+- [Simulator](simulator.md): running a schematic as a circuit, plotting and measuring its signals, tuning values, and
+  simulation models.
 - [Gerber viewer](gerber-viewer.md): looking at Gerber and drill files from any design tool, measuring, comparing two
   versions, and checking a board's files before you order it.
 - [PCB Calculator](pcb-calculator.md): track and via sizes, controlled impedance, resistor dividers, spacing for a
   voltage, and other numbers a board needs.
-- [History](history.md): browsing versions read-only, naming versions, full and partial restore, revert, replay,
-  visual diff comparison, and automatic DRC checks.
+- [Plugins](plugins.md): turning plugins on, installing them, what they can do, and plugins in a project. To make one,
+  see [Writing plugins](writing-plugins.md).
+- [History](history.md): browsing versions read-only, naming versions, what happened to one item, full and partial
+  restore, revert, replay, visual diff comparison, DRC and ERC after history operations, and the fabrication files of
+  named versions.
 - [Git and mirrors](git.md): cloning, pulling, and pushing over HTTPS with API tokens, commit and tag generation,
   two-way mirrors to GitHub or other git hosts, generated README sections, and the `sharedcopper/renders` branch.
 - [AI agents](agents.md): connecting Claude Code or another MCP agent through the browser or with an API token; what

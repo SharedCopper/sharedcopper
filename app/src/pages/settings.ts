@@ -593,7 +593,7 @@ export async function settingsPage(main: HTMLElement, me: Me) {
       {
         id: "plugins",
         title: "Plugins",
-        subtitle: "Extra features for the editors. Plugins are in an editor's More menu, and so are those that a project offers.",
+        subtitle: "Extra tools for the editors. Use them from an editor's More actions menu, where Plugins… also has those that the project offers.",
         icon: "plugin",
         keywords: "plugins extensions add-ons calculator install permissions",
       },
