@@ -260,8 +260,8 @@ Tests: `scripts/project-sync/smoke.sh` with `STEPS=scripts/project-sync/swap` (t
 - [x] Autoroute metrics in the server (2026-12-27; `server/test/metrics-test.ts`, `jobs-test.ts` J10, `router-test.ts` S11
   to S13, `scripts/autoroute-test.sh`)
 - [ ] Scrape, dashboard, and alerts: staged in the ops repo, tested on a throwaway stack. Cameron, 2026-12-28:
-  yes to the push. Its alert token exists. Push it once the ops repo's Cloudflare workflow is on again (paused
-  until about 2026-12-29 4 PM PST): a push before that would skip the alert receiver's half
+  yes to the push. Its alert token exists. Held 2026-12-29: the ops repo's next Cloudflare run would also delete an
+  unrelated old project, which needs Cameron's own yes. Push once that is settled
 - [ ] Calibration on both machines: waiting on the deploy and on Cameron
 - [x] Board rules (2026-12-28; `server/test/router-rules-test.ts`, the wasm core and the real router)
 - [x] Pin swaps (2026-12-28; `scripts/pin-swap-test.sh`, both routers)
