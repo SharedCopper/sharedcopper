@@ -230,7 +230,7 @@ In increments, each its own commit. What is in them comes from reading the code 
 - **9d1, boards, by properties:** Find by Properties and by expression, keep or deselect one kind of what is selected, and Match Properties.
 - **9d2, files between tools:** Compare with File (board, schematic), Specctra DSN export and SES import, Import Netlist, footprint association files (`.cmp`), and the footprint report (`.rpt`).
 - **9d3, libraries:** bulk edit symbol library links, compare a placed symbol or footprint with its library, and pinned libraries.
-- **9d4, small ones:** the ratsnest of the selected parts, Duplicate and Increment on boards, crosshair styles, customizable shortcuts, bus syntax help, and a symbol per variant.
+- **9d4, small ones:** the ratsnest of the selected parts, Duplicate and Increment on boards, crosshair styles, keys for the side bars' controls (`plans/keyboard-shortcuts.md`; it replaces the "customizable shortcuts" that were here), bus syntax help, and a symbol per variant.
 
 Pin and gate swaps belong to the router's thread. Not started without a yes, because they are larger or new surfaces: translations, customizable toolbars, example projects, and a graphical rule editor.
 
@@ -402,6 +402,23 @@ Pin and gate swaps belong to the router's thread. Not started without a yes, bec
 - Filter Selected Items is no dialog either. The inspector counts each kind of what is selected; a click keeps only that kind, and its `×` deselects it. The same for locked items.
 - Match Properties is a tool that stays on, with KiCad's own catalog of what may go where (`tools/match_properties.h`). Each click, and each box, is one undo step. What is copied is the browser's choice, as it is a preference in pcbnew.
 - A property that expressions have no form for is left out when a search becomes an expression, and the panel says which. These are numbers without a unit, optional overrides, custom properties, and yes/no values that some of the items don't have.
+
+### Decisions in 9d2
+
+- **Compare with File…** is one entry in the `⋯` menu for the board and the schematic. What was chosen says which of the two it is about, and a zip can be about both. The history shows the result as it shows a version's comparison, so there is no new surface.
+- The server finds the difference (`DocSession.compareFile()`), as for versions. Items are the same when their ids are. Wires, junctions, and no-connects that only got new ids are matched by place, as imports do.
+- A sheet file is matched by name, then by its own id, which it keeps when it's renamed. A file that is neither is refused, not guessed.
+- Anyone signed in who can view the design can compare. Without an account it's refused, since the server has to read a file of theirs.
+
+### Steps in 9d2
+
+- [x] Compare with File: server, page, guide, a unit test, a browser test (`compare-file`)
+- [ ] Specctra: DSN export, SES import
+- [ ] Import Netlist
+- [ ] Footprint association files (`.cmp`)
+- [ ] Footprint report (`.rpt`)
+- [ ] Gemini review
+- [ ] The gate, merge
 
 ### Steps in 9d1
 

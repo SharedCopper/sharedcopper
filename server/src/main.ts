@@ -1221,6 +1221,20 @@ async function historyApi(
     if (plan.mode !== "merge") return json(res, 200, doc.planHistory(plan));
     return json(res, 200, await planMerge(doc, project ?? doc.id, plan, who.viewer));
   }
+  // Files someone has against the document as it is: multipart, `files` (their names are their paths) or a `zip`
+  if (rest.length === 1 && rest[0] === "compare") {
+    if (req.method !== "POST") return json(res, 405, { error: "method not allowed" });
+    if (accounts && !who.viewer) throw bad(401, "Sign in to compare with a file.");
+    const form = await readForm(req);
+    const zip = form.get("zip");
+    const files = new Map<string, Uint8Array>();
+    for (const [raw, data] of await readFormFiles(form, true)) {
+      const path = cleanPath(raw);
+      if (path) files.set(path, data);
+    }
+    const name = zip instanceof File ? zip.name : files.size === 1 ? [...files.keys()][0].split("/").pop()! : `${files.size} files`;
+    return json(res, 200, doc.compareFile(files, name));
+  }
   if (rest.length === 3 && rest[0] === "plans" && rest[2] === "board") {
     if (req.method !== "GET") return json(res, 405, { error: "method not allowed" });
     const data = doc.planBoard(rest[1]);

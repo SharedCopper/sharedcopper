@@ -61,8 +61,10 @@ import { AUTO_FILL, FILL_AUTHOR, lowerFirst, OWN_SOURCE_WHATS, summaryOf, versio
 import type { DrcJob, Jobs, PcbExportOptions, PcbExportResult, SchematicFiles, SchExportKind, SchExportResult } from "./jobs.ts";
 import { AutorouteCancelled, type BoardSwap, type Router, type SesImport } from "./router/router.ts";
 import { checkpointAtOrBelow, MemoryProjectFileStore, MemoryProposalStore, type DocStorage, type JournalEntry, type ProjectFileStore, type ProposalStore, type StoredProposal, type VersionName } from "./journal.ts";
+import { boardAmong, sheetsAmong } from "./compare-file.ts";
+import { matchByPlace } from "./import.ts";
 import { mergeProjectFile } from "./project-json.ts";
-import { BoardModel, PROJECT_FILE_KIID, PROJECT_PIECE_KIIDS, SchematicModel, LibraryModel, type DocModel, type ItemSummary } from "./model.ts";
+import { BoardModel, decodeSheets, encodeSheets, PROJECT_FILE_KIID, PROJECT_PIECE_KIIDS, SchematicModel, LibraryModel, type DocModel, type ItemSummary } from "./model.ts";
 import type { DeletedItem } from "./trash.ts";
 
 export type { JournalEntry } from "./journal.ts";
@@ -1535,6 +1537,40 @@ export class DocSession {
   restoreOps(target: number): { seq: number; target: number; ops: ApplyOp[] } {
     const p = this.planHistory({ mode: "restore", seq: target });
     return { seq: p.seq, target, ops: p.ops };
+  }
+
+  /**
+   * The document against files someone has (nothing changes): the diff from them to now, as planHistory()'s `compare`
+   * gives it from a version. @a name: what the plan calls them. planBoard() has the document they make.
+   */
+  compareFile(files: Map<string, Uint8Array>, name: string): HistoryPlan {
+    if (this.closed) throw new Error(`${this.id} is closed`);
+    const m = this.model;
+    if (m.kind === "library") throw Object.assign(new Error("Only boards and schematics can be compared with a file."), { status: 400 });
+    const t0 = performance.now();
+    const live = m.kind === "schematic" ? decodeSheets(m.save(this.h)) : null;
+    const data = live ? encodeSheets({ ...live, ...sheetsAmong(files, live, (m as SchematicModel).root) }) : boardAmong(files, this.name).data;
+    let other = 0;
+    try {
+      try {
+        other = m.load(data, this.name, this.proNow);
+        // (as an import does: a copied sheet's items can have the ids of the ones they were copied from)
+        if (live) this.core.schReplaceDuplicateKiids(other);
+      } catch (e) {
+        throw Object.assign(new Error(`KiCad couldn't read ${name}: ${String((e as Error).message ?? e).replace(/^\w+: /, "")}`), { status: 422 });
+      }
+      matchByPlace(m, this.h, other);
+      const kiids = new Set([...m.items(other), ...m.items(this.h)].map((r) => r.kiid));
+      const changed = [...kiids].filter((k) => m.fingerprint(other, k) !== m.fingerprint(this.h, k));
+      const diff = changed.map((k) => diffBetween(m, k, other, this.h));
+      const plan = this.finishPlan({ mode: "compare", file: name, ops: [], diff, conflicts: [], netChanges: [], t0 });
+      this.plans.set(plan.id, { data: m.save(other), at: Date.now() });
+      plan.ms = +(performance.now() - t0).toFixed(1);
+      this.forgetPlans();
+      return plan;
+    } finally {
+      if (other) m.free(other);
+    }
   }
 
   /** The result board of a recent plan (what its group will make), or undefined once forgotten. */

@@ -201,7 +201,7 @@ export class SchematicModel implements DocModel {
   /** The project's files, by path (not its board): as uploaded, or as last imported. */
   private projectFiles: Record<string, Uint8Array>;
   /** The root sheet's path. */
-  private readonly root: string;
+  readonly root: string;
 
   constructor(core: KiCadCore, projectFiles: Record<string, Uint8Array>, root: string) {
     this.core = core;

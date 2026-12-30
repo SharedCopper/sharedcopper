@@ -167,6 +167,35 @@ function opFor(kiid: string, now: State, then: State): ApplyOp | null {
 }
 
 /**
+ * Items only the document @a live has and items only @a target has, of a kind whose place says which item it is, at the
+ * same place: the same item under a new id. The target takes the document's. Returns how many.
+ */
+export function matchByPlace(model: DocModel, live: number, target: number): number {
+  const liveRows = new Map(model.items(live).map((r) => [r.kiid, r]));
+  let matched = 0;
+  const targetRows = model.items(target);
+  const targetIds = new Set(targetRows.map((r) => r.kiid));
+  const key = (r: ItemRow) => `${r.class}|${r.parent ?? ""}|${(r.bbox ?? [r.x, r.y]).join(",")}`;
+  const liveOnly = new Map<string, ItemRow[]>();
+  for (const r of liveRows.values())
+    if (PLACED.has(r.class) && !targetIds.has(r.kiid)) liveOnly.set(key(r), [...(liveOnly.get(key(r)) ?? []), r]);
+  const renames: ApplyOp[][] = [];
+  for (const r of targetRows) {
+    if (!PLACED.has(r.class) || liveRows.has(r.kiid)) continue;
+    const l = liveOnly.get(key(r))?.shift();
+    const st = l && model.stateOf(live, l.kiid);
+    if (!l || !st) continue;
+    renames.push([{ kind: "remove", kiid: r.kiid }, { kind: "add", kiid: l.kiid, state: st.state, ...(st.parent ? { parent: st.parent } : {}) }]);
+  }
+  // All at once, else one by one (the document's id may be taken in the import by another item,
+  // a pin say: that one stays an add and a remove)
+  const apply = (ops: ApplyOp[]) => (JSON.parse(model.apply(target, JSON.stringify(ops), false)) as { ok: boolean }).ok;
+  if (renames.length && apply(renames.flat())) matched = renames.length;
+  else for (const pair of renames) if (apply(pair)) matched++;
+  return matched;
+}
+
+/**
  * The ops that make the document in handle @a live into the one in @a target (both handles of
  * @a model), checked on a copy; @a copyLive makes a fresh copy of @a live (the caller's session
  * knows its project file). Throws an ImportError (422) when the group cannot express the change.
@@ -175,30 +204,7 @@ export function diffDocument(model: DocModel, live: number, target: number, copy
   const rows = new Map<string, ItemRow>();
   const liveRows = new Map(model.items(live).map((r) => [r.kiid, r]));
 
-  // Items only the document has and items only the import has, of a kind whose place says which
-  // item it is, at the same place: the same item under a new id. The target takes the document's.
-  let matched = 0;
-  {
-    const targetRows = model.items(target);
-    const targetIds = new Set(targetRows.map((r) => r.kiid));
-    const key = (r: ItemRow) => `${r.class}|${r.parent ?? ""}|${(r.bbox ?? [r.x, r.y]).join(",")}`;
-    const liveOnly = new Map<string, ItemRow[]>();
-    for (const r of liveRows.values())
-      if (PLACED.has(r.class) && !targetIds.has(r.kiid)) liveOnly.set(key(r), [...(liveOnly.get(key(r)) ?? []), r]);
-    const renames: ApplyOp[][] = [];
-    for (const r of targetRows) {
-      if (!PLACED.has(r.class) || liveRows.has(r.kiid)) continue;
-      const l = liveOnly.get(key(r))?.shift();
-      const st = l && model.stateOf(live, l.kiid);
-      if (!l || !st) continue;
-      renames.push([{ kind: "remove", kiid: r.kiid }, { kind: "add", kiid: l.kiid, state: st.state, ...(st.parent ? { parent: st.parent } : {}) }]);
-    }
-    // All at once, else one by one (the document's id may be taken in the import by another item,
-    // a pin say: that one stays an add and a remove)
-    const apply = (ops: ApplyOp[]) => (JSON.parse(model.apply(target, JSON.stringify(ops), false)) as { ok: boolean }).ok;
-    if (renames.length && apply(renames.flat())) matched = renames.length;
-    else for (const pair of renames) if (apply(pair)) matched++;
-  }
+  const matched = matchByPlace(model, live, target);
   for (const r of model.items(target)) rows.set(r.kiid, r);
   for (const r of liveRows.values()) if (!rows.has(r.kiid)) rows.set(r.kiid, r);
   /** An op the core refused, for the error: the item, as it is now and as imported. */

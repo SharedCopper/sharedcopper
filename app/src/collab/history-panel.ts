@@ -608,7 +608,7 @@ export class HistoryPanel {
       sec.append(el("p", { className: "empty-note" }, "Calculating changes…"));
       return sec;
     }
-    sec.append(el("h3", {}, p.mode === "compare" ? `Changes from version ${p.target} to live` : "What will change"));
+    sec.append(el("h3", {}, p.mode === "compare" ? `Changes from ${p.file ?? `version ${p.target}`} to live` : "What will change"));
     const kinds: [keyof HistoryPlan["counts"], string][] = [
       ["added", "Added"],
       ["removed", "Removed"],
@@ -874,7 +874,7 @@ export class HistoryPanel {
     const v = (seq: number) => `version ${seq}${this.nameOf(seq) ? ` (${this.nameOf(seq)})` : ""}`;
     switch (req.mode) {
       case "compare":
-        return `Changes from ${v(req.seq!)} to live`;
+        return `Changes from ${p.file ?? v(req.seq!)} to live`;
       case "restore":
         return req.area ? `Restore this area to ${v(req.seq!)}?` : req.kiids ? `Restore ${this.only?.kiids === req.kiids ? this.onlyName(this.only) : plural(req.kiids.length, "selected item")} to ${v(req.seq!)}?` : `Restore ${v(req.seq!)}?`;
       case "revert":
@@ -904,7 +904,7 @@ export class HistoryPanel {
       }
       const follows = followsText(p);
       if (!counts.childElementCount && follows) counts.append(el("span", {}, `Only ${follows}`));
-      if (!counts.childElementCount) counts.append(p.mode === "compare" ? `No changes since version ${p.target}` : "Nothing to change");
+      if (!counts.childElementCount) counts.append(p.mode === "compare" ? (p.file ? "No differences" : `No changes since version ${p.target}`) : "Nothing to change");
       const skipped = p.conflicts.filter((c) => !c.taken).length;
       if (skipped) counts.append(el("span", { className: "diff-conflict" }, el("span", { className: "diff-swatch" }), p.mode === "replay" || p.mode === "merge" ? `${skipped === p.conflicts.length ? "" : `${skipped} of `}${plural(p.conflicts.length, "conflict")} kept live` : `${skipped} skipped`));
       if (p.netChanges.length) counts.append(el("span", {}, plural(p.netChanges.length, "net change")));
@@ -1000,6 +1000,11 @@ export class HistoryPanel {
 
   private async fetchPlan(req: PlanRequest) {
     const res = await fetch(`${this.api}/plan`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(req) });
+    return this.answered(res);
+  }
+
+  /** The plan in @a res, or its error thrown. */
+  private async answered(res: Response) {
     const body = (await res.json().catch(() => ({}))) as HistoryPlan & { error?: string };
     if (!res.ok) throw Object.assign(new Error(body.error ?? `HTTP ${res.status}`), { status: res.status });
     return body;
@@ -1008,6 +1013,15 @@ export class HistoryPanel {
   /** This page's own edits have reached the server. */
   sent() {
     return this.deps.session.settled(15_000);
+  }
+
+  /** How the live document differs from @a files (a zip, or files). Nothing is shown. An error with `status` 404: none of them is this document's. */
+  async filePlan(files: File[]) {
+    await this.sent();
+    const form = new FormData();
+    if (files.length === 1 && /\.zip$/i.test(files[0].name)) form.append("zip", files[0]);
+    else for (const f of files) form.append("files", f, f.name);
+    return this.answered(await fetch(`${this.api}/compare`, { method: "POST", body: form }));
   }
 
   /** What the project in repository @a repo (a copy of this one, or what this is a copy of) would bring in. Nothing is shown. */
@@ -1053,9 +1067,9 @@ export class HistoryPanel {
     const lists = diffLists(plan);
     const { subject } = this;
     const comparing = plan.mode === "compare";
-    // Comparing, before is version N, and after the live document, which the canvas shows. Else before is the live
+    // Comparing, before is version N or the file, and after the live document, which the canvas shows. Else before is the live
     // document, and after what the plan makes, which the canvas shows.
-    const other = comparing ? await subject.open(plan.target!) : await subject.openResult(await documentFrom(`${this.api}/plans/${plan.id}/board`));
+    const other = comparing && !plan.file ? await subject.open(plan.target!) : await subject.openResult(await documentFrom(`${this.api}/plans/${plan.id}/board`));
     if (token !== this.token) return void (await subject.close(other));
     const [before, after] = comparing ? [other, subject.live] : [subject.live, other];
     if (subject.shown !== after) await subject.show(after);

@@ -1,8 +1,8 @@
 # History
 
 This page explains how to inspect earlier versions of a schematic or a board in the **History** panel, name versions,
-download the fabrication files of a named version, see what happened to a single item, compare versions visually, restore
-all or part of a version, revert or replay edits, and review the automatic DRC or ERC check that runs after history
+download the fabrication files of a named version, see what happened to a single item, compare versions and files visually,
+restore all or part of a version, revert or replay edits, and review the automatic DRC or ERC check that runs after history
 operations.
 
 ## Opening the History panel
@@ -115,6 +115,21 @@ Open the `⋯` menu on any version row in **History** for three additional opera
 
 If the live design changes while you are reviewing a preview in a way that alters what the operation would do,
 SharedCopper pauses instead of applying blindly, refreshes the preview, and asks you to review again.
+
+## Comparing with a file
+
+To see how the live design differs from a file you have, such as a board someone sent back or an older copy of the project,
+open the `⋯` (**More actions**) menu in the toolbar and click **Compare with File…**. Choose one of these:
+
+- A `.kicad_pcb` file.
+- One or more `.kicad_sch` files. Each one is compared with the sheet of the same name, or with the sheet it was before
+  someone renamed it. Sheets you don't choose count as unchanged.
+- A `.zip` of the whole project. If the board and the schematic both differ, both open side by side.
+
+The canvas shows the live design with the changes since the file: **added** items aren't in the file, and **removed** items
+are only in the file. Only you see the comparison, and the file isn't kept. Click **Back to live** or press `Esc` to exit.
+
+To bring the file's changes into the project instead, use [Update Files](projects.md#updating-files-edited-in-desktop-kicad).
 
 ## Visual diff preview, DRC, and ERC
 

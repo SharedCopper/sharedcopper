@@ -400,6 +400,8 @@ export interface HistoryPlan {
   seq: number;
   /** The version restored or compared, or the one reverted. */
   target?: number;
+  /** Compared with files instead of a version (POST .../history/compare): what they are called. */
+  file?: string;
   seqs?: number[];
   /** What the group names as its source (absent for compare). */
   source?: OpSource;

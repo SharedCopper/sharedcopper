@@ -46,6 +46,7 @@ import { icon } from "./icons";
 import type { Me } from "./account-types";
 import { resolveName } from "./collab/identity";
 import { HistoryDock } from "./collab/history-dock";
+import { CompareFile } from "./collab/compare-file";
 import { MergeCopy } from "./collab/merge-copy";
 import { startCollab, type CollabPage } from "./collab/ui";
 import { libraryOrg, libraryPagesOf, PageLibraries } from "./libraries";
@@ -125,6 +126,7 @@ const views = new Views();
 const historyDock = new HistoryDock(views, (of, seq) =>
   repoInfo && signedInMe?.user ? `/new?copy=${encodeURIComponent(repoInfo.path)}&at=${of === "sch" ? "schematic" : "board"}:${seq}` : null,
 );
+const compareFile = new CompareFile({ history: historyDock, views, status });
 /** Changes between a copy and what it was made from (the document menu's entries, and ?merge=). */
 const mergeCopy = new MergeCopy({
   history: historyDock,
@@ -1418,6 +1420,7 @@ function openDocMenu() {
         ...(updateFilesDialog ? [{ id: "update-files", label: "Update Files…" }] : []),
         ...(addSchematicDialog ? [{ id: "add-schematic", label: "Add a Schematic…" }] : []),
         ...(repoInfo && signedInMe?.user ? [{ id: "copy", label: "Make a Copy" }] : []),
+        ...(historyDock.panels.size ? [{ id: "compare-file", label: "Compare with File…" }] : []),
         ...mergeCopy.menu(),
         ...(dialog ? [{ id: "delete", label: `Delete ${dialog.kind}…`, danger: true, icon: "trash" as const }] : []),
       ],
@@ -1451,6 +1454,7 @@ function openDocMenu() {
       else if (id === "project-files" && repoInfo) location.href = `${repoInfo.url}/-/files`;
       else if (id === "repo-settings" && repoInfo) location.href = `${repoInfo.url}/-/settings`;
       else if (id === "copy" && repoInfo) location.href = `/new?copy=${encodeURIComponent(repoInfo.path)}`;
+      else if (id === "compare-file") compareFile.choose();
       else if (id.startsWith("merge:") && repoInfo) void mergeCopy.choose(id, repoInfo.path);
       else if (id === "project-file") projectFileDownload?.();
       else if (id === "symbol-libraries") manageLibraries?.("symbol");
