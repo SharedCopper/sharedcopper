@@ -314,6 +314,9 @@ app/plugin-bundles.ts -> plugins
 core-harness/calc/** -> plugins image
 app/test/plugin-panel.mjs -> plugins
 app/test/plugin-design.mjs -> plugins
+app/test/plugin-list.mjs -> plugins
+app/src/unzip.ts -> plugins
+server/src/project-plugins.ts -> plugins
 app/test/calculator-engine.mjs -> plugins
 app/public/plugin-box.html -> plugins
 app/src/touch.ts -> touch

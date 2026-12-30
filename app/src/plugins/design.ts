@@ -14,7 +14,6 @@ import type { PluginAnswer, PluginFindings } from "../protocol";
 import { Refusal } from "./host";
 import type { LayerPlace, PaintSheets } from "./layers";
 import { LIMITS } from "./limits";
-import type { Manifest } from "./manifest";
 import { readFindings } from "./marks";
 
 /** A document that is open on the page. */
@@ -38,6 +37,8 @@ export interface Designs {
   /** Hears when the canvases on screen are others. */
   onView(heard: () => void): void;
   say(text: string): void;
+  /** Once the page's documents are open, or can't be. */
+  opened(): Promise<unknown>;
 }
 
 /** Nothing written for this long: what is held for review becomes a proposal, ms. */
@@ -78,7 +79,7 @@ export class DesignAccess {
   /** @a mayWrite: the person allowed it. @a more: asks the person whether it may go on. */
   constructor(
     private readonly page: Designs,
-    private readonly plugin: Pick<Manifest, "identifier" | "name">,
+    private readonly plugin: { key: string; name: string },
     private readonly mayWrite: boolean,
     private readonly more: (changed: number) => Promise<boolean>,
   ) {
@@ -125,7 +126,7 @@ export class DesignAccess {
     }
     const design = this.document(f.document);
     const findings = f.findings.map(({ at, ...rest }) => ({ ...rest, ...(at ? { x: at[0], y: at[1] } : {}) }));
-    await design.found({ plugin: this.plugin.identifier, name: this.name, findings }, this.asked);
+    await design.found({ plugin: this.plugin.key, name: this.name, findings }, this.asked);
     this.asked &&= !findings.length;
   }
 
@@ -184,7 +185,7 @@ export class DesignAccess {
       return this.page.core.request("sharedcopper.plugin.v1.Request", {
         document: design.kind,
         request,
-        ask: { client: this.client, write: this.mayWrite && !why, why, hold: review, moving, selection: design.selection(), sheet: design.sheet?.(), plugin: this.plugin.identifier, name: this.name },
+        ask: { client: this.client, write: this.mayWrite && !why, why, hold: review, moving, selection: design.selection(), sheet: design.sheet?.(), plugin: this.plugin.key, name: this.name },
       });
     };
     this.used = true;

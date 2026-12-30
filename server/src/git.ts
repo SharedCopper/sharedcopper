@@ -122,6 +122,8 @@ const blobId = (data: Uint8Array) => createHash("sha1").update(`blob ${data.leng
 export interface OtherFile {
   path: string;
   bytes: number;
+  /** git's id for its contents. */
+  blob: string;
   /** Not a regular file: a symbolic link, or another repository (a submodule). */
   special?: "link" | "submodule";
 }
@@ -854,10 +856,10 @@ export class FileGitBridge implements GitBridge {
     const out = (await this.inRepo(repo, ["ls-tree", "-r", "-l", "-z", "--full-tree", last.sha])).stdout.toString("utf8");
     const files: OtherFile[] = [];
     for (const line of out.split("\0")) {
-      const m = /^(\d+) \w+ [0-9a-f]+ +(\d+|-)\t([^]*)$/.exec(line);
-      if (!m || ours(m[3]) || HIDDEN.test(m[3])) continue;
+      const m = /^(\d+) \w+ ([0-9a-f]+) +(\d+|-)\t([^]*)$/.exec(line);
+      if (!m || ours(m[4]) || HIDDEN.test(m[4])) continue;
       const special = m[1] === "120000" ? "link" : m[1] === "160000" ? "submodule" : null;
-      files.push({ path: m[3], bytes: Number(m[2]) || 0, ...(special ? { special } : {}) });
+      files.push({ path: m[4], bytes: Number(m[3]) || 0, blob: m[2], ...(special ? { special } : {}) });
     }
     return files;
   }

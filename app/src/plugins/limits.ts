@@ -27,6 +27,10 @@ export const LIMITS = {
   findings: 2_000,
   /** Its panels at once. */
   panels: 8,
+  /** Its package: the zip it comes in, and what is in it, bytes and files. */
+  zipBytes: 20 * 1024 * 1024,
+  packageBytes: 60 * 1024 * 1024,
+  packageFiles: 2_000,
   /** What it keeps in the browser for a person, bytes (a text's characters count as two). */
   keptBytes: 1024 * 1024,
 };

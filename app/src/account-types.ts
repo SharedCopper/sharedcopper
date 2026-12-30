@@ -38,6 +38,20 @@ export interface ProjectFiles {
   }[];
 }
 
+/** GET /api/projects/<id>/plugins: the plugins that the project offers (server/src/project-plugins.ts). */
+export interface ProjectPlugins {
+  plugins: {
+    /** Its folder's path: "plugins/<name>/". */
+    folder: string;
+    /** Its plugin.json. */
+    manifest: string;
+    /** Its files, by their paths in the folder. */
+    files: string[];
+    /** What is in them, in one text (app/src/plugins/package.ts versionOf()). */
+    version: string;
+  }[];
+}
+
 /** An org as the signed-in user sees it in their list. */
 export interface OrgSummary {
   id: string;

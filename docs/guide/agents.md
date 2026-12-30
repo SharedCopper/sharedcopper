@@ -117,7 +117,8 @@ Only editors and owners can accept or reject. Everyone who can see the board see
 
 ## Require review
 
-Turn on **Agents' edits wait for review** to hold every edit an agent makes for review, whatever the agent asks for.
+Turn on **Agents' and plugins' edits wait for review** to hold every edit an agent makes for review, whatever the agent
+asks for. What a plugin changes on a board waits too, and it can't change a schematic then.
 You can turn it on for:
 
 - **An organization**: on `/<org>`, under **Organization settings** (owners).

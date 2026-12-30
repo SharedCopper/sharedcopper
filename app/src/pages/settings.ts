@@ -42,6 +42,8 @@ import {
   unwrap,
   type SettingsNavGroup,
 } from "./ui";
+import { PluginList } from "../plugins/list";
+import { PluginsView } from "../plugins/manage";
 import { usageCard } from "./usage";
 
 interface Passkey {
@@ -109,6 +111,7 @@ export async function settingsPage(main: HTMLElement, me: Me) {
       heading: "Workspace",
       items: [
         { id: "organizations", label: "Organizations", icon: "org", badge: invitesBadge },
+        { id: "plugins", label: "Plugins", icon: "plugin" },
         ...(own ? [{ id: "usage", label: "Usage & quotas", icon: "gauge" as const }] : []),
         ...(assistant.on ? [{ id: "assistant", label: "Assistant", icon: "sparkles" as const }] : []),
       ],
@@ -579,6 +582,25 @@ export async function settingsPage(main: HTMLElement, me: Me) {
     ),
   );
   if (location.hash === "#new-org") orgName.input.focus();
+
+  // ---- Plugins (a project's are in its editor)
+  const plugins = new PluginList(
+    () => user.id,
+    () => null,
+  );
+  content.append(
+    sectionCard(
+      {
+        id: "plugins",
+        title: "Plugins",
+        subtitle: "Extra features for the editors. Plugins are in an editor's More menu, and so are those that a project offers.",
+        icon: "plugin",
+        keywords: "plugins extensions add-ons calculator install permissions",
+      },
+      new PluginsView(plugins).el,
+    ),
+  );
+  void plugins.load();
 
   // ---- Usage: the quotas of the user's own org
   if (own) {

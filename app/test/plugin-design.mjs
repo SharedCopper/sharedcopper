@@ -60,7 +60,7 @@ async function open(name, o = {}) {
 const show = (p, view) => p.page.click(`#view-switch [data-mode="${view}"]`);
 const ALL = ["design:read", "design:write"];
 const start = (p, action, { permissions = ALL, id = "test.design" } = {}) =>
-  ev(p, ([action, script, permissions, id]) => void window.sharedcopper.plugins.run({ manifest: { identifier: id, name: "Test Plugin", description: "", runtime: "web", main: "main.js", permissions, actions: [], checks: [] }, allowed: permissions, script: async () => script }, action), [action, script, permissions, id]);
+  ev(p, ([action, script, permissions, id]) => void window.sharedcopper.plugins.run({ key: id, version: "1", manifest: { identifier: id, name: "Test Plugin", description: "", runtime: "web", main: "main.js", permissions, actions: [], checks: [] }, allowed: permissions, script: async () => script }, action), [action, script, permissions, id]);
 const saying = (p) => ev(p, () => document.querySelector(".plugin-panel .pv-text")?.textContent ?? "");
 const said = async (p, action, before, ms = 40000) => {
   const t = await until(async () => {
@@ -470,13 +470,13 @@ try {
   }
 
   if (runs("G13")) {
-    await ev(alice, (script) => {
+    await ev(alice, async (script) => {
       const action = (identifier, name, scope) => ({ identifier, name, description: name, scopes: [scope] });
-      window.sharedcopper.plugins.ours.push({
-        manifest: { identifier: "test.checks", name: "Test Checks", description: "", runtime: "web", main: "main.js", permissions: ["design:read"], actions: [action("check", "Check", "pcb"), action("checkSheet", "Check Sheet", "schematic")], checks: ["check", "checkSheet"] },
-        allowed: ["design:read"],
-        script: async () => script,
-      });
+      const { list } = window.sharedcopper.plugins;
+      const manifest = { identifier: "test.checks", name: "Test Checks", description: "Checks", runtime: { type: "web" }, actions: [action("check", "Check", "pcb"), action("checkSheet", "Check Sheet", "schematic")] };
+      const own = { main: "main.js", permissions: ["design:read"], checks: ["check", "checkSheet"] };
+      const files = { "plugin.json": JSON.stringify({ ...manifest, sharedcopper: own }), "main.js": script };
+      await list.turn(await list.install({ manifest: { ...manifest, ...own }, version: "1", files: new Map(Object.entries(files).map(([path, t]) => [path, new TextEncoder().encode(t)])) }), true);
       window.windows = 0;
       new MutationObserver((l) => (window.windows += l.flatMap((m) => [...m.addedNodes]).filter((n) => n.classList?.contains("plugin-panel")).length)).observe(document.body, { childList: true, subtree: true });
     }, script);

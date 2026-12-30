@@ -143,6 +143,7 @@
 // new project, empty (new-project.ts) or from one of KiCad's templates (templates.ts)); GET /api/projects/<id> (info);
 // GET /api/projects/<id>/files (what the repository has now); GET /api/projects/<id>/files/<path> (a file as uploaded or last imported);
 // POST /api/projects/<id>/board (an empty board for a project without one: 201 {board, import}; 409 if it has one);
+// GET /api/projects/<id>/plugins (those that the project offers, project-plugins.ts), .../plugins/<folder>/<path> (a file of one);
 // POST /api/projects/<id>/files (B3a: import changed files; multipart: zip, or files (+ paths); base, source,
 // author, force, dryRun, remove; see docs/deploy.md); GET /api/projects/<id>/imports (the import log);
 // GET /api/projects/<id>/imports/blobs/<sha256> (a file version an import recorded);
@@ -216,6 +217,7 @@ import { Catalog, CatalogModels, catalogRoute, KICAD_CATALOG } from "./catalog.t
 import { libraryDocId, libraryOf, ownedLibraryDocId, parseLibraryDoc, parseOwnedLibraryDoc, type OwnerKind } from "./library-docs.ts";
 import { OwnedLibraries } from "./owned-libs.ts";
 import { OwnedLibraryDocs, type OwnedLibraryDocsOptions } from "./owned-library-docs.ts";
+import { PLUGINS_DIR, projectPlugins } from "./project-plugins.ts";
 import { cleanPath, isModelFile, isProjectPath, kindOf, MAX_MODEL_BYTES, SCH_DOC_PREFIX, selectProject, type ProjectMeta } from "./projects.ts";
 import { AccountsDb, agentIdentity, type Repo } from "./accounts-db.ts";
 import type { CopiedFrom } from "./db/schema.ts";
@@ -2245,6 +2247,21 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
       // A repo's data: class `public` when the repo can be read signed out (the same bytes for everyone)
       ...(await dataHeaders(repo)),
     });
+    return res.end(data);
+  }
+
+  if (what === "plugins") {
+    // The plugins that the project offers (project-plugins.ts), and their files
+    const read = async (path: string) => (await gitBridge?.file(id, `refs/heads/${GIT_BRANCH}`, path))?.bytes ?? null;
+    const headers = { ...isolation, ...(await dataHeaders(repo)) };
+    if (parts.length === 4) {
+      const found = await projectPlugins(gitBridge ? await gitBridge.otherFiles(id) : [], read);
+      res.writeHead(200, { ...headers, "Content-Type": "application/json" });
+      return res.end(JSON.stringify(found));
+    }
+    const data = await read(`${PLUGINS_DIR}${parts.slice(4).join("/")}`);
+    if (!data) return json(res, 404, { error: "no such file in the project's plugins" });
+    res.writeHead(200, { ...headers, "Content-Type": "application/octet-stream", "Content-Length": String(data.length) });
     return res.end(data);
   }
 

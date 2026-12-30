@@ -130,6 +130,16 @@ The numbers are first guesses, all in one table in the code. A first-party plugi
 - **What a plugin finds are KiCad's own generic markers** (`DRCE_GENERIC_*`, `ERCE_GENERIC_*`), so excluding, going to, saving in a report, and KiCad's `InjectDrcError` need nothing new. They are in the DRC and ERC panels with "Found by" and the plugin's name, and have none of the severity menu, which is about KiCad's own checks. Findings replace the last ones of the same plugin. They are only on this person's page, as a DRC run in the browser is; an exclusion is the project's and holds for everyone who runs the plugin.
 - **`checks` in the manifest** names the actions that run along with DRC or ERC, by their scope, without a window. That is only for plugins that the person turned on.
 
+## The list, installing, and a project's plugins (step e): what was decided, 2026-12-30
+
+- **One view, in two places:** a dialog from the editors' menu ("Plugins…"), and a section of the account's settings. Three groups: what the open project offers, what the person installed, and what comes with the app. The switch of an unchecked plugin opens a question in its row, with what it may do, what follows from that ("So it can send your design to …"), and that nobody has checked it. Cancel has the focus.
+- **Installing is per browser:** a zip or a folder, chosen or dropped, kept in IndexedDB for the person who is signed in. It isn't on the server, so there is nothing for others to find and nothing to moderate. A zip is unpacked by our own reader, which stops at the limits whatever the zip says of itself.
+- **What was turned on is that content**, by a SHA-256 over all of its files, with those permissions. The person's own update stays on when it asks for nothing more. **A project's plugin that somebody changed is off until the person turns it on again**, even if it asks for nothing more: it is another person's change, and the plugin runs with this person's access.
+- **A project's plugins are folders in its repository**, `plugins/<identifier>/`, so they have a history, they come along with a copy or a push, and the project's own access decides who can add them. The server lists them (`server/src/project-plugins.ts`) and gives out their files; the page checks the files against the listed hash before it runs any. One in the project goes before the same one of the person's own.
+- **A plugin that ran when the page died is off afterwards**, and the page says so. The page notes what runs in the tab's own storage and takes the note away when it ends as it should, or goes out of sight (a phone may end it there for its own reasons).
+- **Files and the clipboard only just after a press**: opening, saving, and copying are refused when the person hasn't pressed or typed anything in the last few seconds, which is the browser's own rule.
+- **In the split view the menu has the commands for everything in sight**, not only for the half that was clicked last.
+
 ## The manifest
 
 It is KiCad's own `plugin.json` (`api/schemas/api.v1.schema.json` there), so KiCad's plugins need no second one. Ours have the runtime `web`, and what they need under a key of our own:
@@ -154,7 +164,7 @@ A `net:` permission names one public host: no wildcard, port, or address. Reques
 - **First:** ours, listed in the Plugins view, off until turned on (except the calculator, which is on).
 - **Then:** a file or a folder that a person installs for themselves. This is for people who write plugins, and the page says that nobody has checked it.
 - **Then:** a project can name the plugins it uses, so everyone in it is offered them. Each person still turns them on.
-- **From KiCad's catalog:** only what was tried here and works. Its themes and libraries need no code.
+- **Later:** KiCad's plugin catalog, showing only what can run here. Its themes and libraries need no code, so they come first.
 - A version is fixed by its content's hash. What an update does is under step e above.
 
 ## On a server
@@ -167,7 +177,7 @@ Some plugins can't run in a browser: those with native code, those that start ot
 - [x] b. Commands, panels, plots, and kept data; the TypeScript package (`plugins/api`); the PCB Calculator on it (`plugins/calculator`). Tests: `app/test/plugin-panel.mjs`, `app/test/calculator-engine.mjs`, and three unit test files. Reviewed with Gemini, nearly all of it taken; the guide's page is `docs/guide/pcb-calculator.md`. Progress comes with the first plugin that needs it (the simulator)
 - [x] c. The design API: KiCad's handlers in the core, commits as ops, and the review setting. Tests: `core-harness/test/plugin-smoke.mjs` (gate step `plugin-smoke`) and `app/test/plugin-design.mjs` (in the step `plugins`)
 - [x] d. Layers over the canvas and the 3D view; checks that land in the violations panels. Tests: `plugin-smoke`, G10 to G13 of `app/test/plugin-design.mjs`, and `app/test/unit/plugin-marks.test.ts`
-- [ ] e. Installing from a file, the Plugins page, and a project's plugins
+- [x] e. Installing from a file, the Plugins view, and a project's plugins. Tests: `app/test/plugin-list.mjs` (in the step `plugins`) and `app/test/unit/plugin-package.test.ts`
 - [ ] f. Python: Pyodide in the box, `kicad-python` unchanged, tried on real plugins from KiCad's catalog
 - [ ] g. The simulator (M15)
 - [ ] h. KiCad's catalog: themes and libraries first, then plugins that can run here

@@ -315,14 +315,14 @@ export async function repoSettingsPage(main: HTMLElement, me: Me, repoPath: stri
     repo.settings.agentReview === "review",
     repo.agentReviewInherited,
     async (on) => void (await patch({ settings: { agentReview: on ? "review" : null } })),
-    "An agent's change (over MCP, with an API token) to this repository becomes a proposal that an editor accepts or rejects in the board editor.",
+    "A change to this repository by an agent (over MCP, with an API token) or a plugin becomes a proposal that an editor accepts or rejects in the board editor.",
   );
   content.append(
     sectionCard(
       {
         id: "agents",
         title: "AI agents",
-        subtitle: "Review policy for MCP agents editing this repository.",
+        subtitle: "Whether what agents and plugins change in this repository waits for review.",
         icon: "bot",
         badge: repo.settings.agentReview === "review" || repo.agentReviewInherited.length ? h("span", { className: "status-pill ok", text: "Review on" }) : null,
         keywords: "agent mcp proposal review ai automation",

@@ -90,6 +90,13 @@ export interface App {
   keep(key: string, value: unknown): Promise<void>;
   /** A file of the plugin's own package. */
   file(path: string): Promise<Uint8Array<ArrayBuffer>>;
+  /** A file that the person chooses (@a accept: endings, such as ".csv"); null: none. Needs the permission "files", and only
+   *  right after something they pressed, as the next two do. */
+  open(accept?: string[]): Promise<{ name: string; data: Uint8Array<ArrayBuffer> } | null>;
+  /** Save @a data as a file in the person's downloads. */
+  save(name: string, data: Uint8Array | string): Promise<void>;
+  /** Copy @a text. Needs the permission "clipboard". */
+  copy(text: string): Promise<void>;
 }
 
 interface Open {
@@ -160,6 +167,12 @@ const app: App = {
   recall: async <T>(key: string) => JSON.parse((await ask("keep.get", { key })).body ?? "null") as T | null,
   keep: (key, value) => ask("keep.set", { key, value }).then(() => undefined),
   file: async (path) => (await ask("package.read", { path })).data!,
+  async open(accept = []) {
+    const { body, data } = await ask("file.open", { accept });
+    return data ? { ...(JSON.parse(body!) as { name: string }), data } : null;
+  },
+  save: (name, data) => ask("file.save", { name }, typeof data === "string" ? new TextEncoder().encode(data) : data).then(() => undefined),
+  copy: (text) => ask("clipboard.write", { text }).then(() => undefined),
 };
 
 /** What the plugin does for each of its actions (plugin.json, "actions"), by the action's entry point. */

@@ -1032,10 +1032,27 @@ const designs: Designs = {
   },
   onView: (heard) => views.onChange(heard),
   say: status,
+  opened: () => opening,
 };
+/** Done once the page's documents are open, or can't be. */
+let opening: Promise<unknown> = Promise.resolve();
 /** What plugins have on the board, for the 3D view. */
 let sheets3d: PaintSheets | null = null;
-const plugins = new Plugins(() => signedInMe?.user?.id ?? "", designs);
+const plugins = new Plugins(
+  () => signedInMe?.user?.id ?? "",
+  () => (feedbackProject ? { id: feedbackProject.id, write: !(project?.session ?? boardSession)?.readOnly } : null),
+  designs,
+);
+/** The dialog with all plugins, and what each may do. */
+async function openPlugins() {
+  try {
+    const { openPluginsDialog } = await import("./plugins/manage");
+    openPluginsDialog(plugins.list);
+  } catch (e) {
+    status(`Plugins didn't open: ${(e as Error).message}`);
+  }
+}
+const loadPlugins = () => void plugins.load().catch((e) => console.error("plugins:", e));
 /** The live board's session, and the page's project (for feedback's details). */
 let boardSession: CollabSession | null = null;
 let boardDesign: Omit<OpenDesign, "kind" | "session" | "stage"> | null = null;
@@ -1325,6 +1342,7 @@ async function startBoard(projectInfo: ProjectInfo | null) {
     return;
   }
   feedbackProject = info;
+  loadPlugins();
   const board: BoardSide = {
     view: api.view,
     select: (kiids) => api.select(kiids),
@@ -1463,7 +1481,7 @@ function openDocMenu() {
       [
         ...areas.menu(),
       ],
-      plugins.menu(views.active === "sch" ? "schematic" : "pcb"),
+      [...plugins.menu([...(views.shows("board") || views.shows("3d") ? ["pcb"] : []), ...(views.shows("sch") ? ["schematic"] : [])]), { id: "plugins", label: "Plugins…" }],
       [
         ...(shareDialog ? [{ id: "share", label: "Share & access…" }] : []),
         ...(repoInfo?.projects.length ? [{ id: "project-files", label: "Project Files" }] : []),
@@ -1486,6 +1504,7 @@ function openDocMenu() {
       if (id === "board-setup") void boardSetup?.show();
       else if (id.startsWith("area:")) void areas.choose(id);
       else if (id.startsWith("plugin:")) plugins.choose(id);
+      else if (id === "plugins") void openPlugins();
       else if (id === "page-settings") void pageSettings?.open();
       else if (id === "find") boardFind?.show();
       else if (id === "net-inspector") void netInspector?.show();
@@ -1543,6 +1562,7 @@ docMenuBtn.addEventListener("keydown", (e) => {
 async function startProject(id: string) {
   const info = await fetchJson<ProjectInfo>(`/api/projects/${encodeURIComponent(id)}`);
   feedbackProject = info;
+  loadPlugins();
   loading?.details({ ...info, name: info.title || info.name, parts: projectParts(info) });
   offerDelete(projectTarget(info));
   manageLibraries = (kind) => void project?.manageLibraries(kind);
@@ -1571,8 +1591,7 @@ async function startProject(id: string) {
 }
 
 if (repoPage || docParam) {
-  const opened = () => void (repoInfo && mergeCopy.opened(repoInfo.path));
-  void pageTarget.then(
+  opening = pageTarget.then(
     (target) => {
       if (target?.kind === "project") return startProject(target.id).then(opened).catch((err) => failed(err, "Failed to load project"));
       params.set("doc", target!.id);
@@ -1689,6 +1708,7 @@ setFeedbackPage({
 loadMe().then(
   (me) => {
     signedInMe = me;
+    loadPlugins();
     editorFeedbackButton(!!me?.user);
     renderPopoverLinks();
   },

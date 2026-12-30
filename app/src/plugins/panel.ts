@@ -19,7 +19,7 @@ interface Remembered {
 }
 
 export interface PanelOptions {
-  plugin: { identifier: string; name: string };
+  plugin: { key: string; name: string };
   onInput(m: PanelInput): void;
   /** The person closed it. */
   onClose(): void;
@@ -204,7 +204,7 @@ export class PluginPanel {
   // ---- Its place
 
   private get key() {
-    return `sharedcopper-plugin-panel:${this.o.plugin.identifier}:${this.id}`;
+    return `sharedcopper-plugin-panel:${this.o.plugin.key}:${this.id}`;
   }
 
   private recall() {

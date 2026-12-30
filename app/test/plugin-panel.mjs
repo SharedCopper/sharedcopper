@@ -90,7 +90,7 @@ const START = `let port, n = 0; const waiting = new Map();
 /** Run a plugin of @a script. */
 let plugins = 0;
 const plugin = (p, script, id = `test.plugin${++plugins}`, name = "Test Plugin") =>
-  ev(p, ([script, id, name]) => void window.sharedcopper.plugins.run({ manifest: { identifier: id, name, description: "", runtime: "web", main: "main.js", permissions: [], actions: [] }, allowed: [], script: async () => script, file: async () => { throw new Error("none"); } }, "go"), [START + script, id, name]);
+  ev(p, ([script, id, name]) => void window.sharedcopper.plugins.run({ key: id, version: "1", manifest: { identifier: id, name, description: "", runtime: "web", main: "main.js", permissions: [], actions: [] }, allowed: [], script: async () => script, file: async () => { throw new Error("none"); } }, "go"), [START + script, id, name]);
 const panels = (p) => p.page.locator(PANEL).count();
 const text = (p) => p.page.locator(PANEL).last().innerText();
 

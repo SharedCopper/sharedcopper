@@ -7,11 +7,12 @@ import { DesignAccess, type Designs } from "./design";
 import { PluginHost, Refusal, type Method } from "./host";
 import type { Kept } from "./keep";
 import { Layers } from "./layers";
+import { copyText, openFile, saveFile } from "./files";
 import { LIMITS } from "./limits";
 import { readLayer } from "./marks";
 import { netFetch } from "./net";
 import { PluginPanel } from "./panel";
-import type { Installed } from "./plugins";
+import type { Installed } from "./list";
 import { readPanel } from "./view";
 
 /** A plugin without a panel or a layer is let go after this long, ms (it may be about to open one). */
@@ -70,7 +71,7 @@ export class Running {
     this.plugin = plugin;
     const { manifest, allowed } = plugin;
     const mayWrite = [manifest.permissions, allowed].every((all) => all.includes("design:write"));
-    this.design = new DesignAccess(page, manifest, mayWrite, (changed) => this.goOn(changed));
+    this.design = new DesignAccess(page, { key: plugin.key, name: manifest.name }, mayWrite, (changed) => this.goOn(changed));
     this.layers = layersOf(page);
     this.owner = {
       name: manifest.name,
@@ -86,7 +87,7 @@ export class Running {
 
   private window(): PluginPanel {
     const panel: PluginPanel = new PluginPanel({
-      plugin: this.plugin.manifest,
+      plugin: { key: this.plugin.key, name: this.plugin.manifest.name },
       onInput: (m) => this.started?.event("panel.input", m),
       onClose: () => {
         if (panel === this.first || this.over) return this.end();
@@ -152,6 +153,9 @@ export class Running {
       },
       "findings.show": { needs: read, run: (body) => this.design.found(body).then(() => void (this.elsewhere = true)) },
       "design.request": { needs: read, run: async (_, data, signal) => ({ data: await this.design.request(data, signal) }) },
+      "file.open": { needs: () => "files", run: openFile },
+      "file.save": { needs: () => "files", run: saveFile },
+      "clipboard.write": { needs: () => "clipboard", run: copyText },
       "package.read": { needs: free, run: async (body) => ({ data: await this.plugin.file(wanted(body, "path", 500)) }) },
     };
     const host = new PluginHost({

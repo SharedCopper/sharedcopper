@@ -1,0 +1,296 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later
+ *
+ * The Plugins view (manage.ts), in the editors' dialog and in the account's settings: it goes by the colors that both
+ * pages have, and sets the rest itself.
+ */
+
+.plugins-dialog {
+  width: min(620px, calc(100vw - 24px));
+  max-height: min(760px, calc(100dvh - 24px));
+  overflow: auto;
+}
+
+.plugins-view {
+  display: grid;
+  gap: 14px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.plugins-view :is(p, ul, h4) {
+  margin: 0;
+}
+
+.plugins-rows,
+.plugins-rows > section {
+  display: grid;
+  gap: 8px;
+}
+
+.plugins-rows {
+  gap: 16px;
+}
+
+.plugins-rows h4 {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.plugins-rows section > ul {
+  display: grid;
+  gap: 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.plugin-row {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.plugin-row-top {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: start;
+  gap: 12px;
+}
+
+.plugin-row-icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--muted) 12%, transparent);
+}
+
+.plugin-row.is-on .plugin-row-icon {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.plugin-row-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.plugin-row-text b {
+  font-weight: 600;
+}
+
+.plugin-row-may {
+  color: var(--muted);
+}
+
+.plugin-row-note,
+.plugin-ask-warning svg {
+  color: var(--warn, #a86500);
+}
+
+.plugins-view .plugin-switch {
+  position: relative;
+  flex: none;
+  width: 38px;
+  height: 22px;
+  min-height: 0;
+  margin-top: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--muted) 45%, var(--panel));
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+/* (A finger's reach) */
+.plugins-view .plugin-switch::before {
+  content: "";
+  position: absolute;
+  inset: -11px -8px;
+}
+
+.plugins-view .plugin-switch span {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.15s;
+}
+
+.plugins-view .plugin-switch[aria-checked="true"] {
+  background: var(--accent-fill);
+}
+
+.plugins-view .plugin-switch[aria-checked="true"] span {
+  transform: translateX(16px);
+}
+
+.plugins-view button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.plugin-ask {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--muted) 9%, transparent);
+}
+
+.plugin-ask ul {
+  display: grid;
+  gap: 4px;
+  padding-left: 18px;
+}
+
+.plugin-ask-warning {
+  display: flex;
+  gap: 8px;
+}
+
+.plugin-ask-warning svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.plugin-ask-buttons,
+.plugins-install-buttons,
+.plugin-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.plugin-ask-buttons {
+  justify-content: flex-end;
+}
+
+.plugins-view :is(.plugin-ask-buttons, .plugins-install-buttons, .confirm-buttons) button {
+  min-height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.plugins-view .plugin-ask-buttons .is-primary {
+  border-color: transparent;
+  background: var(--accent-fill);
+  color: #fff;
+}
+
+.plugins-view .confirm-buttons .danger-btn {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
+  color: var(--danger);
+}
+
+.plugins-view .plugin-link {
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.plugins-view .plugin-link:hover {
+  color: var(--text);
+}
+
+.plugin-row-actions {
+  gap: 4px 16px;
+  padding-left: 44px;
+}
+
+.plugins-view .confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: none;
+}
+
+.plugins-view .confirm-text {
+  flex: 1 1 220px;
+}
+
+.plugins-view .confirm-buttons {
+  display: flex;
+  gap: 8px;
+}
+
+.plugins-view .row-error {
+  flex-basis: 100%;
+  color: var(--danger);
+}
+
+.plugins-view .row-error:empty {
+  display: none;
+}
+
+.plugins-install {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 12px;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+}
+
+.plugins-install > div:first-child {
+  flex: 1 1 240px;
+}
+
+.plugins-install p {
+  color: var(--muted);
+}
+
+.plugins-install.is-over {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.plugins-status:empty {
+  display: none;
+}
+
+.plugins-status.is-wrong {
+  color: var(--danger);
+}
+
+@media (pointer: coarse) {
+  .plugins-view :is(.plugin-ask-buttons, .plugins-install-buttons, .confirm-buttons) button,
+  .plugins-view .plugin-link {
+    min-height: 40px;
+  }
+}
+
+@media (max-width: 480px) {
+  .plugin-row-actions {
+    padding-left: 0;
+  }
+}

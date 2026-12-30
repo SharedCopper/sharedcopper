@@ -6,8 +6,8 @@ import { crc32 } from "./zip";
 
 const DAMAGED = "The zip is damaged";
 
-/** Every file of @a zip that @a want takes, by its path there. @a most: bytes, of all of them together; more throws @a tooMuch. */
-export async function unzip(zip: Uint8Array<ArrayBuffer>, most: number, tooMuch: string, want: (name: string) => boolean = () => true): Promise<{ name: string; data: Uint8Array<ArrayBuffer> }[]> {
+/** Every file of @a zip, by its path there. @a most: bytes, of all of them together; more throws @a tooMuch. */
+export async function unzip(zip: Uint8Array<ArrayBuffer>, most: number, tooMuch: string): Promise<{ name: string; data: Uint8Array<ArrayBuffer> }[]> {
   const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
   // The end record: 22 bytes, and a comment of up to 64 KB after it
   let end = zip.length - 22;
@@ -25,7 +25,7 @@ export async function unzip(zip: Uint8Array<ArrayBuffer>, most: number, tooMuch:
     const name = new TextDecoder().decode(zip.subarray(at + 46, at + 46 + length)).replaceAll("\\", "/");
     const local = view.getUint32(at + 42, true);
     at += 46 + length + view.getUint16(at + 30, true) + view.getUint16(at + 32, true);
-    if (name.endsWith("/") || !want(name)) continue;
+    if (name.endsWith("/")) continue;
     if (flags & 1) throw new Error("The zip has a password");
     if (size > room) throw new Error(tooMuch);
     if (local + 30 > zip.length || view.getUint32(local, true) !== 0x04034b50) throw new Error(DAMAGED);

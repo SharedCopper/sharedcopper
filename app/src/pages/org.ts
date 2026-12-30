@@ -386,7 +386,7 @@ export async function orgPage(main: HTMLElement, me: Me, slug: string) {
         const data: { agentReview: "review" | "live" } = { agentReview: on ? "review" : "live" };
         unwrap(await authClient.organization.update({ data, organizationId: org.id }));
       },
-      "An agent's change (over MCP, with an API token) to any repository here becomes a proposal that an editor accepts or rejects in the board editor.",
+      "A change to any repository here by an agent (over MCP, with an API token) or a plugin becomes a proposal that an editor accepts or rejects in the board editor.",
     );
     const assistantSaved = statusLine();
     const assistant = toggle("Allow the AI assistant on this organization's designs", org.aiAssistant !== false, async (on) => {

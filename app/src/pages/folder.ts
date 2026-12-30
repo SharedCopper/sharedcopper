@@ -342,7 +342,7 @@ export async function folderPage(main: HTMLElement, me: Me, segs: string[]) {
       folder.settings.agentReview === "review",
       page.agentReviewInherited,
       async (on) => void (await api<FolderPage>(here, { method: "PATCH", body: { settings: { agentReview: on ? "review" : null } } })),
-      "An agent's change (over MCP, with an API token) to any repository in this folder becomes a proposal that an editor accepts or rejects in the board editor.",
+      "A change to any repository in this folder by an agent (over MCP, with an API token) or a plugin becomes a proposal that an editor accepts or rejects in the board editor.",
     );
     main.append(
       sectionCard(

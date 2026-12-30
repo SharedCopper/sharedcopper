@@ -1,6 +1,6 @@
 # Roadmap push: build everything that's approved and not built
 
-Status (2026-12-29): **M12 d is on `master`. M12 e to P2 (items 2 to 11) are written, reviewed, and pass on this machine; one gate for all of them is running on the build host** (`all4`). P5 is written and reviewed too, with a gate of its own to come. B8 (together) is written and reviewed, with a gate to come. **M18 is next** ([m18-plugins.md](m18-plugins.md)): Cameron said "Probably" to its sandbox, so it is built on the branch and shown before it merges; its steps a to d (the box, panels and the calculator, the design API, layers and findings) are there. After the gates: the history crash. Branch `t3/sharedcopper-build-out-the-rest-of-the`, with M12 d alone on `m12d`; each increment merges to `master` on its own.
+Status (2026-12-29): **M12 d is on `master`. M12 e to P2 (items 2 to 11) are written, reviewed, and pass on this machine; one gate for all of them is running on the build host** (`all4`). P5 is written and reviewed too, with a gate of its own to come. B8 (together) is written and reviewed, with a gate to come. **M18 is next** ([m18-plugins.md](m18-plugins.md)): Cameron said "Probably" to its sandbox, so it is built on the branch and shown before it merges; its steps a to e (the box, panels and the calculator, the design API, layers and findings, and installing) are there. After the gates: the history crash. Branch `t3/sharedcopper-build-out-the-rest-of-the`, with M12 d alone on `m12d`; each increment merges to `master` on its own.
 
 ## Goal
 
@@ -31,7 +31,7 @@ Checked against the code on 2026-12-28.
 10. **P6: project lifecycle.** Written; the gate is left.
 11. **P2: sharing.** Written; the gate is left. The comment role goes with B2.
 12. **P5: browsers and devices.** Written; the gate and a measured first load are left. Steps below.
-13. **M18: plugins.** The design is written, and its sandbox was tried in three browsers: [m18-plugins.md](m18-plugins.md). The questions are answered ("Probably" on the sandbox: it merges only after Cameron has seen it tested). Steps a to c are written: the box, panels with the PCB Calculator, and the design API. Next is d, layers over the canvas and checks. Then M15 (the simulator) and M16's calculator as first-party plugins.
+13. **M18: plugins.** The design is written, and its sandbox was tried in three browsers: [m18-plugins.md](m18-plugins.md). The questions are answered ("Probably" on the sandbox: it merges only after Cameron has seen it tested). Steps a to e are written: the box, panels with the PCB Calculator, the design API, layers over the canvas and checks, and installing one. Next is g, the simulator (M15), then f, Python. Then M15 (the simulator) and M16's calculator as first-party plugins.
 14. **B track without "needs yes":** B6 continuous checks, B8 follow mode, soft locks, and offline editing, B9 remote compute, B10 more suggesters, and what's left of B1 (the schematic's History panel, per-item history, branching) and B3 (merging a push that isn't on the tip).
 
 Why M12 e and f come before M13: they build on the library documents while those are fresh.
