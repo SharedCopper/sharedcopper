@@ -45,7 +45,7 @@ export function schematicSubject(d: {
 
   const goTo = async (item: PlacedItem) => {
     const sheet = item.sheet ? sheetOf(item.sheet) : undefined;
-    if (!sheet) return d.status("That sheet isn't in the schematic shown.");
+    if (!sheet) return d.status("That sheet isn't in the version shown.");
     if (sheet.path !== pane.current?.path) await pane.showSheet(sheet.path);
     await pane.focus([item.before, item.after].filter((b): b is Box => !!b));
   };
@@ -94,7 +94,7 @@ export function schematicSubject(d: {
         const on = pane.sheets.filter((s) => s.file === file);
         if (!on.length) return file;
         const label = pane.sheetLabel(on[0]);
-        return on.length > 1 ? `${label} and ${on.length - 1} more with the same file` : `${label}, page ${on[0].page}`;
+        return on.length > 1 ? `${label} and ${on.length - 1} more sheet${on.length > 2 ? "s" : ""} using this file` : `${label}, page ${on[0].page}`;
       },
       goTo,
       async goToMarker(m) {

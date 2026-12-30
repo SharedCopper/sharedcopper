@@ -391,6 +391,8 @@ export interface HistoryPlan {
   id: string;
   /** "mcad": an MCAD tool's proposed changes (POST .../mcad/<peer>/review/plan), planned the same way. */
   mode: PlanRequest["mode"] | "mcad";
+  /** A merge's: whether the changes come from a copy of this project, or from the original this one is a copy of. */
+  from?: "copy" | "original";
   doc: string;
   /** The document's seq the plan was computed at (apply only there). */
   seq: number;

@@ -1211,7 +1211,7 @@ areas, and keepouts.
 3. When an MCAD tool sends proposals, a toolbar **MCAD** badge appears for every viewer. Open the **MCAD** panel to
    review merged changes with their coordinate deltas, check or uncheck individual changes, hover or click a change to
    ring or zoom to it on the board, click **Preview** to inspect the diff with [History's visual
-   diff](history.md#visual-diff-preview-and-drc), and click **Apply N** (or **Apply N · reject M**) or **Reject
+   diff](history.md#visual-diff-preview-drc-and-erc), and click **Apply N** (or **Apply N · reject M**) or **Reject
    all**.
 
 Accepted MCAD changes commit as one undoable edit (`MCAD changes (<peer>)` in History) and automatically run DRC. Use

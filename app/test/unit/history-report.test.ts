@@ -58,7 +58,7 @@ test("conflictText says who changed it and when", () => {
   expect(conflictText(c, () => "2:41 PM PST")).toBe("Changed later in version 21 by Alice, 2:41 PM PST");
   expect(conflictText({ ...c, reason: "between" }, () => "2:41 PM PST")).toBe("Also changed in unselected version 21 by Alice, 2:41 PM PST");
   expect(conflictText({ ...c, reason: "deleted", by: null }, () => "")).toBe("Deleted later");
-  expect(conflictText(c, () => "2:41 PM PST", true)).toBe("Also changed here in version 21 by Alice, 2:41 PM PST");
+  expect(conflictText(c, () => "2:41 PM PST", true)).toBe("Changed here in version 21 by Alice, 2:41 PM PST");
   expect(conflictText({ ...c, reason: "deleted" }, () => "2:41 PM PST", true)).toBe("Deleted here in version 21 by Alice, 2:41 PM PST");
   expect(netChangeText({ kiid: "t", label: "Track · GND", expected: "GND", got: "VCC", from: 12 })).toBe("Track · GND: GND in version 12 → VCC");
   expect(netChangeText({ kiid: "t", label: "Track · GND", expected: "GND", got: "VCC" })).toBe("Track · GND: GND on live → VCC");

@@ -83,7 +83,7 @@ export interface ChangeLists {
 export function conflictText(c: PlanConflict, time: (t: number) => string, merging = false) {
   const by = c.by ? ` in ${c.reason === "between" ? "unselected " : ""}version ${c.by.seq}${c.by.author ? ` by ${c.by.author}` : ""}, ${time(c.by.at)}` : "";
   if (c.reason === "between") return `Also changed${by || " in an unselected version"}`;
-  if (merging) return `${c.reason === "deleted" ? "Deleted" : "Also changed"} here${by}`;
+  if (merging) return `${c.reason === "deleted" ? "Deleted" : "Changed"} here${by}`;
   if (c.reason === "deleted") return `Deleted later${by}`;
   return `Changed later${by}`;
 }

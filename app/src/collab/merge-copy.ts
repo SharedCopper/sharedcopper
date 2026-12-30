@@ -47,8 +47,8 @@ export class MergeCopy {
   menu(): { id: string; label: string }[] {
     if (!this.original) return [];
     return [
-      ...(this.original.write ? [{ id: "merge:send", label: "Send Changes to Original…" }] : []),
-      ...(this.deps.writable() ? [{ id: "merge:bring", label: "Bring in Changes from Original…" }] : []),
+      ...(this.original.write ? [{ id: "merge:send", label: "Merge into Original…" }] : []),
+      ...(this.deps.writable() ? [{ id: "merge:bring", label: "Merge from Original…" }] : []),
     ];
   }
 
@@ -62,7 +62,7 @@ export class MergeCopy {
     try {
       await Promise.all([...this.deps.history.panels.values()].map((p) => p.sent()));
     } catch {
-      return this.deps.status("Your last changes aren't saved yet. Try again once this page is connected.");
+      return this.deps.status("Your latest changes aren't saved yet. Try again once you're reconnected.");
     }
     location.href = `${original.url}?${PARAM}=${encodeURIComponent(path)}`;
   }
@@ -71,7 +71,7 @@ export class MergeCopy {
   async bring(repo: string) {
     const { history, views, status } = this.deps;
     if (this.busy) return;
-    if (!this.deps.writable()) return status("You need to be able to edit this project to merge changes into it.");
+    if (!this.deps.writable()) return status("You need edit access to merge changes into this project.");
     this.busy = true;
     status("Looking for changes to merge…");
     try {
@@ -96,7 +96,7 @@ export class MergeCopy {
       history.reveal(found.length === 2 ? "sch" : found[0][0], false);
       status("");
     } catch (e) {
-      status(`Couldn't find the changes to merge: ${e instanceof Error ? e.message : e}`);
+      status(`Couldn't check for changes to merge: ${e instanceof Error ? e.message : e}`);
     } finally {
       this.busy = false;
     }

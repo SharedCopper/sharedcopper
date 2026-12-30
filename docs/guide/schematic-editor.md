@@ -213,10 +213,11 @@ Click **Electrical Rules Checker** in the schematic toolbar to open the ERC pane
 - You don't need to run it yourself: while anyone who can edit has the schematic open, the server checks it shortly
   after each change. The button shows the number of violations, and the panel shows the latest result. Owners can turn this off for a repository in **Repository
   settings > Automatic checks**.
-- ERC compares each symbol with its library's copy, and looks for its footprint, in the project's, your organization's,
-  and KiCad's official libraries. **Run ERC** also looks in your own; the server doesn't, since only you have them.
 - Click **Run ERC** to run KiCad's ERC in your browser, or **Run on Server** to run a server check now. A server
   result appears for everyone viewing the schematic.
+- ERC checks each symbol against its library and verifies that its footprint exists, searching the project's libraries,
+  the organization's libraries, and KiCad's official libraries. **Run ERC** also searches your own libraries; the server
+  check doesn't, because only you have them.
 - Filter results by severity chips. Click any violation to jump to its sheet and center on its marker.
 - Click **Exclude…** on a violation, enter an optional comment, and click **Exclude** (or click **Remove Exclusion**
   on an excluded item). Exclusions are saved in `.kicad_pro` and shared with everyone, matching desktop KiCad.

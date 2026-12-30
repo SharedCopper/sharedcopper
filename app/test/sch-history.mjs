@@ -266,7 +266,7 @@ try {
       {
         "drawn": c.diff?.shapes > 0 && c.live && /Changes from version 0 to live/.test(c.bar),
         "counted in the Sheets panel": Object.keys(c.marks).length === 3 && Object.values(c.marks).every((n) => Number(n) >= 1),
-        "listed by sheet": !!place && c.places.some(([h, items]) => /and 1 more with the same file/.test(h) && items.length >= 1) && c.places.some(([h]) => h === "Settings"),
+        "listed by sheet": !!place && c.places.some(([h, items]) => /and 1 more sheet using this file/.test(h) && items.length >= 1) && c.places.some(([h]) => h === "Settings"),
         "zoomed, then the next sheet": z1.viewport.nmPerCssPixel < c.viewport.nmPerCssPixel && files.size >= 2,
         "a press goes there": went.sheet === root && Math.abs(went.viewport.cx - (top.x + moved.top.x) / 2) < 20 * MM,
         "and it's over": Object.keys(gone.marks).length === 0 && !gone.places.length,
@@ -430,7 +430,7 @@ try {
     await until(async () => (await said(alice)).length > more.length, 5000);
     const last = await said(alice);
     const now = await symbol(bob, onRoot);
-    await alice.page.click('#sch-history-body button:text-is("Show all versions")');
+    await alice.page.click('#sch-history-body button:text-is("Show full history")');
     const all = await state(alice);
     step(
       "H10 one symbol's history",

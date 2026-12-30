@@ -8,15 +8,15 @@ operations.
 ## Opening the History panel
 
 Open the **History** section in the editor's right dock (it starts collapsed to leave room for the lists above it). The
-schematic and the board each have their own history: the section shows the one of the canvas on screen. In **Split**,
+schematic and the board each have their own history: the section shows whichever canvas is on screen. In **Split**,
 choose with **Board** / **Schematic** at the top of the section.
 
 The list shows every version, newest first, with:
 
 - The author's name and color swatch, timestamp (local time; click the timestamp in the preview bar to toggle UTC),
   summary of what changed, and version number (`Version N · live` for the newest).
-- Consecutive edits by the same person within five minutes are grouped into one row; click **Show all N versions** (or
-  **Hide earlier versions**) to expand them. Named versions, upload version 0, and history operations always appear on
+- Consecutive edits by the same person within five minutes are grouped into one row; click **Show all N versions** to
+  expand them (or **Hide earlier versions** to collapse them). Named versions, upload version 0, and history operations always appear on
   their own rows.
 - Click **Show older versions** at the bottom of the list to load older pages (50 versions per page).
 
@@ -42,11 +42,11 @@ copy](projects.md#making-a-copy)).
 ## Seeing what happened to one item
 
 Right-click an item on the board or the schematic, such as a footprint, a symbol, or a track, and choose **Show History**.
-The list then shows only the versions that changed it, each with what it did: `Moved`, `Value: 10k → 22k`, or `Deleted`.
+The list then shows only the versions that changed it, each with what changed: `Moved`, `Value: 10k → 22k`, or `Deleted`.
 Select several items first to see the versions that changed any of them.
 
-Open a version from this list, and click **Restore** followed by the item's name to bring back only that item. Click **Show
-all versions** to go back to the full list.
+Open a version from this list and click **Restore R5…** (the item's name, or **Restore N items…**) in the preview banner to
+preview and restore only that selection. Click **Show full history** to go back to the full list.
 
 ## Naming versions
 
@@ -101,7 +101,7 @@ Open the `⋯` menu on any version row in **History** for three additional opera
 
 - **Compare with live** (also available from the read-only preview banner): highlights everything added, removed, or
   changed between that version and live, read-only for you alone. Click **Zoom to changes** to frame the modified
-  region (in a schematic, it goes from sheet to sheet), or **Back to live** / `Esc` to exit.
+  region (in a schematic, click it again for the next sheet with changes), or **Back to live** / `Esc` to exit.
 - **Revert this version's changes…**: undoes the changes made in that single version against the live design. Any item
   that was modified again in a later version is skipped rather than overwritten, and listed under **N items skipped**
   in the panel. Review the visual diff preview and click **Revert for everyone** (or **Cancel**).
@@ -116,7 +116,7 @@ Open the `⋯` menu on any version row in **History** for three additional opera
 If the live design changes while you are reviewing a preview in a way that alters what the operation would do,
 SharedCopper pauses instead of applying blindly, refreshes the preview, and asks you to review again.
 
-## Visual diff preview and DRC
+## Visual diff preview, DRC, and ERC
 
 Every partial restore, revert, replay, [merge](projects.md#merging-changes-with-the-original), and compare shows a private
 visual diff on your canvas before anything touches the live design:

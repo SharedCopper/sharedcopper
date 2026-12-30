@@ -105,7 +105,7 @@ waiting. It opens the **Agent proposals** panel, with a card for each proposal: 
 and when.
 
 - **Preview** shows the board as it would be after the change, in KiCad's diff colors, as History previews a restore
-  (see [Visual diff preview and DRC](history.md#visual-diff-preview-and-drc)). **Exit preview** takes you back to the
+  (see [Visual diff preview, DRC, and ERC](history.md#visual-diff-preview-drc-and-erc)). **Exit preview** takes you back to the
   board.
 - **Accept** applies it for everyone, as one change in the history by the agent, accepted by you (for example,
   `claude laptop · Ada (accepted by Grace)`). If someone changed one of the same items after the agent proposed it,

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // A copy's changes brought back into the project it was made from, and the other way (app/src/collab/merge-copy.ts,
 // server/src/merge.ts), with Alice in a copy of KiCad's complex_hierarchy demo and Bob in the original.
-//   C1  "Send Changes to Original…" in the copy's menu opens the original with what would change: side by side as the
+//   C1  "Merge into Original…" in the copy's menu opens the original with what would change: side by side as the
 //       schematic and the board both have changes, one conflict where both set the same value, and nothing is anybody's yet
 //   C2  merged: what each side did to the same symbol is both there, the conflict keeps the original's, and Bob has it all
 //   C3  sent again: no changes to merge; a change made in the copy since is the only one the next time
-//   C4  "Bring in Changes from Original…": the copy gets what the original had more, and the two are the same after it
-//   C5  a conflict taken: "Use incoming"
+//   C4  "Merge from Original…": the copy gets what the original had more, and the two are the same after it
+//   C5  a conflict taken: "Use copy"
 //   C6  who can only view the original isn't offered to change it, and only a copy and its original merge
 // Usage: as library-editor.mjs
 import { join } from "node:path";
@@ -137,7 +137,7 @@ try {
   await until(async () => (await menu(alice)).length > 0, 10000);
   const offered = await menu(alice);
   const send = async () => {
-    await Promise.all([alice.page.waitForURL((u) => u.pathname === original, { timeout: 60000 }), menu(alice, "Send Changes to Original")]);
+    await Promise.all([alice.page.waitForURL((u) => u.pathname === original, { timeout: 60000 }), menu(alice, "Merge into Original")]);
     await opened(alice.page);
   };
 
@@ -173,7 +173,7 @@ try {
       "both": first?.mode === "split" && first.sch.bar.includes("Merge changes from Branch into the live schematic?") && first.board.bar.includes("Merge changes from Branch into the live board?"),
       "the schematic's": [`changed ${A}`, `changed ${B}`].every((d) => first?.sch.diff.includes(d)) && !first.sch.diff.some((d) => d.includes(C)),
       "the board's": first?.board.diff.length === 1 && !first.board.conflicts.length,
-      "one conflict": first?.sch.conflicts.length === 1 && first.sch.conflicts[0][1] === was[C].kiid && !first.sch.conflicts[0][3] && /Also changed here in version \d+ by /.test(first.sch.said[0]),
+      "one conflict": first?.sch.conflicts.length === 1 && first.sch.conflicts[0][1] === was[C].kiid && !first.sch.conflicts[0][3] && /Changed here in version \d+ by [^]*Use copy/.test(first.sch.said[0]),
       "only here": !bobs.sch.active && bobs.sch.seq === before.sch.seq && !first?.search.includes("merge"),
     },
     { offered, first, seqs: [before.sch.seq, bobs.sch.seq], refs: [A, B, C, D] },
@@ -221,7 +221,7 @@ try {
     );
 
     await goTo(alice, copy);
-    await menu(alice, "Bring in Changes from Original");
+    await menu(alice, "Merge from Original");
     const bring = await shown(alice, ["sch", "board"]);
     await shot(alice, "c4");
     await merge(alice, ["sch", "board"]);
@@ -251,7 +251,7 @@ try {
     const end = await until(async () => (await symbols(bob, [D]))[D].value === "D copy", 10000);
     step(
       "C5 the copy's instead",
-      { "a conflict": both?.sch.conflicts.length === 1 && both.sch.diff.length === 0, "taken": taken?.sch.diff.length === 1, "for everyone": !!end },
+      { "a conflict": both?.sch.conflicts.length === 1 && /Use copy/.test(both.sch.said[0]) && both.sch.diff.length === 0, "taken": taken?.sch.diff.length === 1, "for everyone": !!end },
       { both: both?.sch, taken: taken?.sch },
     );
   }

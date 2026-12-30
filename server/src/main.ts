@@ -173,7 +173,7 @@ import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { parseArgs, promisify } from "node:util";
 import { WebSocketServer, type WebSocket } from "ws";
-import type { PlanRequest } from "../../app/src/collab/protocol.ts";
+import type { HistoryPlan, PlanRequest } from "../../app/src/collab/protocol.ts";
 import { loadCore } from "./core.ts";
 import { openData } from "./data.ts";
 import { withDoc } from "./doc-host.ts";
@@ -1062,7 +1062,7 @@ const uploadError = (res: ServerResponse, e: unknown) => json(res, (e as { statu
 async function planMerge(doc: DocSession, source: string, plan: PlanRequest, viewer: Viewer | null) {
   const found = accounts && typeof plan.repo === "string" ? await accounts.resolve(plan.repo.split("/").filter(Boolean)) : null;
   const from = found?.kind === "repo" && !found.rest.length && (await access!.can(viewer, found.repo, "read")) ? found.repo : null;
-  if (!from) throw bad(404, "The repository to merge from isn't there, or you can't view it.");
+  if (!from) throw bad(404, "The repository to merge from wasn't found, or you can't view it.");
   const kind = doc.id.startsWith(SCH_DOC_PREFIX) ? ("schematic" as const) : ("board" as const);
   const { projects: held, boards } = db!.repoContent(from.id);
   const other = held[0]?.id ?? boards[0]?.id;
@@ -1070,14 +1070,14 @@ async function planMerge(doc: DocSession, source: string, plan: PlanRequest, vie
   const mine = (await accounts!.repo(own.repo))?.copiedFrom;
   // Where they parted: a copy's documents begin at 0
   const [here, there] = from.copiedFrom?.id === source ? [from.copiedFrom[kind], 0] : mine && mine.id === other ? [0, mine[kind]] : [];
-  if (here === undefined || there === undefined) throw bad(400, `Neither of "${from.name}" and this is a copy of the other, so there is nothing to merge.`);
-  if (here === null || there === null || (kind === "board" && held.length && !projects!.meta(other).board)) throw bad(409, "The copy was made without a PCB, so there is nothing to merge here.");
+  if (here === undefined || there === undefined) throw bad(400, `Can't merge: neither "${from.name}" nor this project is a copy of the other.`);
+  if (here === null || there === null || (kind === "board" && held.length && !projects!.meta(other).board)) throw bad(409, "The copy was made without a board, so board changes can't be merged.");
   const stem = (id: string) => (projects?.has(id) ? projects.meta(id).name : store!.meta(id).name);
   const theirs = kind === "schematic" ? `${SCH_DOC_PREFIX}${other}` : held.length ? projects!.meta(other).board! : other;
   const [mineAt, theirsAt] = [{ parted: here, project: stem(source) }, { parted: there, project: stem(other) }];
   const merged = await withDoc(host, theirs, async (d) => doc.planHistory(plan, await theirChanges({ doc, ...mineAt }, { doc: d, ...theirsAt }, from.name)));
-  if (!merged) throw bad(404, "The repository to merge from isn't there anymore.");
-  return merged;
+  if (!merged) throw bad(404, "The repository to merge from was deleted.");
+  return { ...merged, from: from.copiedFrom?.id === source ? "copy" : "original" } satisfies HistoryPlan;
 }
 
 /** Items whose history can be asked for at once (GET .../history?item=...&item=...). */

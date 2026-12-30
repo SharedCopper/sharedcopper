@@ -412,7 +412,7 @@ export class HistoryPanel {
     const head = this.headSection();
     if (head) children.push(head);
     if (only) {
-      children.push(el("div", { className: "history-only" }, el("h3", {}, `History of ${this.onlyName(only)}`), this.button("Show all versions", () => this.showAll(), "", "show-all")));
+      children.push(el("div", { className: "history-only" }, el("h3", {}, `History of ${this.onlyName(only)}`), this.button("Show full history", () => this.showAll(), "", "show-all")));
       if (!only.versions.length) children.push(el("p", { className: "empty-note" }, only.loaded ? "No versions yet." : "Loading history…"));
     } else if (!this.versions.length) children.push(el("p", { className: "empty-note" }, "No versions yet."));
     children.push(list);
@@ -597,7 +597,7 @@ export class HistoryPanel {
     }
     sec.append(counts);
     if (this.subject.places) sec.append(...this.placesList(p));
-    if (p.mode === "merge") sec.append(el("p", { className: "empty-note" }, "Libraries and other files in the project aren't merged."));
+    if (p.mode === "merge") sec.append(el("p", { className: "empty-note" }, "Libraries, 3D models, and other project files aren't merged."));
     const follows = followsText(p);
     if (follows) sec.append(el("p", { className: "empty-note" }, `Also ${follows}.`));
     if (p.netChanges.length) {
@@ -609,13 +609,14 @@ export class HistoryPanel {
     if (p.conflicts.length) {
       const merge = p.mode === "merge";
       const choose = merge || p.mode === "replay";
+      const take = merge ? `Use ${p.from}` : "Apply replay";
       sec.append(el("h4", {}, choose ? plural(p.conflicts.length, "conflict") : `${plural(p.conflicts.length, "item")} skipped`));
       const ul = el("ul", { className: "history-conflicts" });
       for (const c of p.conflicts) {
         const li = el("li", { className: "diff-conflict" }, el("span", { className: "diff-swatch" }), this.placed(c), el("span", {}, conflictText(c, localTime, merge)));
         if (choose) {
           // Skip it or take it anyway
-          const seg = new Segmented<"skip" | "take">(`${c.label}: keep live or ${merge ? "use incoming" : "apply replay"}`, [["skip", "Keep live"], ["take", merge ? "Use incoming" : "Apply replay"]], c.taken ? "take" : "skip", (v) =>
+          const seg = new Segmented<"skip" | "take">(`${c.label}: keep live or ${take[0].toLowerCase()}${take.slice(1)}`, [["skip", "Keep live"], ["take", take]], c.taken ? "take" : "skip", (v) =>
             void this.setTaken(c.kiid, v === "take"),
           );
           seg.el.classList.add("compact");
@@ -876,7 +877,7 @@ export class HistoryPanel {
       if (!counts.childElementCount && follows) counts.append(el("span", {}, `Only ${follows}`));
       if (!counts.childElementCount) counts.append(p.mode === "compare" ? `No changes since version ${p.target}` : "Nothing to change");
       const skipped = p.conflicts.filter((c) => !c.taken).length;
-      if (skipped) counts.append(el("span", { className: "diff-conflict" }, el("span", { className: "diff-swatch" }), p.mode === "replay" || p.mode === "merge" ? (skipped === p.conflicts.length ? `${plural(skipped, "conflict")} skipped` : `${skipped} of ${plural(p.conflicts.length, "conflict")} skipped`) : `${skipped} skipped`));
+      if (skipped) counts.append(el("span", { className: "diff-conflict" }, el("span", { className: "diff-swatch" }), p.mode === "replay" || p.mode === "merge" ? `${skipped === p.conflicts.length ? "" : `${skipped} of `}${plural(p.conflicts.length, "conflict")} kept live` : `${skipped} skipped`));
       if (p.netChanges.length) counts.append(el("span", {}, plural(p.netChanges.length, "net change")));
       text.append(counts);
       text.append(el("span", { className: "history-bar-note" }, p.mode === "compare" ? "Only you see this." : "Only you see this preview."));
