@@ -147,7 +147,8 @@ It is live (2026-12-18). The launch list:
     credits used" (Cameron, 2026-12-20: "build it", "make that better"). The switch holds in the assistant's own access check
     (`assistantHost`), so a question about another org's board can't read a switched-off one. Copy reviewed by Gemini.
 11. [ ] **(current)** Keep an eye on the credit limit with real, non-admin accounts (Cameron, 2026-12-20): a scheduled read-only check
-    on 2026-12-30, before the month resets.
+    on 2026-12-30, before the month resets. December: no non-admin account has used any credits, so the limit is still
+    untested by a real one. Next check 2027-01-30.
 
 12. [x] (2026-12-27) A user's own Claude API key (`server/src/ai/keys.ts`, `/settings#assistant`): a second credential for
     the same backend, no credits and not the pool's, never a fall back to credits. Agents ask over MCP (`ask_assistant`),
