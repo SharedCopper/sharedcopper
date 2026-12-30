@@ -57,6 +57,8 @@ export interface DocHost {
   onClose(f: (id: string) => void): void;
   /** Call @a f with a document's id and new seq after each change accepted on it (an edit, an import's group). */
   onChange(f: (id: string, seq: number) => void): void;
+  /** Call @a f with a document's id when somebody has opened it. */
+  onJoin(f: (id: string) => void): void;
   /** Snapshot every changed document and stop. */
   close(): void;
 }
@@ -138,6 +140,7 @@ export class LocalDocHost implements DocHost {
   private readonly opening = new Map<string, Promise<Entry | null>>();
   private readonly closeListeners: ((id: string) => void)[] = [];
   private readonly changeListeners: ((id: string, seq: number) => void)[] = [];
+  private readonly joinListeners: ((id: string) => void)[] = [];
   private readonly conns = new Set<Conn>();
   /** Counts recheck() calls: a hello that one crossed checks its connection again once joined. */
   private accessGen = 0;
@@ -268,6 +271,7 @@ export class LocalDocHost implements DocHost {
       });
       conn = { docId, gate, doc: l.doc, client, check: 0 };
       this.conns.add(conn);
+      for (const f of this.joinListeners) f(docId);
       // Access changed while this hello was being checked: check it again
       if (this.accessGen !== gen) await this.recheckConn(conn);
     };
@@ -369,6 +373,10 @@ export class LocalDocHost implements DocHost {
 
   onChange(f: (id: string, seq: number) => void) {
     this.changeListeners.push(f);
+  }
+
+  onJoin(f: (id: string) => void) {
+    this.joinListeners.push(f);
   }
 
   private writeSnapshot(e: Entry) {

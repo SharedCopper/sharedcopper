@@ -57,7 +57,7 @@ import type {
 import type { ExportReport, KiCadCore } from "./core.ts";
 import { followsFrom } from "./derived.ts";
 import { FILL_AUTHOR, OWN_SOURCE_WHATS, summaryOf, versionOf, type VersionInfo } from "./history.ts";
-import type { DrcJob, Jobs, PcbExportOptions, PcbExportResult, SchExportKind, SchExportResult } from "./jobs.ts";
+import type { DrcJob, Jobs, PcbExportOptions, PcbExportResult, SchematicFiles, SchExportKind, SchExportResult } from "./jobs.ts";
 import { AutorouteCancelled, type BoardSwap, type Router, type SesImport } from "./router/router.ts";
 import { checkpointAtOrBelow, MemoryProjectFileStore, MemoryProposalStore, type DocStorage, type JournalEntry, type ProjectFileStore, type ProposalStore, type StoredProposal, type VersionName } from "./journal.ts";
 import { BoardModel, PROJECT_FILE_KIID, PROJECT_PIECE_KIIDS, SchematicModel, LibraryModel, type DocModel, type ItemSummary } from "./model.ts";
@@ -193,6 +193,9 @@ export function mergeCaptured(ops: CapturedOp[]): CapturedOp[] {
   return [...byKiid.values()];
 }
 
+/** Who a check that nobody asked for is by. */
+const SERVER = "server";
+
 export class DocSession {
   readonly id: string;
   readonly name: string;
@@ -244,6 +247,7 @@ export class DocSession {
   private readonly changeListeners: ((seq: number) => void)[] = [];
   private readonly libraries: () => Promise<Pick<DrcJob, "libraries" | "orgLibraries">>;
   private readonly sheets: () => Promise<Record<string, Uint8Array>>;
+  private readonly schematic: { seq(): number | undefined; files(): Promise<SchematicFiles | null> };
   /** Closed or deleted: the document is freed; late messages and job results are dropped. */
   private closed = false;
   /** Jobs running on the document now (DRC, ERC, fill, exports), and when the last one ended (ms
@@ -278,6 +282,8 @@ export class DocSession {
     libraries?: () => Promise<Pick<DrcJob, "libraries" | "orgLibraries">>;
     /** A board: its project's drawing sheets (.kicad_wks) now, by path. */
     sheets?: () => Promise<Record<string, Uint8Array>>;
+    /** A board: its project's schematic, which DRC compares it with: its seq now (undefined: there is none), and its files. */
+    schematic?: { seq(): number | undefined; files(): Promise<SchematicFiles | null> };
     /** The current seq of another open document, for groups that name their source (undefined if
      *  that document is unknown or not open). */
     seqOf?: (doc: string) => number | undefined;
@@ -286,6 +292,7 @@ export class DocSession {
     this.seqOf = opts.seqOf ?? (() => undefined);
     this.libraries = opts.libraries ?? (async () => ({}));
     this.sheets = opts.sheets ?? (async () => ({}));
+    this.schematic = opts.schematic ?? { seq: () => undefined, files: async () => null };
     this.core = opts.core;
     this.model = opts.model ?? new BoardModel(opts.core, opts.pro);
     this.id = opts.id;
@@ -505,6 +512,30 @@ export class DocSession {
 
   get clientCount() {
     return this.clients.size;
+  }
+
+  /** Is anybody here who may change the document? */
+  get hasEditors() {
+    return [...this.clients].some((c) => !c.readOnly);
+  }
+
+  /** Has the document changed since its last DRC or ERC, or the schematic that its DRC compared it with? Never for one that
+   *  has neither check. */
+  get unchecked() {
+    if (this.model instanceof BoardModel) return this.lastDrc?.seq !== this.seq || this.lastDrc.schematic !== this.schematic.seq();
+    return this.model instanceof SchematicModel && this.lastErc?.seq !== this.seq;
+  }
+
+  /** A schematic as it is now, for a job. */
+  schematicNow(): SchematicFiles {
+    if (!(this.model instanceof SchematicModel)) throw new Error("not a schematic");
+    return { ...this.model.jobFiles(this.h), seq: this.seq };
+  }
+
+  /** The board's DRC or the schematic's ERC on @a jobs, without anybody having asked (checks.ts). */
+  async check(jid: string, jobs: Pick<Jobs, "drc" | "erc">) {
+    if (this.model instanceof BoardModel) await this.drc(jid, SERVER, jobs);
+    else await this.erc(jid, SERVER, jobs);
   }
 
   /** A 3D model embedded in a footprint of the board, or in the board: its bytes, or null. */
@@ -903,22 +934,23 @@ export class DocSession {
   }
 
   /** runJob for @a by (a client's id, or an agent's: mcp.ts): resolves with the result, or rejects with the error
-   *  everyone was told. */
-  drc(jid: string, by: string): Promise<DrcResult> {
+   *  everyone was told. @a by SERVER: nobody asked, and the result says so. */
+  drc(jid: string, by: string, jobs: Pick<Jobs, "drc"> = this.jobs): Promise<DrcResult> {
     if (!(this.model instanceof BoardModel)) return Promise.reject(new Error("DRC is for boards"));
+    const auto = by === SERVER ? { auto: true as const } : {};
     return this.job(async () => {
       let seq = this.seq;
-      this.broadcast({ t: "job", jid, kind: "drc", status: "running", by, seq });
+      this.broadcast({ t: "job", jid, kind: "drc", status: "running", by, seq, ...auto });
       try {
-        const [libraries, sheets] = await Promise.all([this.libraries(), this.sheets()]);
+        const [libraries, sheets, schematic] = await Promise.all([this.libraries(), this.sheets(), this.schematic.files()]);
         if (this.closed) throw new Error("the board was closed");
         seq = this.seq;
-        const result = await this.jobs.drc({ pcb: this.model.save(this.h), pro: this.pro, stem: this.name, seq, ...libraries, sheets });
+        const result = { ...(await jobs.drc({ pcb: this.model.save(this.h), pro: this.pro, stem: this.name, seq, ...libraries, sheets, schematic })), ...auto };
         if (!this.lastDrc || result.seq >= this.lastDrc.seq) this.lastDrc = result;
-        this.broadcast({ t: "job", jid, kind: "drc", status: "done", by, seq, result });
+        this.broadcast({ t: "job", jid, kind: "drc", status: "done", by, seq, result, ...auto });
         return result;
       } catch (e) {
-        this.broadcast({ t: "job", jid, kind: "drc", status: "error", by, seq, error: String(e) });
+        this.broadcast({ t: "job", jid, kind: "drc", status: "error", by, seq, error: String(e), ...auto });
         throw e;
       }
     });
@@ -929,12 +961,21 @@ export class DocSession {
    * export <command>` with its options (Gerbers, drill and position files, IPC-2581, ODB++, plots, ...).
    */
   async pcbExport(command: string, options: PcbExportOptions): Promise<PcbExportResult & { seq: number }> {
+    return (await this.pcbExports([{ command, options }]))[0];
+  }
+
+  /** Several exports of the board as it is, or as it was at a seq (an earlier one has the drawing sheets of now). */
+  async pcbExports(exports: { command: string; options: PcbExportOptions }[], at: { seq?: number; jobs?: Pick<Jobs, "pcbExport"> } = {}) {
     if (!(this.model instanceof BoardModel)) throw Object.assign(new Error("not a board"), { status: 400 });
-    const seq = this.seq;
-    const pcb = this.model.save(this.h);
-    const { pro } = this;
-    const r = await this.job(async () => this.jobs.pcbExport({ pcb, pro, stem: this.name, command, options, sheets: await this.sheets() }));
-    return { ...r, seq };
+    const { seq, data: pcb } = this.save(at.seq);
+    const pro = this.proAt(seq);
+    return this.job(async () => {
+      const sheets = await this.sheets();
+      const jobs = at.jobs ?? this.jobs;
+      const out: (PcbExportResult & { seq: number })[] = [];
+      for (const { command, options } of exports) out.push({ ...(await jobs.pcbExport({ pcb, pro, stem: this.name, command, options, sheets })), seq });
+      return out;
+    });
   }
 
   /**
@@ -958,19 +999,20 @@ export class DocSession {
 
   /** runErcJob for @a by (a client's id, or an agent's: mcp.ts): resolves with the report, or rejects with the
    *  error everyone was told. */
-  erc(jid: string, by: string): Promise<ErcResult> {
+  erc(jid: string, by: string, jobs: Pick<Jobs, "erc"> = this.jobs): Promise<ErcResult> {
     const model = this.model;
     if (!(model instanceof SchematicModel)) return Promise.reject(new Error("ERC is for schematics"));
+    const auto = by === SERVER ? { auto: true as const } : {};
     return this.job(async () => {
       const seq = this.seq;
-      this.broadcast({ t: "job", jid, kind: "erc", status: "running", by, seq });
+      this.broadcast({ t: "job", jid, kind: "erc", status: "running", by, seq, ...auto });
       try {
-        const erc = await this.jobs.erc({ ...model.jobFiles(this.h), seq });
+        const erc = { ...(await jobs.erc({ ...model.jobFiles(this.h), seq })), ...auto };
         if (!this.lastErc || erc.seq >= this.lastErc.seq) this.lastErc = erc;
-        this.broadcast({ t: "job", jid, kind: "erc", status: "done", by, seq, erc });
+        this.broadcast({ t: "job", jid, kind: "erc", status: "done", by, seq, erc, ...auto });
         return erc;
       } catch (e) {
-        this.broadcast({ t: "job", jid, kind: "erc", status: "error", by, seq, error: String(e) });
+        this.broadcast({ t: "job", jid, kind: "erc", status: "error", by, seq, error: String(e), ...auto });
         throw e;
       }
     });

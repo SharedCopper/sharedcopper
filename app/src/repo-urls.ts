@@ -24,7 +24,9 @@
 //   /<org>/-/footprints/<name>              footprint libraries
 //
 // The server also answers /-/tree, /-/blob and /-/raw/<ref>/<path> and /<org>/<repo>.git/... (server/src/repo-http.ts).
-// No imports: the server loads this file as it is.
+// No imports but of types: the server loads this file as it is.
+
+import type { Settings } from "./account-types.ts";
 
 /** A KiCad project in a repo, as URLs need it. */
 export interface RepoProjectEntry {
@@ -65,8 +67,8 @@ export interface RepoInfo extends RepoContent {
   gitUrl: string;
   projects: (RepoProjectEntry & { title: string | null; path: string; url: string; boardUrl: string | null })[];
   boards: { id: string; name: string; title: string | null; url: string }[];
-  /** Its own settings (account-types.ts Settings). */
-  settings: { agentReview?: "review" };
+  /** Its own. */
+  settings: Settings;
   /** The folders it's in and its org that make agents' edits wait for review, nearest first (AgentReviewRule). */
   agentReviewInherited: { level: "token" | "repo" | "folder" | "org"; name: string }[];
 }

@@ -303,6 +303,8 @@ export class CollabSession {
   /** A schematic: the last ERC job's report (the server's), and the job in progress. */
   erc: ErcResult | null = null;
   ercJob: JobState | null = null;
+  /** The server checks the document now, by itself (server/src/checks.ts): `drc` or `erc` gets the result, with its `auto`. */
+  checking = false;
   /** The board's autoroute run (anyone's) as the server reports it. A run of this client's applies
    *  its routes as one group of its own when it finishes (`applied`: how many ops). */
   autorouteJob: {
@@ -1449,6 +1451,13 @@ export class CollabSession {
         this.changed();
         return;
       case "job":
+        if (msg.auto) {
+          this.checking = msg.status === "running";
+          if (msg.result) this.drc = msg.result;
+          if (msg.erc) this.erc = msg.erc;
+          this.changed();
+          return;
+        }
         if (msg.kind === "erc") {
           this.ercJob = { jid: msg.jid, status: msg.status, by: msg.by, seq: msg.seq, error: msg.error };
           if (msg.status === "done" && msg.erc) this.erc = msg.erc;
@@ -1616,6 +1625,7 @@ export class CollabSession {
     this.drc = msg.lastDrc ?? this.drc;
     this.erc = msg.lastErc ?? this.erc;
     // A job still running reports to this connection too; one that finished meanwhile is in the welcome
+    this.checking = false;
     if (this.job?.status === "running") this.job = null;
     if (this.ercJob?.status === "running") this.ercJob = null;
     if (this.fillJob?.status === "running") this.fillJob = null;

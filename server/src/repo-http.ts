@@ -469,7 +469,7 @@ async function repoApi(d: RepoHttp, req: IncomingMessage, res: ServerResponse, p
     const was = repo;
     const body = await readJson(req);
     // (checked before anything changes)
-    const settings = body.settings === undefined ? undefined : settingsOf(body.settings, viewer?.via);
+    const settings = body.settings === undefined ? undefined : settingsOf(body.settings, viewer?.via, "repo");
     repo = await updateRepo(d, repo, body, viewer);
     if (settings) await d.accounts.updateRepoSettings(repo.id, settings);
     // Who may read or edit it may have changed (its visibility, its org's or folders' members): open pages find out now

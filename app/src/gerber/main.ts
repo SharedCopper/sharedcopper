@@ -257,12 +257,15 @@ const openFiles = (files: NamedFile[]) => {
 };
 const choose = () => void pickFiles($<HTMLInputElement>("files")).then(openFiles).catch(failed);
 
-/** The board that ?board= names: its fabrication files, as Fabrication Outputs would make them now. */
-const board = new URLSearchParams(location.search).get("board");
+/** The board that ?board= names: its fabrication files, as Fabrication Outputs would make them now, or those of the named
+ *  version ?version= (from the History panel). */
+const query = new URLSearchParams(location.search);
+const board = query.get("board");
+const version = query.has("version") ? Number(query.get("version")) : null;
 const openBoard = () =>
   opening(async (onFile) => {
     onFile(0, "the board's files");
-    return doc.open(await boardFabFiles(board!), onFile);
+    return doc.open(await boardFabFiles(board!, version), onFile);
   }, 1);
 
 doc.onChange((what) => {

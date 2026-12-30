@@ -206,21 +206,36 @@ function fileName(res: Response, fallback: string) {
 /** Run one export of the board @a doc on the server; throws what KiCad had to say when it failed. */
 async function exportFrom(doc: string, o: FabOptions): Promise<{ name: string; blob: Blob; seq: number }> {
   const { command, params } = fabRequest(o);
-  const res = await fetch(`/api/boards/${encodeURIComponent(doc)}/export/${command}?${new URLSearchParams(params)}`);
+  return made(await fetch(`/api/boards/${encodeURIComponent(doc)}/export/${command}?${new URLSearchParams(params)}`), `${command}.zip`);
+}
+
+/** The file that the server made (named @a fallback if it doesn't say); throws what KiCad had to say if there is none. */
+async function made(res: Response, fallback: string) {
   if (!res.ok) {
     const body = (await res.json().catch(() => ({}))) as { error?: string; report?: { severity: string; text: string }[] };
     const errors = body.report?.filter((l) => l.severity === "error").map((l) => l.text.trim());
     throw new Error(errors?.length ? errors.join(" ") : body.error || `Export failed (HTTP ${res.status}).`);
   }
-  return { name: fileName(res, `${command}.zip`), blob: await res.blob(), seq: Number(res.headers.get("X-SharedCopper-Seq")) };
+  return { name: fileName(res, fallback), blob: await res.blob(), seq: Number(res.headers.get("X-SharedCopper-Seq")) };
 }
 
-/** The board's Gerbers and drill files, made with this browser's options, for the Gerber viewer. */
-export async function boardFabFiles(doc: string): Promise<{ name: string; file: File }[]> {
+/** The fabrication files of a named version of the board @a doc, in a zip (server/src/fabrication.ts): kept since it got its
+ *  name, or made now. */
+export async function versionFabFiles(doc: string, seq: number, folder?: "gerbers") {
+  return made(await fetch(`/api/boards/${encodeURIComponent(doc)}/history/${seq}/fabrication${folder ? `?folder=${folder}` : ""}`), `version ${seq}.zip`);
+}
+
+/** The board's Gerbers and drill files for the Gerber viewer: made with this browser's options, or those of named version
+ *  @a version. */
+export async function boardFabFiles(doc: string, version: number | null): Promise<{ name: string; file: File }[]> {
+  if (version !== null) {
+    const { name, blob } = await versionFabFiles(doc, version, "gerbers");
+    return [{ name, file: new File([blob], name) }];
+  }
   // (Maps and reports aren't layers)
   const o: FabOptions = { ...load(), drillMap: false, drillReport: false };
-  const made = await Promise.all((["gerbers", "drill"] as const).map((output) => exportFrom(doc, { ...o, output })));
-  return made.map(({ name, blob }) => ({ name, file: new File([blob], name) }));
+  const zips = await Promise.all((["gerbers", "drill"] as const).map((output) => exportFrom(doc, { ...o, output })));
+  return zips.map(({ name, blob }) => ({ name, file: new File([blob], name) }));
 }
 
 export class FabOutputsDialog {
@@ -289,7 +304,7 @@ export class FabOutputsDialog {
   private async openViewer() {
     // (With the last edits, as a download has)
     await this.deps.session.settled();
-    if (!window.open(`/gerbers?board=${encodeURIComponent(this.deps.doc)}`, "_blank")) this.shell.error.textContent = "The browser blocked the new tab. Allow pop-ups for this site, and try again.";
+    if (!window.open(`/gerbers?board=${encodeURIComponent(this.deps.doc)}`, "_blank")) this.shell.error.textContent = "Your browser blocked the new tab. Allow pop-ups for this site and try again.";
   }
 
   private set<K extends keyof FabOptions>(key: K, value: FabOptions[K]) {

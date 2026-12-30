@@ -39,7 +39,7 @@ export interface KiCadCore {
   /** A model file embedded in a footprint or the board (core-harness/src/board_scene.h): JSON {ok, data, error}. */
   boardEmbeddedModel(board: number, footprint: string, name: string): string;
   /** The DRC panel's report of the markers the board has (core-harness/src/pcb_drc.h). */
-  pcbDrcReport(board: number): string;
+  pcbDrcRun(board: number, sch: number, optsJson: string): string;
   collabApply(board: number, opsJson: string, capture: boolean): string;
   collabStateOf(board: number, kiid: string): string;
   collabFingerprint(board: number, kiid: string): string;

@@ -12,6 +12,7 @@ import { PopupMenu } from "../collab/menu";
 import { SHAPE_HINTS, stepHint, type Hints } from "../collab/shape-hints";
 import { LASSO_HINT } from "../collab/tools";
 import { ToolBar, type BarTool } from "../collab/tool-bar";
+import { badgeClass } from "../collab/auto-check";
 import { iconSvg, type IconName } from "../icons";
 import type { PcbArcMode, SchDrawResult, SchDrawToolName, SchMoveKind } from "../protocol";
 import { shownKey } from "../shortcut-key";
@@ -187,6 +188,17 @@ export class EditBar {
   /** Whether what the button @a id shows is on. */
   press(id: keyof EditActions, on: boolean) {
     this.el.querySelector(`[data-action="${id}"]`)!.setAttribute("aria-pressed", String(on));
+  }
+
+  /** ERC's count on its button, as the DRC button has (null: no result yet). */
+  violations(count: number | null, stale: boolean, auto: boolean) {
+    const b = this.el.querySelector('[data-action="erc"]')!;
+    let badge = b.querySelector(".drc-badge");
+    if (count === null) return badge?.remove();
+    if (!badge) b.append((badge = document.createElement("span")));
+    badge.className = badgeClass(count, stale, auto, "corner");
+    badge.textContent = count > 99 ? "99+" : String(count);
+    b.setAttribute("aria-description", `${count} violation${count === 1 ? "" : "s"}${stale ? ", outdated" : ""}`);
   }
 }
 

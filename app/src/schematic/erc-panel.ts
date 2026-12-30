@@ -6,9 +6,11 @@
 // sheets (core-harness/src/sch_erc.h); a server job's markers are shown the same way. The list is
 // grouped by severity (errors, warnings, excluded), each violation goes to its marker (showing its
 // sheet), and excluding one (with a comment) or including it again is an edit of the project's
-// exclusions everyone gets and can undo. A result older than the document is marked stale.
+// exclusions everyone gets and can undo. A result older than the document is marked stale. What the server finds by
+// itself while people work is in the list too (collab/auto-check.ts).
 
 import type { CoreClient } from "../client";
+import { type CheckSource, CommentEditor, checkStatus, refill, replaces } from "../collab/auto-check";
 import type { CollabSession } from "../collab/session";
 import type { ErcViolation } from "../collab/protocol";
 import { iconSvg } from "../icons";
@@ -33,8 +35,8 @@ const GROUPS: [Group, string][] = [
 export class ErcPanel {
   /** What the list shows: this page's markers now, and where they came from. */
   report: SchErcReport | null = null;
-  /** The document seq the markers were found at, and where ("page" or "server"). */
-  source: { seq: number; where: "page" | "server" } | null = null;
+  /** The document seq the markers were found at, and where. */
+  source: CheckSource | null = null;
   private readonly status: HTMLDivElement;
   private readonly list: HTMLDivElement;
   private readonly runButton: HTMLButtonElement;
@@ -42,9 +44,12 @@ export class ErcPanel {
   private readonly shown = new Set<Group>(["error", "warning", "excluded"]);
   private readonly filters: HTMLDivElement;
   /** The violation whose exclusion comment is being written (its key). */
-  private commenting: string | null = null;
+  private commenting: CommentEditor | null = null;
   /** This page asked the server for ERC and waits for the report. */
   private waiting = false;
+  private running = false;
+  /** An automatic result came while an exclusion's comment was being written. */
+  private later = false;
 
   constructor(
     private readonly core: CoreClient,
@@ -114,7 +119,7 @@ export class ErcPanel {
     session.onChange(() => {
       if (session.erc && session.erc !== seen) {
         seen = session.erc;
-        void this.showServer();
+        void this.arrived();
       }
       if (session.ercJob?.status === "error" && this.waiting) {
         this.waiting = false;
@@ -147,6 +152,7 @@ export class ErcPanel {
   /** Run ERC on this page's copy. */
   async run() {
     const seq = this.session.serverSeq;
+    this.running = true;
     this.status.textContent = "Running ERC…";
     this.runButton.disabled = true;
     try {
@@ -157,6 +163,7 @@ export class ErcPanel {
     } catch (e) {
       this.ui.onMessage(`ERC failed: ${String(e)}`);
     } finally {
+      this.running = false;
       this.runButton.disabled = false;
     }
     this.render();
@@ -174,14 +181,27 @@ export class ErcPanel {
     return true;
   }
 
-  /** The server's last report, its markers shown on this page's sheets. */
-  async showServer() {
+  /** The server's last report has come. */
+  private async arrived() {
+    const erc = this.session.erc;
+    const watching = () => !this.running && (!!this.report || this.visible);
+    if (!erc || !replaces(erc, this.source, watching())) return;
+    if (erc.auto && this.commenting) {
+      this.later = true;
+      return;
+    }
+    await this.showServer(() => replaces(erc, this.source, watching()));
+  }
+
+  /** The server's last report, its markers shown on this page's sheets, if it's still @a wanted when it's this one's turn. */
+  async showServer(wanted = () => true) {
     const erc = this.session.erc;
     if (!erc) return;
-    const r = await this.session.exclusive(() => this.core.request("sharedcopper.scherc.v1.Show", { report: { violations: erc.violations } }));
-    this.waiting = false;
+    const r = await this.session.exclusive(async () => (wanted() ? this.core.request("sharedcopper.scherc.v1.Show", { report: { violations: erc.violations } }) : null));
+    if (!r) return;
+    if (!erc.auto) this.waiting = false;
     this.report = r;
-    this.source = { seq: erc.seq, where: "server" };
+    this.source = { seq: erc.seq, where: "server", ...(erc.auto ? { auto: true } : {}) };
     this.render();
   }
 
@@ -215,19 +235,23 @@ export class ErcPanel {
       this.status.textContent = "Running ERC on the server…";
       return;
     }
+    if (this.running) return;
     if (!r || !this.source) {
-      this.status.textContent = this.session.erc ? `The server's last ERC was at revision ${this.session.erc.seq}.` : "Not run yet.";
+      this.status.textContent = this.session.checking ? "Checking…" : this.session.erc ? `Last server ERC: version ${this.session.erc.seq}.` : "Not run yet.";
       return;
     }
-    const stale = this.source.seq < this.session.serverSeq;
     const counts = `${r.errors} error${r.errors === 1 ? "" : "s"}, ${r.warnings} warning${r.warnings === 1 ? "" : "s"}, ${r.excluded} excluded`;
-    const where = this.source.where === "server" ? "on the server" : "in the browser";
-    this.status.textContent = `${counts} (run ${where}, revision ${this.source.seq})${stale ? " · outdated: the schematic has changed since this run" : ""}`;
+    const { text, stale } = checkStatus(counts, this.source, { seq: this.session.serverSeq, checking: this.session.checking, what: "schematic" });
+    this.status.textContent = text;
     this.status.classList.toggle("stale", stale);
     this.host.dataset.stale = String(stale);
   }
 
   private render() {
+    if (this.later && !this.commenting) {
+      this.later = false;
+      void this.arrived();
+    }
     this.renderStatus();
     const r = this.report;
     if (!r) {
@@ -253,7 +277,7 @@ export class ErcPanel {
       none.textContent = r.violations.length ? "No violations match these filters." : "No violations.";
       sections.push(none);
     }
-    this.list.replaceChildren(...sections);
+    refill(this.list, ...sections);
   }
 
   private row(v: ErcViolation) {
@@ -284,35 +308,11 @@ export class ErcPanel {
 
     const actions = document.createElement("div");
     actions.className = "erc-row-actions";
-    if (this.commenting === v.key) {
-      const input = document.createElement("input");
-      input.type = "text";
-      input.className = "erc-comment-input";
-      input.setAttribute("aria-label", "Exclusion comment");
-      input.placeholder = "Comment (optional)";
-      const ok = document.createElement("button");
-      ok.type = "button";
-      ok.className = "primary-btn";
-      ok.textContent = "Exclude";
-      ok.addEventListener("click", () => void this.exclude(v.key, true, input.value.trim()));
-      input.addEventListener("keydown", (e) => {
-        e.stopPropagation();
-        if (e.key === "Enter") void this.exclude(v.key, true, input.value.trim());
-        if (e.key === "Escape") {
-          this.commenting = null;
-          this.render();
-        }
-      });
-      const cancel = document.createElement("button");
-      cancel.type = "button";
-      cancel.textContent = "Cancel";
-      cancel.addEventListener("click", () => {
-        this.commenting = null;
-        this.render();
-      });
-      actions.append(input, cancel, ok);
-      queueMicrotask(() => input.focus());
-    } else if (v.excluded) {
+    if (this.commenting?.row === v.key) {
+      li.append(this.commenting.place());
+      return li;
+    }
+    if (v.excluded) {
       const b = document.createElement("button");
       b.type = "button";
       b.textContent = "Remove Exclusion";
@@ -323,7 +323,16 @@ export class ErcPanel {
       b.type = "button";
       b.textContent = "Exclude…";
       b.addEventListener("click", () => {
-        this.commenting = v.key;
+        this.commenting = new CommentEditor({
+          keys: [v.key],
+          row: v.key,
+          label: "Exclude",
+          save: (comment) => void this.exclude(v.key, true, comment),
+          cancel: () => {
+            this.commenting = null;
+            this.render();
+          },
+        });
         this.render();
       });
       actions.append(b);

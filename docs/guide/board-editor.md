@@ -1043,8 +1043,13 @@ Fields**.
 Click **DRC** in the top toolbar to open the **Design Rules Checker** panel. It checks the board against its
 `.kicad_pro` settings and `.kicad_dru` custom rules using KiCad's DRC:
 
-- Click **Run DRC** to check the board in your browser, or **Run on Server** to run it as a server job. A server
-  result appears for everyone viewing the board, and its count shows on the **DRC** button and in the **Inspector**.
+- You don't need to run it yourself: while anyone who can edit has the board open, the server checks it shortly after each
+  change. The **DRC** button shows the number of violations, and the panel shows the latest result. Its status line says
+  whether the result is up to date. Owners can turn this off for a repository in **Repository settings > Automatic
+  checks**.
+- Click **Run DRC** to check the board in your browser with the options below, or **Run on Server** to run a server check
+  now. Server checks, automatic or not, never refill zones, compare the board with the project's schematic if there is one,
+  and show their results to everyone viewing the board.
 - Before clicking **Run DRC**, choose **Refill all zones before DRC**, **Report all errors for each track**, and **Test for parity
   between PCB and schematic** (on a project page with the schematic open).
 - Results are listed under **Violations**, **Unconnected Items**, **Schematic Parity**, and **Ignored Tests**, with
@@ -1062,7 +1067,8 @@ Click **DRC** in the top toolbar to open the **Design Rules Checker** panel. It 
 - **Save Report…** downloads KiCad's text (`.rpt`) or JSON (`.json`) report. **Delete All Markers** clears the
   markers in your browser only.
 
-If the board changes after a run, the panel marks the results as outdated until you run DRC again.
+If the board changes after a check, the panel marks the results as outdated until the next check finishes, or, if automatic
+checks are off, until you run DRC again.
 
 ## Find
 

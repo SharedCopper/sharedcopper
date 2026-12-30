@@ -116,10 +116,16 @@ export interface DrcResult {
   markers: DrcMarker[];
   /** The unconnected items (kicad-cli's report lists them apart from the violations), as markers. */
   unconnectedItems?: DrcMarker[];
+  /** Where the board and its project's schematic differ (parity), as markers. */
+  schematicDifferences?: DrcMarker[];
+  /** The seq of the schematic it was compared with; none: there is no schematic. */
+  schematic?: number;
   /** The DRC panel's report of the same run (core-harness/src/pcb_drc.h): what a page shows as markers. */
   report?: PcbDrcReport;
   /** Time on the job worker, ms. */
   ms: number;
+  /** Nobody asked for it: the server checks documents while people work on them (server/src/checks.ts). */
+  auto?: true;
 }
 
 /** One violation as pcbnew's DRC dialog lists it (core-harness/src/pcb_drc.h). */
@@ -198,6 +204,8 @@ export interface ErcResult {
   violations: ErcViolation[];
   /** ERC time, ms. */
   ms: number;
+  /** As DrcResult's. */
+  auto?: true;
 }
 
 /** GET /api/ai?doc=<id> (server/src/ai/http.ts, plans/ai-allowance.md): whether the AI assistant is on for this
@@ -717,6 +725,8 @@ export type ServerMessage =
       /** A fill job: the seq it filled, zones filled, how many changed, fill time on the worker. */
       fill?: { seq: number; zones: number; changed: number; ms: number };
       error?: string;
+      /** Nobody asked for it (DrcResult's auto). */
+      auto?: true;
     }
   /** An autoroute run, to every client of the board; `result` (status done) is for `by` to apply. */
   | {

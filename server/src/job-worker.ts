@@ -5,16 +5,18 @@
 // that seq. A job that aborts the core is answered as fatal, and the runner moves on to a new worker.
 
 import { existsSync, readFileSync } from "node:fs";
+import { constants, setPriority } from "node:os";
 import { join, posix } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parentPort, workerData } from "node:worker_threads";
-import type { DrcMarker, DrcResult, ErcResult, PcbDrcReport } from "../../app/src/collab/protocol.ts";
+import type { DrcMarker, DrcResult, DrcViolation, ErcResult, PcbDrcReport } from "../../app/src/collab/protocol.ts";
 import { coreModuleArgs } from "./core-log.ts";
 import { loadCore, type CoreOptions, type ExportReport, type KiCadCore } from "./core.ts";
 import {
   jobFailure,
   type BoardFiles,
   type DrcJob,
+  type JobWorkerOptions,
   type PcbExportJob,
   type PcbExportOptions,
   type PcbModelJob,
@@ -29,25 +31,11 @@ import type { McadChange, McadExportOptions } from "./mcad/model.ts";
 import { exportDsnOn, importSesOn } from "./router/board-side.ts";
 import type { ExportOptions, ImportOptions } from "./router/router.ts";
 
-interface DrcReport {
-  summary: { violations: number; unconnected: number; timings_ms?: Record<string, number>; error?: string };
-  report: {
-    coordinate_units?: string;
-    violations?: DrcReportItem[];
-    unconnected_items?: DrcReportItem[];
-  };
-}
-
-interface DrcReportItem {
-  type: string;
-  severity: string;
-  description: string;
-  pos?: { x: number; y: number };
-  items?: { uuid: string; pos?: { x: number; y: number } }[];
-}
-
 let core: Promise<KiCadCore> | null = null;
-const getCore = () => (core ??= loadCore(workerData as CoreOptions));
+const options = workerData as JobWorkerOptions;
+// (On Linux a priority is a thread's, and the threads it starts inherit it. Elsewhere it's the whole process's: left alone)
+if (options.background && process.platform === "linux") setPriority(constants.priority.PRIORITY_LOW);
+const getCore = () => (core ??= loadCore(options));
 
 /** The models module (kicad-web-models: KiCad's 3D model loaders and OCCT, core-harness/src/models_embind.cpp),
  *  loaded with the first 3D render. */
@@ -77,7 +65,7 @@ let orgDirs = 0;
 
 /** The footprints that board @a h's footprints are compared with: the project's libraries beside it, its organization's
  *  in @a orgDir, and the ones it names of KiCad's official libraries (only those: a whole library is megabytes). */
-function drcLibraries(c: KiCadCore, h: number, orgDir: string, job: Pick<DrcJob, "pcb" | "libraries" | "orgLibraries">) {
+function drcLibraries(c: KiCadCore, h: number, sch: number, orgDir: string, job: Pick<DrcJob, "pcb" | "libraries" | "orgLibraries">) {
   const put = (dir: string, files: Record<string, Uint8Array> = {}) => {
     for (const [path, data] of Object.entries(files)) {
       c.FS.mkdirTree(posix.dirname(`${dir}/${path}`));
@@ -91,7 +79,7 @@ function drcLibraries(c: KiCadCore, h: number, orgDir: string, job: Pick<DrcJob,
   const named = new Map<string, Set<string>>();
   for (const [, lib, name] of new TextDecoder().decode(job.pcb).matchAll(/\(footprint "((?:[^":\\]|\\.)+):((?:[^"\\]|\\.)+)"/g))
     named.set(lib, (named.get(lib) ?? new Set()).add(name.replace(/\\(.)/g, "$1")));
-  const { libs = [] } = JSON.parse(c.drcLibraryNeeds(h, 0, FPLIB_ROOT)) as { libs?: { nickname: string; official?: string }[] };
+  const { libs = [] } = JSON.parse(c.drcLibraryNeeds(h, sch, FPLIB_ROOT)) as { libs?: { nickname: string; official?: string }[] };
   for (const { nickname, official } of libs) {
     const file = official && join(fplibDir, "libs", `${official}.json`);
     const names = [...(named.get(nickname) ?? [])].filter((n) => !placed.has(`${official}/${n}`));
@@ -105,41 +93,36 @@ function drcLibraries(c: KiCadCore, h: number, orgDir: string, job: Pick<DrcJob,
   }
 }
 
+/** pcbnew's DRC (core-harness/src/pcb_drc.h) on the board as the snapshot has it: what a page's Run DRC does. */
 function drc(c: KiCadCore, job: DrcJob): DrcResult {
   const t = performance.now();
   const h = c.loadBoardNamed(job.pcb, job.pro, job.stem);
+  const sch = job.schematic ? c.schLoad(job.schematic.files, job.schematic.root) : 0;
   const orgDir = `/orglibs-${++orgDirs}`;
   c.setEnv("SHAREDCOPPER_ORG_LIBS", orgDir);
   try {
-    drcLibraries(c, h, orgDir, job);
+    drcLibraries(c, h, sch, orgDir, job);
     putSheets(c, h, job.sheets);
-    const r = JSON.parse(c.runDrc(h, JSON.stringify({ libRoot: FPLIB_ROOT }))) as DrcReport;
-    if (r.summary.error) throw new Error(r.summary.error);
-    // The report is kicad-cli's JSON (`pcb drc --format json --units mm`): positions in mm
-    const scale = r.report.coordinate_units === "in" ? 25.4e6 : r.report.coordinate_units === "mils" ? 25.4e3 : 1e6;
-    const marker = (v: DrcReportItem): DrcMarker => {
-      const pos = v.pos ?? v.items?.[0]?.pos ?? { x: 0, y: 0 };
-      return {
-        type: v.type,
-        severity: v.severity,
-        description: v.description,
-        x: Math.round(pos.x * scale),
-        y: Math.round(pos.y * scale),
-        items: (v.items ?? []).map((i) => i.uuid),
-      };
-    };
+    const report = JSON.parse(c.pcbDrcRun(h, sch, JSON.stringify({ parity: !!sch, libRoot: FPLIB_ROOT }))) as PcbDrcReport;
+    if (!report.ok) throw new Error(report.error ?? "DRC failed");
+    if (report.rulesError) throw new Error(report.rulesError);
+    const markers = (list: DrcViolation[]) =>
+      list.filter((v) => !v.excluded).map((v): DrcMarker => ({ type: v.code, severity: v.severity, description: v.description, x: v.x, y: v.y, items: v.items.map((i) => i.kiid) }));
+    const [violations, unconnected] = [markers(report.violations), markers(report.unconnected)];
     return {
       seq: job.seq,
-      violations: r.summary.violations,
-      unconnected: r.summary.unconnected,
-      markers: (r.report.violations ?? []).map(marker),
-      unconnectedItems: (r.report.unconnected_items ?? []).map(marker),
-      // The DRC panel's lists of the same markers (pcb_drc.h): pages show them in their own copies
-      report: JSON.parse(c.pcbDrcReport(h)) as PcbDrcReport,
+      ...(job.schematic ? { schematic: job.schematic.seq } : {}),
+      violations: violations.length,
+      unconnected: unconnected.length,
+      markers: violations,
+      unconnectedItems: unconnected,
+      schematicDifferences: markers(report.footprints),
+      report,
       ms: performance.now() - t,
     };
   } finally {
     c.freeBoard(h);
+    if (sch) c.schFree(sch);
     const files = Object.keys(job.orgLibraries ?? {});
     for (const path of files) c.FS.unlink(`${orgDir}/${path}`);
     const dirs = new Set(files.flatMap((path) => path.split("/").map((_, i, all) => all.slice(0, i).join("/"))));

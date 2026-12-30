@@ -128,7 +128,8 @@
 // name or rename a version); DELETE /api/boards/<id>/history/names/<seq>; POST
 // /api/boards/<id>/history/plan (B1b: JSON PlanRequest, restore an area or items, revert, replay,
 // compare: the ops, the diff, conflicts and net changes); GET /api/boards/<id>/history/plans/<id>/board
-// (that plan's result board, kept a few minutes). A version's board is
+// (that plan's result board, kept a few minutes); GET /api/boards/<id>/history/<seq>/fabrication[?folder=gerbers]
+// (a named version's Gerbers, drill files, placement and BOM in a zip, or one folder of it: fabrication.ts). A version's board is
 // GET /api/boards/<id>/download?format=native&seq=<seq> (a schematic's: /api/projects/<id>/schematic?seq=).
 // /api/boards/<id>/mcad/... (mcad/api.ts): MCAD peers (an add-in's calls carry its link code), IDX baselines,
 // proposals both ways and their answers, the board page's review of a peer's proposals (merged, previewed as a
@@ -187,6 +188,8 @@ import { gunzipSync, gzip } from "node:zlib";
 import { checkGit, DbGitCommitStore, FileGitBridge, GIT_BRANCH, OtherFilesError } from "./git.ts";
 import { ProjectGitSource } from "./git-source.ts";
 import { Thumbnails } from "./thumbnails.ts";
+import { ContinuousChecks } from "./checks.ts";
+import { FabricationFiles } from "./fabrication.ts";
 import type { ProjectFiles } from "../../app/src/account-types.ts";
 import { USER_VIEW_KEYS } from "../../app/src/viewstate-keys.ts";
 import { isPersonalKind, isThumbnailKind, THUMBNAIL_IMAGE_MAX_BYTES } from "../../app/src/thumbnail-kinds.ts";
@@ -545,6 +548,27 @@ if (projects && db) {
   const thumbs = thumbnails;
   host.onChange((doc) => thumbs.changed(doc));
 }
+// What nobody waits for has a job worker of its own: DRC and ERC of what people work on (checks.ts), and the fabrication
+// files of named versions (fabrication.ts)
+const quietJobs = new JobRunner({ ...coreOptions, background: true });
+const fabrication = blobs && new FabricationFiles(blobs, quietJobs);
+const checks = new ContinuousChecks({
+  peek: (doc) => host.peek(doc),
+  jobs: quietJobs,
+  enabled: async (doc) => {
+    const repo = accounts && docRepoId(doc);
+    return !repo || (await accounts!.repoSettings(repo)).checks !== "off";
+  },
+});
+checks.measure(jobs.metrics.registry);
+host.onChange((doc) => {
+  checks.changed(doc);
+  // (A board's DRC compares it with its schematic)
+  const board = doc.startsWith(SCH_DOC_PREFIX) && db?.project(doc.slice(SCH_DOC_PREFIX.length))?.board;
+  if (board) checks.changed(board);
+});
+host.onJoin((doc) => checks.changed(doc));
+host.onClose((doc) => checks.forget(doc));
 // Their mirrors (B3c): the GitHub App and the tokens' key when configured; a mirror that needs one the
 // server lacks stops it here
 let mirrors: MirrorService | null = null;
@@ -1036,6 +1060,8 @@ async function historyApi(
   who: { viewer: Viewer | null; write: boolean },
   /** A version was named (its project's mirror syncs). */
   onNamed?: () => void,
+  /** A board's: its named versions have these (GET .../history/<seq>/fabrication). */
+  fabrication?: FabricationFiles | null,
 ) {
   const mayWrite = () => {
     if (!who.write) throw who.viewer ? bad(403, "you can view this document's history but not name its versions") : bad(401, "sign in to name versions");
@@ -1065,14 +1091,26 @@ async function historyApi(
       // (Signed in: by the account, whatever the body says)
       const named = doc.nameVersion(seq, body.name, who.viewer?.name ?? (typeof body.by === "string" ? body.by : ""));
       onNamed?.();
+      fabrication?.named(doc, seq);
       return json(res, 200, { named, names: doc.names() });
     }
     if (req.method === "DELETE") {
       mayWrite();
       if (!doc.unnameVersion(seq)) return json(res, 404, { error: `version ${seq} has no name` });
+      await fabrication?.unnamed(doc, seq);
       return json(res, 200, { names: doc.names() });
     }
     return json(res, 405, { error: "method not allowed" });
+  }
+  if (rest.length === 2 && rest[1] === "fabrication" && fabrication) {
+    if (req.method !== "GET") return json(res, 405, { error: "method not allowed" });
+    const seq = seqArg(rest[0]);
+    const name = doc.names().find((n) => n.seq === seq)?.name;
+    if (!name) return json(res, 404, { error: `version ${seq} has no name, and only named versions have fabrication files` });
+    // (Its Gerbers and drill files alone: what the Gerber viewer opens)
+    const folder = query.get("folder");
+    const zip = await (folder ? fabrication.folder(doc, seq, folder) : fabrication.of(doc, seq));
+    return attachment(res, `${doc.name} ${name.replace(/[\\/:*?"<>|]/g, "-")}${folder ? ` ${folder}` : ""}.zip`, zip, { "Content-Type": "application/zip" });
   }
   if (rest.length === 2 && rest[1] === "restore") {
     if (req.method !== "GET") return json(res, 405, { error: "method not allowed" });
@@ -1340,6 +1378,7 @@ async function boardApi(req: IncomingMessage, res: ServerResponse, id: string, d
       { at: meta?.createdAt ?? started, by: meta?.uploadedBy ?? null, what: "Uploaded board" },
       who,
       project ? () => mirrors?.soon(project) : undefined,
+      fabrication,
     );
   }
 
@@ -2481,6 +2520,8 @@ const stop = async (signal: string) => {
   console.log(`${signal}: writing snapshots and stopping`);
   projects?.close();
   for (const { docs } of Object.values(ownedLibraries ?? {})) docs.close();
+  checks.close();
+  await quietJobs.close();
   host.close();
   clearInterval(keepalive);
   for (const c of wss.clients) c.close(1001, "server restarting");

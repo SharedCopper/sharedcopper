@@ -546,10 +546,20 @@ Heavy work runs as a job **pinned to a seq** (report §3.4b): the session snapsh
 canonical save) at the current seq and a job worker (a worker thread with its own copy of the
 core) runs it; the session keeps sequencing meanwhile. Results are broadcast to every client,
 tagged with that seq; a client shows them as **stale** once its seq has moved on. A board has full
-DRC (`runDrc`, kicad-cli's JSON report; markers drawn by the client's overlay) and zone fill; a
+DRC (`pcbDrcRun`, as a page's own run: the report has each marker's protobuf, and the board is compared
+with its project's schematic, whose seq is the result's `schematic`) and zone fill; a
 schematic has ERC (`erc`: eeschema's `ERC_TESTER` with the project's settings on the live save at that
 seq; the report lists each violation with its marker's protobuf, which clients turn back into
 eeschema's markers on their sheets). The last DRC or ERC is kept for joiners (`lastDrc`, `lastErc`).
+
+The server also runs both by itself while somebody who may edit is there (`server/src/checks.ts`,
+`plans/b6-continuous-checks.md`): once a document has been quiet for 1.5 s, and at the latest 15 s after the
+first change that isn't checked. Those `job` messages and their results carry `auto: true`, `by: "server"`.
+They run one at a time on a job worker of their own, at the lowest priority, and a document rests four times
+as long as its check took. A page shows an automatic result only where results are looked at (the panel is
+open, or its markers are drawn), never over what it found itself at the same seq or later, and not while an
+exclusion's comment is being written.
+
 Exports a caller downloads run the same way but answer only that request: `GET
 /api/projects/<id>/export/bom` (kicad-cli's `sch export bom`, its options as query parameters) and
 `/export/bom-xml` (`sch export python-bom`), `/export/plot?format=pdf|svg|dxf|ps|png` (`sch export <format>`: one

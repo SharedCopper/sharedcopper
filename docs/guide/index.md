@@ -47,7 +47,8 @@ Follow these steps to bring a KiCad design into SharedCopper, edit it with a tea
    route a track, or edit values in the **Inspector**. On the schematic, draw wires with `W`, place symbols with `A`,
    or drag parts with `G`. Everyone connected sees your cursor, selection, and in-progress moves, and each person
    undoes only their own edits with `Ctrl+Z`.
-6. **Check and sync.** Run **DRC** from the board toolbar or **Electrical Rules Checker** from the schematic toolbar.
+6. **Check and sync.** The server checks the design while you edit. Open **DRC** from the board toolbar or **Electrical Rules
+   Checker** from the schematic toolbar to review what it found.
    After changing the schematic, press `F8` on the schematic (or click **Update PCB from Schematic** in its toolbar) to
    open **Update PCB from Schematic** and apply the changes to the board in one undoable step. See [Schematic and board
    sync](sync.md).
@@ -64,9 +65,10 @@ Follow these steps to bring a KiCad design into SharedCopper, edit it with a tea
   from other EDA tools, downloading KiCad 10.0 or nightly files, importing edits with **Update Files…**, and deleting
   to the trash.
 - [Board editor](board-editor.md): rendering, navigation, selection, routing, zones, footprints, placement tools,
-  drawing and edit handles, properties, **Board Setup**, decoupling links, DRC, **Autoroute**, **Fabrication
+  drawing and edit handles, properties, **Board Setup**, decoupling links, automatic and manual DRC, **Autoroute**, **Fabrication
   Outputs**, the **MCAD** panel, per-user view state, and collaborator presence.
-- [Schematic editor](schematic-editor.md): navigating sheets, collaborative editing, symbols, annotation, ERC,
+- [Schematic editor](schematic-editor.md): navigating sheets, collaborative editing, symbols, annotation, automatic and
+  manual ERC,
   **Symbol Fields Table** and BOM export, library updates, pin swaps, attributes, **Design Variants**, **Schematic
   Setup**, **Find and Replace**, **Net Navigator**, plots, and netlists.
 - [Libraries and design blocks](libraries.md): the project's own libraries, your organization's, and yours, **Manage Symbol Libraries…**
@@ -77,7 +79,7 @@ Follow these steps to bring a KiCad design into SharedCopper, edit it with a tea
 - [Gerber viewer](gerber-viewer.md): looking at Gerber and drill files from any design tool, measuring, comparing two
   versions, and checking a board's files before you order it.
 - [History](history.md): browsing versions read-only, naming versions, full and partial restore, revert, replay,
-  visual diff comparison, and automatic DRC checks.
+  visual diff comparison, DRC after history operations, and the fabrication files of named versions.
 - [Git and mirrors](git.md): cloning, pulling, and pushing over HTTPS with API tokens, commit and tag generation,
   two-way mirrors to GitHub or other git hosts, generated README sections, and the `sharedcopper/renders` branch.
 - [AI agents](agents.md): connecting Claude Code or another MCP agent through the browser or with an API token; what

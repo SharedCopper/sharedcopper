@@ -25,6 +25,7 @@ import {
   settingsShell,
   statusLine,
   time,
+  toggle,
   type SettingsNavGroup,
 } from "./ui";
 
@@ -118,6 +119,7 @@ export async function repoSettingsPage(main: HTMLElement, me: Me, repoPath: stri
               { id: "mirror", label: "Git mirror", icon: "git" as const },
             ]
           : []),
+        { id: "checks", label: "Automatic checks", icon: "rulesCheck" },
         { id: "agents", label: "AI agents", icon: "bot" },
       ],
     },
@@ -280,6 +282,33 @@ export async function repoSettingsPage(main: HTMLElement, me: Me, repoPath: stri
     await thumbnailCard(content, repo.projects[0].id);
     await mirrorCard(content, repo.projects[0].id);
   }
+
+  // ---- Automatic checks
+  const checked = statusLine();
+  const checks = toggle("Check designs automatically", repo.settings.checks !== "off", async (on) => {
+    checked.set("");
+    try {
+      await patch({ settings: { checks: on ? null : "off" } });
+      checked.set("Saved.");
+    } catch (e) {
+      checks.set(!on);
+      checked.set(`Not saved: ${(e as Error).message}`, true);
+    }
+  });
+  content.append(
+    sectionCard(
+      {
+        id: "checks",
+        title: "Automatic checks",
+        subtitle: "DRC and ERC on the server while people work.",
+        icon: "rulesCheck",
+        keywords: "drc erc rules check violations automatic",
+      },
+      checks.el,
+      h("p", { className: "muted small", text: "Shortly after each change, the server runs DRC on the board and ERC on the schematic. Everyone who has the design open sees the results. Zones aren't refilled." }),
+      checked.el,
+    ),
+  );
 
   // ---- AI Agents
   const review = agentReviewControl(

@@ -1,7 +1,7 @@
 # History
 
-This page explains how to inspect earlier versions of a board in the **History** panel, name versions, compare
-versions visually, restore all or part of a board, revert or replay edits, and review the automatic DRC check that
+This page explains how to inspect earlier versions of a board in the **History** panel, name versions, download the
+fabrication files of a named version, compare versions visually, restore all or part of a board, revert or replay edits, and review the automatic DRC check that
 runs after history operations.
 
 ## Opening the History panel
@@ -44,6 +44,19 @@ mirrors](git.md#commits-and-tags)), and trigger a mirror sync shortly after nami
 4. To clear a name later, click **Remove name**.
 
 Naming or removing a name requires editor or owner access in the organization.
+
+### Fabrication files of a named version
+
+Naming a version of a board also saves its fabrication files, so anyone who can view the board can download or inspect them
+at any time, even after the board changes. Open the named version's `⋯` menu:
+
+- **Download fabrication files** downloads a ZIP file with two folders. `gerbers` has the Gerbers, with the board's own plot
+  settings and out-of-date zones refilled, and the Excellon drill files in mm. `assembly` has the component placement as CSV,
+  in mm, for both sides and without DNP parts, and the BOM as CSV, grouped by value, footprint, and DNP.
+- **Open in Gerber viewer** opens the `gerbers` folder in the [Gerber viewer](gerber-viewer.md).
+
+Removing the name deletes these files. To export the live board with your own options, use [Fabrication
+Outputs](board-editor.md#fabrication-outputs).
 
 ## Restoring a whole version
 

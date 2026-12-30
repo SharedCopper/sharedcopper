@@ -221,6 +221,7 @@ export interface Folder {
 export const folderSettingChecks: { [K in keyof FolderSettings]-?: (value: unknown) => string | null } = {
   // (strictest wins: "live" would decide nothing, so a level either asks for review or is unset)
   agentReview: (v) => (v === "review" ? null : 'only "review" (null unsets it)'),
+  checks: (v) => (v === "off" ? null : 'only "off" (null turns them on)'),
 };
 
 /** @a current with @a patch's keys set (a key set to undefined unset), or null when nothing is left. */

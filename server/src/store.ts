@@ -29,7 +29,7 @@ import type { BlobStore } from "./blobs.ts";
 import type { KiCadCore } from "./core.ts";
 import type { MetaDb } from "./db.ts";
 import type { DocHost } from "./doc-host.ts";
-import type { JobRunner, Jobs } from "./jobs.ts";
+import type { JobRunner, Jobs, SchematicFiles } from "./jobs.ts";
 import { DbNameStore, fileDocStorage, fileJournalChanged, fileJournalLast, writeFileDocBase } from "./journal.ts";
 import { splitRules, withRules } from "./rules.ts";
 import { DocSession } from "./session.ts";
@@ -91,6 +91,8 @@ export class BoardStore {
   projectFootprints?: (project: string) => Promise<Record<string, Uint8Array>>;
   /** The project's drawing sheets (projects.ts). */
   projectSheets?: (project: string) => Promise<Record<string, Uint8Array>>;
+  /** The project's schematic: its seq, and its files (projects.ts). */
+  projectSchematic?: { seq(project: string): number | undefined; files(project: string): Promise<SchematicFiles | null> };
   /** The same of the organization that board @a id is in (main.ts). */
   orgFootprints?: (id: string) => Promise<Record<string, Uint8Array>>;
   /** The current seq of another document (a project's schematic), for op groups computed from it
@@ -217,6 +219,16 @@ export class BoardStore {
       sheets: async () => {
         const { project } = this.meta(id);
         return (project && (await this.projectSheets?.(project))) || {};
+      },
+      schematic: {
+        seq: () => {
+          const { project } = this.meta(id);
+          return project ? this.projectSchematic?.seq(project) : undefined;
+        },
+        files: async () => {
+          const { project } = this.meta(id);
+          return (project && (await this.projectSchematic?.files(project))) || null;
+        },
       },
       log,
     });

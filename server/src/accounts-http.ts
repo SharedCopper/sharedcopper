@@ -533,7 +533,7 @@ function roleOf(v: unknown): OrgRole {
 /** A folder's, repo's or token's settings from a PATCH by a viewer signed in @a via: each key checked
  *  (folderSettingChecks); throws a 400 for an unknown key or value. Agent review changes only from a signed-in
  *  session: an agent holding a token must not turn its own review off. */
-export function settingsOf(v: unknown, via: Viewer["via"] | undefined): Record<string, unknown> {
+export function settingsOf(v: unknown, via: Viewer["via"] | undefined, of: "repo" | null = null): Record<string, unknown> {
   if (!v || typeof v !== "object" || Array.isArray(v)) throw bad(400, "settings must be an object of the settings to change (null unsets one)");
   const checks = folderSettingChecks as Record<string, (x: unknown) => string | null>;
   const out: Record<string, unknown> = {};
@@ -541,6 +541,7 @@ export function settingsOf(v: unknown, via: Viewer["via"] | undefined): Record<s
     const check = checks[k];
     if (!check) throw bad(400, `unknown setting ${JSON.stringify(k)} (${Object.keys(checks).join(", ")})`);
     if (k === "agentReview" && via !== "session") throw bad(403, "agent review is changed from a signed-in session (the settings pages), not with a token");
+    if (k === "checks" && of !== "repo") throw bad(400, "checks is a repository's setting");
     const p = x === null ? null : check(x);
     if (p) throw bad(400, `${k}: ${p}`);
     out[k] = x === null ? undefined : x;

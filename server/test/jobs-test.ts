@@ -109,6 +109,18 @@ const ask = (orgId: string, background: boolean, usedMs: number) =>
 await Promise.all([ask("first", false, 0), ask("heavy", true, 9000), ask("light", true, 8000), ask("a", false, 5000), ask("b", false, 1)]);
 check("J11 jobs past the minutes go last, the least use first", order.join() === "first,a,b,light,heavy", order);
 
+// The background runner (checks.ts, fabrication.ts) lets its worker go once it has had nothing to do for a while
+const quiet = new JobRunner({ coreDir: "", background: true, idleMs: 60 }, undefined, 1, new URL("./jobs-test-worker.ts", import.meta.url));
+const qjob = () => outcome(quiet.drc({ pcb: new Uint8Array(), pro: null, stem: "ok", seq: 0 }) as Promise<never>);
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const q1 = await qjob();
+await wait(20);
+const q2 = await qjob();
+await wait(150);
+const q3 = await qjob();
+check("J11 an idle background worker ends, and the next job gets a new one", q1.ok && q2.ok && q3.ok && q1.thread === q2.thread && q2.thread !== q3.thread, { q1, q2, q3 });
+await quiet.close();
+
 await jobs.close();
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

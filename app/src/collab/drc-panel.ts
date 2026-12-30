@@ -7,12 +7,14 @@
 // Schematic Parity, Ignored Tests) filtered by severity; a violation goes to its marker and selects its items, and
 // its menu is the dialog's: exclude (with a comment) or include again, one violation or all of a custom rule's,
 // and the check's severity. Exclusions and severities are the project's settings: an edit everyone gets and can
-// undo. A result older than the document is marked outdated.
+// undo. The server also checks by itself while people work; those results come quietly (auto-check.ts). A result older than
+// the document is marked outdated.
 
 import type { CoreClient } from "../client";
 import { helpLink } from "../help";
 import { iconSvg } from "../icons";
 import type { DrcViolation, PcbDrcReport } from "./protocol";
+import { type CheckSource, CommentEditor, checkStatus, refill, replaces } from "./auto-check";
 import { Switch } from "./controls";
 import { PopupMenu, type MenuItem } from "./menu";
 import type { CollabSession } from "./session";
@@ -55,7 +57,7 @@ export class DrcPanel {
   /** What the lists show: this page's markers now. */
   report: PcbDrcReport | null = null;
   /** The document seq the markers were found at, and where. */
-  source: { seq: number; where: "page" | "server" } | null = null;
+  source: CheckSource | null = null;
   /** The last result of an action (tests read it). */
   last: { ok: boolean; error?: string } | null = null;
   private tab: Tab = "violations";
@@ -71,10 +73,14 @@ export class DrcPanel {
   private readonly parity = new Switch("Test for parity between PCB and schematic", true);
   private readonly menu = new PopupMenu(document.body);
   /** The violations whose exclusion comment is being written (their keys), and the text to start from. */
-  private commenting: { keys: string[]; text: string; row: string; edit?: boolean } | null = null;
+  private commenting: CommentEditor | null = null;
   /** This page asked the server for DRC and waits for the report. */
   private waiting = false;
   private running = false;
+  /** The person deleted the markers: automatic results stay away until they open the panel or run DRC again. */
+  private cleared = false;
+  /** An automatic result came while an exclusion's comment was being written. */
+  private later = false;
 
   /** The settings keys of the violations with an Inspect entry (pcb_inspect.h's PcbInspectDrcCodes). */
   private inspectCodes: Record<string, "clearance" | "constraints"> = {};
@@ -206,7 +212,7 @@ export class DrcPanel {
     session.onChange(() => {
       if (session.drc && session.drc !== seen) {
         seen = session.drc;
-        void this.showServer();
+        void this.arrived();
       }
       if (session.job?.status === "error" && this.waiting) {
         this.waiting = false;
@@ -227,6 +233,7 @@ export class DrcPanel {
 
   async show() {
     this.host.hidden = false;
+    this.cleared = false;
     // A server report from before this page opened: shown at once
     if (!this.report && this.session.drc?.report) await this.showServer();
     this.render();
@@ -291,15 +298,29 @@ export class DrcPanel {
     return true;
   }
 
-  /** The server's last report, its markers shown on this page's board. */
-  async showServer() {
+  /** The server's last report has come. */
+  private async arrived() {
+    const drc = this.session.drc;
+    const watching = () => !this.running && (!!this.report || (this.visible && !this.cleared));
+    if (!drc || !replaces(drc, this.source, watching())) return;
+    if (drc.auto && this.commenting) {
+      this.later = true;
+      return;
+    }
+    await this.showServer(() => replaces(drc, this.source, watching()));
+  }
+
+  /** The server's last report, its markers shown on this page's board, if it's still @a wanted when it's this one's turn. */
+  async showServer(wanted = () => true) {
     const drc = this.session.drc;
     if (!drc?.report) return;
-    const r = await this.session.exclusive(() => this.core.request("sharedcopper.pcbdrc.v1.Show", { report: drc.report! }));
-    this.waiting = false;
+    const r = await this.session.exclusive(async () => (wanted() ? this.core.request("sharedcopper.pcbdrc.v1.Show", { report: drc.report! }) : null));
+    if (!r) return;
+    if (!drc.auto) this.waiting = false;
     if (!r.ok) return;
-    this.report = r;
-    this.source = { seq: drc.seq, where: "server" };
+    // (Whether the parity tests ran isn't in the markers)
+    this.report = { ...r, parity: drc.report.parity, parityError: drc.report.parityError };
+    this.source = { seq: drc.seq, where: "server", ...(drc.auto ? { auto: true } : {}) };
     this.render();
   }
 
@@ -339,6 +360,7 @@ export class DrcPanel {
 
   /** Delete All Markers (on this page: the exclusions stay the project's). */
   async clear() {
+    this.cleared = true;
     await this.session.exclusive(() => this.core.request("sharedcopper.pcbdrc.v1.Clear", {}));
     this.report = null;
     this.source = null;
@@ -373,7 +395,7 @@ export class DrcPanel {
     }
     if (this.running) return;
     if (!r || !this.source) {
-      this.status.textContent = this.session.drc ? `Last server DRC: revision ${this.session.drc.seq}.` : "Not run yet.";
+      this.status.textContent = this.session.checking ? "Checking…" : this.session.drc ? `Last server DRC: version ${this.session.drc.seq}.` : "Not run yet.";
       this.status.classList.remove("stale");
       return;
     }
@@ -381,11 +403,10 @@ export class DrcPanel {
       this.status.textContent = `DRC could not run: error in custom rules. ${r.rulesError}`;
       return;
     }
-    const stale = this.source.seq < this.session.serverSeq;
     const n = (k: number, word: string) => `${k} ${word}${k === 1 ? "" : "s"}`;
     const counts = `${n(r.errors, "error")}, ${n(r.warnings, "warning")}, ${r.excluded} excluded`;
-    const where = this.source.where === "server" ? "on the server" : "in the browser";
-    this.status.textContent = `${counts} (run ${where}, revision ${this.source.seq})${stale ? " · outdated (board changed)" : ""}`;
+    const { text, stale } = checkStatus(counts, this.source, { seq: this.session.serverSeq, checking: this.session.checking, what: "board" });
+    this.status.textContent = text;
     this.status.classList.toggle("stale", stale);
     this.host.dataset.stale = String(stale);
   }
@@ -395,6 +416,10 @@ export class DrcPanel {
   }
 
   private render() {
+    if (this.later && !this.commenting) {
+      this.later = false;
+      void this.arrived();
+    }
     this.renderStatus();
     const r = this.report;
     for (const [t, b] of this.tabs) {
@@ -435,7 +460,7 @@ export class DrcPanel {
       this.list.replaceChildren(none);
       return;
     }
-    this.list.replaceChildren(ul);
+    refill(this.list, ul);
   }
 
   private ignoredList(r: PcbDrcReport) {
@@ -526,13 +551,13 @@ export class DrcPanel {
       case "exclude":
         return void this.exclude([v.key], true);
       case "excludeComment":
-        this.commenting = { keys: [v.key], text: "", row: v.key };
+        this.comment([v.key], v.key);
         return this.render();
       case "comment":
-        this.commenting = { keys: [v.key], text: v.comment, row: v.key, edit: true };
+        this.comment([v.key], v.key, v.comment);
         return this.render();
       case "excludeRule":
-        this.commenting = { keys: ruleKeys(false), text: "", row: v.key };
+        this.comment(ruleKeys(false), v.key);
         return this.render();
       case "include":
         return void this.exclude([v.key], false);
@@ -592,41 +617,22 @@ export class DrcPanel {
       c.textContent = v.comment;
       li.append(c);
     }
-    if (this.commenting?.row === v.key) li.append(this.commentEditor(this.commenting));
+    if (this.commenting?.row === v.key) li.append(this.commenting.place());
     return li;
   }
 
-  private commentEditor(c: { keys: string[]; text: string; edit?: boolean }) {
-    const actions = document.createElement("div");
-    actions.className = "erc-row-actions";
-    const input = document.createElement("input");
-    input.type = "text";
-    input.className = "erc-comment-input";
-    input.setAttribute("aria-label", "Exclusion comment");
-    input.placeholder = "Comment (optional)";
-    input.value = c.text;
-    const ok = document.createElement("button");
-    ok.type = "button";
-    ok.className = "primary-btn";
-    ok.textContent = c.edit ? "Save" : c.keys.length > 1 ? `Exclude ${c.keys.length}` : "Exclude";
-    ok.addEventListener("click", () => void this.exclude(c.keys, true, input.value.trim()));
-    input.addEventListener("keydown", (e) => {
-      e.stopPropagation();
-      if (e.key === "Enter") void this.exclude(c.keys, true, input.value.trim());
-      if (e.key === "Escape") {
+  /** Ask for the comment of excluding @a keys, under the violation @a row; @a text: the one it has, to change it. */
+  private comment(keys: string[], row: string, text?: string) {
+    this.commenting = new CommentEditor({
+      keys,
+      row,
+      text,
+      label: text !== undefined ? "Save" : keys.length > 1 ? `Exclude ${keys.length}` : "Exclude",
+      save: (comment) => void this.exclude(keys, true, comment),
+      cancel: () => {
         this.commenting = null;
         this.render();
-      }
+      },
     });
-    const cancel = document.createElement("button");
-    cancel.type = "button";
-    cancel.textContent = "Cancel";
-    cancel.addEventListener("click", () => {
-      this.commenting = null;
-      this.render();
-    });
-    actions.append(input, cancel, ok);
-    queueMicrotask(() => input.focus());
-    return actions;
   }
 }

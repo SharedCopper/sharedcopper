@@ -210,13 +210,17 @@ The **Reused Sheets** choice is a project setting saved for everyone when you ru
 
 Click **Electrical Rules Checker** in the schematic toolbar to open the ERC panel:
 
-- Click **Run ERC** to run KiCad's ERC locally in your browser, or **Run on Server** to run ERC as a server job whose
-  results broadcast to every connected collaborator.
+- You don't need to run it yourself: while anyone who can edit has the schematic open, the server checks it shortly
+  after each change. The button shows the number of violations, and the panel shows the latest result. Owners can turn this off for a repository in **Repository
+  settings > Automatic checks**.
+- Click **Run ERC** to run KiCad's ERC in your browser, or **Run on Server** to run a server check now. A server
+  result appears for everyone viewing the schematic.
 - Filter results by severity chips. Click any violation to jump to its sheet and center on its marker.
 - Click **Exclude…** on a violation, enter an optional comment, and click **Exclude** (or click **Remove Exclusion**
   on an excluded item). Exclusions are saved in `.kicad_pro` and shared with everyone, matching desktop KiCad.
 
-If the schematic changes after an ERC run, the panel notes that the results are out of date.
+If the schematic changes after a check, the panel marks the results as outdated until the next check finishes, or, if
+automatic checks are off, until you run ERC again.
 
 ## Symbol Fields Table and BOM export
 

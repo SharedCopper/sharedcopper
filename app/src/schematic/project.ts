@@ -669,6 +669,14 @@ export async function openProject(opts: {
     void netNav.refresh();
   });
 
+  // ERC's count on its button
+  const countErc = () => {
+    const { erc } = session;
+    editBar.violations(erc ? erc.violations.filter((v) => !v.excluded).length : null, !!erc && erc.seq < session.serverSeq, !!erc?.auto);
+  };
+  session.onChange(countErc);
+  countErc();
+
   // eeschema's selection filter (a click whose items it took flashes their boxes)
   const filterPanel = new SchematicFilterPanel(client, $("sch-filter"));
   await filterPanel.init();

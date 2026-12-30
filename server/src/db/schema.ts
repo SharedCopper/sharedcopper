@@ -28,6 +28,9 @@ export interface FolderSettings {
   /** "review": agents' edits here wait for an editor to accept them (plans/mcp-agents.md step 5a). Strictest wins:
    *  review at any level (the token, the repo, a folder it's in, the org) makes an agent's edit a proposal. */
   agentReview?: "review";
+  /** "off": the server doesn't check the repo's boards and schematics by itself while people work on them (checks.ts).
+   *  A repo's setting alone. */
+  checks?: "off";
 }
 
 /** Folders (plans/orgs-and-folders.md): an org's groups of repos and folders, nested (GitLab's subgroups), in the

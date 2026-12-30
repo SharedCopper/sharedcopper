@@ -207,6 +207,8 @@ export interface FolderMember {
 export interface Settings {
   /** Agents' edits here wait for an editor to accept them (plans/mcp-agents.md step 5a). */
   agentReview?: "review";
+  /** A repo's: "off" when the server doesn't run DRC and ERC by itself while people work (server/src/checks.ts). */
+  checks?: "off";
 }
 
 /** A level above that makes agents' edits wait for review (the strictest wins): its folder's path, or its org's slug. */

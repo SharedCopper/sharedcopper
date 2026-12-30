@@ -22,6 +22,7 @@
 import type { CoreClient } from "../client";
 import { iconSvg } from "../icons";
 import type { BoardView } from "../view";
+import { versionFabFiles } from "./fab-outputs";
 import { conflictText, diffLists, followsText, isHistoryOp, netChangeText, opDrcReport, reportSummary, sourceText, versionsText, type OpDrcReport } from "./history-report";
 import { Segmented } from "./controls";
 import { PopupMenu } from "./menu";
@@ -451,16 +452,39 @@ export class HistoryPanel {
         { id: "replay", label: "Choose versions to replay…", disabled: upload },
         "separator",
         { id: "view", label: "View this version" },
+        // (Kept with every version that has a name: what was sent to a fab can be fetched again)
+        ...(v.name ? (["separator", { id: "fab", label: "Download fabrication files" }, { id: "gerbers", label: "Open in Gerber viewer" }] as const) : []),
       ],
       onChoose: (id) => {
         done();
         if (id === "compare") void this.plan({ mode: "compare", seq: v.seq });
         else if (id === "revert") void this.plan({ mode: "revert", seqs: [v.seq] });
         else if (id === "replay") this.startReplay(v.seq);
+        else if (id === "fab") void this.fabrication(v);
+        else if (id === "gerbers") this.openGerbers(v.seq);
         else void this.preview(v.seq);
       },
       onCancel: done,
     });
+  }
+
+  /** Named version @a v's fabrication files, downloaded. */
+  private async fabrication(v: VersionInfo) {
+    const what = `fabrication files for ${v.name}`;
+    this.deps.status(`Downloading ${what}…`);
+    try {
+      const { name, blob } = await versionFabFiles(this.deps.doc, v.seq);
+      const a = el("a", { href: URL.createObjectURL(blob), download: name });
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      this.deps.status(`Downloaded ${name}.`);
+    } catch (e) {
+      this.deps.status(`Couldn't download ${what}: ${e instanceof Error ? e.message : e}`);
+    }
+  }
+
+  private openGerbers(seq: number) {
+    if (!window.open(`/gerbers?board=${encodeURIComponent(this.deps.doc)}&version=${seq}`, "_blank")) this.deps.status("Your browser blocked the new tab. Allow pop-ups for this site and try again.");
   }
 
   /** The section over the list: choosing, the plan on screen (counts, conflicts), or the DRC report. */

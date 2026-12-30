@@ -546,6 +546,23 @@ button:disabled {
   font-weight: 650;
   background: color-mix(in srgb, var(--danger) 20%, var(--panel));
   color: var(--danger);
+  transition: opacity 200ms;
+}
+
+/* (On an icon button) */
+.icon-btn:has(> .drc-badge.corner) {
+  position: relative;
+}
+
+.drc-badge.corner {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  min-width: 13px;
+  height: 13px;
+  padding: 0 3px;
+  font-size: 9px;
+  pointer-events: none;
 }
 
 .drc-badge.ok {
@@ -553,7 +570,11 @@ button:disabled {
   color: var(--ok);
 }
 
-.drc-badge.stale {
+.drc-badge.stale.auto {
+  opacity: 0.55;
+}
+
+.drc-badge.stale:not(.auto) {
   background: color-mix(in srgb, var(--warn) 20%, var(--panel));
   color: var(--warn);
 }
@@ -3998,6 +4019,7 @@ body:has(.popup-menu:not([hidden])) .touch-bar {
 
 .erc-go {
   display: grid;
+  white-space: normal;
   grid-template-columns: minmax(0, 1fr);
   min-width: 0;
   overflow-wrap: anywhere;

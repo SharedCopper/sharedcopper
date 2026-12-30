@@ -153,7 +153,8 @@ try {
     await panel.waitFor({ state: "visible", timeout: 10000 });
     const t = Date.now();
     await panel.getByRole("button", { name: "Run DRC", exact: true }).click();
-    await alice.page.waitForFunction(() => window.sharedcopper.collab.drcPanel.report, null, { timeout: 120000 });
+    // (Its own run's: the server's automatic one may have been there before)
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.drcPanel.source?.where === "page", null, { timeout: 120000 });
     const ms = Date.now() - t;
     first = await reportOf(alice);
     const listed = await rows(alice).count();

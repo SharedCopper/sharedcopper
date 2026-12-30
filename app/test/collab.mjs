@@ -178,18 +178,20 @@ try {
   // A track to delete by clicking it: the longest track whose midpoint hits the track itself
   const longest = [...tracks].sort((p, q) => Math.max(q.bbox[2], q.bbox[3]) - Math.max(p.bbox[2], p.bbox[3])).slice(0, 40);
   let T1 = null;
+  const hits = [];
   for (const t of longest) {
     const c = await ev(A, (p) => window.sharedcopper.collab.toClient(p.x, p.y), center(t.bbox));
     const r = await A.page.evaluate(async (p) => {
       const st = document.getElementById("stage").getBoundingClientRect();
       return window.sharedcopper.collab.view.hitTest(p.x - st.left, p.y - st.top);
     }, c);
+    hits.push({ track: t.kiid, at: c, hit: r });
     if (r && r.top === t.kiid) {
       T1 = { ...t, client: c };
       break;
     }
   }
-  if (!T1) throw new Error("no clickable track found");
+  if (!T1) throw new Error(`no clickable track found: ${JSON.stringify(hits.slice(0, 3))}`);
   result.items = { F1, F2, F3, F4, F5, F6, F7, T1: T1.kiid };
   await shot(A, "00-start");
 

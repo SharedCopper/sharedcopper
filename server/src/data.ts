@@ -13,7 +13,7 @@ import { join, resolve } from "node:path";
 import { FsBlobStore } from "./blobs.ts";
 import type { KiCadCore } from "./core.ts";
 import { DB_FILE, MetaDb } from "./db.ts";
-import { LocalDocHost } from "./doc-host.ts";
+import { LocalDocHost, withDoc } from "./doc-host.ts";
 import type { JobRunner } from "./jobs.ts";
 import { LIB_DOC_PREFIX, parseLibraryDoc, parseOwnedLibraryDoc, type OwnerKind } from "./library-docs.ts";
 import { ProjectStore, SCH_DOC_PREFIX } from "./projects.ts";
@@ -87,6 +87,7 @@ export async function openData(opts: DataOptions) {
   b.projectRules = (id) => p.rules(id);
   b.projectFootprints = (id) => p.footprintLibraries(id);
   b.projectSheets = (id) => p.drawingSheets(id);
+  b.projectSchematic = { seq: (id) => p.schLastSeq(id), files: (id) => withDoc(host, `${SCH_DOC_PREFIX}${id}`, (doc) => doc.schematicNow()) };
   boards = b;
   projects = p;
   return { host, db, blobs, trash, boards: b, projects: p, openOwnedLibraries };

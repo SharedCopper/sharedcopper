@@ -23,6 +23,7 @@ import type {
 } from "../protocol";
 import type { CursorReadout } from "../coords";
 import type { BoardView, ViewCallbacks } from "../view";
+import { badgeClass } from "./auto-check";
 import { AutorouteControl } from "./autoroute";
 import { BoardSetupPanel } from "./board-setup";
 import { DrcPanel } from "./drc-panel";
@@ -1632,7 +1633,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       line.classList.toggle("stale", stale);
       badge.hidden = false;
       badge.textContent = String(drc.violations);
-      badge.className = `drc-badge ${stale ? "stale" : drc.violations === 0 ? "ok" : ""}`;
+      badge.className = badgeClass(drc.violations, stale, !!drc.auto);
     } else {
       badge.hidden = true;
     }

@@ -871,8 +871,8 @@ The `.kicad_pro` next to the board is sent along. The server's endpoint is `POST
 
 ## Metrics
 
-With `METRICS_PORT` set, `GET /metrics` on that port answers Prometheus metrics of the autoroute runs, from the board
-editor and from `POST /api/autoroute` alike. They show whether runs wait, run out of time, or need a faster machine.
+With `METRICS_PORT` set, `GET /metrics` on that port answers Prometheus metrics of the automatic checks (below) and of the
+autoroute runs, from the board editor and from `POST /api/autoroute` alike. They show whether runs wait, run out of time, or need a faster machine.
 The port listens on `HOST`, with no login and no `ALLOWED_HOSTS` check, so never make it public. Scrape it over an
 internal container network or loopback, or through a reverse proxy that adds a login, on another host name than the app's.
 
@@ -902,6 +902,11 @@ Nothing names a board, a user, an organization, or a net.
 - **Not counted:** a run the server was stopped in the middle of. Counters and
   histograms start at 0 when the server starts, so `increase()` sees the first run.
 - A run can end with connections `left` because the board can't be finished on any machine.
+
+Automatic checks (DRC and ERC on the server while editors have a design open) run one at a time on a low-priority background
+worker. They have four gauges without labels, `sharedcopper_checks_...`: `done` and `failed` (runs since the server
+started), `seconds` (total time spent on them since then), and `waiting` (documents that wait for one). Owners can turn
+them off for a repository in **Repository settings > Automatic checks**.
 
 ## MCAD sync (SolidWorks and other IDX tools)
 

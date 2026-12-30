@@ -298,24 +298,25 @@ export function mcpServer(d: McpHost, req: IncomingMessage, viewer: Viewer): Mcp
     {
       title: "Run DRC",
       description:
-        "KiCad's design rules check on a board as it is now (on the server; the report also shows in the editor for everyone). Violations and unconnected items, each with its type, severity, description, position (mm) and the KIIDs involved.",
+        "KiCad's design rules check on a board as it is now (on the server; the report also shows in the editor for everyone). Violations, unconnected items, and the board's differences from its schematic, each with its type, severity, description, position (mm) and the KIIDs involved.",
       inputSchema: z.object({
         board: z.string().describe("The board's id"),
-        limit: z.number().int().min(1).max(2000).default(200).describe("At most this many violations (and as many unconnected items) listed"),
+        limit: z.number().int().min(1).max(2000).default(200).describe("At most this many of each kind listed"),
       }),
       annotations: { readOnlyHint: true },
     },
     async ({ board, limit }) => {
       try {
         const r = await withBoard(board, (doc) => doc.drc(`mcp-${crypto.randomUUID()}`, by));
-        const unconnected = r.unconnectedItems ?? [];
+        const { unconnectedItems: unconnected = [], schematicDifferences: differences = [] } = r;
         return result({
           seq: r.seq,
           violations: r.violations,
           unconnected: r.unconnected,
           markers: r.markers.slice(0, limit).map(marker),
           unconnectedItems: unconnected.slice(0, limit).map(marker),
-          truncated: r.markers.length > limit || unconnected.length > limit,
+          schematicDifferences: differences.slice(0, limit).map(marker),
+          truncated: [r.markers, unconnected, differences].some((l) => l.length > limit),
           ms: r.ms,
         });
       } catch (e) {

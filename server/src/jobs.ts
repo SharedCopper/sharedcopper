@@ -27,6 +27,15 @@ import {
   type SesImport,
 } from "./router/router.ts";
 
+/** What a job worker gets (its workerData). */
+export interface JobWorkerOptions extends CoreOptions {
+  /** Its jobs are ones that nobody waits for (checks.ts, fabrication.ts): it gives way to everything else on the machine,
+   *  and ends when it has had nothing to do for a while (its core takes a few hundred MB). */
+  background?: boolean;
+  /** How long that is, ms (default: 10 minutes). */
+  idleMs?: number;
+}
+
 export interface DrcJob {
   pcb: Uint8Array;
   pro: Uint8Array | null;
@@ -38,6 +47,15 @@ export interface DrcJob {
   orgLibraries?: Record<string, Uint8Array>;
   /** The project's drawing sheets (.kicad_wks), by path. */
   sheets?: Record<string, Uint8Array>;
+  /** The project's schematic, which the parity tests compare the board with (null or none: no such tests). */
+  schematic?: SchematicFiles | null;
+}
+
+/** A project's schematic as it is at @a seq: its files (the project's and the document's sheets), by path. */
+export interface SchematicFiles {
+  files: Record<string, Uint8Array>;
+  root: string;
+  seq: number;
 }
 
 export interface ExportJob {
@@ -255,7 +273,8 @@ export class JobRunner {
   /** The worker's job now. */
   private current: { id: number; worker: Worker; done: (r: Reply) => void } | null = null;
   private closed = false;
-  private readonly coreOptions: CoreOptions;
+  private idle: NodeJS.Timeout | undefined;
+  private readonly coreOptions: JobWorkerOptions;
   private readonly workerUrl: URL;
   /** The autorouters (router/) this server has; runs share `routeSlots` at a time. */
   readonly routers: Routers;
@@ -267,7 +286,7 @@ export class JobRunner {
 
   /** @a workerUrl: the job worker's script, @a memory: the memory there is (tests give stand-ins). */
   constructor(
-    coreOptions: CoreOptions,
+    coreOptions: JobWorkerOptions,
     routers = new Routers(),
     routeSlots = 1,
     workerUrl = new URL("./job-worker.ts", import.meta.url),
@@ -342,8 +361,10 @@ export class JobRunner {
 
   private ensure(): Worker {
     if (this.worker) return this.worker;
-    // The core with OCCT (kicad-web-core-mcad): the browsers' core plus the 3D model exports
-    const w = new Worker(this.workerUrl, { workerData: { ...this.coreOptions, build: "kicad-web-core-mcad" } satisfies CoreOptions });
+    // The core with OCCT (kicad-web-core-mcad): the browsers' core plus the 3D model exports. The background worker makes
+    // none, and takes one core of the machine at most
+    const own: Partial<JobWorkerOptions> = this.coreOptions.background ? { build: "kicad-web-core", threads: 1 } : { build: "kicad-web-core-mcad" };
+    const w = new Worker(this.workerUrl, { workerData: { ...this.coreOptions, ...own } satisfies JobWorkerOptions });
     w.on("message", (r: Reply) => {
       if (this.current?.worker !== w || this.current.id !== r.id) return;
       if (!r.ok && r.fatal) this.replace(w);
@@ -476,6 +497,7 @@ export class JobRunner {
           else reject(new Error(r.error));
         },
       };
+      clearTimeout(this.idle);
       this.queue.add(queued);
       void this.next();
     });
@@ -510,10 +532,20 @@ export class JobRunner {
       }
     }
     this.choosing = false;
+    if (this.coreOptions.background && !this.current && !this.queue.size && !this.closed) {
+      clearTimeout(this.idle);
+      this.idle = setTimeout(() => {
+        const w = this.worker;
+        this.worker = null;
+        void w?.terminate();
+      }, this.coreOptions.idleMs ?? 10 * 60_000);
+      this.idle.unref();
+    }
   }
 
   async close() {
     this.closed = true;
+    clearTimeout(this.idle);
     for (const q of this.queue) q.fail(new Error("the server is closing"));
     await this.worker?.terminate();
     this.worker = null;
