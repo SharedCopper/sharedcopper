@@ -1026,8 +1026,11 @@ try {
     info.hint = await hint(alice);
     await shot(alice, "sheet-pin");
     await click(alice, ...at(0.02, 0.4), { quick: true });
-    await alice.page.waitForTimeout(400);
-    info.after = await state(alice);
+    for (let n = 0; n < 40; n++) {
+      info.after = await state(alice);
+      if (info.after.pin === "RST") break;
+      await alice.page.waitForTimeout(100);
+    }
     checks["the hint names the pin"] = /place CLK/.test(info.hint) && info.after.pin === "RST";
     checks["the next pin follows"] = info.after.tool === "sheetPin" && info.after.placing;
     await click(alice, ...at(0.98, 0.6), { quick: true });

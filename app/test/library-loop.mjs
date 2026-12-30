@@ -75,7 +75,8 @@ async function selectSymbol(p, like) {
     const { items } = await window.sharedcopper.client.request("sharedcopper.schcollab.v1.List", {});
     const { file } = project.pane.current;
     for (const i of items.filter((x) => x.parent === file)) {
-      await project.inspector.show(i.kiid);
+      // (An edit's echo may show what's selected again meanwhile)
+      for (let n = 0; n < 5 && (n === 0 || project.inspector.shown?.kiid !== i.kiid); n++) await project.inspector.show(i.kiid);
       const f = project.inspector.shown?.fields?.find((x) => x.name === "Footprint");
       if (f && new RegExp(src).test(f.text)) return i.kiid;
     }
