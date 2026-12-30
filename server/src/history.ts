@@ -267,6 +267,52 @@ export function summarize(ops: SummaryOp[], opts: { fill?: boolean; library?: bo
 
 const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 
+/** A property of an item that changed, as the core says it (core-harness/src/item_changes.h). */
+export interface ItemChange {
+  name: string;
+  before: string;
+  after: string;
+}
+
+/** Changes of one item said before "2 more changes". */
+const CHANGES_SHOWN = 3;
+const VALUE_MAX = 40;
+
+const valueText = (s: string) => {
+  const text = s.replace(/\s+/g, " ").trim();
+  return !text ? "(empty)" : text.length > VALUE_MAX ? `${text.slice(0, VALUE_MAX - 1).trimEnd()}…` : text;
+};
+
+/** "Value: 10k → 22k"; what is on or off, as it is now: "Do not Populate: on", "Unlocked". */
+function changeText(c: ItemChange) {
+  if (/^(true|false)$/.test(c.after)) {
+    const on = c.after === "true";
+    return c.name === "Locked" ? (on ? "Locked" : "Unlocked") : `${c.name}: ${on ? "on" : "off"}`;
+  }
+  return `${c.name}: ${valueText(c.before)} → ${valueText(c.after)}`;
+}
+
+/** What a change of kind @a kind did to one item of @a type: "Placed", "Moved; Value: 10k → 22k", "Deleted". */
+export function itemText(kind: string, type: string, changes: ItemChange[]) {
+  const noun = nounOf(type)[0];
+  if (kind === "remove" || kind === "add") {
+    const verb = verbOf({ kind }, noun, type, false);
+    return verb === "drew" ? "Drawn" : verb.charAt(0).toUpperCase() + verb.slice(1);
+  }
+  const names = new Set(changes.map((c) => c.name));
+  // (A flip mirrors the orientation too)
+  const flipped = noun === "footprint" && names.has("Layer");
+  const did = [flipped ? "flipped" : "", [...names].some((n) => MOVE_PROPS.has(n)) ? "moved" : ""].filter(Boolean).join(" and ");
+  const rest = changes.filter((c) => !MOVE_PROPS.has(c.name) && !(flipped && (c.name === "Layer" || c.name === "Orientation")));
+  const parts = [
+    ...(did ? [did.charAt(0).toUpperCase() + did.slice(1)] : []),
+    ...rest.slice(0, CHANGES_SHOWN).map(changeText),
+  ];
+  const more = rest.length - CHANGES_SHOWN;
+  if (more > 0) parts.push(`${more} more change${more === 1 ? "" : "s"}`);
+  return parts.join("; ") || "Edited";
+}
+
 /** What the history operations (B1, B1b) name as a group's source. */
 export const HISTORY_WHATS = ["Restore", "Restore area", "Restore selection", "Revert", "Replay"];
 

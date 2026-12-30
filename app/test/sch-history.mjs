@@ -382,6 +382,100 @@ try {
     );
   }
 
+  if (runs("H10")) {
+    await show(alice, root);
+    await show(bob, root);
+    const setValue = (p, value) =>
+      ev(p, ([kiid, value]) => window.sharedcopper.project.session.edit(() => window.sharedcopper.client.request("sharedcopper.schedit.v1.SetProps", { kiid, values: { Value: value } })).then((r) => r.ok), [top.kiid, value]);
+    const from = (await state(alice)).seq;
+    const was = await symbol(alice, onRoot);
+    await setValue(bob, "22k");
+    await together();
+    await setValue(alice, "33k");
+    await together();
+    const at = await ev(alice, async (kiid) => {
+      const { project } = window.sharedcopper;
+      const p = await project.showAndSelect([kiid]);
+      return project.toClient(p.x, p.y);
+    }, top.kiid);
+    await alice.page.mouse.click(at.x, at.y, { button: "right" });
+    await alice.page.click('.popup-menu [role=menuitem]:has-text("Show History")');
+    const said = (p) => ev(p, () => [...document.querySelectorAll("#sch-history-body .history-summary")].map((e) => e.textContent));
+    const heading = (p) => ev(p, () => document.querySelector("#sch-history-body .history-only h3")?.textContent ?? "");
+    await until(async () => (await said(alice)).length > 2 && (await heading(alice)).includes(onRoot), 10000);
+    const listed = await state(alice);
+    const texts = await said(alice);
+    await shot(alice, "h10");
+    // Someone changes it again, and something else
+    await move(bob, sub.kiid, 0, 2.54 * MM);
+    await setValue(bob, "44k");
+    await together();
+    await until(async () => (await said(alice)).length > texts.length, 5000);
+    const more = await said(alice);
+    // Back to Bob's first value: only this symbol
+    await row(alice, from + 1);
+    await versionShown(alice, from + 1);
+    const bar = (await state(alice)).bar;
+    await press(alice, `Restore ${onRoot}…`);
+    await planShown(alice);
+    await sleep(300);
+    const plan = await state(alice);
+    await shot(alice, "h10-plan");
+    await press(alice, "Restore for everyone");
+    await liveAgain(alice);
+    await together();
+    await until(async () => (await said(alice)).length > more.length, 5000);
+    const last = await said(alice);
+    const now = await symbol(bob, onRoot);
+    await alice.page.click('#sch-history-body button:text-is("Show all versions")');
+    const all = await state(alice);
+    step(
+      "H10 one symbol's history",
+      {
+        "named": listed.rows.length === texts.length && listed.rows[0].seq === from + 2 && listed.rows.at(-1).seq === 0,
+        "what each did to it": texts[0] === "Value: 22k → 33k" && / → 22k$/.test(texts[1]) && texts.at(-2) === "Moved",
+        "follows": more.length === texts.length + 1 && more[0] === "Value: 33k → 44k",
+        "restores it alone": bar.includes(`Restore ${onRoot}…`) && plan.bar.includes(`Restore ${onRoot} to version ${from + 1}`) && plan.counts.some((c) => c === "Changed: 1") && now.x === was.x,
+        "and says so": last[0].startsWith(`Restored a selection to version ${from + 1}`) && last[0].endsWith("Value: 44k → 22k"),
+        "all again": all.rows.length > last.length - 1 && !(await heading(alice)),
+      },
+      { from, texts, more, last, bar, plan: [plan.bar, plan.counts], rows: listed.rows.map((r) => r.seq) },
+    );
+  }
+
+  if (runs("H11")) {
+    // The board's, from a pad of a footprint
+    await ev(alice, () => window.sharedcopper.views.set("board"));
+    const fp = await ev(alice, async () => {
+      const { client, collab } = window.sharedcopper;
+      const set = (kiid, values) => collab.session.edit(() => client.request("sharedcopper.edit.v1.SetProps", { kiid, values }));
+      const fp = (await collab.list("FOOTPRINT")).find((i) => i.ref && !i.locked);
+      await set(fp.kiid, { Locked: true });
+      await set(fp.kiid, { Locked: false, Value: "Other" });
+      await collab.session.settled(10000);
+      return { kiid: fp.kiid, ref: fp.ref };
+    });
+    const said = () => ev(alice, () => [...document.querySelectorAll("#history-body .history-summary")].map((e) => e.textContent));
+    await ev(alice, (kiid) => window.sharedcopper.collab.tool.select([kiid]), fp.kiid);
+    await until(async () => ev(alice, () => window.sharedcopper.collab.tool.selectedItems.length === 1), 5000);
+    const at = await ev(alice, async (kiid) => {
+      const { collab } = window.sharedcopper;
+      const [x, y, w, h] = collab.tool.selectedItems[0].bbox;
+      const r = document.getElementById("stage").getBoundingClientRect();
+      const nm = Math.max(w, h) / 300;
+      await collab.view.setViewport(x + w / 2 - (r.width / 2) * nm, y + h / 2 - (r.height / 2) * nm, nm);
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2, selected: collab.tool.selection, kiid };
+    }, fp.kiid);
+    await alice.page.mouse.click(at.x, at.y, { button: "right" });
+    await alice.page.click('.popup-menu [role=menuitem]:has-text("Show History")');
+    await until(async () => (await said()).length === 3, 10000);
+    const texts = await said();
+    const heading = await ev(alice, () => document.querySelector("#history-body .history-only h3")?.textContent);
+    await shot(alice, "h11");
+    step("H11 a footprint's history", { "named": heading === `History of ${fp.ref}`, "what each did": /^Unlocked; Value: .* → Other$/.test(texts[0]) && texts[1] === "Locked" }, { heading, texts, at });
+    await ev(alice, () => window.sharedcopper.views.set("sch"));
+  }
+
   if (runs("H9")) {
     const account = testAccount(dataDir, { login: "vera", name: "Vera", role: "viewer" });
     const vera = await open("Vera", { ctx: await viewer(account) });

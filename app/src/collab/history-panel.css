@@ -14,7 +14,7 @@
 /* With the schematic alone there is only its Sheets panel above */
 @media (min-width: 761px) {
   body.project:not(.showing-board) .history-panel:not(.collapsed) {
-    flex: 1 1 40%;
+    flex: 1 0 40%;
     max-height: none;
   }
 }
@@ -49,6 +49,21 @@
   margin: 2px 0 4px 10px;
   padding-left: 8px;
   border-left: 2px solid var(--border-subtle);
+}
+
+/* Whose versions are listed, when it isn't the document's */
+.history-only {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+}
+
+.history-only h3 {
+  margin: 0;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
 }
 
 .history-row {

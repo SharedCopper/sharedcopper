@@ -8,7 +8,7 @@
 // (docs/design/collab-protocol.md).
 
 import type { KiCadCore } from "./core.ts";
-import { settingName } from "./history.ts";
+import { settingName, type ItemChange } from "./history.ts";
 import type { LibraryPath } from "./library-docs.ts";
 
 export type DocKind = "board" | "schematic" | "library";
@@ -37,6 +37,10 @@ export interface DocModel {
   fingerprint(h: number, kiid: string): string;
   /** The item as the history shows it: KiCad class, a label, its bounding box and net (boards). */
   info(h: number, kiid: string): ItemSummary | null;
+  /** The item an op would name for @a kiid: a pad's footprint, a field's symbol; itself if it is one, or isn't there. */
+  topOf(h: number, kiid: string): string;
+  /** What changed from one state of an item to another (an op's states), as KiCad names its properties. */
+  changes(h: number, before: string, after: string): ItemChange[];
   free(h: number): void;
 }
 
@@ -59,6 +63,8 @@ interface CoreItemInfo {
   net?: string;
   layer?: string;
   bbox: [number, number, number, number];
+  /** A footprint's, of one of its parts. */
+  parent?: string;
 }
 
 const labelOf = (i: CoreItemInfo) => {
@@ -161,6 +167,14 @@ export class BoardModel implements DocModel {
     return { type: i.class, label: labelOf(i), bbox: i.bbox, ...(i.net !== undefined ? { net: i.net } : {}) };
   }
 
+  topOf(h: number, kiid: string) {
+    return (JSON.parse(this.core.itemInfo(h, kiid)) as CoreItemInfo | null)?.parent ?? kiid;
+  }
+
+  changes(h: number, before: string, after: string) {
+    return JSON.parse(this.core.itemChanges(h, before, after)) as ItemChange[];
+  }
+
   free(h: number) {
     this.core.freeBoard(h);
   }
@@ -246,6 +260,14 @@ export class SchematicModel implements DocModel {
     if (setting) return { type: "SETTING", label: setting };
     const i = JSON.parse(this.core.schItemInfo(h, kiid)) as { type: string; label: string; bbox: [number, number, number, number]; parent: string } | null;
     return i && { type: i.type, label: i.label, bbox: i.bbox, sheet: i.parent };
+  }
+
+  topOf(h: number, kiid: string) {
+    return (JSON.parse(this.core.schItemInfo(h, kiid)) as { kiid?: string } | null)?.kiid ?? kiid;
+  }
+
+  changes(h: number, before: string, after: string) {
+    return JSON.parse(this.core.schItemChanges(h, before, after)) as ItemChange[];
   }
 
   free(h: number) {
@@ -345,6 +367,15 @@ export abstract class LibraryModel implements DocModel {
   info(h: number, kiid: string): ItemSummary | null {
     const row = this.items(h).find((r) => r.kiid === kiid);
     return row ? { type: row.class, label: row.ref || row.class } : null;
+  }
+
+  topOf(_h: number, kiid: string) {
+    return kiid;
+  }
+
+  /** (A library's editors have no list of one part's versions yet) */
+  changes(): ItemChange[] {
+    return [];
   }
 
   free(h: number) {

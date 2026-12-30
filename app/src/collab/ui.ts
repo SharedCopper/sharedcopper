@@ -1592,6 +1592,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     },
     // (history and panels are made below; the menu calls this later)
     restoreToVersion: (what) => void history.pickVersion(what),
+    showHistory: (kiids) => void history.showItems(kiids),
   });
 
   // ---- Presence & Session rendering

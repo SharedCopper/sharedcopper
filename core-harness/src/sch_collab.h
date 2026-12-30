@@ -110,9 +110,12 @@ int SchReplaceDuplicateKiids( int aSch );
 std::string SchListItems( int aSch, const std::string& aFile, int aLimit );
 
 /// One item as History lists it: {"type" (KiCad's class; a project piece's: its type), "label" ("R5", "GND",
-/// "Wire"; "" for a project piece, which the server names), "bbox"?: [x, y, w, h] (nm), "parent": its sheet file},
-/// or "null" if there is none.
+/// "Wire"; "" for a project piece, which the server names), "bbox"?: [x, y, w, h] (nm), "parent": its sheet file,
+/// "kiid": the item's (a symbol's, asked for one of its fields)}, or "null" if there is none.
 std::string SchItemInfo( int aSch, const std::string& aKiid );
+
+/// What changed in an item from one of its states to another, as ItemChanges() (collab.h) has it.
+std::string SchItemChanges( int aSch, const std::string& aBefore, const std::string& aAfter );
 
 /// A top-level item of the sheet file @a aRel, and nullptr if the file has none of that KIID.
 SCH_ITEM* SchItemIn( SCHEMATIC& aSch, const std::string& aRel, const std::string& aKiid );

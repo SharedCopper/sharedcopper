@@ -123,7 +123,8 @@
 // History (B1; a project's schematic: the same under /api/projects/<id>/schematic/history; one of its libraries:
 // under /api/projects/<id>/library/history, with ?path=<the library's path in the project>):
 // GET /api/boards/<id>/history?before=<seq>&limit=<n> (a page of versions, newest first, and the named
-// ones); GET /api/boards/<id>/history/<seq>/restore (the ops that bring the document back to <seq>,
+// ones; with ?item=<kiid>, repeated for more, the versions that touched those items and what each did to them);
+// GET /api/boards/<id>/history/<seq>/restore (the ops that bring the document back to <seq>,
 // which the client applies as its own group); PUT /api/boards/<id>/history/names/<seq> (JSON {name, by}:
 // name or rename a version); DELETE /api/boards/<id>/history/names/<seq>; POST
 // /api/boards/<id>/history/plan (B1b: JSON PlanRequest, restore an area or items, revert, replay,
@@ -1048,6 +1049,9 @@ const stemOf = (fileName: string) => fileName.replace(/^.*[\\/]/, "").replace(/\
 const uploadError = (res: ServerResponse, e: unknown) => json(res, (e as { status?: number }).status ?? 400, { error: String((e as Error).message ?? e) });
 
 
+/** Items whose history can be asked for at once (GET .../history?item=...&item=...). */
+const MAX_HISTORY_ITEMS = 50;
+
 /**
  * A document's history (B1): @a rest is the path after `.../history`. @a origin: seq 0 as the list
  * shows it (when and by whom the document was uploaded).
@@ -1077,9 +1081,14 @@ async function historyApi(
   if (rest.length === 0) {
     if (req.method !== "GET") return json(res, 405, { error: "method not allowed" });
     const before = query.get("before");
-    const page = doc.history(before === null ? undefined : seqArg(before), Number(query.get("limit") ?? 50));
+    const from = before === null ? undefined : seqArg(before);
+    const limit = Number(query.get("limit") ?? 50);
+    // (One item's, or a few': what changed them)
+    const items = query.getAll("item");
+    if (items.length > MAX_HISTORY_ITEMS) throw bad(400, `the history of at most ${MAX_HISTORY_ITEMS} items at once`);
+    const { uploaded, ...page } = items.length ? await doc.itemHistory(items, from, limit) : { uploaded: true, ...doc.history(from, limit) };
     // Seq 0 (the upload) closes the list
-    if (page.next === null && (before === null || Number(before) > 0)) {
+    if (page.next === null && uploaded && from !== 0) {
       const name = page.names.find((n) => n.seq === 0)?.name;
       page.versions.push({ seq: 0, at: origin.at, author: origin.by, clientId: "", ops: 0, summary: origin.what, ...(name ? { name } : {}) });
     }

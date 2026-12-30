@@ -397,7 +397,7 @@ export async function openProject(opts: {
     },
   };
   inspector = new SchematicInspector(client, session, $("sch-props"), document.body, opts.status, selectionRuns);
-  const contextMenu = new SheetContextMenu($("sch-canvas"), { core: client, tools, readOnly: () => session.locked, selection: selectionRuns, view, restoreToVersion: (kiids) => void history.pickVersion({ kiids }) });
+  const contextMenu = new SheetContextMenu($("sch-canvas"), { core: client, tools, readOnly: () => session.locked, selection: selectionRuns, view, restoreToVersion: (kiids) => void history.pickVersion({ kiids }), showHistory: (kiids) => void history.showItems(kiids) });
   // eeschema's pin swap preference as this browser left it
   try {
     if (localStorage.getItem(PIN_SWAPS_KEY) === "1") await client.request("sharedcopper.schselect.v1.Configure", { allowPinSwaps: true });

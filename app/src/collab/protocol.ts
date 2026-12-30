@@ -311,6 +311,8 @@ export interface HistoryPage {
   next: number | null;
   names: VersionName[];
   checkpointEvery: number;
+  /** Some items' history (?item=<kiid>&...): the items an op names for them, and one item's name as it is now. */
+  items?: { kiids: string[]; label?: string };
 }
 
 /** A box on the board, nm: [x, y, width, height]. */

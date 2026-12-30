@@ -20,7 +20,7 @@ What B1 left over ([parity.md](parity.md) "B1", [history-b1b.md](history-b1b.md)
 ## Steps
 
 - [x] a. The schematic's History: core (an item's place and name, the changes drawn, a second schematic on the canvas), server (a version's sheets), the panel
-- [ ] b. One item's history, on boards and sheets
+- [x] b. One item's history, on boards and sheets: "Show History" in the canvas's menu
 - [ ] c. A new project from a version, and bringing its changes back
 - [ ] Copy review, guide, gate (`history`, `sch-history`, `project`, `sch-collab`, `mcad-panel`, `proposals-panel`)
 
@@ -31,4 +31,6 @@ What B1 left over ([parity.md](parity.md) "B1", [history-b1b.md](history-b1b.md)
 - `CollabSession.viewing` refuses an edit made while a version is shown, whatever asks for it. Before, the board's page only switched its tools off, so a panel or a dialog that was still open could change the live board under a version.
 - A schematic's version keeps the project's other files as they are now, so a symbol from a project library that changed since is still drawn as it was: the sheet has its own copy.
 - Someone who may only view a project couldn't go from sheet to sheet with the keys (Page Up, Page Down, Alt+Backspace): all keys were off, those included. Fixed with this.
-- Tests on this machine: `sch-history` 9/9, `project` 26/26, `history` up to its operations (17 of 17 checks; the rest needs the build host's data). The MCAD and proposals panels' tests run on the build host.
+- The journal keeps an item's state after each change, not what changed. `server/src/item-history.ts` compares it with the item's state before (the previous version that touched it, or the upload), with KiCad's own property names and units (`item_changes.h`). Which versions touched an item is an index in memory, read from the journal the first time somebody asks. A zone's refills aren't listed.
+- "Restore Selection to Version…" with only a symbol's field selected on a sheet restored nothing: an op names the symbol. The server now takes a part for its item.
+- Tests on this machine: `sch-history` 11/11 with b (9/9 before), `project` 26/26, `history` up to its operations (17 of 17 checks; the rest needs the build host's data). The MCAD and proposals panels' tests run on the build host.

@@ -129,6 +129,10 @@ std::string EditLock( int aBoard, const std::string& aKiidsJson, const std::stri
 /// "parent" and "parentRef", a pad's "number", a text's "text". "null" if absent.
 std::string ItemInfo( int aBoard, const std::string& aKiid );
 
+/// What changed in an item from one of its states (an op's) to another, for History: [{"name" (KiCad's property, a field's
+/// name, "Net"), "before", "after"}], the values as text (lengths in mm). [] if nothing KiCad has a property for did.
+std::string ItemChanges( int aBoard, const std::string& aBefore, const std::string& aAfter );
+
 /// Top-level items of one class ("FOOTPRINT", "PCB_TRACK", "PCB_VIA", "PCB_ARC", "ZONE"; "" for
 /// all but zones; "*" for every item an op can name: footprints, tracks, zones, drawings, points,
 /// groups, generators), or every footprint's pads ("PAD", with their footprint as "parent"), at most

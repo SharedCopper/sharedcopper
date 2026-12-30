@@ -5,6 +5,7 @@
 // Properties panel offers for it (inspector.ts), and the clipboard. Someone who only watches has what changes nothing.
 
 import type { CoreClient } from "../client";
+import { HISTORY_ITEMS } from "../collab/history-panel";
 import { PopupMenu, type MenuEntry, type MenuItem } from "../collab/menu";
 import type { IconName } from "../icons";
 import { shownKey } from "../shortcut-key";
@@ -73,6 +74,8 @@ export interface SheetMenuDeps {
   view: { shown: SheetView; toggle(what: keyof SheetView): void };
   /** Pick a version in the History panel, and restore these items to it. */
   restoreToVersion(kiids: string[]): void;
+  /** List the versions that changed these items in the History panel. */
+  showHistory(kiids: string[]): void;
 }
 
 export class SheetContextMenu {
@@ -167,7 +170,10 @@ export class SheetContextMenu {
       for (const { id, label, icon, key, run } of selectionActions(a, tools.selection, this.d.selection)) add(id, label, key ?? "", run, icon);
       offer("lock", "Lock", "lock");
       offer("unlock", "Unlock", "unlock");
-      line();
+    }
+    line();
+    if (some && tools.selection.length <= HISTORY_ITEMS) add("item-history", "Show History", "", () => this.d.showHistory([...tools.selection]), "history");
+    if (some && editable && a.ok) {
       add("restore-selection", "Restore Selection to Version…", "", () => this.d.restoreToVersion([...tools.selection]), "history");
       line();
     }

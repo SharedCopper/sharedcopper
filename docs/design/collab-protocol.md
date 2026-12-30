@@ -669,7 +669,10 @@ the nets KiCad's commit sets. The restore above is its whole-document case.
 
 HTTP (a project's schematic: the same under `/api/projects/<id>/schematic/history`):
 `GET /api/boards/<id>/history?before=<seq>&limit=<n>` (a page of versions, newest first, `next` for the
-older page, every named version; the last page ends with seq 0, the upload);
+older page, every named version; the last page ends with seq 0, the upload; with `item=<kiid>`, up to 50 times, only the
+versions that touched those items, each `summary` saying what it did to them, and `items: {kiids, label?}`);
+`GET /api/boards/<id>/history/<seq>/document` (the document as it was at a version: a board's file, a schematic's sheet
+files as JSON);
 `GET /api/boards/<id>/history/<seq>/restore` (`{seq, target, ops}`);
 `PUT /api/boards/<id>/history/names/<seq>` (JSON `{name, by}`), `DELETE` the same path;
 `POST /api/boards/<id>/history/plan` (JSON `PlanRequest` `{mode: "restore" | "revert" | "replay" | "compare",

@@ -825,6 +825,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "editSetProps", &SHAREDCOPPER::EditSetProps );
     emscripten::function( "editLock", &SHAREDCOPPER::EditLock );
     emscripten::function( "itemInfo", &SHAREDCOPPER::ItemInfo );
+    emscripten::function( "itemChanges", &SHAREDCOPPER::ItemChanges );
     emscripten::function( "fidelityReport", &SHAREDCOPPER::FidelityReport );
     emscripten::function( "listItems", &SHAREDCOPPER::ListItems );
     emscripten::function( "listRatsnest", &SHAREDCOPPER::ListRatsnest );

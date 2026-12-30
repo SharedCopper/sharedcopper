@@ -11,6 +11,7 @@ import { BARCODE_CLASS } from "./barcode-dialog";
 import { BOARD_TABLE_CLASSES, DRILL_SYMBOL_CLASSES } from "./board-table-dialogs";
 import type { BoardCommands, CommandMenus } from "./board-commands";
 import { constraintMenu, type ConstraintTool } from "./constraints";
+import { HISTORY_ITEMS } from "./history-panel";
 import type { PlaceTool } from "./footprints";
 import { PopupMenu, type MenuItem } from "./menu";
 import { rotationAngle } from "./rotation";
@@ -110,6 +111,8 @@ export interface ContextMenuDeps {
    * selection, or the items selected, to it.
    */
   restoreToVersion(what: { area: [number, number, number, number] } | { kiids: string[] }): void;
+  /** List the versions that changed these items in the History panel. */
+  showHistory(kiids: string[]): void;
 }
 
 const SAVE_BLOCK: MenuItem = { id: "save-block", label: "Save as Design Block…", icon: "designBlock" };
@@ -120,9 +123,13 @@ const blockItems = (selected: ItemInfo[]): MenuItem[] => [
   SAVE_BLOCK,
 ];
 
+/** The top-level items of a selection: a pad or a field selected on its own is its footprint. */
+const topsOf = (selected: ItemInfo[]) => [...new Set(selected.map((i) => i.parent ?? i.kiid))];
+
 /** The menus' history entries: the last box selection's area, and the selection (top-level items). */
 function historyItems(tool: SelectMoveTool, selected: ItemInfo[]): MenuItem[] {
   const items: MenuItem[] = [];
+  if (selected.length && topsOf(selected).length <= HISTORY_ITEMS) items.push({ id: "item-history", label: "Show History", icon: "history" });
   if (tool.lastArea) items.push({ id: "restore-area", label: "Restore Area to Version…", icon: "history" });
   if (selected.length) items.push({ id: "restore-selection", label: "Restore Selection to Version…", icon: "history" });
   return items.length ? ["separator", ...items] : [];
@@ -736,8 +743,10 @@ export class BoardContextMenu {
         if (tool.lastArea) this.deps.restoreToVersion({ area: tool.lastArea });
         return;
       case "restore-selection":
-        // Top-level items: a pad or a field selected on its own restores its footprint
-        this.deps.restoreToVersion({ kiids: [...new Set(tool.selectedItems.map((i) => i.parent ?? i.kiid))] });
+        this.deps.restoreToVersion({ kiids: topsOf(tool.selectedItems) });
+        return;
+      case "item-history":
+        this.deps.showHistory(topsOf(tool.selectedItems));
         return;
       case "select-parent":
         if (target && !Array.isArray(target) && target.parent) await tool.select([target.parent]);

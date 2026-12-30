@@ -56,6 +56,7 @@ import type {
 } from "../../app/src/collab/protocol.ts";
 import type { ExportReport, KiCadCore } from "./core.ts";
 import { followsFrom } from "./derived.ts";
+import { ItemHistory } from "./item-history.ts";
 import { FILL_AUTHOR, OWN_SOURCE_WHATS, summaryOf, versionOf, type VersionInfo } from "./history.ts";
 import type { DrcJob, Jobs, PcbExportOptions, PcbExportResult, SchematicFiles, SchExportKind, SchExportResult } from "./jobs.ts";
 import { AutorouteCancelled, type BoardSwap, type Router, type SesImport } from "./router/router.ts";
@@ -260,6 +261,8 @@ export class DocSession {
   private autorouteDone: { jid: string; by: string; ses: string; routable: string[]; swaps: BoardSwap[]; from: number; router: string; warnings: string[]; last: AutorouteProgress | null; ms: number; at: number } | null = null;
   /** Recent plans' result boards (B1b), by plan id, oldest first. */
   private readonly plans = new Map<string, { data: Uint8Array; at: number }>();
+  /** Which versions touched which items, once somebody asked. */
+  private ofItems: ItemHistory | null = null;
 
   constructor(opts: {
     core: KiCadCore;
@@ -1353,6 +1356,33 @@ export class DocSession {
     return { doc: this.id, seq: this.seq, versions, next: from > 0 ? from + 1 : null, names: named, checkpointEvery: this.checkpointEvery };
   }
 
+  /**
+   * The same of the versions that touched @a items, each saying what it did to them (item-history.ts). `uploaded`: the
+   * page reaches the start, and some of them came with the document.
+   */
+  async itemHistory(items: string[], before?: number, limit = 50) {
+    this.ofItems ??= new ItemHistory({
+      doc: this.id,
+      journal: this.storage.journal,
+      names: () => this.names(),
+      changes: (was, now) => this.model.changes(this.h, was, now),
+      uploaded: (kiid) => {
+        const cur = this.cursor(0);
+        try {
+          return this.model.stateOf(cur.h, kiid)?.state ?? null;
+        } finally {
+          cur.keep();
+        }
+      },
+      label: (kiid) => this.model.info(this.h, kiid)?.label,
+      exists: (kiid) => this.model.stateOf(this.h, kiid) !== null,
+    });
+    const tops = [...new Set(items.map((k) => this.model.topOf(this.h, k)))];
+    const page = await this.ofItems.page(tops, before, Math.max(1, Math.min(500, Math.floor(limit) || 50)));
+    const label = tops.length === 1 && !this.closed ? this.model.info(this.h, tops[0])?.label : undefined;
+    return { doc: this.id, seq: this.seq, names: this.names(), checkpointEvery: this.checkpointEvery, ...page, items: { kiids: tops, ...(label ? { label } : {}) } };
+  }
+
   /** The versions after @a after up to @a upTo, oldest first, as the history lists them. */
   versions(after: number, upTo: number): VersionInfo[] {
     const byName = new Map(this.storage.names.list().map((v) => [v.seq, v]));
@@ -1521,7 +1551,7 @@ export class DocSession {
       if (this.model.kind !== "board") throw bad("an area restore is for boards");
     }
     if (req.kiids !== undefined && (!Array.isArray(req.kiids) || !req.kiids.every((k) => typeof k === "string"))) throw bad("kiids is a list of KIIDs");
-    const only = req.kiids ? new Set(req.kiids) : null;
+    const only = req.kiids ? new Set(req.kiids.map((k) => this.model.topOf(this.h, k))) : null;
     const take = new Set(Array.isArray(req.take) ? req.take : []);
     const names = new Map(this.storage.names.list().map((n) => [n.seq, n]));
     const byOf = (seq: number | undefined): PlanConflict["by"] => {

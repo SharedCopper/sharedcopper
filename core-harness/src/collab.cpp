@@ -33,6 +33,8 @@
  */
 
 #include "collab.h"
+#include "item_changes.h"
+#include <string_utils.h>
 #include "base64.h"
 #include "basics.h"
 #include "board_file_setup.h"
@@ -3144,6 +3146,51 @@ std::string SHAREDCOPPER::EditLock( int aBoard, const std::string& aKiidsJson, c
     j["ops"] = commit.Empty() ? json::array()
                               : pushCaptured( aBoard, commit, lock ? wxS( "Lock" ) : wxS( "Unlock" ), SKIP_TEARDROPS );
     return j.dump();
+}
+
+
+std::string SHAREDCOPPER::ItemChanges( int aBoard, const std::string& aBefore, const std::string& aAfter )
+{
+    BOARD*                      board = GetBoard( aBoard );
+    std::string                 err;
+    std::unique_ptr<BOARD_ITEM> before = board ? createFromState( board, aBefore, &err ) : nullptr;
+    std::unique_ptr<BOARD_ITEM> after = board ? createFromState( board, aAfter, &err ) : nullptr;
+
+    if( !before || !after || before->Type() != after->Type() || isGrouping( before->Type() ) )
+        return "[]";
+
+    auto fieldsOf = []( BOARD_ITEM* aItem )
+    {
+        std::map<wxString, wxString> fields;
+
+        if( FOOTPRINT* fp = dynamic_cast<FOOTPRINT*>( aItem ) )
+        {
+            for( PCB_FIELD* field : fp->GetFields() )
+                fields[field->GetName()] = field->GetText();
+        }
+        else if( BOARD_CONNECTED_ITEM* c = dynamic_cast<BOARD_CONNECTED_ITEM*>( aItem ) )
+        {
+            fields[wxS( "Net" )] = UnescapeString( c->GetNetname() );
+        }
+
+        return fields;
+    };
+
+    const std::map<wxString, wxString> was = fieldsOf( before.get() );
+    const std::map<wxString, wxString> now = fieldsOf( after.get() );
+    json changes = ItemChangesJson( before.get(), after.get(), pcbIUScale, was, now );
+
+    // (KiCad's property for a net is its number)
+    if( dynamic_cast<BOARD_CONNECTED_ITEM*>( before.get() ) )
+    {
+        for( json& c : changes )
+        {
+            if( c["name"] == "Net" )
+                c = ChangeJson( wxS( "Net" ), was.at( wxS( "Net" ) ), now.at( wxS( "Net" ) ) );
+        }
+    }
+
+    return changes.dump( -1, ' ', false, json::error_handler_t::replace );
 }
 
 

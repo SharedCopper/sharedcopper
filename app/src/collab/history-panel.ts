@@ -113,6 +113,19 @@ export interface HistoryDeps {
   reveal(): void;
 }
 
+/** The items whose history the canvas's menu shows at once (the server takes as many). */
+export const HISTORY_ITEMS = 50;
+
+/** The list showing only the versions that touched some items. */
+interface ItemsHistory {
+  kiids: string[];
+  /** One item's name, once the server said it. */
+  label?: string;
+  versions: VersionInfo[];
+  next: number | null;
+  loaded: boolean;
+}
+
 /** What a restore picked from the canvas restores: an area, or items. */
 export type RestoreScope = { area: Box } | { kiids: string[] };
 
@@ -194,6 +207,9 @@ export class HistoryPanel {
   private names = new Map<number, VersionName>();
   private namesFrom: VersionName[] | null = null;
   private next: number | null = null;
+  /** The list shows only these items' versions (null: all of the document's). */
+  only: ItemsHistory | null = null;
+  private onlyTimer: ReturnType<typeof setTimeout> | undefined;
   private loaded = false;
   private loading: Promise<void> | null = null;
   private readonly expanded = new Set<number>();
@@ -239,6 +255,10 @@ export class HistoryPanel {
       const name = this.names.get(v.seq);
       this.versions.unshift(name ? { ...v, name: name.name } : v);
       this.render();
+      // (Whether it touched the items listed, and what it did to them, the server knows)
+      if (!this.only) return;
+      clearTimeout(this.onlyTimer);
+      this.onlyTimer = setTimeout(() => void this.loadItems(), 400);
     });
     deps.session.onChange(() => {
       if (deps.session.names === this.namesFrom || !deps.session.names) return;
@@ -275,9 +295,73 @@ export class HistoryPanel {
     this.setNames(this.namesFrom ?? page.names);
   }
 
+  // ---- One item's versions, or a few'
+
+  /** List only the versions that touched @a kiids, each with what it did to them (from the canvas's menu). */
+  async showItems(kiids: string[]) {
+    if (this.active) await this.backToLive();
+    this.choosing = null;
+    const only: ItemsHistory = { kiids, versions: [], next: null, loaded: false };
+    this.only = only;
+    this.deps.reveal();
+    await this.open();
+    if (this.only !== only) return;
+    this.render();
+    await this.loadItems();
+    if (this.only !== only) return;
+    this.deps.root.querySelector<HTMLElement>(".history-row")?.focus({ preventScroll: true });
+    // (It opened with less in it)
+    this.deps.root.closest(".history-panel")?.scrollIntoView({ block: "nearest" });
+  }
+
+  showAll() {
+    this.only = null;
+    clearTimeout(this.onlyTimer);
+    this.render();
+  }
+
+  /** The newest page of the items' versions again, or (@a older) the next one. */
+  private async loadItems(older = false) {
+    const only = this.only;
+    if (!only) return;
+    let before = older ? only.next : null;
+    try {
+      // (This page's own edits reach the server first: they are in the list too)
+      if (!older) await this.deps.session.settled(5_000).catch(() => undefined);
+      for (;;) {
+        const res = await fetch(`${this.api}?limit=${PAGE}${only.kiids.map((k) => `&item=${encodeURIComponent(k)}`).join("")}${before !== null ? `&before=${before}` : ""}`);
+        const page = (await res.json().catch(() => ({}))) as HistoryPage & { error?: string };
+        if (this.only !== only) return;
+        if (!res.ok) throw new Error(page.error ?? `HTTP ${res.status}`);
+        const got = new Set(page.versions.map((v) => v.seq));
+        only.versions = [...only.versions.filter((v) => !got.has(v.seq)), ...page.versions].sort((a, b) => b.seq - a.seq);
+        if (older || !only.loaded) only.next = page.next;
+        if (page.items) {
+          only.kiids = page.items.kiids;
+          only.label = page.items.label ?? only.label;
+        }
+        // (A page can hold nothing but a zone's refills, which aren't listed)
+        if (page.versions.length || page.next === null) break;
+        before = page.next;
+      }
+      only.loaded = true;
+      this.render();
+    } catch (e) {
+      if (this.only !== only) return;
+      this.deps.status(`Couldn't load this history: ${e instanceof Error ? e.message : e}`);
+      if (only.loaded) this.render();
+      else this.showAll();
+    }
+  }
+
+  /** The items listed, as a title or a button names them: "R5", "3 items". */
+  private onlyName(only: ItemsHistory) {
+    return only.label ?? (only.kiids.length === 1 ? "this item" : `${only.kiids.length} items`);
+  }
+
   private setNames(names: VersionName[]) {
     this.names = new Map(names.map((n) => [n.seq, n]));
-    for (const v of this.versions) {
+    for (const v of [...this.versions, ...(this.only?.versions ?? [])]) {
       const n = this.names.get(v.seq);
       if (n) v.name = n.name;
       else delete v.name;
@@ -287,7 +371,7 @@ export class HistoryPanel {
   }
 
   private version(seq: number) {
-    return this.versions.find((v) => v.seq === seq);
+    return this.versions.find((v) => v.seq === seq) ?? this.only?.versions.find((v) => v.seq === seq);
   }
 
   private nameOf = (seq: number) => this.names.get(seq)?.name;
@@ -297,9 +381,10 @@ export class HistoryPanel {
   render() {
     if (!this.loaded) return;
     const list = el("ol", { className: "history-list" });
-    list.setAttribute("aria-label", "Versions, newest first");
+    const { only } = this;
+    list.setAttribute("aria-label", only ? `Versions that changed ${this.onlyName(only)}, newest first` : "Versions, newest first");
     const live = this.deps.session.serverSeq;
-    for (const row of groupVersions(this.versions)) {
+    for (const row of only ? only.versions.map((v) => [v]) : groupVersions(this.versions)) {
       const head = row[0];
       const li = el("li", { className: "history-item" });
       li.append(this.rowLine(row, head.seq === live));
@@ -324,13 +409,16 @@ export class HistoryPanel {
     const children: Node[] = [];
     const head = this.headSection();
     if (head) children.push(head);
-    if (!this.versions.length) children.push(el("p", { className: "empty-note" }, "No versions yet."));
+    if (only) {
+      children.push(el("div", { className: "history-only" }, el("h3", {}, `History of ${this.onlyName(only)}`), this.button("Show all versions", () => this.showAll(), "", "show-all")));
+      if (!only.versions.length) children.push(el("p", { className: "empty-note" }, only.loaded ? "No versions yet." : "Loading history…"));
+    } else if (!this.versions.length) children.push(el("p", { className: "empty-note" }, "No versions yet."));
     children.push(list);
-    if (this.next !== null) {
+    if ((only ? only.next : this.next) !== null) {
       const more = el("button", { type: "button", className: "full-btn history-more" }, "Show older versions");
       more.addEventListener("click", () => {
         more.disabled = true;
-        void this.loadPage();
+        void (only ? this.loadItems(true) : this.loadPage());
       });
       children.push(more);
     }
@@ -339,7 +427,7 @@ export class HistoryPanel {
     const focusKey = focused && this.deps.root.contains(focused) ? focused.dataset.focus : undefined;
     const scroll = this.deps.root.scrollTop;
     this.deps.root.replaceChildren(...children);
-    const key = head ? `${head.className}:${this.choosing?.kind ?? ""}:${this.planView?.plan?.id ?? ""}:${this.report?.title ?? ""}:${this.report && "running" in this.report}` : "";
+    const key = head || only ? `${only?.kiids.join() ?? ""}:${head?.className}:${this.choosing?.kind ?? ""}:${this.planView?.plan?.id ?? ""}:${this.report?.title ?? ""}:${this.report && "running" in this.report}` : "";
     this.deps.root.scrollTop = key && key !== this.headKey ? 0 : scroll;
     this.headKey = key;
     if (focusKey) this.deps.root.querySelector<HTMLElement>(`[data-focus="${focusKey}"]`)?.focus();
@@ -406,8 +494,10 @@ export class HistoryPanel {
     return b;
   }
 
-  /** What a version did; a history operation names the versions it used ("Restored version 12 (Rev A)"). */
+  /** What a version did; a history operation names the versions it used ("Restored version 12 (Rev A)"). To the items
+   *  listed, when it's their history. */
   private summaryOf(v: VersionInfo) {
+    if (this.only) return v.summary;
     return (isHistoryOp(v.source, this.deps.doc) && sourceText(v.source, this.nameOf)) || v.summary;
   }
 
@@ -574,6 +664,7 @@ export class HistoryPanel {
   /** Restore only an area or some items (from the canvas's menu): pick the version in the list. */
   async pickVersion(scope: RestoreScope) {
     if (this.active) await this.backToLive();
+    this.only = null;
     this.deps.reveal();
     await this.open();
     this.choosing = { kind: "pick", scope };
@@ -728,9 +819,13 @@ export class HistoryPanel {
     } else {
       if (name) actions.append(this.barButton("Rename", () => this.setBarMode("name"), "", loading), this.barButton("Remove name", () => void this.removeName(seq), "", loading));
       else actions.append(this.barButton("Add name", () => this.setBarMode("name"), "", loading));
+      const { only } = this;
       actions.append(
         this.barButton("Compare with live", () => void this.plan({ mode: "compare", seq }), "", loading),
-        this.barButton("Restore", () => this.setBarMode("confirm"), "primary-btn", loading),
+        // (Looking at an item's versions, what goes back is that item)
+        only
+          ? this.barButton(`Restore ${this.onlyName(only)}…`, () => void this.plan({ mode: "restore", seq, kiids: only.kiids }), "primary-btn", loading)
+          : this.barButton("Restore", () => this.setBarMode("confirm"), "primary-btn", loading),
         this.barButton("Back to live", () => void this.backToLive(), "", loading),
       );
     }
@@ -745,7 +840,7 @@ export class HistoryPanel {
       case "compare":
         return `Changes from ${v(req.seq!)} to live`;
       case "restore":
-        return req.area ? `Restore this area to ${v(req.seq!)}?` : req.kiids ? `Restore ${plural(req.kiids.length, "selected item")} to ${v(req.seq!)}?` : `Restore ${v(req.seq!)}?`;
+        return req.area ? `Restore this area to ${v(req.seq!)}?` : req.kiids ? `Restore ${this.only?.kiids === req.kiids ? this.onlyName(this.only) : plural(req.kiids.length, "selected item")} to ${v(req.seq!)}?` : `Restore ${v(req.seq!)}?`;
       case "revert":
         return `Revert changes from ${v(req.seqs![0])}?`;
       case "replay": {

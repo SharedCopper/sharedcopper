@@ -46,6 +46,8 @@ export interface KiCadCore {
   /** Items of a class ("*": every item an op can name): [{kiid, class, ref?, ...}] JSON. */
   listItems(board: number, cls: string, limit: number): string;
   itemInfo(board: number, kiid: string): string;
+  /** What changed from one state of an item to another: [{name, before, after}] JSON. */
+  itemChanges(board: number, before: string, after: string): string;
   /** The editor's edits (core-harness/src/embind.cpp; the browsers' core.worker.ts), each a capturing commit:
    *  `{ok, error?, ops}` JSON. Agents' edits run them on a copy of a board (DocSession.agentEdit). */
   editDelete(board: number, kiidsJson: string): string;
@@ -84,6 +86,7 @@ export interface KiCadCore {
   /** The top-level items of a sheet file ("": all): [{kiid, class, parent, ref?, ...}] JSON. */
   schListItems(sch: number, file: string, limit: number): string;
   schItemInfo(sch: number, kiid: string): string;
+  schItemChanges(sch: number, before: string, after: string): string;
   /** Every sheet file as KiCad saves it now: JSON {"<path in the project>": text}. */
   schCollabSave(sch: number): string;
   /** New KIIDs for items whose KIID another item already has; how many. */

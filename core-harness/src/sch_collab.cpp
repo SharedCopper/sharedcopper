@@ -22,6 +22,7 @@
 #include "project_file.h"
 #include "base64.h"
 #include "sch_collab.h"
+#include "item_changes.h"
 #include "sch_properties.h"
 #include "sch_erc.h"
 #include "sch_page.h"
@@ -2327,6 +2328,44 @@ std::string SHAREDCOPPER::SchListItems( int aSch, const std::string& aFile, int 
 }
 
 
+std::string SHAREDCOPPER::SchItemChanges( int aSch, const std::string& aBefore, const std::string& aAfter )
+{
+    SCHEMATIC* sch = GetSchematic( aSch );
+
+    if( !sch )
+        return "[]";
+
+    std::string               err;
+    SCH_SCREEN*               screen = sch->RootScreen();
+    std::unique_ptr<SCH_ITEM> before = decodeState( *sch, screen, aBefore, &err );
+    std::unique_ptr<SCH_ITEM> after = decodeState( *sch, screen, aAfter, &err );
+
+    if( !before || !after || before->Type() != after->Type() || before->Type() == SCH_GROUP_T )
+        return "[]";
+
+    auto fieldsOf = []( SCH_ITEM* aItem )
+    {
+        std::map<wxString, wxString> fields;
+
+        if( SCH_SYMBOL* symbol = dynamic_cast<SCH_SYMBOL*>( aItem ) )
+        {
+            for( const SCH_FIELD& field : symbol->GetFields() )
+                fields[field.GetName()] = field.GetText();
+        }
+        else if( SCH_SHEET* sheet = dynamic_cast<SCH_SHEET*>( aItem ) )
+        {
+            for( const SCH_FIELD& field : sheet->GetFields() )
+                fields[field.GetName()] = field.GetText();
+        }
+
+        return fields;
+    };
+
+    return ItemChangesJson( before.get(), after.get(), schIUScale, fieldsOf( before.get() ), fieldsOf( after.get() ) )
+            .dump( -1, ' ', false, json::error_handler_t::replace );
+}
+
+
 std::string SHAREDCOPPER::SchItemInfo( int aSch, const std::string& aKiid )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
@@ -2340,7 +2379,7 @@ std::string SHAREDCOPPER::SchItemInfo( int aSch, const std::string& aKiid )
     if( const SCH_PROJECT_ITEM* piece = SchProjectItem( aKiid ) )
         return json{ { "type", piece->type }, { "label", "" }, { "parent", SchProjectFileRel( *sch ) } }.dump();
 
-    LOCATED l = locate( *sch, KIID( wxString::FromUTF8( aKiid ) ) );
+    LOCATED l = locateEditable( *sch, aKiid );
 
     if( !l.item )
         return "null";
@@ -2384,7 +2423,8 @@ std::string SHAREDCOPPER::SchItemInfo( int aSch, const std::string& aKiid )
     BOX2I bb = l.item->Type() == SCH_SYMBOL_T ? static_cast<SCH_SYMBOL*>( l.item )->GetBodyAndPinsBoundingBox()
                                               : l.item->GetBoundingBox();
 
-    return json{ { "type", utf8( l.item->GetClass() ) },
+    return json{ { "kiid", utf8( l.item->m_Uuid.AsString() ) },
+                 { "type", utf8( l.item->GetClass() ) },
                  { "label", utf8( label ) },
                  { "bbox", { (double) bb.GetX() * 100, (double) bb.GetY() * 100, (double) bb.GetWidth() * 100,
                              (double) bb.GetHeight() * 100 } },
