@@ -265,7 +265,7 @@ export function summarize(ops: SummaryOp[], opts: { fill?: boolean; library?: bo
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
+export const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 
 /** A property of an item that changed, as the core says it (core-harness/src/item_changes.h). */
 export interface ItemChange {

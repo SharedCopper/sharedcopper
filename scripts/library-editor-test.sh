@@ -26,6 +26,12 @@ if [ "$EDITOR_TEST" = library-editor ]; then
   log "library documents"
   in_image playwright node --test "$ROOT/server/test/library-docs-test.ts" >&2 || status=1
 fi
+if [ "$EDITOR_TEST" = merge-copy ]; then
+  log "merging, on the server"
+  data=$BUILD/merge-copy-test/server
+  rm -rf "$data"
+  in_image playwright node "$ROOT/server/test/merge-test.ts" --core "$CORE" --fonts "$FONTS" --demo "$DEMOS/complex_hierarchy" --out "$data" >&2 || status=1
+fi
 # All at the same time: each container has a server, a data dir, and a network of its own
 pids=()
 for b in ${BROWSERS:-chromium}; do for r in "${renderers[@]}"; do

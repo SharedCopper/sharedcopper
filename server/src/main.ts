@@ -206,6 +206,7 @@ import { splitRules, withRules } from "./rules.ts";
 import { convertedDesign, importFailure, summaryOf } from "../../app/src/convert-formats.ts";
 import { ConversionFailed, Converter, importerModule } from "./convert.ts";
 import { copiedFiles } from "./copy-project.ts";
+import { theirChanges } from "./merge.ts";
 import { emptyProjectFiles, projectName } from "./new-project.ts";
 import { Templates } from "./templates.ts";
 import { libraryDocId, libraryOf, ownedLibraryDocId, parseLibraryDoc, parseOwnedLibraryDoc, type OwnerKind } from "./library-docs.ts";
@@ -1054,6 +1055,31 @@ const stemOf = (fileName: string) => fileName.replace(/^.*[\\/]/, "").replace(/\
 const uploadError = (res: ServerResponse, e: unknown) => json(res, (e as { status?: number }).status ?? 400, { error: String((e as Error).message ?? e) });
 
 
+/**
+ * What a copy of @a doc's project, or the project it is a copy of (@a plan's `repo`), has to bring into it. @a source: the
+ * id of the project it's of, or its own as a board alone.
+ */
+async function planMerge(doc: DocSession, source: string, plan: PlanRequest, viewer: Viewer | null) {
+  const found = accounts && typeof plan.repo === "string" ? await accounts.resolve(plan.repo.split("/").filter(Boolean)) : null;
+  const from = found?.kind === "repo" && !found.rest.length && (await access!.can(viewer, found.repo, "read")) ? found.repo : null;
+  if (!from) throw bad(404, "The repository to merge from isn't there, or you can't view it.");
+  const kind = doc.id.startsWith(SCH_DOC_PREFIX) ? ("schematic" as const) : ("board" as const);
+  const { projects: held, boards } = db!.repoContent(from.id);
+  const other = held[0]?.id ?? boards[0]?.id;
+  const own = projects?.has(source) ? projects.meta(source) : store!.meta(source);
+  const mine = (await accounts!.repo(own.repo))?.copiedFrom;
+  // Where they parted: a copy's documents begin at 0
+  const [here, there] = from.copiedFrom?.id === source ? [from.copiedFrom[kind], 0] : mine && mine.id === other ? [0, mine[kind]] : [];
+  if (here === undefined || there === undefined) throw bad(400, `Neither of "${from.name}" and this is a copy of the other, so there is nothing to merge.`);
+  if (here === null || there === null || (kind === "board" && held.length && !projects!.meta(other).board)) throw bad(409, "The copy was made without a PCB, so there is nothing to merge here.");
+  const stem = (id: string) => (projects?.has(id) ? projects.meta(id).name : store!.meta(id).name);
+  const theirs = kind === "schematic" ? `${SCH_DOC_PREFIX}${other}` : held.length ? projects!.meta(other).board! : other;
+  const [mineAt, theirsAt] = [{ parted: here, project: stem(source) }, { parted: there, project: stem(other) }];
+  const merged = await withDoc(host, theirs, async (d) => doc.planHistory(plan, await theirChanges({ doc, ...mineAt }, { doc: d, ...theirsAt }, from.name)));
+  if (!merged) throw bad(404, "The repository to merge from isn't there anymore.");
+  return merged;
+}
+
 /** Items whose history can be asked for at once (GET .../history?item=...&item=...). */
 const MAX_HISTORY_ITEMS = 50;
 
@@ -1159,7 +1185,9 @@ async function historyApi(
   // B1b: restore an area or items, revert, replay, compare (a selection's KIIDs fit in 1 MB)
   if (rest.length === 1 && rest[0] === "plan") {
     if (req.method !== "POST") return json(res, 405, { error: "method not allowed" });
-    return json(res, 200, doc.planHistory((await readJson(req, 1024)) as unknown as PlanRequest));
+    const plan = (await readJson(req, 1024)) as unknown as PlanRequest;
+    if (plan.mode !== "merge") return json(res, 200, doc.planHistory(plan));
+    return json(res, 200, await planMerge(doc, project ?? doc.id, plan, who.viewer));
   }
   if (rest.length === 3 && rest[0] === "plans" && rest[2] === "board") {
     if (req.method !== "GET") return json(res, 405, { error: "method not allowed" });

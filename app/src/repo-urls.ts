@@ -73,6 +73,14 @@ export interface RepoInfo extends RepoContent {
   agentReviewInherited: { level: "token" | "repo" | "folder" | "org"; name: string }[];
 }
 
+/** What a repo is a copy of, for who can view that (`write`: and edit it): of GET <repo>/-/access, as it's per viewer. */
+export interface RepoOriginal {
+  path: string;
+  url: string;
+  name: string;
+  write: boolean;
+}
+
 /** What a page URL opens: a project (schematic and board), or a board (alone, or a project's without its schematic). */
 export type PageTarget = { kind: "project"; id: string } | { kind: "board"; id: string; project: string | null };
 

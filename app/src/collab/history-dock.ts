@@ -5,13 +5,16 @@
 
 import type { Views } from "../views";
 import { Segmented } from "./controls";
+import type { HistoryPanel } from "./history-panel";
 
 export type HistoryOf = "board" | "sch";
 
 export class HistoryDock {
   private readonly section = document.getElementById("history-panel")!;
   private readonly boardBody = document.getElementById("history-body")!;
-  private readonly lists = new Map<HistoryOf, { body: HTMLElement; load(): unknown }>();
+  private readonly bodies = new Map<HistoryOf, HTMLElement>();
+  /** The page's histories. */
+  readonly panels = new Map<HistoryOf, HistoryPanel>();
   private readonly choice: Segmented<HistoryOf>;
   /** Side by side: the one that was shown before, or chosen since, with the switch or by an operation. */
   private chosen: HistoryOf = "board";
@@ -49,9 +52,10 @@ export class HistoryDock {
   }
 
   /** The page has the history of @a of, in @a body. */
-  add(of: HistoryOf, body: HTMLElement, load: () => unknown) {
-    this.lists.set(of, { body, load });
-    if (this.lists.size === 1) this.chosen = of;
+  add(of: HistoryOf, body: HTMLElement, panel: HistoryPanel) {
+    this.bodies.set(of, body);
+    this.panels.set(of, panel);
+    if (this.panels.size === 1) this.chosen = of;
     this.section.hidden = false;
     this.sync();
   }
@@ -64,7 +68,7 @@ export class HistoryDock {
   /** The section was opened. */
   load() {
     this.opened = true;
-    this.lists.get(this.shown)?.load();
+    void this.panels.get(this.shown)?.open();
   }
 
   /** Open the section, on the history of @a of. */
@@ -81,7 +85,7 @@ export class HistoryDock {
   }
 
   private onCanvas(of: HistoryOf) {
-    if (!this.lists.has(of)) return false;
+    if (!this.panels.has(of)) return false;
     // (The 3D view is the board's)
     return this.views.shows(of) || (of === "board" && this.views.shows("3d"));
   }
@@ -100,7 +104,7 @@ export class HistoryDock {
     this.choice.el.hidden = !both;
     this.choice.set(shown);
     this.boardBody.hidden = shown !== "board";
-    for (const [of, { body }] of this.lists) body.hidden = of !== shown;
+    for (const [of, body] of this.bodies) body.hidden = of !== shown;
     if (this.opened) this.load();
   }
 }

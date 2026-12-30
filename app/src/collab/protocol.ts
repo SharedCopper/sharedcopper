@@ -321,10 +321,13 @@ export type Box = [number, number, number, number];
 /**
  * What to plan (POST /api/boards/<id>/history/plan, B1b): restore version `seq` (all of it, an `area`, or
  * the items `kiids`), revert version `seqs[0]`, replay the versions `seqs` (taking the conflicting items
- * in `take` anyway), or compare version `seq` with now (no ops). Docs: "History" in collab-protocol.md.
+ * in `take` anyway), compare version `seq` with now (no ops), or merge what changed in repository `repo` (a copy of this
+ * one, or what this one is a copy of) since they parted. Docs: "History" in collab-protocol.md.
  */
 export interface PlanRequest {
-  mode: "restore" | "revert" | "replay" | "compare";
+  mode: "restore" | "revert" | "replay" | "compare" | "merge";
+  /** merge: the other repository's path. */
+  repo?: string;
   seq?: number;
   seqs?: number[];
   area?: Box;
@@ -355,7 +358,7 @@ export interface DiffItem {
   follows?: "fill" | "teardrop";
 }
 
-/** An item a revert skips, or a replay conflict (skipped unless taken). */
+/** An item a revert skips, or a replay's or a merge's conflict (skipped unless taken). */
 export interface PlanConflict {
   kiid: string;
   type: string;
@@ -366,7 +369,7 @@ export interface PlanConflict {
   reason: "changed" | "deleted" | "between";
   /** The newest version that did, if known. */
   by: { seq: number; at: number; author: string | null; summary: string } | null;
-  /** Replay: taken anyway (its op is in the plan). */
+  /** Replay, merge: taken anyway (its op is in the plan). */
   taken: boolean;
 }
 

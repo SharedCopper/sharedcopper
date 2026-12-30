@@ -20,7 +20,7 @@
 // (docs/design/collab-protocol.md, "History").
 
 import { iconSvg } from "../icons";
-import { conflictText, diffLists, followsText, isHistoryOp, netChangeText, reportSummary, sourceText, versionsText, type OpMarker, type OpReport } from "./history-report";
+import { conflictText, diffLists, followsText, isHistoryOp, mergedFrom, netChangeText, reportSummary, sourceText, versionsText, type OpMarker, type OpReport } from "./history-report";
 import { documentFrom, type HistorySubject, type PlacedItem } from "./history-subject";
 import { Segmented } from "./controls";
 import { PopupMenu } from "./menu";
@@ -597,6 +597,7 @@ export class HistoryPanel {
     }
     sec.append(counts);
     if (this.subject.places) sec.append(...this.placesList(p));
+    if (p.mode === "merge") sec.append(el("p", { className: "empty-note" }, "Libraries and other files in the project aren't merged."));
     const follows = followsText(p);
     if (follows) sec.append(el("p", { className: "empty-note" }, `Also ${follows}.`));
     if (p.netChanges.length) {
@@ -606,14 +607,15 @@ export class HistoryPanel {
       sec.append(ul);
     }
     if (p.conflicts.length) {
-      const replay = p.mode === "replay";
-      sec.append(el("h4", {}, replay ? plural(p.conflicts.length, "conflict") : `${plural(p.conflicts.length, "item")} skipped`));
+      const merge = p.mode === "merge";
+      const choose = merge || p.mode === "replay";
+      sec.append(el("h4", {}, choose ? plural(p.conflicts.length, "conflict") : `${plural(p.conflicts.length, "item")} skipped`));
       const ul = el("ul", { className: "history-conflicts" });
       for (const c of p.conflicts) {
-        const li = el("li", { className: "diff-conflict" }, el("span", { className: "diff-swatch" }), this.placed(c), el("span", {}, conflictText(c, localTime)));
-        if (replay) {
+        const li = el("li", { className: "diff-conflict" }, el("span", { className: "diff-swatch" }), this.placed(c), el("span", {}, conflictText(c, localTime, merge)));
+        if (choose) {
           // Skip it or take it anyway
-          const seg = new Segmented<"skip" | "take">(`${c.label}: keep live or apply replay`, [["skip", "Keep live"], ["take", "Apply replay"]], c.taken ? "take" : "skip", (v) =>
+          const seg = new Segmented<"skip" | "take">(`${c.label}: keep live or ${merge ? "use incoming" : "apply replay"}`, [["skip", "Keep live"], ["take", merge ? "Use incoming" : "Apply replay"]], c.taken ? "take" : "skip", (v) =>
             void this.setTaken(c.kiid, v === "take"),
           );
           seg.el.classList.add("compact");
@@ -838,7 +840,7 @@ export class HistoryPanel {
   }
 
   /** What the plan on screen is, as the bar's question. */
-  private planTitle(req: PlanRequest) {
+  private planTitle(req: PlanRequest, p: HistoryPlan) {
     const v = (seq: number) => `version ${seq}${this.nameOf(seq) ? ` (${this.nameOf(seq)})` : ""}`;
     switch (req.mode) {
       case "compare":
@@ -851,6 +853,8 @@ export class HistoryPanel {
         const seqs = [...(req.seqs ?? [])].sort((a, b) => a - b);
         return `Replay changes from ${versionsText(seqs, this.nameOf)} onto the live ${this.subject.noun}?`;
       }
+      case "merge":
+        return `Merge changes from ${mergedFrom(p.source) ?? "the other project"} into the live ${this.subject.noun}?`;
     }
   }
 
@@ -860,7 +864,7 @@ export class HistoryPanel {
     if (pv.external) return this.renderExternalBar(pv.external, p);
     const text = el("div", { className: "history-bar-text" });
     text.setAttribute("aria-live", "polite");
-    text.append(el("strong", {}, p && pv.req ? this.planTitle(pv.req) : "Calculating changes…"));
+    text.append(el("strong", {}, p && pv.req ? this.planTitle(pv.req, p) : "Calculating changes…"));
     const actions = el("div", { className: "history-bar-actions" });
     if (p) {
       const counts = el("span", { className: "history-bar-counts" });
@@ -872,7 +876,7 @@ export class HistoryPanel {
       if (!counts.childElementCount && follows) counts.append(el("span", {}, `Only ${follows}`));
       if (!counts.childElementCount) counts.append(p.mode === "compare" ? `No changes since version ${p.target}` : "Nothing to change");
       const skipped = p.conflicts.filter((c) => !c.taken).length;
-      if (skipped) counts.append(el("span", { className: "diff-conflict" }, el("span", { className: "diff-swatch" }), p.mode === "replay" ? (skipped === p.conflicts.length ? `${plural(skipped, "conflict")} skipped` : `${skipped} of ${plural(p.conflicts.length, "conflict")} skipped`) : `${skipped} skipped`));
+      if (skipped) counts.append(el("span", { className: "diff-conflict" }, el("span", { className: "diff-swatch" }), p.mode === "replay" || p.mode === "merge" ? (skipped === p.conflicts.length ? `${plural(skipped, "conflict")} skipped` : `${skipped} of ${plural(p.conflicts.length, "conflict")} skipped`) : `${skipped} skipped`));
       if (p.netChanges.length) counts.append(el("span", {}, plural(p.netChanges.length, "net change")));
       text.append(counts);
       text.append(el("span", { className: "history-bar-note" }, p.mode === "compare" ? "Only you see this." : "Only you see this preview."));
@@ -881,7 +885,7 @@ export class HistoryPanel {
     if (!p || p.mode === "compare") {
       actions.append(zoom, this.barButton("Back to live", () => void this.backToLive()));
     } else {
-      const verb = p.mode === "restore" ? "Restore" : p.mode === "revert" ? "Revert" : "Replay";
+      const verb = { restore: "Restore", revert: "Revert", replay: "Replay", merge: "Merge", mcad: "Apply" }[p.mode];
       const go = this.barButton(`${verb} for everyone`, () => void this.applyPlan(), "primary-btn", !p.ops.length);
       actions.append(
         el("span", { className: "history-bar-question" }, p.ops.length ? `Applies to the live ${this.subject.noun} for everyone as a new version. Undo with ${UNDO_KEY}.` : ""),
@@ -967,15 +971,26 @@ export class HistoryPanel {
   private async fetchPlan(req: PlanRequest) {
     const res = await fetch(`${this.api}/plan`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(req) });
     const body = (await res.json().catch(() => ({}))) as HistoryPlan & { error?: string };
-    if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
+    if (!res.ok) throw Object.assign(new Error(body.error ?? `HTTP ${res.status}`), { status: res.status });
     return body;
   }
 
+  /** This page's own edits have reached the server. */
+  sent() {
+    return this.deps.session.settled(15_000);
+  }
+
+  /** What the project in repository @a repo (a copy of this one, or what this is a copy of) would bring in. Nothing is shown. */
+  async mergePlan(repo: string) {
+    await this.sent();
+    return this.fetchPlan({ mode: "merge", repo });
+  }
+
   /**
-   * Work out @a req on the server and show its diff: the canvas shows the design it makes (comparing: the
-   * live one) with KiCad's diff colours, the bar its question, the panel its counts and conflicts.
+   * Work out @a req on the server (@a made: it has been) and show its diff: the canvas shows the design it makes
+   * (comparing: the live one) with KiCad's diff colours, the bar its question, the panel its counts and conflicts.
    */
-  async plan(req: PlanRequest) {
+  async plan(req: PlanRequest, made?: HistoryPlan) {
     const token = ++this.token;
     this.choosing = null;
     this.barMode = "view";
@@ -992,8 +1007,8 @@ export class HistoryPanel {
     this.render();
     try {
       // This page's own edits reach the server first: the plan is computed against them
-      await this.deps.session.settled(15_000);
-      const plan = await this.fetchPlan(req);
+      if (!made) await this.sent();
+      const plan = made ?? (await this.fetchPlan(req));
       if (token !== this.token) return;
       await this.showPlan(plan, token);
     } catch (e) {
@@ -1020,12 +1035,12 @@ export class HistoryPanel {
     this.beside = other;
     if (old && old !== other) await subject.close(old);
     const req = this.planView!.req;
-    this.planView = { ...this.planView!, req: req && plan.mode === "replay" ? { ...req, take: plan.conflicts.filter((c) => c.taken).map((c) => c.kiid) } : req, plan, board: other };
+    this.planView = { ...this.planView!, req: req && (plan.mode === "replay" || plan.mode === "merge") ? { ...req, take: plan.conflicts.filter((c) => c.taken).map((c) => c.kiid) } : req, plan, board: other };
     this.renderBar();
     this.render();
   }
 
-  /** Replay: take a conflicting item anyway, or skip it again; the plan is worked out again. */
+  /** Replay, merge: take a conflicting item anyway, or skip it again; the plan is worked out again. */
   private async setTaken(kiid: string, take: boolean) {
     const pv = this.planView;
     if (!pv?.plan || !pv.req || this.busy) return;
@@ -1065,7 +1080,7 @@ export class HistoryPanel {
     const req = pv?.req;
     if (!pv || !req || !plan || plan.mode === "compare" || plan.mode === "mcad" || !plan.source || this.busy) return;
     const seen = HistoryPanel.signature(plan);
-    const what = plan.mode === "restore" ? "restore" : plan.mode === "revert" ? "revert" : "replay";
+    const what = plan.mode;
     this.busy = true;
     this.renderBar();
     this.deps.status(`Applying the ${what}…`);
@@ -1082,7 +1097,7 @@ export class HistoryPanel {
             return;
           }
         }
-        const r = await this.deps.session.applyHistory(plan.source!, plan.seq, plan.ops);
+        const r = await this.deps.session.applyHistory(plan.source!, plan.seq, plan.ops, { refill: plan.mode === "merge" });
         if (r.ok) {
           this.busy = false;
           const title = this.doneTitle(plan);

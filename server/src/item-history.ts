@@ -43,6 +43,8 @@ export class ItemHistory {
   private readonly deps: ItemHistoryDeps;
   /** The versions that touched each item, oldest first. */
   private readonly touched = new Map<string, number[]>();
+  /** The newest version made from each other document, and the version of that one it was made from. */
+  private readonly from = new Map<string, { seq: number; theirs: number }>();
   private indexed = 0;
   private readonly uploads = new Map<string, string | null>();
 
@@ -61,10 +63,17 @@ export class ItemHistory {
           if (!seqs) this.touched.set(kiid, [e.seq]);
           else if (seqs[seqs.length - 1] !== e.seq) seqs.push(e.seq);
         }
+        if (e.source && e.source.doc !== this.deps.doc) this.from.set(e.source.doc, { seq: e.seq, theirs: e.source.seq });
       }
       this.indexed = to;
       if (to < journal.last) await new Promise((r) => setImmediate(r));
     }
+  }
+
+  /** The newest version made from document @a doc (a merge), with the version of that one it took. */
+  async lastFrom(doc: string) {
+    await this.index();
+    return this.from.get(doc) ?? null;
   }
 
   /**

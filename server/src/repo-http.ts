@@ -50,7 +50,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { extname } from "node:path";
 import type { RepoDeleted, RepoList, RepoSummary } from "../../app/src/account-types.ts";
 import { libraryOf } from "./library-docs.ts";
-import { libraryProjects, pageUrls, repoBase, resolvePage, type RepoInfo } from "../../app/src/repo-urls.ts";
+import { libraryProjects, pageUrls, repoBase, resolvePage, type RepoInfo, type RepoOriginal } from "../../app/src/repo-urls.ts";
 import { atLeast, type Access, type AccessScope, type CachePurger, type Level, type Viewer } from "./access.ts";
 import type { AccountsDb, Repo, RepoRef, RepoVisibility, Resolved } from "./accounts-db.ts";
 import { settingsOf } from "./accounts-http.ts";
@@ -455,7 +455,14 @@ async function repoApi(d: RepoHttp, req: IncomingMessage, res: ServerResponse, p
     if (await repoShare(d, req, res, { repo, level, viewer }, rest.slice(1))) return;
     if (rest.length !== 2 || rest[1] !== "access") return json(res, 404, { error: "unknown endpoint" });
     if (!readOnly(req)) return json(res, 405, { error: "method not allowed" });
-    return json(res, 200, { signedIn: viewer !== null, level, read: true, write: atLeast(level, "write"), admin: atLeast(level, "admin"), member: viewer && (await d.accounts.repoRole(viewer.userId, repo.id)) }, cacheHeaders("private"));
+    /** What it's a copy of, when they can view that too. */
+    const original = async (): Promise<RepoOriginal | null> => {
+      const from = repo.copiedFrom && (await d.accounts.repo(repo.copiedFrom.repo));
+      const theirs = from && (await d.access.level(viewer, from));
+      const at = theirs && (await d.accounts.repoNames([from.id])).get(from.id);
+      return at ? { path: at.path, url: repoBase(at.path), name: from.name, write: atLeast(theirs, "write") } : null;
+    };
+    return json(res, 200, { signedIn: viewer !== null, level, read: true, write: atLeast(level, "write"), admin: atLeast(level, "admin"), member: viewer && (await d.accounts.repoRole(viewer.userId, repo.id)), copiedFrom: await original() }, cacheHeaders("private"));
   }
   if (rest.length && !readOnly(req)) return json(res, 405, { error: "method not allowed (a repo's settings are at its own path)" });
   if (req.method === "DELETE") {

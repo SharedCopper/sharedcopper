@@ -18,6 +18,7 @@ test("sourceText names each history operation and the versions' names", () => {
   expect(sourceText({ doc, seq: 14, what: "Revert" })).toBe("Reverted changes from version 14");
   expect(sourceText({ doc, seq: 18, what: "Replay", seqs: [12, 15, 18] }, names)).toBe("Replayed changes from versions 12 (Rev A), 15, and 18");
   expect(sourceText({ doc, seq: 15, what: "Replay", seqs: [15] })).toBe("Replayed changes from version 15");
+  expect(sourceText({ doc: "sch:p", seq: 3, what: "Merge from Amp (rev B)" })).toBe("Merged changes from Amp (rev B)");
   expect(sourceText({ doc: "sch:p", seq: 3, what: "Update PCB from Schematic" })).toBeUndefined();
 });
 
@@ -57,6 +58,8 @@ test("conflictText says who changed it and when", () => {
   expect(conflictText(c, () => "2:41 PM PST")).toBe("Changed later in version 21 by Alice, 2:41 PM PST");
   expect(conflictText({ ...c, reason: "between" }, () => "2:41 PM PST")).toBe("Also changed in unselected version 21 by Alice, 2:41 PM PST");
   expect(conflictText({ ...c, reason: "deleted", by: null }, () => "")).toBe("Deleted later");
+  expect(conflictText(c, () => "2:41 PM PST", true)).toBe("Also changed here in version 21 by Alice, 2:41 PM PST");
+  expect(conflictText({ ...c, reason: "deleted" }, () => "2:41 PM PST", true)).toBe("Deleted here in version 21 by Alice, 2:41 PM PST");
   expect(netChangeText({ kiid: "t", label: "Track · GND", expected: "GND", got: "VCC", from: 12 })).toBe("Track · GND: GND in version 12 → VCC");
   expect(netChangeText({ kiid: "t", label: "Track · GND", expected: "GND", got: "VCC" })).toBe("Track · GND: GND on live → VCC");
 });

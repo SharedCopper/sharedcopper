@@ -57,7 +57,7 @@ import type {
 import type { ExportReport, KiCadCore } from "./core.ts";
 import { followsFrom } from "./derived.ts";
 import { ItemHistory } from "./item-history.ts";
-import { FILL_AUTHOR, OWN_SOURCE_WHATS, summaryOf, versionOf, type VersionInfo } from "./history.ts";
+import { FILL_AUTHOR, lowerFirst, OWN_SOURCE_WHATS, summaryOf, versionOf, type VersionInfo } from "./history.ts";
 import type { DrcJob, Jobs, PcbExportOptions, PcbExportResult, SchematicFiles, SchExportKind, SchExportResult } from "./jobs.ts";
 import { AutorouteCancelled, type BoardSwap, type Router, type SesImport } from "./router/router.ts";
 import { checkpointAtOrBelow, MemoryProjectFileStore, MemoryProposalStore, type DocStorage, type JournalEntry, type ProjectFileStore, type ProposalStore, type StoredProposal, type VersionName } from "./journal.ts";
@@ -150,8 +150,32 @@ function diffBetween(m: DocModel, kiid: string, before: number | { state: { stat
   return follows ? { ...d, follows } : d;
 }
 
+/** A document as it is saved, with a board's project file. */
+export interface SavedDoc {
+  data: Uint8Array;
+  pro: Uint8Array | null;
+}
+
+/**
+ * What another document (a copy of this one, or what this one is a copy of) has to bring into it: its saves, as this
+ * document's project has them (its name in them), and what changed there in between.
+ */
+export interface TheirChanges {
+  /** What the group names as its source: the document, and its version now. */
+  source: OpSource;
+  now: SavedDoc;
+  /**
+   * From where both had the same on: the items changed there since. After a merge there are two: what changed there
+   * since that one, and (`undone`) what it took, which only comes again where it was undone here. An item that is there
+   * as `unless` has it isn't a change of theirs.
+   */
+  since: { base: SavedDoc; kiids: Iterable<string>; undone?: boolean; unless?: SavedDoc }[];
+  /** This document's version where they parted. */
+  parted: number;
+}
+
 /** "restoring version 12", for errors. */
-const planWhat = (src: OpSource | undefined) => (src ? `${src.what.toLowerCase()} of version ${src.seqs?.join(", ") ?? src.seq}` : "the plan");
+const planWhat = (src: OpSource | undefined, doc: string) => (src && src.doc !== doc ? lowerFirst(src.what) : src ? `${src.what.toLowerCase()} of version ${src.seqs?.join(", ") ?? src.seq}` : "the plan");
 
 /** What the server broadcasts of a group it applied: each item as it holds it now. */
 const canonicalOps = (ops: CapturedOp[]): CanonicalOp[] =>
@@ -1361,7 +1385,14 @@ export class DocSession {
    * page reaches the start, and some of them came with the document.
    */
   async itemHistory(items: string[], before?: number, limit = 50) {
-    this.ofItems ??= new ItemHistory({
+    const tops = [...new Set(items.map((k) => this.model.topOf(this.h, k)))];
+    const page = await this.itemsHistory.page(tops, before, Math.max(1, Math.min(500, Math.floor(limit) || 50)));
+    const label = tops.length === 1 && !this.closed ? this.model.info(this.h, tops[0])?.label : undefined;
+    return { doc: this.id, seq: this.seq, names: this.names(), checkpointEvery: this.checkpointEvery, ...page, items: { kiids: tops, ...(label ? { label } : {}) } };
+  }
+
+  private get itemsHistory() {
+    return (this.ofItems ??= new ItemHistory({
       doc: this.id,
       journal: this.storage.journal,
       names: () => this.names(),
@@ -1376,11 +1407,12 @@ export class DocSession {
       },
       label: (kiid) => this.model.info(this.h, kiid)?.label,
       exists: (kiid) => this.model.stateOf(this.h, kiid) !== null,
-    });
-    const tops = [...new Set(items.map((k) => this.model.topOf(this.h, k)))];
-    const page = await this.ofItems.page(tops, before, Math.max(1, Math.min(500, Math.floor(limit) || 50)));
-    const label = tops.length === 1 && !this.closed ? this.model.info(this.h, tops[0])?.label : undefined;
-    return { doc: this.id, seq: this.seq, names: this.names(), checkpointEvery: this.checkpointEvery, ...page, items: { kiids: tops, ...(label ? { label } : {}) } };
+    }));
+  }
+
+  /** The newest version made by a merge from document @a doc, with the version of that one it took. */
+  lastMergeFrom(doc: string) {
+    return this.itemsHistory.lastFrom(doc);
   }
 
   /** The versions after @a after up to @a upTo, oldest first, as the history lists them. */
@@ -1528,7 +1560,7 @@ export class DocSession {
    * leave a track on a net it never had), and what that commit makes is the plan's result (its diff,
    * the nets KiCad's commit sets, and the board the page shows before the user confirms).
    */
-  planHistory(req: PlanRequest): HistoryPlan {
+  planHistory(req: PlanRequest, theirs?: TheirChanges): HistoryPlan {
     if (this.closed) throw new Error(`${this.id} is closed`);
     const t0 = performance.now();
     /** Where the time goes (ms): rebuilding the version, item states, the copy of now, the commit, the
@@ -1543,7 +1575,7 @@ export class DocSession {
     const bad = (m: string) => Object.assign(new Error(m), { status: 400 });
     const seqOk = (s: unknown, min = 0): s is number => Number.isInteger(s) && (s as number) >= min && (s as number) <= this.seq;
     const { mode } = req;
-    if (!["restore", "revert", "replay", "compare"].includes(mode)) throw bad(`unknown mode ${JSON.stringify(mode)}`);
+    if (!["restore", "revert", "replay", "compare", "merge"].includes(mode) || (mode === "merge" && !theirs)) throw bad(`unknown mode ${JSON.stringify(mode)}`);
     const area = req.area;
     if (area !== undefined) {
       if (!Array.isArray(area) || area.length !== 4 || !area.every(Number.isFinite) || area[2] < 0 || area[3] < 0)
@@ -1574,6 +1606,8 @@ export class DocSession {
     const wants = new Map<string, Snap>();
     /** The version each item's wanted state is from. */
     const from = new Map<string, number>();
+    /** merge: items both sides changed, each in other properties: those that change here. */
+    const partly = new Map<string, string[]>();
     const conflicts: PlanConflict[] = [];
     /** compare: each changed item at version N. */
     const before = new Map<string, Snap>();
@@ -1632,6 +1666,62 @@ export class DocSession {
           else conflicts.push({ kiid: x, ...labelled(prior.info ?? m.info(cur.h, x)), reason: live ? "changed" : "deleted", by: byOf(last.get(x)), taken: false });
         }
         source = { doc: this.id, seq: k, what: "Revert" };
+      } else if (mode === "merge") {
+        const open = (d: SavedDoc) => {
+          const h = m.load(d.data, `${this.name}-theirs`, d.pro);
+          scratches.push(h);
+          return h;
+        };
+        const now = open(theirs!.now);
+        /** Changed on both sides. */
+        const both: { kiid: string; base: number; was: Snap; then: Snap }[] = [];
+        const met = new Set<string>();
+        for (const { base, kiids, undone, unless } of theirs!.since) {
+          const list = [...kiids].filter((k) => !met.has(k));
+          if (!list.length) continue;
+          const h = open(base);
+          const parted = unless && open(unless);
+          lap("rebuild");
+          for (const kiid of list) {
+            met.add(kiid);
+            const was = snap(h, kiid);
+            const then = snap(now, kiid);
+            if (parted !== undefined && then.fp === fp(parted, kiid)) continue;
+            const live = fp(this.h, kiid);
+            if (was.fp === then.fp || live === then.fp) continue;
+            // (A zone's fill isn't anybody's change: what is merged is filled here)
+            const filled = (s: Snap["state"]) => was.info?.type === "ZONE" && !!followsFrom(was.state?.state, s?.state);
+            if (filled(then.state)) continue;
+            if (live === was.fp || filled(m.stateOf(this.h, kiid))) wants.set(kiid, then);
+            else if (!undone) both.push({ kiid, base: h, was, then });
+          }
+        }
+        const last = new Map<string, number>();
+        if (both.length) for (const g of this.touchedAfter(theirs!.parted)) for (const k of g.kiids) last.set(k, g.seq);
+        for (const { kiid, base, was, then } of both) {
+          const live = m.stateOf(this.h, kiid);
+          if (live && was.state && then.state) {
+            // Their edit as this document's editors would have sent it, made where it was (it keeps what others changed
+            // when setting its properties is all it does)
+            const r = JSON.parse(m.apply(base, JSON.stringify([{ kind: "modify", kiid, state: then.state.state }]), true)) as { ok: boolean; ops?: CapturedOp[] };
+            const edit = r.ops?.find((o) => o.kiid === kiid);
+            const between = (state: string) => new Set(m.changes(this.h, state, live.state).map((c) => c.name));
+            const [here, open] = [between(was.state.state), between(then.state.state)];
+            // (What both changed the same way is settled)
+            const props = edit?.props?.filter((p) => open.has(p));
+            if (r.ok && edit?.complete && props && !props.some((p) => here.has(p))) {
+              if (props.length) {
+                wants.set(kiid, then);
+                partly.set(kiid, props);
+              }
+              continue;
+            }
+          }
+          const taken = take.has(kiid);
+          conflicts.push({ kiid, ...labelled(then.info ?? m.info(this.h, kiid) ?? was.info), reason: live ? "changed" : "deleted", by: byOf(last.get(kiid)), taken });
+          if (taken) wants.set(kiid, then);
+        }
+        source = theirs!.source;
       } else {
         const list = [...new Set(req.seqs ?? [])].sort((a, b) => a - b);
         if (!list.length || !list.every((s) => seqOk(s, 1))) throw bad(`replay versions from 1 to ${this.seq}`);
@@ -1707,7 +1797,8 @@ export class DocSession {
         const st = s.state;
         if (!st) return now ? { kind: "remove", kiid } : null;
         if (!now) return { kind: "add", kiid, state: st.state, ...(st.parent ? { parent: st.parent } : {}), ...(st.files ? { files: st.files } : {}) };
-        return { kind: "modify", kiid, state: st.state };
+        const props = partly.get(kiid);
+        return props ? { kind: "props", kiid, state: st.state, props } : { kind: "modify", kiid, state: st.state };
       };
       let ops = [...wants].flatMap(([kiid, s]) => opOf(kiid, s, m.stateOf(this.h, kiid)) ?? []);
       // A schematic sheet's add or remove carries its files, and with them the items in them: the
@@ -1718,7 +1809,7 @@ export class DocSession {
         const s = m.load(m.save(this.h), `${this.name}-plan`);
         scratches.push(s);
         const r = JSON.parse(m.apply(s, JSON.stringify(sheets), false)) as { ok: boolean; error?: string };
-        if (!r.ok) throw new Error(`${planWhat(source)}: ${r.error}`);
+        if (!r.ok) throw new Error(`${planWhat(source, this.id)}: ${r.error}`);
         const kept = new Set(sheets.map((o) => o.kiid));
         ops = [...sheets, ...ops.filter((o) => !kept.has(o.kiid) && opOf(o.kiid, wants.get(o.kiid)!, m.stateOf(s, o.kiid)))];
       }
@@ -1738,7 +1829,7 @@ export class DocSession {
       lap("copy");
       const r = JSON.parse(m.apply(scratch, JSON.stringify(ops), true)) as { ok: boolean; error?: string; ops?: CapturedOp[] };
       lap("apply");
-      if (!r.ok) throw new Error(`${planWhat(source)}: ${r.error}`);
+      if (!r.ok) throw new Error(`${planWhat(source, this.id)}: ${r.error}`);
       const planned = new Set(ops.map((o) => o.kiid));
       const diff: DiffItem[] = ops.map((o) => diffBetween(m, o.kiid, this.h, scratch));
       const netChanges: NetChange[] = [];

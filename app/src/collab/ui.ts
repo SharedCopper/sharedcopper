@@ -1993,7 +1993,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     reveal: () => page.history.reveal("board"),
     copyUrl: (seq) => page.history.copyUrl("board", seq),
   });
-  page.history.add("board", historyBody, () => history.open());
+  page.history.add("board", historyBody, history);
 
   // ---- MCAD (plans/mcad-sync.md, docs/design/mcad-panel.md): the linked MCAD tools and their proposals, under
   // History; its preview is History's

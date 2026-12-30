@@ -24,6 +24,10 @@
   display: none;
 }
 
+.history-of {
+  flex: none;
+}
+
 .history-of button {
   padding: 3px 8px;
 }

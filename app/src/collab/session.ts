@@ -1207,11 +1207,11 @@ export class CollabSession {
 
   /**
    * Apply what the server planned for a history operation (B1, B1b: a restore of all of a version, an
-   * area or a selection, a revert, a replay): @a ops, computed against seq @a at, in one commit, sent
+   * area or a selection, a revert, a replay, a merge): @a ops, computed against seq @a at, in one commit, sent
    * as one group of this client's with @a source, so everyone gets it and one undo takes it back.
    * "stale" when the document moved on since @a at, or edits of this client are still on their way:
    * plan again. `gid`: the group sent (its seq arrives with the echo). @a opts.refill: fill the zones
-   * the ops leave stale into the group (autoroute; restores bring their own fills).
+   * the ops leave stale into the group (autoroute, a merge; restores bring their own fills).
    */
   applyHistory(
     source: OpSource,
@@ -1226,7 +1226,7 @@ export class CollabSession {
       const r = await this.applyCore(ops, true);
       if (!r.ok) return { ok: false as const, error: r.error ?? `the ${source.what.toLowerCase()} did not apply` };
       const group = opts.refill ? await this.refill(r.ops) : r.ops;
-      const gid = this.commitLocal(group, "edit", { ...source, doc: this.doc });
+      const gid = this.commitLocal(group, "edit", source);
       return { ok: true as const, ops: group.length, gid };
     });
   }

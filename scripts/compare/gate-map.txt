@@ -17,7 +17,7 @@
 # patches/kicad/ touch. A path no rule matches runs everything: when in doubt, run the step.
 
 area pcb: board-module-smoke view3d-smoke view3d pcb-drawing-smoke import-graphics pcb-drawing item-properties-smoke item-properties track-edit-smoke track-via cleanup-edit-smoke cleanup-teardrops board-commands-smoke board-commands board-moves-smoke board-moves place-vias-smoke place-vias via-stitch-smoke via-stitch generator-edit-smoke generator-edit board-setup-smoke board-setup import-settings page-settings pcb-exports-smoke pcb-exports drc-smoke drc net-find-smoke net-find inspect-smoke inspect measure-smoke measure layer-pairs-smoke layer-pairs saved-views-smoke saved-views board-tables-smoke board-tables board-reannotate-smoke board-reannotate board-append-smoke board-append repeat-layout-smoke repeat-layout net-colors-smoke net-colors collab-smoke router-smoke router-rules zones-smoke zone-edits zone-manager constraints-smoke constraints basics-smoke selection-smoke placement-smoke collab collab-webgpu layout selection placement viewstate zoom gpu decoupling exchange app app-webgpu
-area sch: library-tables-smoke library-tables library-editor-smoke library-editor footprint-editor-smoke footprint-editor browsers library-loop org-libraries project-files other-half sharing follow areas checks sch-history offline touch drawing-sheet-smoke drawing-sheet sch-groups-smoke sch-shapes-smoke sch-commands-smoke sheet-drawing design-blocks-smoke design-blocks project-sync-smoke project-sync-oracle project-sync pin-swap-smoke pin-swap cvpcb-smoke cvpcb sch-decoupling-smoke sch-decoupling fields-table-smoke fields-table sch-symbols-smoke sch-symbols sch-setup-smoke sch-setup sch-find-smoke sch-find sch-exports-smoke sch-exports sch-collab-smoke sch-collab project schview
+area sch: library-tables-smoke library-tables library-editor-smoke library-editor footprint-editor-smoke footprint-editor browsers library-loop org-libraries project-files other-half sharing follow areas checks sch-history merge-copy offline touch drawing-sheet-smoke drawing-sheet sch-groups-smoke sch-shapes-smoke sch-commands-smoke sheet-drawing design-blocks-smoke design-blocks project-sync-smoke project-sync-oracle project-sync pin-swap-smoke pin-swap cvpcb-smoke cvpcb sch-decoupling-smoke sch-decoupling fields-table-smoke fields-table sch-symbols-smoke sch-symbols sch-setup-smoke sch-setup sch-find-smoke sch-find sch-exports-smoke sch-exports sch-collab-smoke sch-collab project schview
 area gerber: gerber-smoke gerbers
 area corpus: convert convert-test sch m0 plotrefs
 area service: jobs router metrics loading image deploy
@@ -250,7 +250,7 @@ app/src/placed.ts -> library-loop
 app/src/collab/footprints-placed.ts -> library-loop
 app/src/schematic/symbols-placed.ts -> library-loop
 server/src/library-parts.ts -> library-loop org-libraries
-app/test/library-harness.mjs -> library-editor footprint-editor library-loop design-blocks org-libraries drawing-sheet project-files other-half sharing follow areas checks sch-history offline touch plugins
+app/test/library-harness.mjs -> library-editor footprint-editor library-loop design-blocks org-libraries drawing-sheet project-files other-half sharing follow areas checks sch-history merge-copy offline touch plugins
 app/src/loading.ts -> loading app
 app/src/pages/file{name}.ts -> project-files
 app/src/collab/import-plan.ts -> project-files library-tables project other-half
@@ -305,6 +305,11 @@ app/src/collab/history-dock.ts -> sch-history project
 app/src/collab/history-subject.ts -> sch-history
 app/test/sch-history.mjs -> sch-history
 scripts/sch-history-test.sh -> sch-history
+app/src/collab/merge-copy.ts -> merge-copy
+server/src/merge.ts -> merge-copy
+server/test/merge-test.ts -> merge-copy
+app/test/merge-copy.mjs -> merge-copy
+scripts/merge-copy-test.sh -> merge-copy
 app/src/collab/board-setup*.ts -> board-setup
 app/src/collab/export-report.ts -> pcb-exports
 app/src/collab/fab-outputs.ts -> pcb-exports checks

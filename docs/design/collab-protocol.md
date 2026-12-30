@@ -646,6 +646,15 @@ the nets KiCad's commit sets. The restore above is its whole-document case.
   restore). Conflicts are skipped unless the request names them in `take`. Items already as the replay would
   make them need nothing. Source `{what: "Replay", seq: max(S), seqs: S}`.
 - **Compare** version N with now: the diff only, no ops.
+- **Merge** a copy's changes into the project it was made from, or the original's into the copy (`server/src/merge.ts`).
+  Items keep their KIIDs in a copy, so both documents are compared at the newest version they both had: where they
+  parted (`repos.copied_from`; a copy's documents begin at 0), or the last merge between them, whichever way it went.
+  The other document's saves are read under this project's name (`copiedFiles()`). Of the items the other one's journal
+  touched since: the same as then, or the same on both sides, needs nothing; unchanged here takes theirs; changed on
+  both sides in different properties gets a `props` op with theirs; anything else is a **conflict**, kept as it is here
+  unless `take` names it. A zone that was only filled again isn't a change. What an earlier merge brought is offered
+  again only where it was taken back here. Source `{doc: <the other document>, seq: <its version>, what: "Merge from
+  <its repository's name>"}`.
 - **The plan is checked** by applying its ops to a copy of the document now in one capturing commit (the copy
   is the rebuilt version walked forward when it is at most 50 groups back, else the live save loaded). What
   that commit makes is the plan's result: its diff (added, removed, changed, KiCad's bounding box and net on
@@ -676,8 +685,8 @@ files as JSON); `GET /api/boards/<id>/history/<seq>/project` (`{doc, seq, at, na
 the project's documents had when that one was made, which `POST /api/projects` with `{copy, at: {doc, seq}}` copies);
 `GET /api/boards/<id>/history/<seq>/restore` (`{seq, target, ops}`);
 `PUT /api/boards/<id>/history/names/<seq>` (JSON `{name, by}`), `DELETE` the same path;
-`POST /api/boards/<id>/history/plan` (JSON `PlanRequest` `{mode: "restore" | "revert" | "replay" | "compare",
-seq?, seqs?, area?, kiids?, take?}`: a `HistoryPlan` `{id, seq, ops, diff, counts, conflicts, netChanges, bbox,
+`POST /api/boards/<id>/history/plan` (JSON `PlanRequest` `{mode: "restore" | "revert" | "replay" | "compare" | "merge",
+seq?, seqs?, area?, kiids?, take?, repo?}`; `repo`: a merge's other repository, by its path: a `HistoryPlan` `{id, seq, ops, diff, counts, conflicts, netChanges, bbox,
 source, ms, phases}`; an area is for boards); `GET /api/boards/<id>/history/plans/<id>/board` (its result board).
 
 ## Wire messages (JSON over one WebSocket, `/collab`)

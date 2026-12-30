@@ -46,6 +46,7 @@ import { icon } from "./icons";
 import type { Me } from "./account-types";
 import { resolveName } from "./collab/identity";
 import { HistoryDock } from "./collab/history-dock";
+import { MergeCopy } from "./collab/merge-copy";
 import { startCollab, type CollabPage } from "./collab/ui";
 import { libraryOrg, libraryPagesOf, PageLibraries } from "./libraries";
 import { openProject, type BoardSide, type ProjectInfo } from "./schematic/project";
@@ -124,6 +125,13 @@ const views = new Views();
 const historyDock = new HistoryDock(views, (of, seq) =>
   repoInfo && signedInMe?.user ? `/new?copy=${encodeURIComponent(repoInfo.path)}&at=${of === "sch" ? "schematic" : "board"}:${seq}` : null,
 );
+/** Changes between a copy and what it was made from (the document menu's entries, and ?merge=). */
+const mergeCopy = new MergeCopy({
+  history: historyDock,
+  views,
+  status,
+  writable: () => !(boardSession ?? project?.session)?.readOnly,
+});
 /** Extra view callbacks (the collaboration layer adds its own). */
 const viewHooks: ViewCallbacks = {};
 /** Active copper layer callback (wired by collaboration routing). */
@@ -1389,6 +1397,7 @@ function openDocMenu() {
         ...(updateFilesDialog ? [{ id: "update-files", label: "Update Files…" }] : []),
         ...(addSchematicDialog ? [{ id: "add-schematic", label: "Add a Schematic…" }] : []),
         ...(repoInfo && signedInMe?.user ? [{ id: "copy", label: "Make a Copy" }] : []),
+        ...mergeCopy.menu(),
         ...(dialog ? [{ id: "delete", label: `Delete ${dialog.kind}…`, danger: true, icon: "trash" as const }] : []),
       ],
     ]
@@ -1421,6 +1430,7 @@ function openDocMenu() {
       else if (id === "project-files" && repoInfo) location.href = `${repoInfo.url}/-/files`;
       else if (id === "repo-settings" && repoInfo) location.href = `${repoInfo.url}/-/settings`;
       else if (id === "copy" && repoInfo) location.href = `/new?copy=${encodeURIComponent(repoInfo.path)}`;
+      else if (id.startsWith("merge:") && repoInfo) void mergeCopy.choose(id, repoInfo.path);
       else if (id === "project-file") projectFileDownload?.();
       else if (id === "symbol-libraries") manageLibraries?.("symbol");
       else if (id === "footprint-libraries") manageLibraries?.("footprint");
@@ -1479,11 +1489,12 @@ async function startProject(id: string) {
 }
 
 if (repoPage || docParam) {
+  const opened = () => void (repoInfo && mergeCopy.opened(repoInfo.path));
   void pageTarget.then(
     (target) => {
-      if (target?.kind === "project") return startProject(target.id).catch((err) => failed(err, "Failed to load project"));
+      if (target?.kind === "project") return startProject(target.id).then(opened).catch((err) => failed(err, "Failed to load project"));
       params.set("doc", target!.id);
-      return startBoard(null).catch((err) => failed(err, "Collaboration failed"));
+      return startBoard(null).then(opened).catch((err) => failed(err, "Collaboration failed"));
     },
     (err) => failed(err, "Failed to open this page"),
   );

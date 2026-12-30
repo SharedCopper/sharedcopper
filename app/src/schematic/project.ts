@@ -677,7 +677,7 @@ export async function openProject(opts: {
     reveal: () => opts.history.reveal("sch"),
     copyUrl: (seq) => opts.history.copyUrl("sch", seq),
   });
-  opts.history.add("sch", historyBody, () => history.open());
+  opts.history.add("sch", historyBody, history);
   if (!board) {
     // (With a board, its page folds the dock's sections and remembers which: collab/ui.ts)
     const id = "history-panel";

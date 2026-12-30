@@ -52,6 +52,25 @@ To copy the project as it was, open **History**, and choose **Make a copy from t
 The copy has the schematic, the board, the libraries, and the settings as they were when that version was made. The
 repository's other files are copied as they are now.
 
+### Merging changes with the original
+
+Once you've tried something in a copy, you can bring it back. In the copy, open the `⋯` menu:
+
+- **Send Changes to Original…** opens the original and shows what the copy would change in it. You need to be able to edit
+  the original.
+- **Bring in Changes from Original…** shows what changed in the original since you made the copy, or since the last merge.
+
+Both show a private preview of the schematic and the board, each with its changes, before anything happens. Click **Merge
+for everyone** in each one that you want to merge. Each merge is one new version that you can undo with `Ctrl+Z`.
+
+If two people changed different properties of the same item, such as its position and its value, both changes are kept. If
+they changed the same property, or one deleted what the other changed, the item is listed under **conflicts** in the
+**History** panel with a **Keep live** / **Use incoming** toggle, and stays as it is unless you choose otherwise.
+
+Libraries, 3D models, and the repository's other files aren't merged.
+
+### Names and libraries in a copy
+
 With a new name, the project's files are renamed as KiCad's **File → Save As…** renames them. Its libraries keep
 their names, so nothing that uses them breaks. Libraries that belong to the original's organization aren't copied: the
 symbols and footprints already in the design stay as they are, but a copy in another organization can't place new ones

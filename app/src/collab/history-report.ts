@@ -41,9 +41,12 @@ export function sourceText(src: OpSource | undefined, nameOf: (seq: number) => s
     case "Replay":
       return `Replayed changes from ${versionsText(src.seqs?.length ? src.seqs : [src.seq], nameOf)}`;
     default:
-      return undefined;
+      return mergedFrom(src) && `Merged changes from ${mergedFrom(src)}`;
   }
 }
+
+/** The project whose changes a merge brought in, as the server names it (server/src/merge.ts). */
+export const mergedFrom = (src: OpSource | undefined) => /^Merge from (.+)$/s.exec(src?.what ?? "")?.[1];
 
 /** The history operations a version row can come from. */
 export const isHistoryOp = (src: OpSource | undefined, doc: string) => !!src && src.doc === doc && sourceText(src) !== undefined;
@@ -75,10 +78,12 @@ export interface ChangeLists {
   conflict: string[];
 }
 
-/** What a skipped item or a conflict says: "Changed later in version 21 by Alice, 2:41 PM PST". */
-export function conflictText(c: PlanConflict, time: (t: number) => string) {
+/** What a skipped item or a conflict says: "Changed later in version 21 by Alice, 2:41 PM PST". @a merging:
+ *  what stands in the way of another project's changes. */
+export function conflictText(c: PlanConflict, time: (t: number) => string, merging = false) {
   const by = c.by ? ` in ${c.reason === "between" ? "unselected " : ""}version ${c.by.seq}${c.by.author ? ` by ${c.by.author}` : ""}, ${time(c.by.at)}` : "";
   if (c.reason === "between") return `Also changed${by || " in an unselected version"}`;
+  if (merging) return `${c.reason === "deleted" ? "Deleted" : "Also changed"} here${by}`;
   if (c.reason === "deleted") return `Deleted later${by}`;
   return `Changed later${by}`;
 }
