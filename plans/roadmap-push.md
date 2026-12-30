@@ -1,6 +1,6 @@
 # Roadmap push: build everything that's approved and not built
 
-Status (2026-12-29): **M12 d is on `master`. M12 e to P2 (items 2 to 11) are written, reviewed, and pass on this machine; one gate for all of them is running on the build host** (`all4`). P5 is being written; step a works. After the gates: the history crash. Branch `t3/sharedcopper-build-out-the-rest-of-the`, with M12 d alone on `m12d`; each increment merges to `master` on its own.
+Status (2026-12-29): **M12 d is on `master`. M12 e to P2 (items 2 to 11) are written, reviewed, and pass on this machine; one gate for all of them is running on the build host** (`all4`). P5 is written and reviewed too, with a gate of its own to come. **M18's design waits for Cameron's yes** ([m18-plugins.md](m18-plugins.md)), so the B track goes on meanwhile, with follow mode (B8) first. After the gates: the history crash. Branch `t3/sharedcopper-build-out-the-rest-of-the`, with M12 d alone on `m12d`; each increment merges to `master` on its own.
 
 ## Goal
 
@@ -32,8 +32,8 @@ Checked against the code on 2026-12-28.
 9. **KiCad's own tools that no milestone names.** Written; the gate is left. For example: shapes, text boxes, tables, images, align and lock on sheets; barcodes, unroute, swap, fillet, and shape editing on boards. They come with "parity" and are cheap, since the code is KiCad's. The list is in the private checklist (`Tier: core`, `SC: gap`); read the code first, since some of its lines are stale (Zone Manager, courtyards, and board Cleanup Graphics exist).
 10. **P6: project lifecycle.** Written; the gate is left.
 11. **P2: sharing.** Written; the gate is left. The comment role goes with B2.
-12. **P5: browsers and devices.** Being written, steps below.
-13. **M18: plugins.** The design of the sandbox and its limits needs Cameron's yes: write the design before it is next in line. Then M15 (the simulator) and M16's calculator as first-party plugins.
+12. **P5: browsers and devices.** Written; the gate and a measured first load are left. Steps below.
+13. **M18: plugins.** The design is written, and its sandbox was tried in three browsers: [m18-plugins.md](m18-plugins.md). **It waits for Cameron's yes** (four questions at its end). Then M15 (the simulator) and M16's calculator as first-party plugins.
 14. **B track without "needs yes":** B6 continuous checks, B8 follow mode, soft locks, and offline editing, B9 remote compute, B10 more suggesters, and what's left of B1 (the schematic's History panel, per-item history, branching) and B3 (merging a push that isn't on the tip).
 
 Why M12 e and f come before M13: they build on the library documents while those are fresh.
@@ -443,9 +443,11 @@ Pin and gate swaps belong to the router's thread.
 
 - [x] a. Look around, select, move, and draw by touch, on the board, the schematic, the libraries, the Gerbers, and the drawing sheet (`app/test/touch.mjs`, gate step `touch`; KiCad patch 0193)
 - [x] b. Edit by touch: a bar at the bottom of the canvas with what needs a key (Rotate, Flip, Delete, Cancel, Finish), and adding to a selection (`app/src/touch-bar.ts`); one panel at a time on a phone (`app/src/phone-panes.ts`); hints that say what a finger does (`app/src/fingers.ts`)
-- [ ] c. Safari and Firefox: the suites with Playwright's WebKit and Firefox. Safari has no COEP `credentialless`
-- [ ] d. Load time and size: eeschema's frames, modules loaded when needed, the phase 0 benchmark again
-- [ ] Guide, Gemini review, the gate, merge
+- [x] c. Safari and Firefox: the library and drawing sheet suites with Playwright's WebKit and Firefox (gate step `browsers`), the modules' memory, the clipboard, and iPhone fields. The board's and the schematic's suites have run in Chromium only
+- [x] d1. Size: the board module without eeschema, and the dead weight below
+- [ ] d2. Measure the first load with the gate's build, then the phase 0 benchmark (results in `plans/private/`)
+- [x] Guide and Gemini review
+- [ ] The gate, and merge
 
 ### Decisions
 
@@ -462,11 +464,19 @@ Pin and gate swaps belong to the router's thread.
 - **On a phone the canvas has the screen, and one panel at a time opens under it**, from a bar with a button for each panel. It starts folded, opens and folds with a tap or by dragging the bar, and each page remembers it on that device. A panel that something asks for (Properties, DRC) opens; a selection only changes which panel shows when one is open already. Desktop layouts are as they were.
 - **Hints follow the pointer**: "Tap" for "Click", no key names, "Touch and hold" for "Right-click", as soon as a finger touches the page (`tapText()`), so each text is written once.
 - **The page makes the modules' memory** (`app/src/module-memory.ts`): up to 4 GB as they are built, and 2 GB, 1 GB, or 512 MB where a browser refuses that. An iPhone sets aside a shared memory's whole maximum when it is made (WebKit bug 255103).
+- **Paste comes from the browser's paste event** in every editor, so no browser has to ask. A copy starts its clipboard write as the key is pressed, which Safari requires. Duplicate leaves the clipboard alone.
+- **iPhones and iPads get 16 px fields** (`app/src/ios.css`): a smaller one zooms the page in when it's tapped, and an editor has no way back out. Pinching still zooms everything but the canvases.
+- **`kicad-web-board` links nothing of eeschema.** The board's code reaches the schematic through `HEADLESS_FACES` only; what an instance without a schematic can't do says so. The build fails if that changes (`core-harness/no-eeschema.cmake`), and the gate runs the board's core tests on it (`board-module-smoke`).
+- **A footprint library's page keeps the full core**, though the board module would nearly do: most people come to it from a project, which has the full core in the browser's cache already.
+- **Every editor's tools are one row on a phone**, which scrolls: the schematic's join the page's own buttons in the top bar, and a library's or a drawing sheet's view settings follow its tools.
+- **A finger that stays on a button sees its name** (`attachTooltip()`), and then doesn't press it. The routing buttons have their names under them, as icons alone don't say enough there.
 - **Select More** makes a tap add to the selection or take away, as Ctrl+click does, until the selection is cleared or a tool starts.
 
 ## Findings
 
 - **Firefox has all the editors need** (isolation, shared memory, a canvas in a Worker, WebGPU): the library and drawing sheet tests pass in it (`--browser firefox`). Playwright's WebKit for Windows has no `OffscreenCanvas`, which Safari has, so it can't run the editors here; its WebKit for Linux, in the test image, does. The server sends COEP `require-corp`, so Safari's missing `credentialless` doesn't matter.
+- **WebKit 27.2** (Linux, the test image's) passes the library, footprint, symbol, and drawing sheet tests. The one failure was a race: a reply saying what's selected cleared the drag that others see, until the pointer moved again. Fixed in the symbol editor.
+- **What the modules carried without using it:** KiCad's tables of simulator model parameters were 3.4 MB of code (one template instance for each combination of text lengths), its icon list 1.4 MB, its OpenGL canvas 0.5 MB, and the board module had 228 objects of eeschema.
 - KiCad's canvas keeps the middle of the view when its size changes. Moving the view for a panel that opens does it twice.
 - **Undoing Group with the group selected left its members marked as selected**, hidden and impossible to select. It is on the site today; fixed on this branch (`SelectionReleaseGroup` when an edit removes a group).
 - **Looking up an id that isn't on the board scans all of it**, so an edit that adds many items took their number times the board's size: on a large board, Repeat Layout took 5.9 s and applying it on another copy 14.6 s. With `ITEM_LOOKUP_SCOPE` (KiCad patch 0186) it is about 1 s and 0.3 s. Every large edit and undo gains.
@@ -491,7 +501,7 @@ Pin and gate swaps belong to the router's thread.
 - A Zoom to Fit right after a panel came or went fitted the canvas's old size. `BoardView.fit()` now tells the Worker the size first; the board editor has it too.
 - KiCad's reader ignores a chosen drill format when the file's header gives the units, so Drill File Format is offered only for what a file leaves out.
 - `parity.md` says M12 f needs P1; accounts, organizations, and folders are there.
-- `upstream/kicad` in this worktree starts at KiCad's own `master`, not at the patched branch. Patches go on the branch `m12e-web` (0191 is the last patch).
+- `upstream/kicad` in this worktree starts at KiCad's own `master`, not at the patched branch. Patches go on the branch `m12e-web` (0195 is the last patch).
 
 - An edit in a library's editor reaches the project's files about 20 seconds later. `GET /api/projects/<id>/library/files?path=` writes it first, so an update back never takes the old part.
 - **Checks without the build host:** the published core, fonts, and a few libraries, downloaded to `.cache/live`, run any step that doesn't need new core code, headless on this machine: `node app/test/library-loop.mjs --server server/src/main.ts --core .cache/live/core --fonts .cache/live/fonts --symlib .cache/live/symlib --fplib .cache/live/fplib --app app/dist --demos upstream/kicad/demos --out .cache/out/x --only 'U1|U2' --port 8781`, with `PLAYWRIGHT_DIR` set. Two at a time on different ports is fine.
