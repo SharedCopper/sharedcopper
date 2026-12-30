@@ -15,6 +15,7 @@ import { readLayer } from "./marks";
 import { netFetch } from "./net";
 import { PluginPanel } from "./panel";
 import type { Installed } from "./list";
+import { pythonFiles } from "./python";
 import { readPanel } from "./view";
 
 /** A plugin without a panel or a layer is let go after this long, ms (it may be about to open one). */
@@ -103,6 +104,8 @@ export class Running {
         this.started?.event("panel.closed", { panel: panel.id });
         this.rest();
       },
+      // (A program that computes answers nothing until it's done)
+      quiet: `${this.plugin.manifest.name} ${this.plugin.manifest.runtime === "python" ? "is working\u2026" : "isn't responding"}`,
       onStop: () => this.end(`${this.plugin.manifest.name} was stopped`),
       onAgain: () => {
         panel.close();
@@ -200,6 +203,7 @@ export class Running {
       "file.open": { needs: () => "files", run: openFile },
       "file.save": { needs: () => "files", run: saveFile },
       "clipboard.write": { needs: () => "clipboard", run: copyText },
+      ...(manifest.runtime === "python" ? this.python() : {}),
       "package.read": { needs: free, run: async (body) => ({ data: await this.plugin.file(wanted(body, "path", 500)) }) },
     };
     const host = new PluginHost({
@@ -209,12 +213,25 @@ export class Running {
       methods,
       onProblem: (text) => console.warn(`${manifest.name}: ${text}`),
       onEnd: (why) => this.end(why ?? undefined),
-      onQuiet: (quiet) => [this.first, ...this.panels.values()].forEach((p) => p?.busy(quiet)),
-      visible: () => !document.hidden && (this.panels.size > 0 || !!this.question),
+      onQuiet: (quiet) => {
+        // (Started again from the menu, with its last window closed: one to stop it in)
+        if (quiet && this.action && !this.panels.size) this.first ??= this.window();
+        for (const p of [this.first, ...this.panels.values()]) p?.busy(quiet);
+      },
+      visible: () => !document.hidden && (this.panels.size > 0 || !!this.first || !!this.question),
     });
     this.started = host;
     await host.start();
     return host;
+  }
+
+  /** What the script that runs Python programs calls besides. */
+  private python(): Record<string, Method> {
+    const python = pythonFiles(this.plugin.files, this.plugin.file);
+    return {
+      "python.list": { needs: free, run: async () => ({ body: JSON.stringify(await python.list()) }) },
+      "python.read": { needs: free, run: async (body) => ({ data: await python.read(wanted(body, "path", 200)) }) },
+    };
   }
 
   /** Run one of its actions. @a asked: the person did, and sees what comes of it. */

@@ -17,7 +17,7 @@ export default defineConfig({
   // (pointer-plugin.ts); the HTML's icons are drawn from src/icons.ts (icon-plugin.ts); ../plugins has the plugins that
   // come with the app (plugin-bundles.ts)
   plugins: [guidePlugin(), iconPlugin(), pointerPlugin(), pluginBundles({ calculator: { "calc.wasm": "/core/kicad-web-calc.wasm" }, simulator: { "ngspice.wasm": "/core/ngspice.wasm" } })],
-  server: { headers: isolation, fs: { allow: [".", "../docs/guide", "../plugins"] } },
+  server: { headers: isolation, fs: { allow: [".", "../docs/guide", "../plugins", "../python.lock"] } },
   preview: { headers: isolation },
   worker: { format: "es" },
   build: {

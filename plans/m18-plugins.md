@@ -140,6 +140,32 @@ The numbers are first guesses, all in one table in the code. A first-party plugi
 - **Files and the clipboard only just after a press**: opening, saving, and copying are refused when the person hasn't pressed or typed anything in the last few seconds, which is the browser's own rule.
 - **In the split view the menu has the commands for everything in sight**, not only for the half that was clicked last.
 
+## Python (step f): how it goes, 2026-12-30
+
+- **It runs in the same box, with nothing loosened.** Pyodide 314.0.8 (Python 3.14.2) is part of the script that a Python plugin's Worker starts with (`plugins/python`). Its WebAssembly, its standard library, and the wheels come from our server (`/core/python/`, pinned in `python.lock`, fetched by `scripts/fetch-python.sh`), through the port: the box has no network.
+- **`kicad-python` is unchanged.** `start.py` stands in for the two of its modules that aren't Python: `pynng` (a request goes to the port, and WebAssembly's JSPI holds the program until the answer is there) and `zstandard` (Python has its own now). `time.sleep` works the same way.
+- **JSPI is what it needs from a browser:** Chrome and Edge 137, Firefox 153, Safari 27. An older one gets a sentence that says so.
+- **A program is one action,** as in KiCad: started afresh, in its folder, with its `args`. What it prints is in a window as it comes, then its error, and the files it wrote, each with a Save button.
+- **KiCad's `plugin.json` has no word for permissions,** so a Python plugin asks for reading, writing, and files unless it says less under `sharedcopper`.
+- **Packages:** `kicad-python`, protobuf, numpy, scipy, and shapely. Anything else in `requirements.txt` is refused when the plugin is installed, by name.
+- **Added to the design API for it:** the visible and the active layers, and a project's text variables from the document's own project. KiCad patch 0201: a board named its project's path without the last separator, so KiCad refused its own answer.
+- **A plugin that gets stuck later is noticed now.** The app asked "are you there?" only when it sent something. It asks again while a call is open, and a plugin without a window gets one with **Stop**.
+
+Measured in the real app: 2.4 to 4 s to start, 6.2 MB for the first start (numpy adds 3 MB, scipy 14 MB). All 30 reads that `kicad-python` has for a board answer.
+
+**KiCad's catalog, tried on 2026-12-30:** 38 plugins use the IPC API. 35 were read (three are over 5 MB), and the ones that need no missing package were run.
+
+| What came of it | Plugins |
+| --- | --- |
+| Works unchanged | Tracklayer (an autorouter: all 50 nets of the demo in 4.2 s, as one edit), Auto Silkscreen (without its settings window) |
+| Opens wxPython windows | 25 |
+| Opens Qt or web windows | 6 |
+| Wants the project's files on a disk | kisi, Board Revision Report |
+
+So windows are what is missing, not Python: 25 of the 35 stop at `import wx`. See question 5.
+
+Tests: `app/test/plugin-python.mjs` (in the step `plugins`), with programs in `plugins/python/test`, and two unit test files.
+
 ## The manifest
 
 It is KiCad's own `plugin.json` (`api/schemas/api.v1.schema.json` there), so KiCad's plugins need no second one. Ours have the runtime `web`, and what they need under a key of our own:
@@ -178,7 +204,8 @@ Some plugins can't run in a browser: those with native code, those that start ot
 - [x] c. The design API: KiCad's handlers in the core, commits as ops, and the review setting. Tests: `core-harness/test/plugin-smoke.mjs` (gate step `plugin-smoke`) and `app/test/plugin-design.mjs` (in the step `plugins`)
 - [x] d. Layers over the canvas and the 3D view; checks that land in the violations panels. Tests: `plugin-smoke`, G10 to G13 of `app/test/plugin-design.mjs`, and `app/test/unit/plugin-marks.test.ts`
 - [x] e. Installing from a file, the Plugins view, and a project's plugins. Tests: `app/test/plugin-list.mjs` (in the step `plugins`) and `app/test/unit/plugin-package.test.ts`
-- [ ] f. Python: Pyodide in the box, `kicad-python` unchanged, tried on real plugins from KiCad's catalog
+- [x] f. Python: Pyodide in the box, `kicad-python` unchanged, tried on real plugins from KiCad's catalog. Reviewed with Gemini, nearly all of it taken
+- [ ] f2. The open project's files where KiCad's API says they are, for the plugins that read them from the disk
 - [x] g. The simulator (M15): [m15-simulator.md](m15-simulator.md)
 - [ ] h. KiCad's catalog: themes and libraries first, then plugins that can run here
 - [x] The guide (`docs/guide/plugins.md`), a page for people who write plugins (`docs/guide/writing-plugins.md`, with `plugins/example` and `plugins/pack.mjs`), and Gemini reviews of both and of the Plugins view. Test: G14 of `app/test/plugin-design.mjs` packs the example, installs it, and uses it

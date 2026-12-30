@@ -12,7 +12,7 @@ import type { Document } from "../../../plugins/api/src/layers";
 import type { CollabSession } from "../collab/session";
 import type { Picking } from "../schematic/place-picker";
 import type { Circuit, CircuitOptions, ModelEdit, PartModel, PartOf } from "../../../plugins/api/src/circuit";
-import type { PluginAnswer, PluginFindings, WantedFile } from "../protocol";
+import type { LayersWanted, PluginAnswer, PluginFindings, WantedFile } from "../protocol";
 import { bool, isObject, may, object, one, orNull, text, wrong, type Check } from "./check";
 import { Refusal } from "./host";
 import type { LayerPlace, PaintSheets } from "./layers";
@@ -25,6 +25,9 @@ export interface OpenDesign extends LayerPlace {
   session: CollabSession;
   selection(): string[];
   select(kiids: string[]): Promise<unknown>;
+  /** (Only a board has them) */
+  visible?(): number[];
+  showLayers?(wanted: LayersWanted): Promise<void>;
   /** What a plugin found goes into the rules checker's list (null: it's there already). @a show: open that. */
   found(findings: PluginFindings | null, show: boolean): Promise<void>;
   /** Let the person pick places on it; what is returned ends that. (Only a schematic has it) */
@@ -335,7 +338,7 @@ export class DesignAccess {
       return this.page.core.request("sharedcopper.plugin.v1.Request", {
         document: design.kind,
         request,
-        ask: { client: this.client, write: this.mayWrite && !why, why, hold: review, moving, selection: design.selection(), sheet: design.sheet?.(), plugin: this.plugin.key, name: this.name },
+        ask: { client: this.client, write: this.mayWrite && !why, why, hold: review, moving, selection: design.selection(), visible: design.visible?.(), sheet: design.sheet?.(), plugin: this.plugin.key, name: this.name },
       });
     };
     this.used = true;
@@ -364,6 +367,7 @@ export class DesignAccess {
       if (answer.held && !answer.open) this.quiet = setTimeout(() => void this.propose(), PROPOSE_AFTER_MS);
     }
     if (answer.select) await design.select(answer.select);
+    if (answer.layers) await design.showLayers?.(answer.layers);
     if (answer.findings) {
       await design.found(null, this.asked);
       this.asked = false;

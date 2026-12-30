@@ -6,6 +6,7 @@
 import { unzip } from "../unzip";
 import { LIMITS } from "./limits";
 import { readManifest, type Manifest } from "./manifest";
+import { packagesFor, REQUIREMENTS } from "./requirements";
 
 export type Bytes = Uint8Array<ArrayBuffer>;
 /** A plugin's files, by their paths in the package. */
@@ -51,6 +52,9 @@ export async function readPackage(files: { path: string; data: Bytes }[]): Promi
   if (own.size > LIMITS.packageFiles) throw new Error(`A plugin can have at most ${LIMITS.packageFiles.toLocaleString("en-US")} files`);
   const m = readManifest(new TextDecoder().decode(own.get("plugin.json")));
   if (!m.ok) throw new Error(m.error);
-  if (!own.has(m.manifest.main)) throw new Error(`"${m.manifest.main}", the script that plugin.json names, isn't in the package`);
+  const missing = m.manifest.scripts.find((s) => !own.has(s));
+  if (missing) throw new Error(`"${missing}", the script that plugin.json names, isn't in the package`);
+  // (One that needs what isn't here says so before it's installed)
+  if (m.manifest.runtime === "python") packagesFor(new TextDecoder().decode(own.get(REQUIREMENTS)));
   return { manifest: m.manifest, files: own, version: await versionOf(own) };
 }

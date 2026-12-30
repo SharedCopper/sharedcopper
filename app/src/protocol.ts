@@ -1543,6 +1543,8 @@ export interface PluginAsk {
   /** Something follows the person's pointer: nothing may be written now. */
   moving?: boolean;
   selection: string[];
+  /** A board's own layers that are shown. */
+  visible?: number[];
   sheet?: string;
   /** Its identifier and its name: whose a violation is. */
   plugin: string;
@@ -1556,6 +1558,12 @@ export interface PluginFindings {
   findings: { severity: "error" | "warning"; title: string; detail?: string; x?: number; y?: number; sheet?: string; items?: string[] }[];
 }
 
+/** The layer to work on now, and the board's own to show. */
+export interface LayersWanted {
+  active?: number;
+  visible?: number[];
+}
+
 /** What came of a plugin's request. */
 export interface PluginAnswer extends EditResult {
   /** KiCad's ApiResponse. */
@@ -1566,6 +1574,7 @@ export interface PluginAnswer extends EditResult {
   gone?: number;
   /** What to select now. */
   select?: string[];
+  layers?: LayersWanted;
   /** It may be for the project's other document. */
   unhandled: boolean;
   /** A commit of the plugin's is open. */

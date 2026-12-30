@@ -60,3 +60,12 @@ test("what isn't a plugin", async () => {
   await expect(readPackage([...files(), ...Array.from({ length: LIMITS.packageFiles }, (_, i) => ({ path: `${i}`, data: bytes("") }))])).rejects.toThrow("at most 2,000 files");
   await expect(readPackage([...files(), { path: "big", data: new Uint8Array(LIMITS.packageBytes) }])).rejects.toThrow("at most 60 MB");
 });
+
+test("a Python plugin has its programs, and needs only what is here", async () => {
+  const actions = ["a1", "a2"].map((id) => ({ identifier: id, name: "A", description: "A", entrypoint: `${id}.py` }));
+  const python = (o: Record<string, string>) =>
+    Object.entries({ "plugin.json": JSON.stringify({ identifier: "com.example.py", name: "Py", description: "Py", runtime: { type: "python" }, actions }), ...o }).map(([path, text]) => ({ path, data: bytes(text) }));
+  expect((await readPackage(python({ "a1.py": "", "a2.py": "", "requirements.txt": "kicad-python\n" }))).manifest.runtime).toBe("python");
+  await expect(readPackage(python({ "a1.py": "" }))).rejects.toThrow("\"a2.py\", the script that plugin.json names, isn't in the package");
+  await expect(readPackage(python({ "a1.py": "", "a2.py": "", "requirements.txt": "pandas" }))).rejects.toThrow("needs the Python package pandas");
+});

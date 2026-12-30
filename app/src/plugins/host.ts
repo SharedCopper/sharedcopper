@@ -86,6 +86,7 @@ export class PluginHost {
   private readonly asked = new Map<number, { resolve(p: { body: unknown; data?: Uint8Array }): void; reject(e: Error): void; timer: ReturnType<typeof setTimeout> }>();
   private nextId = 1;
   /** The app waits for a sign of life: until the time is up, and after it. */
+  private again: ReturnType<typeof setTimeout> | undefined;
   private pulse: { timer: ReturnType<typeof setTimeout>; id: number; quiet: boolean } | null = null;
   /** Messages in the second that began then. */
   private second = { began: 0, messages: 0 };
@@ -130,6 +131,7 @@ export class PluginHost {
     const gone = new Error(why ?? `${this.manifest.name} was stopped`);
     this.ending.abort(gone);
     clearTimeout(this.pulse?.timer);
+    clearTimeout(this.again);
     this.pulse = null;
     for (const a of this.asked.values()) {
       clearTimeout(a.timer);
@@ -166,7 +168,8 @@ export class PluginHost {
 
   /** It was given something to do: is it still able to answer? (Every call has an answer, also one it doesn't know.) */
   private listen() {
-    if (this.pulse) return;
+    clearTimeout(this.again);
+    if (this.pulse || !this.alive) return;
     const pulse = { id: this.nextId++, quiet: false, timer: setTimeout(() => ((pulse.quiet = true), this.o.onQuiet?.(true)), LIMITS.quietMs) };
     this.pulse = pulse;
     this.send({ t: "call", id: pulse.id, method: "ping" });
@@ -177,6 +180,8 @@ export class PluginHost {
     clearTimeout(timer);
     this.pulse = null;
     if (quiet) this.o.onQuiet?.(false);
+    // (While it works on something, it may get stuck later)
+    if (this.asked.size) this.again = setTimeout(() => this.listen(), LIMITS.quietMs);
   }
 
   private send(m: Message) {

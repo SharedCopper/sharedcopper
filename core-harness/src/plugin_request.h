@@ -27,6 +27,8 @@
 #include <api/common/types/base_types.pb.h>
 #include <core/typeinfo.h>
 
+class PROJECT;
+
 namespace SHAREDCOPPER
 {
 enum class PLUGIN_COMMAND
@@ -35,7 +37,8 @@ enum class PLUGIN_COMMAND
     READ_ITEMS,   ///< of the items it names only
     WRITE,
     FINDING,      ///< a violation for the rules checker's list, which changes nothing of the document
-    SELECTION     ///< what is selected, which the page knows (PluginRequest() answers these)
+    SELECTION,    ///< what is selected, which the page knows (PluginRequest() answers these)
+    LAYERS        ///< the layer that is worked on, and those shown, which the page changes as well
 };
 
 /// A document that a plugin's commands run on.
@@ -49,6 +52,8 @@ public:
 
     /// Is this the document that is meant? (KiCad's check; AS_UNHANDLED: another kind of document is)
     virtual tl::expected<bool, ApiResponseStatus> Validate( const kiapi::common::types::DocumentSpecifier& aDocument ) = 0;
+    /// The one that it's in. (KiCad's handler for what is asked of a project has the last one that was opened)
+    virtual const PROJECT& Project() const = 0;
     /// The one that a commit without a header is for (KiCad: the board)
     virtual bool IsDefault() const = 0;
 
@@ -58,6 +63,10 @@ public:
 
     /// Put a FINDING beside those of @a aFindings ({"plugin", "name", "add"}: as PcbDrcFindings(), without its list).
     virtual API_RESULT Finding( ApiRequest& aRequest, nlohmann::json aFindings );
+
+    /// Answer a LAYERS. @a aVisible: the board's own that are shown. @a aWants: what the page is to change, {"active"?: the
+    /// layer to work on, "visible"?: [those to show]}.
+    virtual API_RESULT Layers( const ApiRequest& aRequest, const std::vector<int>& aVisible, nlohmann::json& aWants );
 
     /// As CollabApply() with its ops, and CollabRedo().
     virtual nlohmann::json Apply( const nlohmann::json& aOps ) = 0;
@@ -81,14 +90,14 @@ struct PLUGIN_REPLY
 {
     std::string response;   ///< KiCad's ApiResponse, serialized
     /// {"ops": what changed for good, "gone"?: how many items a commit changed that are gone, "filled"?: it filled zones,
-    /// "select"?: [KIIDs] to select now, "unhandled": it may be for the project's other document,
+    /// "select"?: [KIIDs] to select now, "layers"?: as Layers(), "unhandled": it may be for the project's other document,
     /// "open"?: is a commit of the plugin's open, "held"?: how many changes are held for review,
     /// "moving"?: it was refused for that, "findings": it put something into the rules checker's list}
     nlohmann::json result;
 };
 
 /// Run @a aRequest (an ApiRequest, serialized) on @a aDocument. @a aAsk: {"write": may it change the document?,
-/// "client": a name for the plugin that runs, "selection": [KIIDs], "why"?: what to say to a plugin that may not write,
+/// "client": a name for the plugin that runs, "selection": [KIIDs], "visible"?: a board's layers that are shown, "why"?: what to say to a plugin that may not write,
 /// "hold"?: its edits wait for review, so all that it writes is kept until PluginTake(), "moving"?: something follows the
 /// person's pointer, so nothing may be written now (AS_BUSY), "plugin"?, "name"?: its identifier and its name}. Its open commit is kept here, for that client and
 /// @a aKey (the document).

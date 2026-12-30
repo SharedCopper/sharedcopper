@@ -8,6 +8,7 @@ import { ours } from "virtual:sharedcopper-plugins";
 import type { ProjectPlugins } from "../account-types";
 import { readManifest, type Manifest, type Permission } from "./manifest";
 import { versionOf, type Bytes, type Files, type PluginPackage } from "./package";
+import { scriptOf } from "./python";
 import { get, getAll, within, write, type ChoiceRow, type FileRow, type PackageRow } from "./store";
 
 /** A plugin that can run. */
@@ -20,6 +21,8 @@ export interface Installed {
   script(): Promise<string>;
   /** A file of its package. */
   file(path: string): Promise<Bytes>;
+  /** The paths of all of them. */
+  files(): Promise<string[]>;
 }
 
 export interface Listed extends Installed {
@@ -121,6 +124,7 @@ export class PluginList {
           if (!r.ok) throw new Error(`Couldn't load ${path} (HTTP ${r.status})`);
           return new Uint8Array(await r.arrayBuffer());
         },
+        files: async () => Object.keys(p.files),
       };
     });
   }
@@ -133,13 +137,13 @@ export class PluginList {
       if (!row) throw missing(path);
       return row.data;
     };
-    return [{ key, manifest: m.manifest, version, from: "own", ...this.choice(chosen.get(key), m.manifest, version), script: async () => utf8(await file(m.manifest.main)), file }];
+    return [{ key, manifest: m.manifest, version, from: "own", ...this.choice(chosen.get(key), m.manifest, version), script: () => scriptOf(m.manifest, file), file, files: async () => (await getAll("files", within(user, key))).map((r) => r.id[2]) }];
   }
 
   private offer(project: string, p: ProjectPlugins["plugins"][number], chosen: Map<string, ChoiceRow>): Listed[] {
     const m = readManifest(p.manifest);
     // (One that can't run here, such as KiCad's own kinds, isn't offered)
-    if (!m.ok || !p.files.includes(m.manifest.main)) return [];
+    if (!m.ok || !m.manifest.scripts.every((s) => p.files.includes(s))) return [];
     const key = `${project}/${m.manifest.identifier}`;
     let files: Promise<Files> | null = null;
     const file = async (path: string) => {
@@ -147,7 +151,7 @@ export class PluginList {
       if (!data) throw missing(path);
       return data;
     };
-    return [{ key, manifest: m.manifest, version: p.version, from: "project", ...this.choice(chosen.get(key), m.manifest, p.version), script: async () => utf8(await file(m.manifest.main)), file }];
+    return [{ key, manifest: m.manifest, version: p.version, from: "project", ...this.choice(chosen.get(key), m.manifest, p.version), script: () => scriptOf(m.manifest, file), file, files: async () => p.files }];
   }
 
   private choice(choice: ChoiceRow | undefined, manifest: Manifest, version: string) {

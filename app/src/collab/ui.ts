@@ -2531,6 +2531,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     padActions,
     boardSetup,
     pageSettings,
+    activateLayer: async (layer: number) => void (route.info?.copperLayers.some((l) => l.id === layer) ? await route.switchLayer(layer) : await drawing.setLayer(layer)),
     drcPanel,
     find: findPanel,
     netInspector,

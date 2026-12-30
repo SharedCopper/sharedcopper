@@ -1280,7 +1280,21 @@ async function startBoard(projectInfo: ProjectInfo | null) {
   document.body.classList.add("collab");
   const api = await startCollab(collabPage, params);
   boardSession = api.session;
-  boardDesign = { overlay: api.overlay, view: api.view, selection: () => api.tool.selection, select: (kiids) => api.select(kiids), found: (findings, show) => api.drcPanel.found(findings, show) };
+  const ownLayers = () => api.view.layers.filter((l) => l.kind !== "object");
+  boardDesign = {
+    overlay: api.overlay,
+    view: api.view,
+    selection: () => api.tool.selection,
+    select: (kiids) => api.select(kiids),
+    visible: () => ownLayers().flatMap((l) => (l.visible ? [l.id] : [])),
+    showLayers: async ({ active, visible }) => {
+      if (active !== undefined) await api.activateLayer(active);
+      if (!visible) return;
+      await Promise.all(ownLayers().map((l) => showLayer(l, visible.includes(l.id))));
+      layersChanged();
+    },
+    found: (findings, show) => api.drcPanel.found(findings, show),
+  };
   selectOnBoard = (kiids) => api.select(kiids);
   saved3d = {
     get state() {

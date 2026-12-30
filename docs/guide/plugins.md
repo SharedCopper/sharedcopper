@@ -12,6 +12,20 @@ Choose **Plugins…** in the `⋯` (**More actions**) menu of an editor, or open
 
 A plugin you install stays in this browser, for you alone. **Remove…** takes it out, with everything it keeps.
 
+### KiCad's Python plugins
+
+Plugins for KiCad's current plugin interface, the IPC API, can run here on boards and schematics, with no Python on your computer. Install the zip file that KiCad's Plugin and Content Manager uses. The plugin's text output appears in a window, where you can also save the files it creates.
+
+A plugin can't run here if it:
+
+- opens desktop windows (wxPython, Qt, or Tk), as most plugins in KiCad's catalog do,
+- uses KiCad's old Python interface, `pcbnew`, or
+- needs other programs, the internet, or Python packages that aren't [available here](writing-plugins.md#python).
+
+If a plugin can't run, SharedCopper tells you why when you install it or run it.
+
+Python takes a few seconds to start, and the first start downloads about 6 MB. You need Chrome 137, Edge 137, Firefox 153, Safari 27, or a later version.
+
 ## What a plugin can do
 
 A plugin can do only what its row says:

@@ -458,7 +458,7 @@ try {
       "G12 what it finds",
       {
         "in the panel": !!found && found.some((r) => /Too hot.*91 °C; at most 85 °C/.test(r.text)) && found.every((r) => /Found by Test Plugin/.test(r.text)) && shown,
-        "before any DRC": /Plugins found 2/.test(status),
+        "without a DRC of their own": /Plugins found 2|checked automatically/.test(status),
         "goes to its item": !!selected,
         "no severity of KiCad's": /Exclude this/.test(menu) && !/Change severity/.test(menu),
         "excluded, for everyone": !!excluded && !!his,
@@ -491,7 +491,7 @@ try {
     const found = await until(async () => (await by()).length === 2, 90000);
     const status = await until(async () => {
       const t = await alice.page.locator("#drc-panel .erc-status").innerText();
-      return /revision/.test(t) && t;
+      return /version/.test(t) && t;
     }, 10000);
     await show(alice, "sch");
     await ev(alice, () => window.sharedcopper.project.ercPanel.show());

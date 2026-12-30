@@ -24,6 +24,7 @@ import * as base from "../../plugins/api/src/messages/common/commands/base_comma
 import * as editor from "../../plugins/api/src/messages/common/commands/editor_commands_pb.js";
 import * as projectCommands from "../../plugins/api/src/messages/common/commands/project_commands_pb.js";
 import { ApiRequestSchema, ApiResponseSchema, ApiStatusCode } from "../../plugins/api/src/messages/common/envelope_pb.js";
+import * as projectSettings from "../../plugins/api/src/messages/common/types/project_settings_pb.js";
 import * as types from "../../plugins/api/src/messages/common/types/base_types_pb.js";
 import { KiCadObjectType } from "../../plugins/api/src/messages/common/types/enums_pb.js";
 import * as schCommands from "../../plugins/api/src/messages/schematic/schematic_commands_pb.js";
@@ -258,6 +259,27 @@ function kind({ name, copies, run, take, save, apply, stateOf, documentType, hea
   check(`${name}: taken from`, r.status === OK && r.select?.join() === y, r);
   r = a(editor.ClearSelectionSchema, { header }, { selection: [x, y] });
   check(`${name}: cleared`, r.status === OK && r.select?.length === 0, r);
+
+  // (With the project as the open documents name it)
+  r = a(projectCommands.GetTextVariablesSchema, { document: { type: types.DocumentType.DOCTYPE_PROJECT, project: header.document.project } }, { answer: projectSettings.TextVariablesSchema, write: false });
+  check(`${name}: the project's text variables`, r.status === OK && r.message, r);
+
+  // The board's layers, which the page shows
+  if (documentType === types.DocumentType.DOCTYPE_PCB) {
+    const { BL_F_Cu, BL_B_Cu, BL_F_SilkS } = boardTypes.BoardLayer;
+    r = a(boardCommands.GetVisibleLayersSchema, { board: header.document }, { answer: boardCommands.BoardLayersSchema, visible: [0, 2, 1000], write: false });
+    check(`${name}: the layers shown`, r.status === OK && r.message?.layers.join() === [BL_F_Cu, BL_B_Cu].join() && !r.layers, r);
+    r = a(boardCommands.SetVisibleLayersSchema, { board: header.document, layers: [BL_F_Cu, BL_F_SilkS] }, { write: false });
+    check(`${name}: show others`, r.status === OK && r.layers?.visible.length === 2 && r.layers.visible[0] === 0 && r.layers.active === undefined, r);
+    r = a(boardCommands.GetActiveLayerSchema, { board: header.document }, { answer: boardCommands.BoardLayerResponseSchema, write: false });
+    check(`${name}: the active layer`, r.status === OK && r.message?.layer === BL_F_Cu, r);
+    r = a(boardCommands.SetActiveLayerSchema, { board: header.document, layer: BL_B_Cu }, { write: false });
+    check(`${name}: another one`, r.status === OK && r.layers?.active === 2, r);
+    r = a(boardCommands.SetActiveLayerSchema, { board: header.document, layer: boardTypes.BoardLayer.BL_In7_Cu }, { write: false });
+    check(`${name}: one that it hasn't`, r.status !== OK && !r.layers, r);
+    r = a(boardCommands.SetActiveLayerSchema, { board: header.document, layer: BL_B_Cu }, { moving: true });
+    check(`${name}: not while something moves`, r.status !== OK && r.moving && !r.layers, r);
+  }
 
   // What a plugin found, among the violations
   const { found, run: check_, show, exclude, clear } = checker;

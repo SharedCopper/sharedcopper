@@ -136,6 +136,8 @@ public:
         return m_handler.Validate( aDocument );
     }
 
+    const PROJECT& Project() const override { return m_sch->Project(); }
+
     bool IsDefault() const override { return false; }
 
     API_RESULT Read( ApiRequest& aRequest ) override { return m_handler.Handle( aRequest ); }

@@ -1,6 +1,8 @@
 # Writing plugins
 
-A [plugin](plugins.md) is a folder or a zip file with a `plugin.json` and one JavaScript file. It runs in a sandbox of its own in the browser, and does everything through a small TypeScript package. You need no server.
+A [plugin](plugins.md) is a folder or a zip file with a `plugin.json` and its code. It runs in a sandbox of its own in the browser, with no server.
+
+Write it in TypeScript if it needs panels, drawings over the design, or requests to other sites. [Write it in Python](#python) to run the same plugin here and in KiCad on a computer.
 
 ## Try the example
 
@@ -122,10 +124,53 @@ Other people may be editing at the same time, so read items just before you chan
 - `app.numbers(name, values)` hands over the numbers that a `chart` shows, and `app.forget(names)` lets go of them.
 - `app.file(path)` reads a file of your package. `pack.mjs` adds what is in your plugin's `files` folder.
 
+## Python
+
+A Python plugin for KiCad's IPC API runs here unchanged, if it has no windows and stays within the limits below. It talks to the design with [`kicad-python`](https://docs.kicad.org/kicad-python/), and its `plugin.json` is KiCad's own:
+
+```json
+{
+  "identifier": "com.example.track-report",
+  "name": "Track Report",
+  "description": "Save the length of every track.",
+  "runtime": { "type": "python" },
+  "actions": [
+    {
+      "identifier": "report",
+      "name": "Track Report",
+      "description": "Save the length of every track.",
+      "scopes": ["pcb"],
+      "entrypoint": "report.py"
+    }
+  ]
+}
+```
+
+```python
+from kipy import KiCad
+
+board = KiCad().get_board()
+with open("tracks.csv", "w") as f:
+    for track in board.get_tracks():
+        f.write(f"{track.net.name},{track.length() / 1e6:.3f}\n")
+print("Done")
+```
+
+Each action runs its `entrypoint` as a new program.
+
+- **Output**: stdout and stderr appear in a window, with the error and its traceback if the program fails. `sys.exit("Select a track first")` shows only that sentence.
+- **Files**: it can read the plugin's own files. Each file that it writes to its own folder, the home folder, or `/tmp` gets a **Save** button in the window.
+- **Edits**: put them between `begin_commit()` and `push_commit()` to make them one step in the history. Without that, each call is a step.
+- **Packages**: list them in `requirements.txt`. `kicad-python`, `numpy`, `scipy`, and `shapely` are built in, each in one version, whatever version you ask for. For any other pure-Python package, put its folder beside your program and leave it out of `requirements.txt`.
+- **Permissions**: a Python plugin asks for `design:read`, `design:write`, and `files`. To ask for less, add a `sharedcopper` section with `permissions`.
+
+GUI windows, threads, subprocesses, and network access aren't available. SharedCopper runs Python 3.14.
+
+Python runs with [Pyodide](https://pyodide.org) (MPL-2.0). `kicad-python` is under the MIT license, and `numpy`, `scipy`, and `shapely` are under BSD licenses.
+
 ## Limits
 
 - A package can have 60 MB and 2,000 files, and its zip file 20 MB.
 - If a plugin doesn't respond for 2 seconds, the person is asked whether to stop it. Split long work into parts, with `await new Promise(r => setTimeout(r))` between them.
 - After 5,000 changed items, the person is asked whether to continue.
 - There is no page, no storage, and no network access other than the calls above.
-- Python plugins don't run yet. Plugins that use KiCad's old `pcbnew` module can't run in a browser.

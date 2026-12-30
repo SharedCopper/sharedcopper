@@ -15,6 +15,7 @@
 
 #include <optional>
 
+#include <api/api_enums.h>
 #include <api/api_handler_pcb.h>
 #include <api/board/board_commands.pb.h>
 #include <api/common/commands/editor_commands.pb.h>
@@ -23,15 +24,19 @@
 #include <board_commit.h>
 #include <footprint.h>
 #include <netlist_reader/board_netlist_updater.h>
+#include <pcb_painter.h>
 #include <pgm_base.h>
 #include <project.h>
 #include <settings/settings_manager.h>
+#include <tool/tool_manager.h>
+#include <view/view.h>
 
 using nlohmann::json;
 using namespace SHAREDCOPPER;
 using namespace kiapi::common;
 using namespace kiapi::common::commands;
 using namespace kiapi::board::commands;
+using kiapi::board::types::BoardLayer;
 
 namespace
 {
@@ -132,6 +137,8 @@ public:
             AddPluginCommands<InjectDrcError>( all, PLUGIN_COMMAND::FINDING );
             AddPluginCommands<GetSelection, ClearSelection, AddToSelection, RemoveFromSelection>(
                     all, PLUGIN_COMMAND::SELECTION );
+            AddPluginCommands<GetVisibleLayers, SetVisibleLayers, GetActiveLayer, SetActiveLayer>(
+                    all, PLUGIN_COMMAND::LAYERS );
             return all;
         }();
 
@@ -141,6 +148,12 @@ public:
     tl::expected<bool, ApiResponseStatus> Validate( const DocumentSpecifier& aDocument ) override
     {
         return m_handler.Validate( aDocument );
+    }
+
+    const PROJECT& Project() const override
+    {
+        const PROJECT* project = m_board->GetProject();
+        return project ? *project : Pgm().GetSettingsManager().Prj();
     }
 
     bool IsDefault() const override { return true; }
@@ -204,10 +217,76 @@ public:
         InjectDrcErrorResponse response;
         response.mutable_marker()->set_value( r["added"][0].get<std::string>() );
 
-        ApiResponse done;
-        done.mutable_status()->set_status( ApiStatusCode::AS_OK );
-        done.mutable_message()->PackFrom( response );
-        return done;
+        return done( response );
+    }
+
+    /// KiCad's handlers have them from its window
+    API_RESULT Layers( const ApiRequest& aRequest, const std::vector<int>& aVisible, json& aWants ) override
+    {
+        const LSET enabled = m_board->GetEnabledLayers();
+
+        if( GetVisibleLayers ask; aRequest.message().UnpackTo( &ask ) )
+        {
+            if( auto valid = Validate( ask.board() ); !valid )
+                return tl::unexpected( valid.error() );
+
+            BoardLayers response;
+
+            for( int layer : aVisible )
+            {
+                if( enabled.Contains( ToLAYER_ID( layer ) ) )
+                    response.add_layers( ToProtoEnum<PCB_LAYER_ID, BoardLayer>( ToLAYER_ID( layer ) ) );
+            }
+
+            return done( response );
+        }
+
+        if( GetActiveLayer ask; aRequest.message().UnpackTo( &ask ) )
+        {
+            if( auto valid = Validate( ask.board() ); !valid )
+                return tl::unexpected( valid.error() );
+
+            const KIGFX::VIEW* view = GetToolManager( m_handle )->GetView();
+            BoardLayerResponse response;
+            response.set_layer( ToProtoEnum<PCB_LAYER_ID, BoardLayer>(
+                    view ? view->GetPainter()->GetSettings()->GetActiveLayer() : F_Cu ) );
+            return done( response );
+        }
+
+        if( SetVisibleLayers ask; aRequest.message().UnpackTo( &ask ) )
+        {
+            if( auto valid = Validate( ask.board() ); !valid )
+                return tl::unexpected( valid.error() );
+
+            aWants["visible"] = json::array();
+
+            for( int one : ask.layers() )
+            {
+                if( const PCB_LAYER_ID layer = layerOf( one ); enabled.Contains( layer ) )
+                    aWants["visible"].push_back( (int) layer );
+            }
+
+            return done( google::protobuf::Empty() );
+        }
+
+        SetActiveLayer ask;
+        aRequest.message().UnpackTo( &ask );
+
+        if( auto valid = Validate( ask.board() ); !valid )
+            return tl::unexpected( valid.error() );
+
+        const PCB_LAYER_ID layer = layerOf( ask.layer() );
+
+        if( !enabled.Contains( layer ) )
+        {
+            ApiResponseStatus e;
+            e.set_status( ApiStatusCode::AS_BAD_REQUEST );
+            e.set_error_message( "the board has no such layer" );
+            return tl::unexpected( e );
+        }
+
+        aWants["active"] = (int) layer;
+        return done( google::protobuf::Empty() );
     }
 
     json Apply( const json& aOps ) override { return json::parse( CollabApply( m_handle, aOps.dump(), true ) ); }
@@ -239,6 +318,19 @@ public:
     }
 
 private:
+    static API_RESULT done( const google::protobuf::Message& aMessage )
+    {
+        ApiResponse r;
+        r.mutable_status()->set_status( ApiStatusCode::AS_OK );
+        r.mutable_message()->PackFrom( aMessage );
+        return r;
+    }
+
+    static PCB_LAYER_ID layerOf( int aLayer )
+    {
+        return FromProtoEnum<PCB_LAYER_ID>( static_cast<BoardLayer>( aLayer ) );
+    }
+
     BOARD_ITEM* item( const std::string& aKiid ) const
     {
         return KIID::SniffTest( wxString::FromUTF8( aKiid ) ) ? m_board->ResolveItem( KIID( aKiid ), true ) : nullptr;

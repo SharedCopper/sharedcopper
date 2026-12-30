@@ -51,6 +51,9 @@ scripts/wasm/spice.sh -> simulator-smoke plugins image
 scripts/fetch-ngspice.sh -> simulator-smoke plugins image
 patches/ngspice/** -> simulator-smoke plugins image
 ngspice.lock -> simulator-smoke plugins image
+python.lock -> plugins image
+scripts/fetch-python.sh -> plugins image
+scripts/plugin-assets.sh -> plugins
 scripts/wasm/** -> all
 scripts/native/** -> all
 scripts/inputs/** -> all
@@ -328,7 +331,7 @@ app/test/plugin-panel.mjs -> plugins
 app/test/plugin-design.mjs -> plugins
 app/test/plugin-list.mjs -> plugins
 app/test/plugin-python.mjs -> plugins
-app/src/unzip.ts -> plugins library-tables
+app/src/unzip.ts -> plugins
 server/src/project-plugins.ts -> plugins
 app/test/calculator-engine.mjs -> plugins
 app/public/plugin-box.html -> plugins

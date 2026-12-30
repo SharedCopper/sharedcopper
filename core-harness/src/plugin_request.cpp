@@ -14,11 +14,13 @@
 #include <utility>
 
 #include <api/api_handler_common.h>
+#include <api/api_utils.h>
 #include <api/common/commands/base_commands.pb.h>
 #include <api/common/commands/editor_commands.pb.h>
 #include <api/common/commands/project_commands.pb.h>
 #include <ki_exception.h>
 #include <kiid.h>
+#include <project.h>
 
 using nlohmann::json;
 using namespace kiapi::common;
@@ -645,9 +647,34 @@ bool isCommon( const std::string& aType )
 {
     static const std::set<std::string> s_all = { nameOf<GetVersion>(),     nameOf<Ping>(),
                                                  nameOf<GetNetClasses>(),  nameOf<GetNetClassAssignments>(),
-                                                 nameOf<GetTextExtents>(), nameOf<GetTextAsShapes>(),
-                                                 nameOf<GetTextVariables>() };
+                                                 nameOf<GetTextExtents>(), nameOf<GetTextAsShapes>() };
     return s_all.contains( aType );
+}
+
+
+API_RESULT textVariables( const PROJECT& aProject, const ApiRequest& aRequest )
+{
+    GetTextVariables ask;
+
+    if( !aRequest.message().UnpackTo( &ask ) )
+        return refuse( ApiStatusCode::AS_BAD_REQUEST, "could not unpack the message" );
+
+    types::ProjectSpecifier own;
+    PackProject( own, aProject );
+
+    if( const types::ProjectSpecifier& named = ask.document().project();
+        named.name() != own.name() || ( !named.path().empty() && named.path() != own.path() ) )
+    {
+        // (It may be that of the other document)
+        return refuse( ApiStatusCode::AS_UNHANDLED, "the project " + named.name() + " isn't open" );
+    }
+
+    project::TextVariables response;
+
+    for( const auto& [name, value] : aProject.GetTextVars() )
+        ( *response.mutable_variables() )[name.utf8_string()] = value.utf8_string();
+
+    return answer( response );
 }
 
 
@@ -673,6 +700,9 @@ API_RESULT handle( PLUGIN_DOCUMENT& aDocument, const std::string& aKey, const st
         API_HANDLER_COMMON common;
         return common.Handle( request );
     }
+
+    if( type == nameOf<GetTextVariables>() )
+        return textVariables( aDocument.Project(), request );
 
     const auto hold = [&]()
     {
@@ -712,6 +742,23 @@ API_RESULT handle( PLUGIN_DOCUMENT& aDocument, const std::string& aKey, const st
     if( command->second == PLUGIN_COMMAND::SELECTION )
         return selection( aDocument, type, request, aAsk, aResult );
 
+    if( command->second == PLUGIN_COMMAND::LAYERS )
+    {
+        json       layers = json::object();
+        API_RESULT result = aDocument.Layers( request, aAsk.value( "visible", std::vector<int>() ), layers );
+
+        if( result && !layers.empty() )
+        {
+            // (Another layer while a track is routed would place a via)
+            if( busy() )
+                return refuse( ApiStatusCode::AS_BUSY, isBusy );
+
+            aResult["layers"] = std::move( layers );
+        }
+
+        return result;
+    }
+
     if( command->second == PLUGIN_COMMAND::FINDING )
     {
         // (What it found the last time it ran goes when it finds something now)
@@ -744,6 +791,12 @@ API_RESULT handle( PLUGIN_DOCUMENT& aDocument, const std::string& aKey, const st
 
 
 API_RESULT SHAREDCOPPER::PLUGIN_DOCUMENT::Finding( ApiRequest&, json )
+{
+    return refuse( ApiStatusCode::AS_UNHANDLED, "" );
+}
+
+
+API_RESULT SHAREDCOPPER::PLUGIN_DOCUMENT::Layers( const ApiRequest&, const std::vector<int>&, json& )
 {
     return refuse( ApiStatusCode::AS_UNHANDLED, "" );
 }

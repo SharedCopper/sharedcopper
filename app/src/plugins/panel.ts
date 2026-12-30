@@ -33,6 +33,8 @@ export interface PanelOptions {
   onClose(): void;
   /** The person won't wait for the plugin any longer. */
   onStop(): void;
+  /** What to say of it while it doesn't answer. */
+  quiet: string;
   /** The person wants the plugin that ended to start again. */
   onAgain(): void;
 }
@@ -193,7 +195,7 @@ export class PluginPanel {
   /** The plugin answers nothing for now, because it is busy (or stuck), or does again. */
   busy(on: boolean) {
     if (this.question) this.question();
-    else if (on) this.say("busy", `${this.o.plugin.name} isn't responding`, h("button", { type: "button", text: "Stop", onclick: () => this.o.onStop() }));
+    else if (on) this.say("busy", this.o.quiet, h("button", { type: "button", text: "Stop", onclick: () => this.o.onStop() }));
     else if (this.drawn) this.say();
     else this.say("starting", `Starting ${this.o.plugin.name}\u2026`);
   }

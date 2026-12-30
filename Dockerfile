@@ -10,6 +10,7 @@
 #   core        + core-harness: kicad-web-core, -board, -import, -gerber, -models and -core-mcad (.mjs/.wasm), and the
 #               calculators' formulas (kicad-web-calc.wasm)
 #   spice       the simulator's engine: ngspice at ngspice.lock (scripts/wasm/spice.sh)                      ~2 min
+#   python      Python for plugins: Pyodide and the packages at python.lock (scripts/fetch-python.sh)
 #   fonts       the pinned font set (scripts/fonts.sh)
 #   web         the web app (Vite), typechecks of app and server
 #   server-deps the server's runtime packages (ws, fflate, drizzle-orm, @octokit/auth-app)
@@ -93,6 +94,19 @@ RUN bash scripts/fetch-ngspice.sh \
  && bash scripts/wasm/spice.sh /out/spice/ngspice.mjs \
  && rm -rf build .cache
 
+# ---- python: the interpreter and the packages of plugins written in Python (plugins/python)
+FROM ghcr.io/sharedcopper/sharedcopper:base-tools-39cfba98d105 AS python
+ENV ROOT=/src
+WORKDIR /src
+COPY scripts/lib scripts/lib
+COPY scripts/inputs/fetch.sh scripts/inputs/fetch.sh
+COPY python.lock python.lock
+COPY scripts/fetch-python.sh scripts/fetch-python.sh
+RUN bash scripts/fetch-python.sh \
+ && mkdir -p /out/served \
+ && mv build/python /out/python \
+ && cp /out/python/pyodide.asm.wasm /out/python/python_stdlib.zip /out/python/*.whl /out/served/
+
 # ---- jre: the Java runtime Freerouting runs on (copied into the runtime below)
 FROM ${TEMURIN_IMAGE} AS jre
 
@@ -156,6 +170,8 @@ COPY app app
 COPY plugins plugins
 COPY docs/guide docs/guide
 COPY --from=spice /out/spice/ngspice.mjs build/wasm/spice/ngspice.mjs
+COPY python.lock python.lock
+COPY --from=python /out/python build/python
 COPY server server
 RUN cd app && bun run build \
  && cd ../server && bun run typecheck
@@ -184,6 +200,7 @@ ARG FREEROUTING_VERSION
 WORKDIR /app
 COPY --from=core /out/core core
 COPY --from=spice /out/spice/ngspice.wasm core/
+COPY --from=python /out/served core/python
 COPY --from=fonts /out/fonts fonts
 COPY --from=fplib /out-fplib fplib
 COPY --from=symlib /out-symlib symlib

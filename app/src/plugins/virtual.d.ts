@@ -10,4 +10,6 @@ declare module "virtual:sharedcopper-plugins" {
     files: Record<string, string>;
     script(): Promise<string>;
   }[];
+  /** What runs a plugin that is written in Python: its script, and the wheels that are served for it (/core/python/). */
+  export const python: { script(): Promise<string>; wheels: string[] };
 }

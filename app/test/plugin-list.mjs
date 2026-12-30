@@ -213,7 +213,7 @@ try {
     const damaged = zip(files("x", []));
     damaged.buffer[60] ^= 0xff;
     await refuses("damaged", damaged);
-    await refuses("python", zip(files("x", [], { runtime: { type: "python" } })));
+    await refuses("python", zip(files("x", [], { runtime: { type: "exec" } })));
     await refuses("noScript", zip({ "plugin.json": manifest([]) }));
     await refuses("ours", zip(files("x", [], { identifier: "com.sharedcopper.calculator" })));
     // (61 MB of nothing, in a zip of 60 KB)
@@ -226,7 +226,7 @@ try {
         "not a plugin": /no plugin\.json/.test(why.nothing),
         "not a zip": /isn't a zip/.test(why.notZip),
         damaged: /damaged/.test(why.damaged),
-        "another kind": /"runtime\.type" must be "web"/.test(why.python),
+        "another kind": /"runtime\.type" must be "web" or "python"/.test(why.python),
         "no script": /"main\.js", the script that plugin\.json names, isn't in the package/.test(why.noScript),
         "one of ours": /comes with SharedCopper/.test(why.ours),
         "too large": /at most 60 MB/.test(why.large),

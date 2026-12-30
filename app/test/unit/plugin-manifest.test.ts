@@ -25,7 +25,7 @@ describe("plugin.json", () => {
       name: "Price",
       description: "Prices the board",
       runtime: "web",
-      main: "main.js",
+      scripts: ["main.js"],
       permissions: ["design:read", "net:parts.example.com"],
       actions: [{ identifier: "price", name: "Price Board", description: "Price it", scopes: ["pcb"] }],
       checks: [],
@@ -58,12 +58,28 @@ describe("plugin.json", () => {
       expect(error(plugin({ sharedcopper: { main } }))).toContain('"sharedcopper.main" must be the path of a .js file');
   });
 
+  test("a Python one is KiCad's own file", () => {
+    const python = (entrypoint: unknown, o: object = {}) =>
+      plugin({
+        runtime: { type: "python", min_version: "3.9" },
+        sharedcopper: undefined,
+        actions: ["a1", "a2"].map((identifier) => ({ identifier, name: "A", description: "A", scopes: ["pcb"], "show-button": true, entrypoint })),
+        ...o,
+      });
+    const r = readManifest(python("./src/main.py"));
+    expect(r.ok && r.manifest).toMatchObject({ runtime: "python", scripts: ["src/main.py"], permissions: ["design:read", "design:write", "files"] });
+    const less = readManifest(python("main.py", { sharedcopper: { permissions: ["design:read"] } }));
+    expect(less.ok && less.manifest.permissions).toEqual(["design:read"]);
+    for (const path of ["../main.py", "/main.py", "a/../../b.py", "main.sh", "a//b.py"]) expect(error(python(path))).toContain('action 1: "entrypoint" must be the path of a .py file');
+    expect(error(python(undefined))).toBe('plugin.json: action 1: "entrypoint" must be text, and not empty');
+  });
+
   test("what is wrong is said", () => {
     expect(error("{")).toContain("isn't valid JSON");
     expect(error("[]")).toBe("plugin.json: must be a JSON object");
     expect(error(plugin({ name: " " }))).toBe('plugin.json: "name" must be text, and not empty');
     expect(error(plugin({ identifier: "1x" }))).toContain("isn't a valid identifier");
-    expect(error(plugin({ runtime: { type: "exec" } }))).toContain('must be "web"');
+    expect(error(plugin({ runtime: { type: "exec" } }))).toContain('must be "web" or "python"');
     expect(error(plugin({ actions: [{ identifier: "a1" }] }))).toBe('plugin.json: action 1: "name" must be text, and not empty');
     const a = { identifier: "a1", name: "A", description: "A" };
     expect(error(plugin({ actions: [a, a] }))).toContain("the same identifier");

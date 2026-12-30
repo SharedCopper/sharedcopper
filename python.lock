@@ -1,0 +1,10 @@
+# Python for plugins (scripts/fetch-python.sh), one per line: "<sha256> <URL>". First Pyodide, the interpreter as
+# WebAssembly; then the packages that a plugin can name in its requirements.txt (app/src/plugins/python.ts). Those with
+# compiled code are the ones built for that Pyodide.
+9a52704e0ae5b07aaacb8e4fed9f1658e8024694a078695ea45ac79dee4cefcb https://registry.npmjs.org/pyodide/-/pyodide-314.0.8.tgz
+9d8d9229866a8697595fa1f113d2b6d4e79e0289eeafbfa950286124dab1b152 https://files.pythonhosted.org/packages/fa/6e/70ff6b5065ef8f00d7b08ce9fe4ce1d0f0f32b1d616fffe98f18b4004351/kicad_python-0.9.3-py3-none-any.whl
+6b9edb641441b2da9fa8f428760fc136a49cf97a52076010cf22a2ff73438a86 https://files.pythonhosted.org/packages/5a/cb/e3065b447186cb70aa65acc70c86baf482d82bf75625bf5a2c4f6919c6a3/protobuf-5.29.6-py3-none-any.whl
+a292c1f5d7d8a2208cd5e94fc467604c131cabcd2fc14fed6eefde121e7fabdf https://cdn.jsdelivr.net/pyodide/v314.0.8/full/numpy-2.4.6-cp314-cp314-pyemscripten_2026_0_wasm32.whl
+17ee329a957863516d1bb6a6aaa0c60576fac027e9cd3d43de27f58b5b599b50 https://cdn.jsdelivr.net/pyodide/v314.0.8/full/scipy-1.18.0-cp314-cp314-pyemscripten_2026_0_wasm32.whl
+0c2dec4d6d251e53007db02416d0163e272a161dbb9248d31a841032098e75a3 https://cdn.jsdelivr.net/pyodide/v314.0.8/full/shapely-2.1.2-cp314-cp314-pyemscripten_2026_0_wasm32.whl
+481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8 https://files.pythonhosted.org/packages/49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl

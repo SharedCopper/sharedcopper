@@ -231,8 +231,8 @@ const app: App = {
   },
 };
 
-/** What the plugin does for each of its actions (plugin.json, "actions"), by the action's entry point. */
-export function plugin(actions: Record<string, (app: App) => void | Promise<void>>) {
+/** What the plugin does for each of its actions (plugin.json, "actions"), by the action's identifier; or one for all. */
+export function plugin(actions: Record<string, (app: App) => void | Promise<void>> | ((action: string, app: App) => void | Promise<void>)) {
   const hear = async (m: Message) => {
     const body = m.body === undefined ? undefined : JSON.parse(m.body);
     if (m.t === "event") {
@@ -245,8 +245,9 @@ export function plugin(actions: Record<string, (app: App) => void | Promise<void
     if (m.method === "ping") return send({ t: "reply", id: m.id });
     try {
       const { action } = body as { action: string };
-      if (m.method !== "action.run" || !Object.hasOwn(actions, action)) throw new Error(`There is no ${action ?? m.method}`);
-      await actions[action](app);
+      const one = typeof actions === "function";
+      if (m.method !== "action.run" || (!one && !Object.hasOwn(actions, action))) throw new Error(`There is no ${action ?? m.method}`);
+      await (one ? actions(action, app) : actions[action](app));
       send({ t: "reply", id: m.id });
     } catch (e) {
       send({ t: "reply", id: m.id, error: { code: "failed", message: String((e as Error)?.message ?? e) } });
