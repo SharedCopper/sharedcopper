@@ -483,12 +483,12 @@ test("access: a private repo is a 404 to the signed out and to other orgs, even 
 
 test("access: /-/access says what each may do (per user: private)", async () => {
   const expect: [string | null, string, unknown][] = [
-    [null, "/api/repos/alice/open-hw/-/access", { signedIn: false, level: "read", read: true, write: false, admin: false }],
-    ["u-bob", "/api/repos/alice/open-hw/-/access", { signedIn: true, level: "read", read: true, write: false, admin: false }],
-    ["u-vic", "/api/repos/alice/esp-head/-/access", { signedIn: true, level: "read", read: true, write: false, admin: false }],
-    ["u-ed", "/api/repos/alice/esp-head/-/access", { signedIn: true, level: "write", read: true, write: true, admin: false }],
-    ["u-alice", "/api/repos/alice/esp-head/-/access", { signedIn: true, level: "admin", read: true, write: true, admin: true }],
-    ["u-root", "/api/repos/alice/esp-head/-/access", { signedIn: true, level: "read", read: true, write: false, admin: false }],
+    [null, "/api/repos/alice/open-hw/-/access", { signedIn: false, level: "read", read: true, write: false, admin: false, member: null }],
+    ["u-bob", "/api/repos/alice/open-hw/-/access", { signedIn: true, level: "read", read: true, write: false, admin: false, member: null }],
+    ["u-vic", "/api/repos/alice/esp-head/-/access", { signedIn: true, level: "read", read: true, write: false, admin: false, member: null }],
+    ["u-ed", "/api/repos/alice/esp-head/-/access", { signedIn: true, level: "write", read: true, write: true, admin: false, member: null }],
+    ["u-alice", "/api/repos/alice/esp-head/-/access", { signedIn: true, level: "admin", read: true, write: true, admin: true, member: null }],
+    ["u-root", "/api/repos/alice/esp-head/-/access", { signedIn: true, level: "read", read: true, write: false, admin: false, member: null }],
   ];
   for (const [as, path, body] of expect) {
     const r = await get(path, {}, as);
