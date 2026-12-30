@@ -19,6 +19,7 @@ import { basename, join } from "node:path";
 import { createRequire } from "node:module";
 import { LOG_FLAGS } from "./webgpu-flags.mjs";
 import { TEST_ORG, signedIn, testSession, withTestAccount } from "../../server/test/test-org.ts";
+import { passed } from "./step-passed.mjs";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
 
@@ -213,9 +214,9 @@ for (const c of [A, B]) {
   result[`console${c.name}`] = c.logs.filter((l) => /error|warn/i.test(l)).slice(-20);
 }
 result.serverLog = serverLog.join("").split("\n").slice(-40);
-result.ok = !result.error && result.steps.every((s) => s.ok !== false);
+result.ok = !result.error && result.steps.every((s) => passed(s));
 await writeFile(join(out, "results.json"), JSON.stringify(result, null, 2));
-console.log(JSON.stringify({ ok: result.ok, error: result.error, steps: result.steps.map((s) => [s.name, s.ok !== false]) }));
+console.log(JSON.stringify({ ok: result.ok, error: result.error, steps: result.steps.map((s) => [s.name, passed(s)]) }));
 await browser.close();
 server.kill("SIGTERM");
 process.exit(result.ok ? 0 : 1);

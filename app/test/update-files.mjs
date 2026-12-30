@@ -21,6 +21,7 @@ import { join, relative } from "node:path";
 import { createRequire } from "node:module";
 import { WEBGPU_FLAGS, LOG_FLAGS } from "./webgpu-flags.mjs";
 import { TEST_ORG, signedIn, withTestAccount } from "../../server/test/test-org.ts";
+import { passed } from "./step-passed.mjs";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
 
@@ -239,9 +240,9 @@ for (const c of [A, B]) {
 result.serverLog = serverLog.join("").split("\n").filter((l) => !/assert|schema file|Fork failed/.test(l)).slice(-30);
 const kept = [A, B].every((c) => result[`drawnWithAtEnd${c.name}`]?.renderer === renderer);
 if (!kept && !result.error) result.error = `a page stopped drawing with ${renderer}`;
-result.ok = !result.error && result.steps.every((s) => s.ok !== false);
+result.ok = !result.error && result.steps.every((s) => passed(s));
 await writeFile(join(out, "results.json"), JSON.stringify(result, null, 2));
-console.log(JSON.stringify({ ok: result.ok, error: result.error, steps: result.steps.map((s) => [s.name, s.ok !== false]) }));
+console.log(JSON.stringify({ ok: result.ok, error: result.error, steps: result.steps.map((s) => [s.name, passed(s)]) }));
 await browser.close();
 server.kill("SIGTERM");
 process.exit(result.ok ? 0 : 1);

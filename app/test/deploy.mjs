@@ -20,6 +20,7 @@ import { createHash } from "node:crypto";
 import { join, basename } from "node:path";
 import { createRequire } from "node:module";
 import { TEST_ORG } from "../../server/test/test-org.ts";
+import { passed } from "./step-passed.mjs";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
 
@@ -251,7 +252,7 @@ try {
 }
 
 result.logs = Object.fromEntries(clients.map((c) => [c.name, c.logs.slice(-30)]));
-result.ok = !failed && result.steps.every((s) => s.ok !== false);
+result.ok = !failed && result.steps.every((s) => passed(s));
 await writeFile(join(out, `result-${phase}.json`), JSON.stringify(result, null, 2));
 await browser.close();
 console.log(JSON.stringify({ phase, ok: result.ok, steps: result.steps.map((s) => `${s.ok === false ? "FAIL" : "ok"} ${s.name}`) }));

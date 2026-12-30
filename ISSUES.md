@@ -20,14 +20,6 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Repro:** make the fixture with that script in a tree without one, then `bash scripts/import-test.sh store flow`.
 - **Why it matters:** a fresh tree on sentinel can't run these two steps; they passed only with the older, hand-made fixture.
 
-## The routes test's quota check for moving a repo fails
-
-- **What:** `server/test/routes-test.ts`, "quotas: making a repo private, or moving one into an org, needs room there",
-  expects `"quota-b" uses 0 B of 300 B of storage, and this needs 400 B: …` and gets `"quota-b" uses 400 B of 300 B of
-  storage: delete something to make room …`. The move is refused either way (master `876f0407`, 2026-12-27).
-- **Repro:** `cd server && node --test test/routes-test.ts`.
-- **Why it matters:** the file is always red, so a new failure in it is easy to miss.
-
 ## A dimension's end click can land where the next click is (Cairo, quick clicks)
 
 - **What:** in the first run of the drawing e2e's D15 (2026-12-16, Cairo only), Draw Aligned Dimensions with three
@@ -164,15 +156,6 @@ before starting on it; remove it or mark it fixed with the commit hash when done
   `consoleErrors` in `results.json`.
 - **Why it matters:** each assert is a code path KiCad says shouldn't run, and the noise hides real
   errors in the console.
-
-## Browser tests count a check that came out `undefined` as passed
-
-- **What:** `app/test/{decoupling,exchange,layout,placement,project,selection,viewstate}.mjs` record a
-  step as passed when its `ok` is anything but `false` (`const ok = s.ok !== false`). A check written
-  as `a && b.x !== c.x` with `a` undefined passes. Found in M9's `sch-collab.mjs` (fixed there): T5
-  passed with the moved symbol not found (`"moved": null`).
-- **Repro:** any of those tests; a step whose `ok` expression short-circuits on `undefined` or `null`.
-- **Why it matters:** a broken feature can show as green.
 
 ## The source offer leans on third-party hosts for the code we serve
 

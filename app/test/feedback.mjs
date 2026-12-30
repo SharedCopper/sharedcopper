@@ -20,6 +20,7 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import { createRequire } from "node:module";
 import { TEST_ORG, signedIn, testAccount, withTestAccount } from "../../server/test/test-org.ts";
+import { passed } from "./step-passed.mjs";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
 
@@ -88,7 +89,7 @@ const browser = await chromium.launch({ headless: true, args: ["--enable-unsafe-
 result.browser = `chromium ${browser.version()}`;
 let failed = 0;
 const step = (s) => {
-  const ok = s.ok !== false;
+  const ok = passed(s);
   if (!ok) failed++;
   result.steps.push({ ...s, ok });
   console.error(`${ok ? "ok  " : "FAIL"} ${s.name}${ok ? "" : " " + JSON.stringify(s).slice(0, 1500)}`);

@@ -37,6 +37,7 @@ import { join } from "node:path";
 import { createRequire } from "node:module";
 import { TEST_ORG, signedIn, testAccount, withTestAccount } from "../../server/test/test-org.ts";
 import { accessChanges } from "./access-changes.mjs";
+import { passed } from "./step-passed.mjs";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
 
@@ -78,7 +79,7 @@ const browser = await chromium.launch({ headless: true });
 result.browser = `chromium ${browser.version()}`;
 let failed = 0;
 const step = (s) => {
-  const ok = s.ok !== false;
+  const ok = passed(s);
   if (!ok) failed++;
   result.steps.push({ ...s, ok });
   console.error(`${ok ? "ok  " : "FAIL"} ${s.name}${ok ? "" : " " + JSON.stringify(s).slice(0, 1500)}`);
@@ -739,6 +740,6 @@ try {
   await browser.close();
   server.kill();
 }
-const passed = result.steps.filter((s) => s.ok).length;
-console.error(`${passed}/${result.steps.length} passed`);
+const count = result.steps.filter((s) => s.ok).length;
+console.error(`${count}/${result.steps.length} passed`);
 process.exit(failed ? 1 : 0);

@@ -23,6 +23,7 @@ import { join, relative } from "node:path";
 import { createRequire } from "node:module";
 import { WEBGPU_FLAGS } from "./webgpu-flags.mjs";
 import { TEST_ORG, signedIn, withTestAccount } from "../../server/test/test-org.ts";
+import { passed } from "./step-passed.mjs";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
 
@@ -81,7 +82,7 @@ const base = `http://127.0.0.1:${port}`;
 const browser = await chromium.launch({ headless: true, args: renderer === "webgpu" ? WEBGPU_FLAGS : [] });
 const result = { renderer, browser: `chromium ${browser.version()}`, steps: [] };
 const step = (s) => {
-  const ok = s.ok !== false;
+  const ok = passed(s);
   result.steps.push({ ...s, ok });
   console.error(`${ok ? "ok  " : "FAIL"} ${s.name}${ok ? "" : " " + JSON.stringify(s).slice(0, 1200)}`);
 };

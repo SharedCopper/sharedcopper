@@ -19,6 +19,7 @@ import { spawn } from "node:child_process";
 import { copyFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { createRequire } from "node:module";
+import { passed } from "./step-passed.mjs";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
 
@@ -108,7 +109,7 @@ async function converged(label) {
 }
 
 const step = (s) => {
-  const ok = s.ok !== false && s.converged !== false;
+  const ok = passed(s);
   result.steps.push({ ...s, ok });
   console.error(`${ok ? "ok  " : "FAIL"} ${s.name}${s.note ? ` (${s.note})` : ""}${ok ? "" : " " + JSON.stringify(s).slice(0, 900)}`);
 };

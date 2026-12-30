@@ -29,6 +29,7 @@ import { join, basename } from "node:path";
 import { createRequire } from "node:module";
 import { drawnOver, shown, stageShot, stageShotWithout } from "./stage-pixels.mjs";
 import { WEBGPU_FLAGS } from "./webgpu-flags.mjs";
+import { passed } from "./step-passed.mjs";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
 
@@ -108,7 +109,7 @@ async function converged(label) {
 }
 const shot = (c, name) => c.page.screenshot({ path: join(out, `${name}-${c.name}.png`) });
 const step = (s) => {
-  const ok = s.ok !== false && s.converged !== false;
+  const ok = passed(s);
   result.steps.push({ ...s, ok });
   console.error(`${ok ? "ok  " : "FAIL"} ${s.name}${ok ? "" : " " + JSON.stringify(s).slice(0, 700)}`);
 };

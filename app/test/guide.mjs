@@ -15,6 +15,7 @@ import { spawn } from "node:child_process";
 import { mkdir, writeFile, copyFile } from "node:fs/promises";
 import { join, basename } from "node:path";
 import { createRequire } from "node:module";
+import { passed } from "./step-passed.mjs";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
 
@@ -55,7 +56,7 @@ const base = `http://127.0.0.1:${port}`;
 
 const result = { steps: [] };
 const step = (s) => {
-  const ok = s.ok !== false;
+  const ok = passed(s);
   result.steps.push({ ...s, ok });
   console.error(`${ok ? "ok  " : "FAIL"} ${s.name}${ok ? "" : " " + JSON.stringify(s).slice(0, 800)}`);
 };

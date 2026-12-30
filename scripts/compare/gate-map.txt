@@ -254,6 +254,7 @@ app/src/placed.ts -> library-loop
 app/src/collab/footprints-placed.ts -> library-loop
 app/src/schematic/symbols-placed.ts -> library-loop
 server/src/library-parts.ts -> library-loop org-libraries
+app/test/step-passed.mjs -> collab decoupling deploy exchange layout placement project selection viewstate
 app/test/library-harness.mjs -> library-editor footprint-editor library-loop design-blocks org-libraries drawing-sheet project-files other-half sharing follow areas checks remote-fill sch-history merge-copy offline touch plugins
 app/src/loading.ts -> loading app
 app/src/pages/file{name}.ts -> project-files

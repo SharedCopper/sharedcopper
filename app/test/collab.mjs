@@ -20,6 +20,7 @@ import { mkdir, writeFile, copyFile } from "node:fs/promises";
 import { join, dirname, basename } from "node:path";
 import { createRequire } from "node:module";
 import { WEBGPU_FLAGS, LOG_FLAGS } from "./webgpu-flags.mjs";
+import { passed } from "./step-passed.mjs";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
 
@@ -552,7 +553,7 @@ for (const c of [A, B, C].filter(Boolean)) {
 result.serverLog = serverLog.join("").split("\n").slice(-20);
 const kept = [A, B, C].filter(Boolean).every((c) => result[`drawnWithAtEnd${c.name}`]?.renderer === renderer);
 if (!kept && !result.error) result.error = `a client stopped drawing with ${renderer}`;
-result.ok = !result.error && result.steps.every((s) => s.ok !== false) && result.conflicts.every((c) => c.ok);
+result.ok = !result.error && result.steps.every((s) => passed(s)) && result.conflicts.every((c) => c.ok);
 await writeFile(join(out, "results.json"), JSON.stringify(result, null, 2));
 console.log(JSON.stringify({ ok: result.ok, error: result.error, latency: result.latency, steps: result.steps.length, conflicts: result.conflicts.map((c) => [c.name, c.ok]) }));
 await browser.close();

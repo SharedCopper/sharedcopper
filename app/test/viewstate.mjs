@@ -17,6 +17,7 @@ import { spawn } from "node:child_process";
 import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { createRequire } from "node:module";
+import { passed } from "./step-passed.mjs";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
 
@@ -59,7 +60,7 @@ const result = { board: stem, steps: [] };
 const browser = await chromium.launch({ headless: true });
 result.browser = `chromium ${browser.version()}`;
 const step = (s) => {
-  const ok = s.ok !== false;
+  const ok = passed(s);
   result.steps.push({ ...s, ok });
   console.error(`${ok ? "ok  " : "FAIL"} ${s.name}${ok ? "" : " " + JSON.stringify(s).slice(0, 1200)}`);
 };
