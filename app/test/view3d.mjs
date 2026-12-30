@@ -212,13 +212,17 @@ async function settled(p) {
   await p.page.waitForFunction(() => window.sharedcopper.get3d?.()?.settled, null, { timeout: 60000 });
   await still(p);
 }
+/** The view stands still: the same for three frames (one frame can take long on a machine without a GPU). */
 async function still(p) {
   let last = "";
   for (let i = 0; i < 100; i++) {
-    const now = JSON.stringify(await ev(p, () => window.v3.state()));
+    const now = await ev(p, async () => {
+      for (let n = 0; n < 3; n++) await new Promise((ok) => requestAnimationFrame(ok));
+      return JSON.stringify(window.v3.state());
+    });
     if (now === last) return;
     last = now;
-    await sleep(120);
+    await sleep(30);
   }
   throw new Error("the 3D view never came to rest");
 }

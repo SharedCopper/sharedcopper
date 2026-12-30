@@ -1620,7 +1620,8 @@ try {
       await page.evaluate(([cx, cy]) => window.sharedcopper.project.pane.setViewport({ cx, cy, nmPerCssPixel: 50000 }), [x, y]);
       await page.waitForTimeout(400);
       const seq0 = (await serverSheets()).seq;
-      const toolbar = await page.locator("#sch-draw").boundingBox();
+      // (the tools are one row, which scrolls)
+      const toolbar = await page.locator(".toolbar-strip:has(#sch-draw)").boundingBox();
       await page.locator('#sch-draw [data-tool="wire"]').tap();
       await page.waitForTimeout(300);
       const tapAt = async (wx, wy) => {
