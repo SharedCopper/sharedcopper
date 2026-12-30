@@ -591,6 +591,22 @@ size_t applyProps( BOARD_ITEM* aTarget, const BOARD_ITEM* aSource, const std::ve
 }
 
 
+/// Looks up the ids of an edit with many items without scanning the board for each that isn't there. (For a few, the
+/// scans cost less than indexing the board.)
+class MANY_LOOKUPS
+{
+public:
+    MANY_LOOKUPS( const BOARD* aBoard, size_t aCount )
+    {
+        if( aCount > 16 )
+            m_scope.emplace( *aBoard );
+    }
+
+private:
+    std::optional<BOARD::ITEM_LOOKUP_SCOPE> m_scope;
+};
+
+
 // ---------------------------------------------------------------------------------------------
 // Capture
 
@@ -627,6 +643,8 @@ public:
         m_inPush = true;
         BOARD_COMMIT::Push( aMessage, aFlags | SKIP_UNDO );
         m_inPush = false;
+
+        const MANY_LOOKUPS lookups( GetBoard(), m_recs.size() );
         collectOrphans();
 
         // The footprint's library knows what it was before the edit
@@ -1520,6 +1538,8 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
 
     if( !ops.is_array() )
         return errorJson( "ops must be a JSON array" );
+
+    const MANY_LOOKUPS lookups( board, ops.size() );
 
     // (a net an op names that the board lacks is made by BOARD_CONNECTED_ITEM::UnpackNet())
     const unsigned netsBefore = board->GetNetCount();

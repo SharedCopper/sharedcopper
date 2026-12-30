@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 29 Dec 2026 16:38:03 -0800
+Subject: [PATCH] pcbnew: Update Linked Layouts keeps the channels' groups
+
+A layout repeated from a sheet's parts keeps "group items" in its areas' options, so an update grouped what it copied again: in a new group for each channel, without the linked area. The parts of the channels no longer led to their area, and neither Update Linked Layouts nor Unlink Layout was offered for them.
+
+Assisted-by: Claude Code
+---
+ pcbnew/tools/repeat_channels.cpp      | 7 ++++---
+ qa/tests/pcbnew/test_multichannel.cpp | 3 +++
+ 2 files changed, 7 insertions(+), 3 deletions(-)
+
+diff --git a/pcbnew/tools/repeat_channels.cpp b/pcbnew/tools/repeat_channels.cpp
+index 374bce204a4bf32fb463c09f0dcbf0d0986dcda2..6c5f018c0dc05e5cdf502767c94628b528db6755 100644
+--- a/pcbnew/tools/repeat_channels.cpp
++++ b/pcbnew/tools/repeat_channels.cpp
+@@ -1153,9 +1153,10 @@ int REPEAT_CHANNELS::CopyToChannels( BOARD_COMMIT& aCommit )
+             if( compatData.m_groupableItems.size() < 2 )
+                 continue;
+ 
+-            // A group-driven area already has a group.
+-            EDA_GROUP* group =
+-                    targetArea->m_sourceType == PLACEMENT_SOURCE_T::GROUP_PLACEMENT ? targetArea->m_group : nullptr;
++            // A group-driven area already has a group, and so does a linked channel, whose group holds its area too.
++            EDA_GROUP* group = targetArea->m_sourceType == PLACEMENT_SOURCE_T::GROUP_PLACEMENT
++                                       ? targetArea->m_group
++                                       : LinkedChannelGroup( board(), targetArea );
+ 
+             if( group )
+             {
+diff --git a/qa/tests/pcbnew/test_multichannel.cpp b/qa/tests/pcbnew/test_multichannel.cpp
+index 3d569234a7207c8422540dec2b6397881599c184..5fbd1a28aa327f93bc392f9c317a03c6e0bf17bf 100644
+--- a/qa/tests/pcbnew/test_multichannel.cpp
++++ b/qa/tests/pcbnew/test_multichannel.cpp
+@@ -4490,6 +4490,9 @@ BOOST_FIXTURE_TEST_CASE( RepeatFromSelection, REPEAT_TOOL_FIXTURE )
+     BOOST_CHECK( m_tool->UpdateLinkedLayouts( refZone ) );
+     BOOST_CHECK_EQUAL( probeTarget->GetPosition(), targetBefore + delta );
+ 
++    // The updated channel stays in its group, which holds the linked area
++    BOOST_CHECK_EQUAL( REPEAT_CHANNELS::LinkedAreasIn( { probeTarget } ).size(), 1 );
++
+     // Dragging D78 out sends its counterparts' copied exit routing over a neighbour's copper
+     FOOTPRINT* diode = m_board->FindFootprintByReference( wxT( "D78" ) );
+ 

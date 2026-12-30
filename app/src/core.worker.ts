@@ -315,6 +315,11 @@ interface KiCadCore extends CanvasCore {
   boardCommand(board: number, json: string): string;
   editLock(board: number, kiidsJson: string, mode: string): string;
   editGroup(board: number, action: string, kiidsJson: string, name: string): string;
+  editRepeatLayout(board: number, json: string): string;
+  repeatingParts(board: number, json: string): string;
+  linkedLayouts(board: number, kiidsJson: string): string;
+  editUpdateLinked(board: number, kiidsJson: string): string;
+  editUnlinkLayouts(board: number, kiidsJson: string): string;
   editCopyFrom(board: number, kiidsJson: string, x: number, y: number): string;
   editCopy(board: number, kiidsJson: string): string;
   editPaste(board: number, text: string, x: number, y: number, mode: string): string;
@@ -1564,6 +1569,21 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   },
   "sharedcopper.edit.v1.Lock"({ kiids, mode }) {
     return edit((c, b) => c.editLock(b, JSON.stringify(kiids), mode));
+  },
+  "sharedcopper.edit.v1.RepeatLayout"(ask) {
+    return edit((c, b) => c.editRepeatLayout(b, JSON.stringify(ask)));
+  },
+  "sharedcopper.edit.v1.LinkedLayouts"({ kiids }) {
+    return JSON.parse(need().linkedLayouts(needBoard(), JSON.stringify(kiids)));
+  },
+  "sharedcopper.edit.v1.UpdateLinkedLayouts"({ kiids }) {
+    return edit((c, b) => c.editUpdateLinked(b, JSON.stringify(kiids)));
+  },
+  "sharedcopper.edit.v1.UnlinkLayouts"({ kiids }) {
+    return edit((c, b) => c.editUnlinkLayouts(b, JSON.stringify(kiids)));
+  },
+  "sharedcopper.select.v1.Repeating"(ask) {
+    return JSON.parse(need().repeatingParts(needBoard(), JSON.stringify(ask)));
   },
   "sharedcopper.edit.v1.Group"({ action, kiids, name }) {
     return edit((c, b) => c.editGroup(b, action, JSON.stringify(kiids), name ?? ""));

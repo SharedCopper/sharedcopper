@@ -59,6 +59,16 @@ Bugs a desktop user can hit, fixable on their own with no web code.
 - **0184** Geographical Reannotate rounds a position between half a grid step and one step left of or above the origin to
   the other side of it, so a part there is numbered as if it were one row or column further on. The patch also makes its
   sort stable and commits only the footprints whose reference changes.
+- **0190** Update Linked Layouts, after a layout was repeated from a sheet's parts, puts what it copied into a new group
+  for each channel, without the linked rule area. The channel's parts then no longer lead to their area, so neither
+  Update Linked Layouts nor Unlink Layout is offered for them. (With a check in `test_multichannel.cpp`.)
+- **0188** `kicad-cli pcb export idf --origin user` reads its origin as internal units instead of the export's:
+  `--user-origin-x 100` moves the board by 0.0001 mm. The dialog's own origin comes out wrong in mils, and is a million
+  times too far once it has been saved in the project.
+- **0191** The date in the headers of IDF files is a month early (January is month 0).
+- **0186** Performance: `BOARD::ResolveItem()` looks through the whole board for every ID that its index lacks. A caller
+  that asks for thousands of new ones spends nearly all its time there (21 of 24 s for 2,100 changes on a board of
+  9,000 items). `BOARD::ITEM_LOOKUP_SCOPE` indexes everything once for as long as it lives.
 - **0118** A zone fill recomputes every via's and pad's conditional flashing outside its commit: undoing the fill
   leaves the flashing it set, and the commit's consumers never see the change.
 - **0124** `kicad-cli pcb export stats --format json` under `LC_ALL=C` (a container's default) writes every area as
@@ -216,7 +226,10 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
   (the board selection tool's Select Connection, net, sheet, unconnected footprints, and Unroute actions as host steps, on
   the host's commit), 0181 (Trim Shape and Extend Line or Arc as host steps, their hover and preview in a class that
   KiCad's own loop uses too), 0184 (Geographical Reannotate's numbering as a class with its own options, out of its
-  dialog, which keeps the controls and the report), 0099 (the 3D model export job,
+  dialog, which keeps the controls and the report), 0185 (Repeat Layout, Update Linked Layouts, and Unlink Layout as a
+  class on a board and a commit, `REPEAT_CHANNELS`, out of the multichannel tool, which keeps the dialogs and the
+  preview), 0187 (the IDF export job joins `PCB_EXPORT_JOBS`), 0189 (the STEP and IGES loader's helpers are local to their
+  file, so a program can link it beside the STEP exporter), 0099 (the 3D model export job,
   STEP, STL, GLB and the others, joins them too, in a file beside the STEP exporter, so a build without
   OpenCASCADE leaves all of it out), 0109 (the length tuning tools' loop as begin / event / end steps, as the
   drawing tools', so a host drives Tune Length, Diff Pair Length and Skew one event at a time; their info bar

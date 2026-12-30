@@ -1,0 +1,34 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 29 Dec 2026 16:38:03 -0800
+Subject: [PATCH] 3d-viewer: file-local helpers in the STEP and IGES loader
+
+fileType() and getShapeName() share their names with functions of the board's STEP exporter, so a program can't link both.
+
+Assisted-by: Claude Code
+---
+ plugins/3d/oce/loadmodel.cpp | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/plugins/3d/oce/loadmodel.cpp b/plugins/3d/oce/loadmodel.cpp
+index f7b1433e53bcca62da8f99d319a1ecd055b3689e..69f0637151d4001de6b713f5bc4145a9e29a3bcb 100644
+--- a/plugins/3d/oce/loadmodel.cpp
++++ b/plugins/3d/oce/loadmodel.cpp
+@@ -301,7 +301,7 @@ enum FormatType
+ };
+ 
+ 
+-FormatType fileType( const char* aFileName )
++static FormatType fileType( const char* aFileName )
+ {
+     wxFileName fname( wxString::FromUTF8Unchecked( aFileName ) );
+     wxFFileInputStream ifile( fname.GetFullPath() );
+@@ -412,7 +412,7 @@ static wxString getLabelName( const TDF_Label& aLabel )
+  *
+  * @param aShape enum value to convert
+  */
+-std::string getShapeName( TopAbs_ShapeEnum aShape )
++static std::string getShapeName( TopAbs_ShapeEnum aShape )
+ {
+     switch( aShape )
+     {

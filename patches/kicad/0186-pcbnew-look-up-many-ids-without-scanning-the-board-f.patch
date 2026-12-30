@@ -1,0 +1,168 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 29 Dec 2026 16:22:53 -0800
+Subject: [PATCH] pcbnew: look up many ids without scanning the board for each
+
+BOARD::ResolveItem() scans every item for an id that its index lacks, as an
+item may be on the board without being indexed. A caller that asks for
+thousands of ids, most of them new (a large set of changes from elsewhere,
+say), spends nearly all its time there: 21 of 24 s for 2,100 changes on a
+9,000-item board.
+
+BOARD::ITEM_LOOKUP_SCOPE indexes everything once, and an id that the index
+lacks is then known not to be on the board.
+
+Assisted-by: Claude Code
+---
+ pcbnew/board.cpp                          | 38 +++++++++++++++++++++++
+ pcbnew/board.h                            | 24 ++++++++++++++
+ qa/tests/pcbnew/test_board_item_index.cpp | 38 +++++++++++++++++++++++
+ 3 files changed, 100 insertions(+)
+
+diff --git a/pcbnew/board.cpp b/pcbnew/board.cpp
+index 14ad080109d7758029c3795d81a6fc3bec41b4db..c15a8f7fdf68b285e81164b6f00e2c59597c6ebc 100644
+--- a/pcbnew/board.cpp
++++ b/pcbnew/board.cpp
+@@ -2192,6 +2192,15 @@ BOARD_ITEM* BOARD::ResolveItem( const KIID& aID, bool aAllowNullptrReturn ) cons
+                 return &aItem;
+             };
+ 
++    // Everything is indexed: no need to look (see ITEM_LOOKUP_SCOPE)
++    if( m_itemLookupScopes > 0 && !IsFootprintHolder() )
++    {
++        if( m_Uuid == aID )
++            return const_cast<BOARD*>( this );
++
++        return aAllowNullptrReturn ? nullptr : DELETED_BOARD_ITEM::GetInstance();
++    }
++
+     // Linear scan fallback for items not in the cache.  Any hit is cached so
+     // subsequent lookups for the same item are O(1).
+ 
+@@ -2322,6 +2331,35 @@ BOARD_ITEM* BOARD::ResolveItem( const KIID& aID, bool aAllowNullptrReturn ) cons
+ }
+ 
+ 
++BOARD::ITEM_LOOKUP_SCOPE::ITEM_LOOKUP_SCOPE( const BOARD& aBoard ) :
++        m_board( aBoard )
++{
++    if( m_board.m_itemLookupScopes++ > 0 || m_board.IsFootprintHolder() )
++        return;
++
++    // (An id that is already taken stays with the item that has it)
++    auto index =
++            [&]( BOARD_ITEM* aItem )
++            {
++                if( aItem && !m_board.m_itemIndex.Find( aItem->m_Uuid ) )
++                    m_board.m_itemIndex.BindItem( *aItem );
++            };
++
++    m_board.RunOnChildren( index, RECURSE_MODE::RECURSE );
++
++    for( PCB_GENERATOR* generator : m_board.m_generators )
++        index( generator );
++
++    for( NETINFO_ITEM* net : m_board.m_NetInfo )
++        index( net );
++}
++
++
++BOARD::ITEM_LOOKUP_SCOPE::~ITEM_LOOKUP_SCOPE()
++{
++    m_board.m_itemLookupScopes--;
++}
++
+ 
+ int BOARD::RepairDuplicateItemUuids()
+ {
+diff --git a/pcbnew/board.h b/pcbnew/board.h
+index 195e1fd747ab7ad055821f552cdbdae06d1c3992..896ba70abf85b1dcfff20ee9b6880c7fc91fcd37 100644
+--- a/pcbnew/board.h
++++ b/pcbnew/board.h
+@@ -731,6 +731,27 @@ public:
+      */
+     BOARD_ITEM* ResolveItem( const KIID& aID, bool aAllowNullptrReturn = false ) const;
+ 
++    /**
++     * Makes looking up many ids that may not be on the board cheap.
++     *
++     * ResolveItem() scans the whole board for an id that its index lacks, as an item may have come onto the board
++     * without being indexed.  While one of these lives, every item is known to be indexed, so an id that the index
++     * lacks is not on the board.  Items added, removed, or replaced meanwhile must go through the BOARD's and
++     * FOOTPRINT's own functions (as a commit's do), which keep the index in step.
++     */
++    class ITEM_LOOKUP_SCOPE
++    {
++    public:
++        ITEM_LOOKUP_SCOPE( const BOARD& aBoard );
++        ~ITEM_LOOKUP_SCOPE();
++
++        ITEM_LOOKUP_SCOPE( const ITEM_LOOKUP_SCOPE& ) = delete;
++        ITEM_LOOKUP_SCOPE& operator=( const ITEM_LOOKUP_SCOPE& ) = delete;
++
++    private:
++        const BOARD& m_board;
++    };
++
+     /**
+      * Rebind the UUID of an attached item and keep the item-by-id cache coherent.
+      */
+@@ -1897,6 +1918,9 @@ private:
+     // single-threaded access (UI, serialization).  BOARD_ITEM_INDEX owns the rules.
+     mutable BOARD_ITEM_INDEX m_itemIndex;
+ 
++    /// How many ITEM_LOOKUP_SCOPEs live: m_itemIndex holds every item then.
++    mutable int m_itemLookupScopes = 0;
++
+     std::map<int, LAYER> m_layers;                  // layer data
+ 
+     HIGH_LIGHT_INFO      m_highLight;                // current high light data
+diff --git a/qa/tests/pcbnew/test_board_item_index.cpp b/qa/tests/pcbnew/test_board_item_index.cpp
+index 050e259ae72535ee4f3483f85efee4e7d6d095ae..7324128e09e2de0c11989bef805e184c2d072f1e 100644
+--- a/qa/tests/pcbnew/test_board_item_index.cpp
++++ b/qa/tests/pcbnew/test_board_item_index.cpp
+@@ -62,6 +62,44 @@ BOOST_AUTO_TEST_CASE( ResolveItemIdentityCachePurgedOnDestruction )
+ }
+ 
+ 
++// While a lookup scope lives, an id that the index lacks is not searched for, so everything must be in the index
++// from the start, and what comes and goes meanwhile must be followed.
++BOOST_AUTO_TEST_CASE( LookupScopeKnowsEveryItem )
++{
++    BOARD board;
++
++    FOOTPRINT* footprint = new FOOTPRINT( &board );
++    board.Add( footprint );
++
++    // Never indexed: only a scan finds it
++    PAD* pad = new PAD( footprint );
++    footprint->Pads().push_back( pad );
++    BOOST_REQUIRE( !board.IsItemIndexedById( pad ) );
++
++    {
++        BOARD::ITEM_LOOKUP_SCOPE scope( board );
++
++        BOOST_CHECK_EQUAL( board.ResolveItem( pad->m_Uuid, true ), static_cast<BOARD_ITEM*>( pad ) );
++        BOOST_CHECK_EQUAL( board.ResolveItem( board.m_Uuid, true ), static_cast<BOARD_ITEM*>( &board ) );
++        BOOST_CHECK( board.ResolveItem( KIID(), true ) == nullptr );
++        BOOST_CHECK( board.ResolveItem( KIID() ) != nullptr );
++
++        PCB_VIA* via = new PCB_VIA( &board );
++        BOOST_CHECK( board.ResolveItem( via->m_Uuid, true ) == nullptr );
++        board.Add( via );
++        BOOST_CHECK_EQUAL( board.ResolveItem( via->m_Uuid, true ), static_cast<BOARD_ITEM*>( via ) );
++        board.Remove( via );
++        BOOST_CHECK( board.ResolveItem( via->m_Uuid, true ) == nullptr );
++        delete via;
++    }
++
++    // And afterwards a scan finds what isn't indexed, as before
++    PAD* late = new PAD( footprint );
++    footprint->Pads().push_back( late );
++    BOOST_CHECK_EQUAL( board.ResolveItem( late->m_Uuid, true ), static_cast<BOARD_ITEM*>( late ) );
++}
++
++
+ // A never-indexed item parented to a freed board must not touch that board on destruction, the
+ // crash from the "KiCad master crashes" report (follow-up to ac12a1c820).
+ BOOST_AUTO_TEST_CASE( UncachedItemSurvivesBoardDestruction )

@@ -134,6 +134,9 @@
  *
  * The board's own tables, drill maps, and drill symbols (board_tables.h): placeBoardTable(h, json), addDrillMap(h, json),
  *   boardTableProperties(h, json), boardSetTableProperties(h, json), boardDrillSymbols(h)
+ * Repeat Layout (layout_channels.h): editRepeatLayout(h, json) -> {ok, channels, ops}, repeatingParts(h, kiidsJson, whole),
+ *   linkedLayouts(h, kiidsJson), editUpdateLinked(h, json), editUnlinkLayouts(h, kiidsJson) -> ops
+ *
  * Reannotate by position (board_reannotate.h): boardReannotate(h, json, dryRun) -> {ok, changes, parts, bad, ops}
  * Barcode Properties (barcode_properties.h): boardBarcodeProperties(h, json), boardBarcodePreview(h, json),
  *   boardSetBarcodeProperties(h, json) -> ops
@@ -245,6 +248,7 @@
 #include "reference_image_properties.h"
 #include "barcode_properties.h"
 #include "board_reannotate.h"
+#include "layout_channels.h"
 #include "board_tables.h"
 #include "pcb_exports.h"
 #include "saved_views.h"
@@ -906,6 +910,11 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "positionRelativeInfo", &SHAREDCOPPER::PositionRelativeInfo );
     emscripten::function( "editCreateArray", &SHAREDCOPPER::EditCreateArray );
     emscripten::function( "boardReannotate", &SHAREDCOPPER::BoardReannotate );
+    emscripten::function( "editRepeatLayout", &SHAREDCOPPER::EditRepeatLayout );
+    emscripten::function( "repeatingParts", &SHAREDCOPPER::RepeatingParts );
+    emscripten::function( "linkedLayouts", &SHAREDCOPPER::LinkedLayouts );
+    emscripten::function( "editUpdateLinked", &SHAREDCOPPER::EditUpdateLinked );
+    emscripten::function( "editUnlinkLayouts", &SHAREDCOPPER::EditUnlinkLayouts );
     emscripten::function( "polarConvert", &SHAREDCOPPER::PolarConvert );
 
     emscripten::function( "listDecouplingLinks", &SHAREDCOPPER::ListDecouplingLinks );

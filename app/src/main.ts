@@ -33,6 +33,7 @@ import type { BoardFindPanel } from "./collab/find-panel";
 import type { ConstraintsPanel } from "./collab/constraints-panel";
 import type { NetInspectorPanel } from "./collab/net-inspector";
 import type { PlacementAreasDialog } from "./collab/placement-areas-dialog";
+import type { RepeatLayoutCommands } from "./collab/repeat-layout";
 import type { ZoneManagerPanel } from "./collab/zone-manager";
 import type { BoardStatsPanel } from "./collab/board-stats";
 import type { InspectReportPanel } from "./collab/inspect-report";
@@ -1086,6 +1087,7 @@ async function startBoard(projectInfo: ProjectInfo | null) {
   netInspector = api.netInspector;
   zoneManager = api.zoneManager;
   placementAreas = api.placementAreas;
+  repeatLayout = api.repeatLayout;
   constraintsPanel = api.constraintsPanel;
   boardStats = api.boardStats;
   inspectReport = api.inspectReport;
@@ -1155,6 +1157,7 @@ let boardFind: BoardFindPanel | null = null;
 let netInspector: NetInspectorPanel | null = null;
 let zoneManager: ZoneManagerPanel | null = null;
 let placementAreas: PlacementAreasDialog | null = null;
+let repeatLayout: RepeatLayoutCommands | null = null;
 let constraintsPanel: ConstraintsPanel | null = null;
 let boardStats: BoardStatsPanel | null = null;
 let inspectReport: InspectReportPanel | null = null;
@@ -1210,6 +1213,7 @@ function openDocMenu() {
         ...(textGraphics ? [{ id: "text-graphics", label: "Edit Text and Graphics Properties…" }] : []),
         ...(reannotate ? [{ id: "reannotate", label: "Reannotate by Position…" }] : []),
         ...(placementAreas ? [{ id: "placement-areas", label: "Generate Placement Rule Areas…" }] : []),
+        ...(repeatLayout ? [{ id: "repeat:layout", label: "Repeat Layout…" }] : []),
       ],
       [
         ...(fabOutputs
@@ -1255,6 +1259,7 @@ function openDocMenu() {
       else if (id === "net-inspector") void netInspector?.show();
       else if (id === "zone-manager") void zoneManager?.show();
       else if (id === "placement-areas") void placementAreas?.open();
+      else if (id === "repeat:layout") void repeatLayout?.run(id);
       else if (id === "constraints") void constraintsPanel?.show();
       else if (id === "board-stats") void boardStats?.show();
       else if (id === "inspect-clearance") void inspectReport?.clearance(selectionKiids());

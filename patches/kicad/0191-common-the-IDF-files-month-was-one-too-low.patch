@@ -1,0 +1,34 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 29 Dec 2026 16:42:09 -0800
+Subject: [PATCH] common: the IDF files' month was one too low
+
+wxDateTime counts months from 0.
+
+Assisted-by: Claude Code
+---
+ common/io/idf/idf_parser.cpp | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/common/io/idf/idf_parser.cpp b/common/io/idf/idf_parser.cpp
+index 4ac61b967ea41e3a7a7f11fa183660c2db04fc3f..f41ff3422ac1982f9364e5eb920e687686916211 100644
+--- a/common/io/idf/idf_parser.cpp
++++ b/common/io/idf/idf_parser.cpp
+@@ -2938,7 +2938,7 @@ bool IDF3_BOARD::writeLibFile( const std::string& aFileName )
+ 
+         ostringstream fileDate;
+         fileDate << setfill( '0' ) << setw(4) << tdate.GetYear();
+-        fileDate << "/" << setw(2) << tdate.GetMonth() << "/" << tdate.GetDay();
++        fileDate << "/" << setw(2) << tdate.GetMonth() + 1 << "/" << tdate.GetDay();
+         fileDate << "." << tdate.GetHour() << ":" << tdate.GetMinute() << ":" << tdate.GetSecond();
+         m_libDate = fileDate.str();
+ 
+@@ -2993,7 +2993,7 @@ void IDF3_BOARD::writeBoardFile( const std::string& aFileName )
+ 
+         ostringstream fileDate;
+         fileDate << setfill( '0' ) << setw(4) << tdate.GetYear();
+-        fileDate << "/" << setw(2) << tdate.GetMonth() << "/" << tdate.GetDay();
++        fileDate << "/" << setw(2) << tdate.GetMonth() + 1 << "/" << tdate.GetDay();
+         fileDate << "." << tdate.GetHour() << ":" << tdate.GetMinute() << ":" << tdate.GetSecond();
+         m_brdDate = fileDate.str();
+ 

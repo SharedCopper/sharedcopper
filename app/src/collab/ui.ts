@@ -104,6 +104,7 @@ import type { ThemeController } from "../theme";
 import { ZoneDrawTool } from "./zone";
 import { ZonePropertiesDialog } from "./zone-dialog";
 import { PlacementAreasDialog } from "./placement-areas-dialog";
+import { RepeatLayoutCommands } from "./repeat-layout";
 import { ZoneManagerPanel } from "./zone-manager";
 
 /** KiCad's PCB editor grid list (APP_SETTINGS_BASE::DefaultGridSizeList), nm. */
@@ -1441,7 +1442,22 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
 
   // pcbnew's commands on the selection: Select, Routing, Modify Shapes, Create from Selection, Mirror, and Swap
   const boardLayers = () => drawableLayers(view.layers);
+  // pcbnew's Repeat Layout and its linked layouts (the selection's menu, and the ⋯ menu)
+  const repeatLayout = new RepeatLayoutCommands({
+    client: page.client,
+    session,
+    tool,
+    stage: page.stage,
+    view,
+    ring: (box) => {
+      overlay.ring = box;
+      overlay.draw();
+    },
+    centreOn: ([x, y, w, h]) => void centreOn({ x: x + w / 2, y: y + h / 2, bbox: [x, y, w, h] }),
+    status: page.status,
+  });
   const commands = new BoardCommands({
+    repeat: repeatLayout,
     client: page.client,
     session,
     tool,
@@ -2446,6 +2462,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     zoneDialog,
     zoneManager,
     placementAreas,
+    repeatLayout,
     commands,
     drawing,
     drawMenu,

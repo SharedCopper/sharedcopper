@@ -3559,6 +3559,42 @@ export interface DesignBlockInfo {
  *  was saved is linked to. */
 export type DesignBlockText = { ok: boolean; error?: string; text?: string; name?: string; block?: DesignBlockRef; fields?: [string, string][] };
 
+/** What Repeat Layout copies (core-harness/src/layout_channels.h); `anchor`: the footprint that the copies are aligned by. */
+export interface RepeatLayoutOptions {
+  placement: boolean;
+  routing: boolean;
+  connectedOnly: boolean;
+  other: boolean;
+  group: boolean;
+  locked: boolean;
+  anchor: string | null;
+}
+
+/** A circuit that Repeat Layout could copy to: `error` and `reasons` say why it can't, `missing` what it lacks. */
+export interface RepeatChannel {
+  id: string;
+  name: string;
+  parts: string[];
+  refs: string[];
+  ok: boolean;
+  on: boolean;
+  linked: boolean;
+  error: string;
+  reasons: string[];
+  missing: string[];
+}
+
+export interface RepeatLayoutResult extends EditResult {
+  from: "selection" | "area";
+  name: string;
+  parts: { kiid: string; ref: string }[];
+  options: RepeatLayoutOptions;
+  link: boolean;
+  channels: RepeatChannel[];
+  /** The copied footprints' new group. */
+  created?: string;
+}
+
 /** pcbnew's Append Board (core-harness/src/pcb_design_blocks.h): what the other board holds, and how it goes with this. */
 export interface AppendPreview extends LayoutPreview {
   items: number;
@@ -4260,6 +4296,17 @@ export interface Requests extends GerberRequests {
   "sharedcopper.edit.v1.Lock": [{ kiids: string[]; mode: "toggle" | "lock" | "unlock" }, EditResult & { locked?: boolean; count?: number }];
   /** Groups (core-harness/src/groups.h): make one of the items, take the groups among them apart, add the items
    *  to the one group among them, or take them out of theirs. kiids: what to select after it. */
+  /** Repeat Layout on a selection. Without `options` and `link`: what KiCad starts with. `off`: channels left out. */
+  "sharedcopper.edit.v1.RepeatLayout": [
+    { kiids: string[]; loose?: boolean; off?: string[]; link?: boolean; options?: RepeatLayoutOptions },
+    RepeatLayoutResult,
+  ];
+  /** What a selection has for it: footprints, placement rule areas, and linked layouts. */
+  "sharedcopper.edit.v1.LinkedLayouts": [{ kiids: string[] }, { parts: number; areas: number; linked: number }];
+  "sharedcopper.edit.v1.UpdateLinkedLayouts": [{ kiids: string[] }, EditResult & { updated?: number; skipped?: string[] }];
+  "sharedcopper.edit.v1.UnlinkLayouts": [{ kiids: string[] }, EditResult];
+  /** The footprints with the ones next to them that repeat with them: one step, or as far as it goes. */
+  "sharedcopper.select.v1.Repeating": [{ kiids: string[]; largest: boolean }, { ok: boolean; error?: string; kiids?: string[] }];
   "sharedcopper.edit.v1.Group": [{ action: GroupAction; kiids: string[]; name?: string }, EditResult & { kiids?: string[] }];
   /** @a from: the point that a paste puts at the pointer (else the middle of the items). */
   "sharedcopper.edit.v1.Copy": [{ kiids: string[]; from?: [number, number] }, { ok: boolean; error?: string; text: string; count: number }];

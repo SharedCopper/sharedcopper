@@ -525,14 +525,40 @@ added. For a rule area, **Rule Area Properties** has its name, **Locked**, layer
 ### Placement rule areas
 
 A rule area can also say which footprints belong in it: those of a schematic sheet, a component class, or a named
-group. KiCad's **Repeat Layout** copies a layout between such areas. Open the rule area's **Properties…** (`E`) and
-choose the source under **Placement**, or **No placement**.
+group. [**Repeat Layout**](#repeating-a-layout) copies a layout between such areas. Open the rule area's
+**Properties…** (`E`) and choose the source under **Placement**, or **No placement**.
 
 To generate these areas around footprints already on the board, open the `⋯` (**More actions**) menu in the toolbar and
 choose **Generate Placement Rule Areas…**. Select sheets, component classes, or named groups, and click **Generate**.
 Items that already have an area are skipped unless **Replace existing placement rule areas** is on. For sheets and
 component classes, **Group footprints with their placement rule areas** puts each area in a group with its footprints,
 so they move together. Generating areas is one undo step.
+
+### Repeating a layout
+
+When a board has the same circuit several times, such as the channels of an amplifier, lay it out once and copy the
+layout to the others:
+
+1. Select the finished circuit's footprints. To find them from one footprint, right-click it and choose **Select** >
+   **Whole Repeating Circuit**, or **Neighbors That Repeat Too** to add only the ones next to it.
+2. Right-click the selection and choose **Repeat Layout…** (also in the `⋯` (**More actions**) menu).
+3. The dialog lists the circuits with the same footprints and connections, and the board shows a preview. You can pan
+   and zoom the board while the dialog is open. Point at a circuit to see where it is, and turn off the ones to leave
+   as they are.
+4. Click **Repeat Layout**. All copies are one undo step. Collaborators see nothing until then, and **Cancel** leaves
+   the board as it was.
+
+**What to copy** chooses between footprint placement, tracks and vias, and zones, shapes, and text. Each copy is
+placed so that the footprint under **Align copies by** stays where it is in its own circuit. To leave locked
+footprints and tracks as they are, turn off **Change locked items too**. **Include circuits with a footprint missing** also
+lists circuits that lack a footprint, and says which one.
+
+Every circuit gets a [placement rule area](#placement-rule-areas) around it. To repeat the layout of an area you
+already have, select the area instead of the footprints.
+
+**Linked layouts**: with **Keep the layouts linked** on, you can change one of the circuits later, right-click it, and
+choose **Update Linked Layouts** to copy the change to the others. **Unlink Layout** takes a circuit out, so it no
+longer changes with the others.
 
 ### Zone Manager
 

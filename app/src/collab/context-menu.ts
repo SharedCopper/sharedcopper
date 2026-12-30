@@ -277,6 +277,7 @@ export class BoardContextMenu {
       { id: "create-array", label: "Create Array…", key: "Ctrl+T", accel: "", icon: "array" },
       ...groupingMenu(tool),
       ...(isTop ? blockItems([item]) : []),
+      ...commands.layout,
       ...commands.shape,
     );
     if (isTop) {
@@ -416,6 +417,7 @@ export class BoardContextMenu {
       { id: "create-array", label: "Create Array…", key: "Ctrl+T", accel: "", icon: "array" },
       ...groupingMenu(this.deps.tool),
       ...blockItems(top),
+      ...commands.layout,
       ...commands.shape,
     );
     if (commands.tracks.length) items.push("separator", ...commands.tracks);

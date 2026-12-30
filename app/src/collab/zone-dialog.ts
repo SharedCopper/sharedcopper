@@ -359,7 +359,7 @@ export class ZonePropertiesDialog {
       this.source.setAttribute("aria-label", `${what[0].toUpperCase()}${what.slice(1)}: ${this.source.textContent}`);
       this.source.disabled = !this.sources[place].length;
       this.placementNote.textContent = this.sources[place].length
-        ? `KiCad's Repeat Layout uses this area for the ${what}'s footprints.`
+        ? `Repeat Layout uses this area for the ${what}'s footprints.`
         : NO_SOURCES[place];
     }
   }

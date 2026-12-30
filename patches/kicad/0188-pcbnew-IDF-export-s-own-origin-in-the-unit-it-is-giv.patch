@@ -1,0 +1,50 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 29 Dec 2026 16:24:46 -0800
+Subject: [PATCH] pcbnew: IDF export's own origin in the unit it is given in
+
+A job's user origin is in the export's units (job_export_pcb_idf.h, and
+`--user-origin-x` and `-y`), but the exporter took it for internal units:
+`--origin user --user-origin-x 100` moved the board by 0.0001 mm. The dialog
+gave it internal units, which came out right for mm but not for mils, and
+kept them in the project as if they were mm, so the next export's origin was
+a million times too far.
+
+Assisted-by: Claude Code
+---
+ pcbnew/dialogs/dialog_export_idf.cpp | 4 ++--
+ pcbnew/exporters/export_idf.cpp      | 6 ++++--
+ 2 files changed, 6 insertions(+), 4 deletions(-)
+
+diff --git a/pcbnew/dialogs/dialog_export_idf.cpp b/pcbnew/dialogs/dialog_export_idf.cpp
+index 15ac26e930d6f7051a47c75491781e2e43a1fef2..aad11e33db04f702b3f9b5de6a5cc5026910964e 100644
+--- a/pcbnew/dialogs/dialog_export_idf.cpp
++++ b/pcbnew/dialogs/dialog_export_idf.cpp
+@@ -215,8 +215,8 @@ void DIALOG_EXPORT_IDF3::GetJobSettings( JOB_EXPORT_PCB_IDF& aSettingsOut ) cons
+     // The project stores the origin in mm; the job stores it in m_units
+     double iuPerUnit = aSettingsOut.m_units == IDF_SETTINGS::UNITS::MM ? pcbIUScale.IU_PER_MM : pcbIUScale.IU_PER_MILS;
+ 
+-    aSettingsOut.m_userOrigin.x = settings.userOriginX * iuPerUnit;
+-    aSettingsOut.m_userOrigin.y = settings.userOriginY * iuPerUnit;
++    aSettingsOut.m_userOrigin.x = settings.userOriginX * pcbIUScale.IU_PER_MM / iuPerUnit;
++    aSettingsOut.m_userOrigin.y = settings.userOriginY * pcbIUScale.IU_PER_MM / iuPerUnit;
+     aSettingsOut.m_includeDNP = settings.includeDNP;
+     aSettingsOut.m_includeUnspecified = settings.includeUnspecified;
+     aSettingsOut.m_calculateHeightFromModels = settings.calculateHeightFromModels;
+diff --git a/pcbnew/exporters/export_idf.cpp b/pcbnew/exporters/export_idf.cpp
+index e18c3d8447328019503ffb77d11d231030214f19..beaf638b4e98f5b99db8e4d64a678794263ea29e 100644
+--- a/pcbnew/exporters/export_idf.cpp
++++ b/pcbnew/exporters/export_idf.cpp
+@@ -1047,8 +1047,10 @@ VECTOR2D IDF_EXPORTER::getOrigin() const
+ 
+     case IDF_SETTINGS::COORD_ORIGIN::USER:
+     {
+-        double scale = m_settings->m_units == IDF_SETTINGS::UNITS::MM ? pcbIUScale.MM_PER_IU : pcbIUScale.MILS_PER_IU;
+-        origin = m_settings->m_userOrigin *scale;
++        // The job's origin is in its units; everything here is in mm until it is written
++        double mmPerUnit = m_settings->m_units == IDF_SETTINGS::UNITS::MM ? 1.0
++                                                                          : pcbIUScale.IU_PER_MILS * pcbIUScale.MM_PER_IU;
++        origin = m_settings->m_userOrigin * mmPerUnit;
+         break;
+     }
+     }

@@ -341,6 +341,7 @@ add_library( core_harness_common STATIC
     src/barcode_properties.cpp
     src/board_tables.cpp
     src/board_reannotate.cpp
+    src/layout_channels.cpp
     src/via_stitch.cpp
     src/track_edit.cpp
     src/board_commands.cpp

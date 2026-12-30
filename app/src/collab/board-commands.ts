@@ -11,6 +11,7 @@ import type { BoardCommandName, BoardCommandRequest, BoardCommandResult, ItemInf
 import { TextClipboard } from "../clipboard";
 import type { MenuEntry, MenuItem } from "./menu";
 import type { BoardCommandDialogs } from "./board-command-dialogs";
+import type { RepeatLayoutCommands } from "./repeat-layout";
 import { isMoveCommand, MoveCommands, type MoveCommandDeps } from "./move-commands";
 
 type Point = { x: number; y: number };
@@ -29,6 +30,8 @@ export interface BoardCommandDeps extends MoveCommandDeps {
   routeSelected?(otherEnd: boolean): void;
   /** The corners table of the selected polygon or zone. */
   editCorners(): void;
+  /** Repeat Layout and the linked layouts (not in the footprint editor). */
+  repeat?: RepeatLayoutCommands;
   /** Trim Shape, and Extend Line or Arc: drawing tools, which stay on. */
   startTool(name: "trim" | "extend"): void;
 }
@@ -86,6 +89,8 @@ export interface CommandMenus {
   transform: MenuItem[];
   /** Shape Modification and Create from Selection. */
   shape: MenuItem[];
+  /** Repeat Layout, and the linked layouts. */
+  layout: MenuItem[];
   /** Select and Routing. */
   tracks: MenuItem[];
   /** Delete Full Track: beside Delete. */
@@ -106,7 +111,7 @@ export class BoardCommands {
 
   /** What the selection's menu has of these commands. */
   async menus(): Promise<CommandMenus> {
-    const r = await this.d.client.request("sharedcopper.edit.v1.CommandState", {});
+    const [r, repeat] = await Promise.all([this.d.client.request("sharedcopper.edit.v1.CommandState", {}), this.d.repeat?.menu(this.d.tool.selectedItems)]);
     const fits = new Set(r.commands ?? []);
     if (this.d.tool.selectedItems.some((i) => i.class === "PCB_SHAPE")) fits.add("trim").add("extend");
     if (!this.d.routeSelected) fits.delete("routeSelected");
@@ -168,12 +173,10 @@ export class BoardCommands {
           ),
         ),
       ],
+      layout: repeat?.layout ?? [],
       tracks: [
-        ...menu(
-          "select",
-          "Select",
-          "select",
-          some(
+        ...menu("select", "Select", "select", [
+          ...some(
             [
               entry("selectConnection", "Connection", { key: "U" }),
               entry("selectNet", "All Tracks in Net"),
@@ -181,7 +184,8 @@ export class BoardCommands {
             ],
             [entry("selectUnconnected", "Unconnected Footprints", { key: "O" }), entry("selectSameSheet", "Items on the Same Schematic Sheet")],
           ),
-        ),
+          ...(repeat?.select ?? []),
+        ]),
         ...menu(
           "routing",
           "Routing",
@@ -209,6 +213,7 @@ export class BoardCommands {
 
   /** Run a menu entry's command, with the pointer at @a at. False: the entry isn't one of these. */
   async run(id: string, at?: Point): Promise<boolean> {
+    if (await this.d.repeat?.run(id)) return true;
     if (!id.startsWith(PREFIX)) return false;
     const name = id.slice(PREFIX.length);
     const { tool } = this.d;

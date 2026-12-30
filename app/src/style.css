@@ -2367,8 +2367,8 @@ body.showing-3d:not(.only-3d) .view3d-panel ~ .dock-section:not(.layers-section)
 }
 
 /* (A long one: OK, and what it refused, stay in view) */
-:is(.symbol-properties-dialog, .board-models-dialog, .page-settings-dialog, .import-gfx-dialog, .zone-dialog, .board-table-dialog, .append-board-dialog, .import-settings-dialog) .dlg-actions,
-:is(.symbol-properties-dialog, .board-models-dialog, .page-settings-dialog, .import-gfx-dialog, .zone-dialog, .board-table-dialog, .append-board-dialog, .import-settings-dialog) .dlg-error:not(:empty) {
+:is(.symbol-properties-dialog, .board-models-dialog, .page-settings-dialog, .import-gfx-dialog, .zone-dialog, .board-table-dialog, .append-board-dialog, .import-settings-dialog, .side-dialog) .dlg-actions,
+:is(.symbol-properties-dialog, .board-models-dialog, .page-settings-dialog, .import-gfx-dialog, .zone-dialog, .board-table-dialog, .append-board-dialog, .import-settings-dialog, .side-dialog) .dlg-error:not(:empty) {
   position: sticky;
   bottom: -16px;
   z-index: 2;
@@ -2378,11 +2378,11 @@ body.showing-3d:not(.only-3d) .view3d-panel ~ .dock-section:not(.layers-section)
   background: var(--panel);
 }
 
-:is(.symbol-properties-dialog, .board-models-dialog, .page-settings-dialog, .import-gfx-dialog, .zone-dialog, .board-table-dialog, .append-board-dialog, .import-settings-dialog) .dlg-error:not(:empty) + .dlg-actions {
+:is(.symbol-properties-dialog, .board-models-dialog, .page-settings-dialog, .import-gfx-dialog, .zone-dialog, .board-table-dialog, .append-board-dialog, .import-settings-dialog, .side-dialog) .dlg-error:not(:empty) + .dlg-actions {
   border-top: 0;
 }
 
-:is(.symbol-properties-dialog, .board-models-dialog, .page-settings-dialog, .import-gfx-dialog, .zone-dialog, .board-table-dialog, .append-board-dialog, .import-settings-dialog) .dlg-error:not(:empty) {
+:is(.symbol-properties-dialog, .board-models-dialog, .page-settings-dialog, .import-gfx-dialog, .zone-dialog, .board-table-dialog, .append-board-dialog, .import-settings-dialog, .side-dialog) .dlg-error:not(:empty) {
   bottom: 40px;
   margin-bottom: 0;
   padding: 8px 0;
@@ -5243,6 +5243,86 @@ dialog::backdrop {
 
   .ab-side canvas {
     height: 22vh;
+  }
+}
+
+/* A dialog whose result shows on the board: beside it, with nothing dimmed (look-around.ts) */
+.side-dialog {
+  position: fixed;
+  inset: 64px 12px auto auto;
+  width: min(380px, calc(100vw - 24px));
+  max-height: calc(100dvh - 88px);
+  margin: 0;
+}
+
+.side-dialog::backdrop {
+  background: none;
+  backdrop-filter: none;
+  cursor: grab;
+  touch-action: none;
+}
+
+.side-dialog.looking::backdrop {
+  cursor: grabbing;
+}
+
+.rl-list {
+  max-height: 34vh;
+  overflow-y: auto;
+}
+
+.rl-list > .dlg-note {
+  margin: 0;
+  padding: 10px;
+}
+
+.rl-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 8px;
+  padding: 3px 6px 5px 10px;
+}
+
+.rl-row + .rl-row {
+  border-top: 1px solid var(--border);
+}
+
+.rl-row:hover,
+.rl-row:focus-within {
+  background: var(--panel-elev);
+}
+
+.rl-row .switch {
+  min-width: 0;
+}
+
+.rl-row .switch > span:last-child {
+  overflow-wrap: anywhere;
+}
+
+.rl-row .switch:disabled {
+  opacity: 0.55;
+}
+
+.rl-notes {
+  display: grid;
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 720px) {
+  .side-dialog {
+    inset: auto 8px 8px;
+    width: auto;
+    max-width: none;
+    max-height: 56dvh;
+  }
+
+  .rl-list {
+    max-height: none;
   }
 }
 

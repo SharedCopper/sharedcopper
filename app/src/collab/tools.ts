@@ -1262,7 +1262,8 @@ export class SelectMoveTool implements ToolHandler {
     return this.view.worldToCss(world.x, world.y) ?? { x: 0, y: 0 };
   }
 
-  private async boxOf(kiids: string[]): Promise<Box> {
+  /** The box around @a kiids. */
+  async boxOf(kiids: string[]): Promise<Box> {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const kiid of kiids) {
       const { info } = await this.core.request("sharedcopper.edit.v1.ItemInfo", { kiid });

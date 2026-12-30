@@ -15,7 +15,7 @@ export const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.strin
 export const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 const size = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KiB` : `${(n / 1024 / 1024).toFixed(1)} MiB`);
 
-const ICONS = { up: "chevronUp", down: "chevronDown", remove: "close" } as const satisfies Record<string, IconName>;
+const ICONS = { up: "chevronUp", down: "chevronDown", remove: "close", show: "fit" } as const satisfies Record<string, IconName>;
 
 export function iconButton(label: string, icon: keyof typeof ICONS, run: () => void) {
   const b = h("button", { type: "button", className: `icon-btn${icon === "remove" ? " danger-hover" : ""}`, "aria-label": label, onclick: run });

@@ -1,0 +1,160 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 29 Dec 2026 16:24:34 -0800
+Subject: [PATCH] pcbnew: the IDF export job with the other board exports
+
+JobExportIdf() moves from PCBNEW_JOBS_HANDLER to PCB_EXPORT_JOBS, so a host
+runs `pcb export idf` on a board it has, as it does the others.
+
+Assisted-by: Claude Code
+---
+ pcbnew/pcb_export_jobs.cpp     | 49 ++++++++++++++++++++++++++++++++++
+ pcbnew/pcb_export_jobs.h       |  1 +
+ pcbnew/pcbnew_jobs_handler.cpp | 44 +-----------------------------
+ 3 files changed, 51 insertions(+), 43 deletions(-)
+
+diff --git a/pcbnew/pcb_export_jobs.cpp b/pcbnew/pcb_export_jobs.cpp
+index 49d737cf882ec7403861433f67768396f975cc9e..e7a0f5df81fcc3b649c7731f63e0a2ef73b9c50b 100644
+--- a/pcbnew/pcb_export_jobs.cpp
++++ b/pcbnew/pcb_export_jobs.cpp
+@@ -49,6 +49,7 @@
+ #include <exporters/export_gencad_writer.h>
+ #include <exporters/export_hyperlynx.h>
+ #include <exporters/export_d356.h>
++#include <exporters/export_idf.h>
+ #include <filename_resolver.h>
+ #include <gerber_jobfile_writer.h>
+ #include "gerber_placefile_writer.h"
+@@ -61,6 +62,7 @@
+ #include <jobs/job_export_pcb_gerber.h>
+ #include <jobs/job_export_pcb_gerbers.h>
+ #include <jobs/job_export_pcb_hyperlynx.h>
++#include <jobs/job_export_pcb_idf.h>
+ #include <jobs/job_export_pcb_ipc2581.h>
+ #include <jobs/job_export_pcb_ipcd356.h>
+ #include <jobs/job_export_pcb_odb.h>
+@@ -2264,3 +2266,50 @@ int PCB_EXPORT_JOBS::JobExportRender( JOB* aJob )
+         return CLI::EXIT_CODES::ERR_UNKNOWN;
+     }
+ }
++
++
++int PCB_EXPORT_JOBS::JobExportIdf( JOB* aJob )
++{
++    JOB_EXPORT_PCB_IDF* job = dynamic_cast<JOB_EXPORT_PCB_IDF*>( aJob );
++
++    if( job == nullptr )
++        return CLI::EXIT_CODES::ERR_UNKNOWN;
++
++    BOARD* brd = getBoard( job->m_filename );
++
++    if( !brd )
++        return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
++
++    if( job->GetConfiguredOutputPath().IsEmpty() )
++    {
++        wxFileName fn = brd->GetFileName();
++        fn.SetExt( FILEEXT::IdfV3BoardFileExtension );
++
++        job->SetWorkingOutputPath( fn.GetFullName() );
++    }
++
++    wxString outPath = resolveJobOutputPath( job, brd );
++
++    if( !PATHS::EnsurePathExists( outPath, true ) )
++    {
++        m_reporter->Report( _( "Failed to create output directory\n" ), RPT_SEVERITY_ERROR );
++        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
++    }
++
++    FILENAME_RESOLVER* resolver = PROJECT_PCB::Get3DFilenameResolver( brd->GetProject() );
++
++    if( !resolver )
++    {
++        m_reporter->Report( _( "Internal error\n" ), RPT_SEVERITY_ERROR );
++        return CLI::EXIT_CODES::ERR_UNKNOWN;
++    }
++
++    IDF_EXPORTER exporter( brd, resolver, job, m_reporter );
++
++    if( !exporter.Export( outPath ) )
++        return CLI::EXIT_CODES::ERR_UNKNOWN;
++
++    m_reporter->Report( _( "Successfully created IDFv3 files\n" ), RPT_SEVERITY_INFO );
++
++    return CLI::EXIT_CODES::SUCCESS;
++}
+diff --git a/pcbnew/pcb_export_jobs.h b/pcbnew/pcb_export_jobs.h
+index 0b16f725c68a321cb8477352ddddfb1512085de7..1769e7d832c432ae4122bfa8d68d56b1903c30b0 100644
+--- a/pcbnew/pcb_export_jobs.h
++++ b/pcbnew/pcb_export_jobs.h
+@@ -66,6 +66,7 @@ public:
+     int JobExportStats( JOB* aJob );
+     int JobExportStackup( JOB* aJob );
+     int JobExportHyperlynx( JOB* aJob );
++    int JobExportIdf( JOB* aJob );
+     int JobExportRender( JOB* aJob );
+     int JobExportStep( JOB* aJob ); // (exporters/step/pcb_export_jobs_3d.cpp)
+ 
+diff --git a/pcbnew/pcbnew_jobs_handler.cpp b/pcbnew/pcbnew_jobs_handler.cpp
+index eff68afbb1690c994e52caf944c195b1102feb24..0c0671d32b965390d4160bf03a6b2a0bc63266eb 100644
+--- a/pcbnew/pcbnew_jobs_handler.cpp
++++ b/pcbnew/pcbnew_jobs_handler.cpp
+@@ -109,7 +109,6 @@
+ #include <pad.h>
+ #include <pcb_marker.h>
+ #include <project/project_file.h>
+-#include <exporters/export_idf.h>
+ #include <exporters/export_gencad_writer.h>
+ #include <exporters/export_hyperlynx.h>
+ #include <exporters/export_d356.h>
+@@ -1332,48 +1331,7 @@ int PCBNEW_JOBS_HANDLER::JobExportIpcD356( JOB* aJob )
+ 
+ int PCBNEW_JOBS_HANDLER::JobExportIdf( JOB* aJob )
+ {
+-    JOB_EXPORT_PCB_IDF* job = dynamic_cast<JOB_EXPORT_PCB_IDF*>( aJob );
+-
+-    if( job == nullptr )
+-        return CLI::EXIT_CODES::ERR_UNKNOWN;
+-
+-    BOARD* brd = getBoard( job->m_filename );
+-
+-    if( !brd )
+-        return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
+-
+-    if( job->GetConfiguredOutputPath().IsEmpty() )
+-    {
+-        wxFileName fn = brd->GetFileName();
+-        fn.SetExt( FILEEXT::IdfV3BoardFileExtension );
+-
+-        job->SetWorkingOutputPath( fn.GetFullName() );
+-    }
+-
+-    wxString outPath = resolveJobOutputPath( job, brd );
+-
+-    if( !PATHS::EnsurePathExists( outPath, true ) )
+-    {
+-        m_reporter->Report( _( "Failed to create output directory\n" ), RPT_SEVERITY_ERROR );
+-        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
+-    }
+-
+-    FILENAME_RESOLVER* resolver = PROJECT_PCB::Get3DFilenameResolver( brd->GetProject() );
+-
+-    if( !resolver )
+-    {
+-        m_reporter->Report( _( "Internal error\n" ), RPT_SEVERITY_ERROR );
+-        return CLI::EXIT_CODES::ERR_UNKNOWN;
+-    }
+-
+-    IDF_EXPORTER exporter( brd, resolver, job, m_reporter );
+-
+-    if( !exporter.Export( outPath ) )
+-        return CLI::EXIT_CODES::ERR_UNKNOWN;
+-
+-    m_reporter->Report( _( "Successfully created IDFv3 files\n" ), RPT_SEVERITY_INFO );
+-
+-    return CLI::EXIT_CODES::SUCCESS;
++    return exportJobs().JobExportIdf( aJob );
+ }
+ 
+ 

@@ -304,6 +304,8 @@ export class CollabSession {
   private pingAt = 0;
   /** This client's presence as last sent, to restore it after a reconnect. */
   private readonly myPresence: PresenceState = {};
+  /** What preview() changed on this copy. */
+  private previewed: CapturedOp[] = [];
   /** What changed in it and hasn't gone out yet. */
   private presenceDue: PresenceState | null = null;
   private presenceSentAt = -Infinity;
@@ -729,6 +731,40 @@ export class CollabSession {
       for (const m of deferred) await this.handle(m);
       return r;
     });
+  }
+
+  /**
+   * An edit that a dialog shows on the board while it is open: only this copy has it until endPreview(). Another one
+   * takes its place. Meanwhile the server's edits wait, as during a drag.
+   */
+  preview<R extends EditResult>(fn: () => Promise<R>): Promise<R> {
+    return this.run(async () => {
+      this.dragging = true;
+      const was = this.previewed;
+      this.previewed = [];
+      if (was.length) await this.dropPreview(was);
+      const r = await fn();
+      if (r.ok) this.previewed = r.ops;
+      return r;
+    });
+  }
+
+  /** The preview becomes an edit (@a keep), or goes away. */
+  endPreview(keep: boolean) {
+    return this.endDrag(async (): Promise<EditResult | Record<string, never>> => {
+      const ops = this.previewed;
+      this.previewed = [];
+      if (keep) return { ok: true, ops };
+      if (ops.length) await this.dropPreview(ops);
+      return {};
+    });
+  }
+
+  private async dropPreview(ops: CapturedOp[]) {
+    const r = await this.takeBack(ops);
+    if (r.ok) return;
+    this.note(`a preview could not be taken back: ${r.error}`);
+    this.onNotice?.("The preview could not be removed from the board. Reload the page: nothing of it was saved.");
   }
 
   undo() {

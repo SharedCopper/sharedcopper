@@ -140,6 +140,8 @@ step board-reannotate-smoke bash "$S/board-reannotate/smoke.sh"
 step board-reannotate bash "$S/board-reannotate-test.sh" cairo webgpu
 step board-append-smoke bash "$S/board-append/smoke.sh"
 step board-append bash "$S/board-append-test.sh" cairo webgpu
+step repeat-layout-smoke bash "$S/repeat-layout/smoke.sh"
+step repeat-layout bash "$S/repeat-layout-test.sh" cairo webgpu
 step layer-pairs-smoke bash "$S/layer-pairs/smoke.sh"
 step layer-pairs bash "$S/layer-pairs-test.sh" cairo webgpu
 step net-colors-smoke bash "$S/net-colors/smoke.sh"
