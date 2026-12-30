@@ -164,7 +164,7 @@ r = J(core.zoneDrawClick(A, mx, my, 0));
 check("refill: second zone drawn", r.ok && r.ops?.length === 1, r);
 const Z2 = r.kiid;
 t = performance.now();
-let rf = J(core.zoneRefillStale(A, JSON.stringify(r.ops), JSON.stringify([Z2])));
+let rf = J(core.zoneRefillStale(A, JSON.stringify(r.ops), JSON.stringify({ except: [Z2] })));
 out.timings.refillMs = performance.now() - t;
 check("refill: the overlapped zones, not the new one", rf.ok && rf.refilled >= 1 && !rf.ops.some((o) => o.kiid === Z2 && o.kind === "modify"), rf);
 check(
@@ -187,7 +187,7 @@ const expected = allZones
   .map((z) => z.kiid)
   .sort();
 const del = J(core.editDelete(A, JSON.stringify([Z2])));
-rf = J(core.zoneRefillStale(A, JSON.stringify(del.ops), "[]"));
+rf = J(core.zoneRefillStale(A, JSON.stringify(del.ops), "{}"));
 check(
   "refill: deleting a zone refills the zone under it",
   rf.ok && rf.refilled >= 1 && rf.ops.some((o) => o.kiid === Z2 && o.kind === "remove") && rf.ops.some((o) => o.kiid === Z && o.kind === "modify"),
@@ -245,7 +245,7 @@ const drawOutline = (settings, pts) => {
   check("rule area: added, no net, not filled, its keepouts", c.ok && c.ops?.length === 1 && c.ops[0].kind === "add" && rule?.settings.ruleArea === true &&
     rule.settings.net === "" && !rule.filled && Object.entries(keepout).every(([k, v]) => rule.settings.keepout[k] === v),
     { ok: c.ok, error: c.error, settings: rule?.settings, filled: rule?.filled });
-  const rf2 = J(core.zoneRefillStale(A, JSON.stringify(c.ops ?? []), JSON.stringify([c.kiid])));
+  const rf2 = J(core.zoneRefillStale(A, JSON.stringify(c.ops ?? []), JSON.stringify({ except: [c.kiid] })));
   check("rule area: the zone it meets is refilled with it", rf2.ok && rf2.ops.some((o) => o.kiid === Z && o.kind === "modify") && rf2.ops.some((o) => o.kiid === c.kiid && o.kind === "add"),
     { ok: rf2.ok, refilled: rf2.refilled, ops: rf2.ops?.map((o) => `${o.kind} ${o.type}`) });
   share("rule area", rf2.ops ?? []);

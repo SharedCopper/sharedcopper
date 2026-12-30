@@ -161,7 +161,7 @@ for (const name of ["pic_programmer", "complex_hierarchy"]) {
 
   // Another copy takes the change with the refilled zones: the same board, and the same connections
   const unrouted = (x) => J(core.listRatsnest(x)).length;
-  const filled = J(core.zoneRefillStale(h, S(s.ops), "[]"));
+  const filled = J(core.zoneRefillStale(h, S(s.ops), "{}"));
   core.collabApply(peer, S(filled.ops.map((o) => ({ kind: o.kind, kiid: o.kiid, state: o.after }))), false);
   const text = (x) => Buffer.from(core.collabSave(x)).toString("utf8");
   const counts = [unrouted(h), unrouted(peer), unrouted(read(core.collabSave(h), `${name}-read`))];
