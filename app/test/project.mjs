@@ -856,6 +856,7 @@ try {
     const EDITS = `Board Setup…,Page Settings…,${INSPECT},Edit Track & Via Properties…,Edit Teardrops…,Cleanup Tracks & Vias…,Edit Text and Graphics Properties…,Reannotate by Position…,Generate Placement Rule Areas…,Repeat Layout…,Fabrication Outputs…,Export 3D…`;
     const MCAD = "Link MCAD tool…";
     const LIBRARIES = "Manage Symbol Libraries…,Manage Footprint Libraries…,Manage Design Block Libraries…,Symbol Library Browser,Footprint Library Browser";
+    const AREAS = "Reserve an Area,Reserve Around Selection";
     const SHARE = "Share & access…,Repository settings";
     const projectMenu = await menuLabels(p);
     await p.keyboard.press("Escape");
@@ -901,7 +902,7 @@ try {
     await b.ctx.close();
     step({
       name: "P20 editor menu (Board Setup…, the inspection tools, the bulk edits, Fabrication Outputs… and Export 3D… first): Delete project… on a project, Delete board… (dialog, Esc) with a second page open: both pages say so, with a link back",
-      ok: projectMenu.join() === `${EDITS},${MCAD},${LIBRARIES},Share & access…,Project Files,Repository settings,Update Files…,Make a Copy,Delete project…` && projectMenuClosed && boardMenu.join() === `${EDITS},${MCAD},${SHARE},Download Project File,Add a Schematic…,Make a Copy,Delete board…` &&
+      ok: projectMenu.join() === `${EDITS},${MCAD},${LIBRARIES},${AREAS},Share & access…,Project Files,Repository settings,Update Files…,Make a Copy,Delete project…` && projectMenuClosed && boardMenu.join() === `${EDITS},${MCAD},${AREAS},${SHARE},Download Project File,Add a Schematic…,Make a Copy,Delete board…` &&
         asked?.open && asked.title === "Delete board" && asked.ok === "Delete board" &&
         asked.text === 'Delete "Menu board"? This removes it for everyone.' && asked.focused === "Cancel" &&
         escaped.dialog?.open === false && escaped.still === 200 && s.status === 200 && s.dialogAfter?.open === false &&
