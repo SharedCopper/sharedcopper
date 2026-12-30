@@ -20,7 +20,7 @@ import type { PresenceState } from "../collab/protocol";
 import { CollabSession, DocumentDeletedError } from "../collab/session";
 import { followViewOnly } from "../collab/view-only";
 import { startCore } from "../core-start";
-import { $, failed, join, showPeople, status } from "../doc-page";
+import { $, failed, join, people, showConnection, status } from "../doc-page";
 import { LibraryHistory } from "../library/history";
 import { ToolBar } from "../collab/tool-bar";
 import { LoadingScreen } from "../loading";
@@ -271,7 +271,17 @@ async function open() {
   });
   pointer.onRefresh = () => touchBar.refresh();
   const overlay = new Overlay(host, view, session);
-  view.onView = () => overlay.draw();
+  const following = people(session, {
+    viewport: () => (view.drawing ? view.viewport() : null),
+    setViewport: async (vp) => {
+      view.showViewport(vp);
+      await new Promise(requestAnimationFrame);
+    },
+  });
+  view.onView = () => {
+    overlay.draw();
+    following.viewChanged();
+  };
   const accent = () => getComputedStyle(document.documentElement).getPropertyValue("--accent").trim();
   overlay.painters.push((ctx) => tools.paint(ctx, accent(), themes.resolved.schematic === "light"));
   const themed = () => (stage.dataset.theme = themes.resolved.schematic);
@@ -593,7 +603,7 @@ async function open() {
   });
   let seen = "";
   const follow = () => {
-    showPeople(session);
+    showConnection(session);
     undo.disabled = !session.canUndo;
     redo.disabled = !session.canRedo;
     overlay.draw();

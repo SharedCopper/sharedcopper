@@ -17,7 +17,8 @@ import { Overlay } from "../collab/overlay";
 import { CollabSession, DocumentDeletedError } from "../collab/session";
 import { followViewOnly } from "../collab/view-only";
 import { savedRenderer, startCore } from "../core-start";
-import { $, failed, join, showPeople, status } from "../doc-page";
+import { $, failed, join, people, showConnection, status } from "../doc-page";
+import type { Follow } from "../collab/follow";
 import { LoadingScreen } from "../loading";
 import { api, h } from "../pages/ui";
 import { libraryOrg, libraryPagesOf, PageLibraries, userLibrariesChanged, type LibraryAt } from "../libraries";
@@ -209,13 +210,17 @@ async function openLibrary<Row extends PartRow>(lib: LibraryPage<Row>, own: Retu
   const themed = () => (stage.dataset.theme = lib.theme(themes.resolved));
   themed();
   let overlay: Overlay | null = null;
+  let follow: Follow | null = null;
   const { kind } = lib;
   const view = await BoardView.attach(
     client,
     $("canvas"),
     opened.board,
     {
-      onViewChange: () => overlay?.draw(),
+      onViewChange: () => {
+        overlay?.draw();
+        follow?.viewChanged();
+      },
       onRenderer: (r) => ($("renderer-status").textContent = r.renderer === "webgpu" ? "WebGPU" : "Cairo"),
     },
     savedRenderer(),
@@ -268,6 +273,7 @@ async function openLibrary<Row extends PartRow>(lib: LibraryPage<Row>, own: Retu
       else url.searchParams.delete(lib.param);
       history.replaceState(null, "", url);
       overlay?.draw();
+      follow?.viewChanged();
       const at = partAt();
       designs.show(row && at && { kind: lib.pages === "symbols" ? "symbol" : "footprint", at, name: row.name });
     },
@@ -298,12 +304,18 @@ async function openLibrary<Row extends PartRow>(lib: LibraryPage<Row>, own: Retu
   if (session) {
     const s = session;
     followViewOnly(s, () => {});
-    const people = () => {
-      showPeople(s);
+    const changed = () => {
+      showConnection(s);
       over.draw();
     };
-    s.onChange(people);
-    people();
+    s.onChange(changed);
+    changed();
+    follow = people(s, {
+      viewport: () => view.viewport(),
+      setViewport: (vp) => view.showViewport(vp),
+      sheet: () => ({ sheet: editor.current?.kiid ?? "", drawing: kind.drawing }),
+      showSheet: (part, drawing) => editor.showPart(part, drawing),
+    });
     const box = $<HTMLDetailsElement>("history");
     box.hidden = false;
     if ("path" in found) {

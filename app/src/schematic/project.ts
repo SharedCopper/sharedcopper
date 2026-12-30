@@ -54,7 +54,8 @@ import { isDrawingSheet, isLibraryFile, isModelFile } from "../project-files";
 import { offerPlaced, openedFrom } from "../placed";
 import { SymbolChooser, SymbolLibrary } from "./symbol-chooser";
 import { symbolsPlaced } from "./symbols-placed";
-import { describeHit, SchematicPane, type Viewport } from "./pane";
+import { describeHit, SchematicPane } from "./pane";
+import type { Viewport } from "../view";
 
 /** A project as the server lists it (server/src/projects.ts ProjectMeta). */
 export interface ProjectInfo {
@@ -125,6 +126,8 @@ export async function openProject(opts: {
   onRenderer(info: RendererInfo): void;
   /** An import changed the project's own 3D models. */
   onModelFiles?(): void;
+  /** The canvas moved, or another sheet is shown. */
+  onViewChange?(): void;
   /** The project's drawing sheets (null: this page is outside a repo). */
   projectSheets(): ProjectSheets | null;
   /** The sheet the page's link names (its path or its file), or null. */
@@ -239,11 +242,13 @@ export async function openProject(opts: {
         patch({ sheet: sheet.path });
         presence({ selection: [], boxes: [], drag: null, cursor: null });
         overlay?.draw();
+        opts.onViewChange?.();
         opts.status(`Sheet ${pane.sheetLabel(sheet)} (page ${sheet.page})`);
       },
       onViewChange: () => {
         saveViewport();
         overlay?.draw();
+        opts.onViewChange?.();
       },
       onSelection: (r) => {
         presence({ selection: r.selection, boxes: r.boxes ?? [] });

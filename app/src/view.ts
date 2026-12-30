@@ -35,6 +35,13 @@ const IDENTITY: Affine = { s: 1, tx: 0, ty: 0 };
  */
 let cameraSeq = 0;
 
+/** What a canvas shows: its middle, and its zoom. */
+export interface Viewport {
+  cx: number;
+  cy: number;
+  nmPerCssPixel: number;
+}
+
 export interface ViewCallbacks {
   onFrame?(frame: FrameEvent): void;
   onPick?(item: HitItem | null, highlightedNet: number): void;
@@ -297,6 +304,21 @@ export class BoardView {
     } finally {
       off();
     }
+  }
+
+  /** The view's middle (nm) and zoom, as the view state keeps it. */
+  viewport(): Viewport | null {
+    const r = this.host.getBoundingClientRect();
+    const c = this.worldAt(r.width / 2, r.height / 2);
+    const k = this.cssPerNm();
+    if (!c || !k) return null;
+    return { cx: Math.round(c.x), cy: Math.round(c.y), nmPerCssPixel: 1 / k };
+  }
+
+  async showViewport({ cx, cy, nmPerCssPixel }: Viewport) {
+    const r = this.host.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    await this.setViewport(cx - (r.width / 2) * nmPerCssPixel, cy - (r.height / 2) * nmPerCssPixel, nmPerCssPixel);
   }
 
   /**

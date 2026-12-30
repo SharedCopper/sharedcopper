@@ -3,10 +3,10 @@
 // What the pages of one file of a project share (the library editors', library/main.ts, and the drawing sheet editor's,
 // sheet/main.ts): their toolbar's parts that follow the session, and what is shown when the page can't go on.
 
+import { Follow, type FollowPlace } from "./collab/follow";
 import { plural } from "./collab/history-panel";
 import type { CollabSession } from "./collab/session";
 import type { LoadingScreen } from "./loading";
-import { h } from "./pages/ui";
 import { tapText } from "./fingers";
 
 export const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -23,19 +23,26 @@ export function failed(loading: LoadingScreen, text: string) {
   document.body.classList.add("lib-failed");
 }
 
-/** Everyone here: this page's user first. */
-export function showPeople(session: CollabSession) {
+/** Everyone here, and following one of them. */
+export function people(session: CollabSession, canvas: Omit<FollowPlace, "id" | "session" | "host">) {
   $("presence-pill").hidden = false;
+  const follow = new Follow({
+    me: session,
+    avatars: $("peers-avatars"),
+    stages: $("canvas"),
+    shows: () => true,
+    active: () => "doc",
+    reveal: () => {},
+    gone: (name) => status(`${name} left`),
+  });
+  follow.add({ id: "doc", session, host: $("canvas"), ...canvas });
+  return follow;
+}
+
+/** The toolbar's word on the connection and on what isn't saved. */
+export function showConnection(session: CollabSession) {
   $("conn-dot").classList.toggle("live", session.connected);
   $("conn-dot").classList.toggle("offline", !session.connected);
-  const all = [{ name: `${session.name} (you)`, color: session.color }, ...session.peers.values()];
-  $("peers-avatars").replaceChildren(
-    ...all.slice(0, 5).map((p) => {
-      const a = h("span", { className: "peer-avatar", role: "img", "aria-label": p.name, text: (p.name.trim()[0] || "?").toUpperCase() });
-      a.style.background = p.color;
-      return a;
-    }),
-  );
   const { pendingCount: n } = session;
   $("sync").textContent = session.ended ? "" : !session.connected ? `Reconnecting…${n ? ` ${plural(n, "change")} waiting` : ""}` : n ? "Saving…" : "Saved";
 }

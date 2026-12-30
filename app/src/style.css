@@ -236,6 +236,82 @@ a.brand {
   line-height: 1;
 }
 
+button.peer-avatar {
+  padding: 0;
+  border: 0;
+  background-clip: border-box;
+}
+
+button.peer-avatar:hover:not(:disabled),
+button.peer-avatar[aria-pressed="true"] {
+  box-shadow: 0 0 0 1.5px var(--panel), 0 0 0 3px var(--text);
+}
+
+.peers-more {
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* A finger needs more to press */
+@media (pointer: coarse) {
+  .peer-avatar {
+    width: 26px;
+    height: 26px;
+    font-size: 12px;
+  }
+}
+
+/* Following somebody (collab/follow.ts): their color around the canvases, and who it is */
+.follow-frame {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  border: 2px solid var(--follow);
+  pointer-events: none;
+}
+
+.follow-frame[hidden] {
+  display: none;
+}
+
+.follow-chip {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100% - 24px);
+  padding: 3px 4px 4px 10px;
+  border-radius: 0 0 8px 8px;
+  background: var(--follow);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  pointer-events: auto;
+}
+
+.follow-chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.follow-stop {
+  padding: 3px;
+  border: 0;
+  background: none;
+  color: inherit;
+}
+
+.follow-stop:hover:not(:disabled) {
+  background: rgb(0 0 0 / 0.2);
+}
+
 /* ---- Buttons & Controls ---- */
 
 .button,

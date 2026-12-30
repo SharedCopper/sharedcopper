@@ -54,6 +54,7 @@ import { setFeedbackPage, type Box, type FeedbackSurface } from "./feedback/hook
 import { editorFeedbackButton } from "./feedback/button";
 import type { FeedbackPick } from "./feedback-types";
 import type { CollabSession } from "./collab/session";
+import { Follow } from "./collab/follow";
 import { loadMe } from "./pages/menu";
 import { fitToolbar } from "./toolbar-fit";
 import { attachTooltip, tooltipsOf } from "./tooltip";
@@ -1022,6 +1023,7 @@ async function showProject(info: ProjectInfo, user: string, board: BoardSide | n
     deleted: deletedNotice,
     describe: (text) => ($("pick").textContent = text),
     onModelFiles: () => pane3d?.filesChanged(),
+    onViewChange: () => follow?.viewChanged(),
     projectSheets,
     openSheet: params.get("sheet"),
     libraryEditor: { symbol: libraryPages("symbols", info.id), footprint: libraryPages("footprints", info.id) },
@@ -1040,6 +1042,26 @@ async function showProject(info: ProjectInfo, user: string, board: BoardSide | n
   }
   if (!board) loading?.finish("draw");
   if (themes.resolved.schematic !== appliedSchTheme) void syncViewerThemes();
+  const { pane, session } = project;
+  people(session).add({
+    id: "sch",
+    session,
+    host: $("sch-canvas"),
+    viewport: () => pane.viewport(),
+    setViewport: (vp) => pane.setViewport(vp),
+    sheet: () => ({ sheet: pane.current?.path }),
+    showSheet: (path) => pane.showSheet(path, { remember: false }),
+  });
+  if (!board) {
+    // (With a board, its session's render() keeps the dot)
+    const online = () => {
+      $("conn-dot").classList.toggle("live", session.connected);
+      $("conn-dot").classList.toggle("offline", !session.connected);
+    };
+    online();
+    session.onChange(online);
+    $("presence-pill").hidden = false;
+  }
   // (Board Setup's net classes and text variables are the schematic's too: its Apply updates both)
   if (board) boardSetup?.setSchematic(project.session);
   // (and the schematic follows the pins an autoroute swaps)
@@ -1093,6 +1115,21 @@ boardSelectionListeners.push((items) => {
   pane3d?.select(selected3d);
 });
 
+/** Who is here, and whose view this page follows: once a document is open. */
+let follow: Follow | null = null;
+const people = (session: CollabSession) =>
+  (follow ??= new Follow({
+    me: session,
+    avatars: $("peers-avatars"),
+    list: $("peers"),
+    stages: $("stages"),
+    shows: (id) => id !== "doc" && views.shows(id),
+    active: () => views.active,
+    reveal: (id) => id !== "doc" && views.set(id, false),
+    gone: (name) => status(`${name} left`),
+  }));
+views.onChange(() => follow?.viewChanged());
+
 /** The live board session, and the schematic too when the board belongs to a project. */
 async function startBoard(projectInfo: ProjectInfo | null) {
   collabMode = true;
@@ -1106,6 +1143,19 @@ async function startBoard(projectInfo: ProjectInfo | null) {
     },
     save: (state) => api.viewState.patch({ view3d: { ...api.viewState.state.view3d, ...state } }),
   };
+  const moved = viewHooks.onViewChange;
+  viewHooks.onViewChange = () => {
+    moved?.();
+    follow?.viewChanged();
+  };
+  people(api.session).add({
+    id: "board",
+    session: api.session,
+    host: stage,
+    viewport: () => api.view.viewport(),
+    setViewport: (vp) => api.view.showViewport(vp),
+  });
+  $("presence-pill").hidden = false;
   api.session.onChange(() => {
     pane3d?.changed();
     pane3d?.peersChanged();

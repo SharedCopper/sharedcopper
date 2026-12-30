@@ -472,6 +472,23 @@ Pin and gate swaps belong to the router's thread.
 - **A finger that stays on a button sees its name** (`attachTooltip()`), and then doesn't press it. The routing buttons have their names under them, as icons alone don't say enough there.
 - **Select More** makes a tap add to the selection or take away, as Ctrl+click does, until the selection is cleared or a tool starts.
 
+## B8: together
+
+### Steps
+
+- [x] a. Follow mode (`app/src/collab/follow.ts`, `app/test/follow.mjs`, gate step `follow`), in every editor
+- [ ] b. Offline: edits made offline survive a closed or crashed tab. (Edits made while the connection is down already wait in the page, and rebase when it's back: [collab-reconnect.md](collab-reconnect.md).)
+- [ ] c. Soft locks: a region or a selection that somebody works on
+- [ ] Guide (`docs/guide/together.md`, begun), Gemini review, the gate, merge
+
+### Decisions
+
+- **A click on somebody's circle follows them.** It ends the way it does in other tools for working together: by moving the view, a press on the canvas, or Esc. Selecting something on the panels doesn't end it.
+- **The follower sees all of what the other sees**, so a phone zooms out to hold a wide screen's view.
+- **A person is a page, not a session.** A project's page is on two documents (its board and its schematic), so each page has a random id that both presences carry.
+- **Two people who follow each other stand still.** Otherwise each view would grow to hold the other's, without end.
+- In the 3D view nobody is followed: the follower is told, and keeps the board.
+
 ## Findings
 
 - **Firefox has all the editors need** (isolation, shared memory, a canvas in a Worker, WebGPU): the library and drawing sheet tests pass in it (`--browser firefox`). Playwright's WebKit for Windows has no `OffscreenCanvas`, which Safari has, so it can't run the editors here; its WebKit for Linux, in the test image, does. The server sends COEP `require-corp`, so Safari's missing `credentialless` doesn't matter.

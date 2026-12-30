@@ -1590,28 +1590,6 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     connDot.classList.toggle("live", session.connected);
     connDot.classList.toggle("offline", !session.connected);
 
-    const allPeers = [{ name: `${name} (you)`, color: session.color, short: name }, ...[...session.peers.values()].map((p) => ({ ...p, short: p.name }))];
-    $("peers").replaceChildren(
-      ...allPeers.map((p) => {
-        const li = document.createElement("li");
-        const dot = document.createElement("span");
-        dot.className = "swatch";
-        dot.style.background = p.color;
-        li.append(dot, document.createTextNode(p.name));
-        return li;
-      }),
-    );
-    $("peers-avatars").replaceChildren(
-      ...allPeers.slice(0, 5).map((p) => {
-        const av = document.createElement("span");
-        av.className = "peer-avatar";
-        av.style.background = p.color;
-        av.textContent = (p.short.trim()[0] || "?").toUpperCase();
-        av.title = p.name;
-        return av;
-      }),
-    );
-
     const fj = session.fillJob;
     $("zone-job").textContent = !fj
       ? ""
@@ -1656,7 +1634,6 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
 
   // Reveal collaborative UI regions
   $("collab-tools").hidden = false;
-  $("presence-pill").hidden = false;
   $("route-panel").hidden = false;
   $("collab-panel").hidden = false;
   $("selection-panel").hidden = false;
@@ -2414,17 +2391,12 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   page.setRendererListener((r) => viewState.patch({ renderer: r }));
   if (saved.polar) page.coords.setPolar(true);
   if (saved.viewport) {
-    const { cx, cy, nmPerCssPixel } = saved.viewport;
-    const r = page.stage.getBoundingClientRect();
-    await view.setViewport(cx - (r.width / 2) * nmPerCssPixel, cy - (r.height / 2) * nmPerCssPixel, nmPerCssPixel);
+    await view.showViewport(saved.viewport);
   }
   // The viewport: its centre and zoom, saved as the view settles
   const saveViewport = () => {
-    const r = page.stage.getBoundingClientRect();
-    const c = view.worldAt(r.width / 2, r.height / 2);
-    const k = view.cssPerNm();
-    if (!c || !k) return;
-    const vp = { cx: Math.round(c.x), cy: Math.round(c.y), nmPerCssPixel: 1 / k };
+    const vp = view.viewport();
+    if (!vp) return;
     const old = viewState.state.viewport;
     if (old && old.cx === vp.cx && old.cy === vp.cy && Math.abs(old.nmPerCssPixel - vp.nmPerCssPixel) < 1e-9) return;
     viewState.patch({ viewport: vp });

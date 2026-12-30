@@ -46,6 +46,8 @@ export interface PartKind<Row extends PartRow> {
   goWith(row: Row, rows: Row[]): Row[];
   /** Which drawing of the part is on the canvas, where it has several (PresenceState.drawing). */
   readonly drawing: string;
+  /** Show another drawing of the part on the canvas. */
+  showDrawing?(drawing: string): Promise<void>;
   /** A short note beside its name in the list, or "". */
   tag(row: Row): string;
   /** What else its panel can do with it; an action that edits is only for a library that can be edited. */
@@ -309,6 +311,17 @@ export class LibraryEditor<Row extends PartRow> {
     this.renderShown();
     this.presence({ cursor: null, selection: [], boxes: [], drag: null });
     this.d.onShow(row);
+  }
+
+  /** Show a part by its KIID, and which of its drawings: somebody else's (follow.ts). */
+  async showPart(kiid: string, drawing?: string) {
+    const row = this.rows.find((r) => r.kiid === kiid);
+    if (!row) throw new Error(`no ${this.d.kind.noun} ${kiid}`);
+    await this.show(row);
+    if (!drawing || drawing === this.d.kind.drawing || !this.d.kind.showDrawing) return;
+    await this.d.kind.showDrawing(drawing);
+    this.shownKey = "";
+    this.renderShown();
   }
 
   private renderShown() {

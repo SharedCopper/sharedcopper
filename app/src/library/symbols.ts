@@ -55,6 +55,11 @@ export class SymbolKind implements PartKind<LibSymbolRow> {
     return `${this.shown.unit}/${this.shown.bodyStyle}`;
   }
 
+  showDrawing(drawing: string) {
+    const [unit, bodyStyle] = drawing.split("/").map(Number);
+    return this.view({ ...this.shown, unit, bodyStyle });
+  }
+
   bar(row: LibSymbolRow | null) {
     if (!row) return [];
     // (Someone may have taken away the unit shown)

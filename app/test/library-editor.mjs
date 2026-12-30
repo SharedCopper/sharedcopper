@@ -266,7 +266,7 @@ try {
       opened: opened === "TwoStyles",
       seen,
       moved,
-      people: people.join() === "Bob (you),Alice",
+      people: people.join() === "Bob (you),Follow Alice",
       converged: await converge([alice, bob]),
     }, { opened, people });
   }

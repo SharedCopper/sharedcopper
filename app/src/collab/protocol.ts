@@ -64,6 +64,14 @@ export interface Peer {
 }
 
 export interface PresenceState {
+  /** The page it is (a random id): a project's page is on its board and on its schematic, and is one person. */
+  tab?: string;
+  /** Which canvas they work on. */
+  on?: "board" | "sch" | "3d" | "doc";
+  /** What this document's canvas shows: its middle and size, nm; null while it isn't shown. */
+  view?: { x: number; y: number; w: number; h: number } | null;
+  /** The page (tab) whose view theirs follows (follow.ts). */
+  follows?: string | null;
   /** A schematic: the sheet (KIID path) the rest is on. A library: the part (its KIID). */
   sheet?: string;
   /** A symbol library: which unit and body style of the symbol ("1/1"). */
@@ -75,11 +83,11 @@ export interface PresenceState {
   boxes?: [number, number, number, number][];
   /** A drag in progress: the dragged items' bounding box at the start and the offset so far, nm. */
   drag?: { kiids: string[]; bbox: [number, number, number, number]; dx: number; dy: number } | null;
-  /** A route or router drag in progress: the router's preview (heads and shoved items), nm. */
   /** A zone outline being drawn: corners so far plus the leader to the pointer, nm. */
   polygon?: { layerName: string; points: [number, number][]; leader: [number, number][] } | null;
   /** A graphic shape being drawn (pcbnew's drawing tools): its outline as polylines, nm. */
   shape?: { layerName: string; lines: [number, number][][] } | null;
+  /** A route or router drag in progress: the router's preview (heads and shoved items), nm. */
   route?: {
     net: string;
     layerName: string;

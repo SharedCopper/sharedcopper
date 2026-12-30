@@ -12,7 +12,7 @@
 import type { CoreClient } from "../client";
 import type { CollabSession } from "../collab/session";
 import type { CanvasTheme, Renderer, SchDrawResult, SchHit, SchSelectionResult, SheetInfo, SymbolPlace } from "../protocol";
-import { BoardView, type RendererInfo, type ToolHandler } from "../view";
+import { BoardView, type RendererInfo, type ToolHandler, type Viewport } from "../view";
 import { ToolPointer } from "../pointers/pointer";
 import { schematicPointer } from "../pointers/when";
 import type { ThemeController } from "../theme";
@@ -21,12 +21,6 @@ import { SchematicTools } from "./tools";
 import { tapText } from "../fingers";
 
 type Point = { x: number; y: number };
-
-export interface Viewport {
-  cx: number;
-  cy: number;
-  nmPerCssPixel: number;
-}
 
 export interface SchematicPaneEvents {
   /** The user picked a symbol (by its reference, unit letter left out), or nothing ([]). */
@@ -281,18 +275,12 @@ export class SchematicPane {
   }
 
   async setViewport(vp: Viewport) {
-    const r = this.canvasHost.getBoundingClientRect();
-    if (!r.width || !r.height) return;
-    await this.view.setViewport(vp.cx - (r.width / 2) * vp.nmPerCssPixel, vp.cy - (r.height / 2) * vp.nmPerCssPixel, vp.nmPerCssPixel);
+    await this.view.showViewport(vp);
   }
 
   /** The view's centre (nm) and zoom, as the view state keeps it. */
   viewport(): Viewport | null {
-    const r = this.canvasHost.getBoundingClientRect();
-    const c = this.view?.worldAt(r.width / 2, r.height / 2);
-    const k = this.view?.cssPerNm();
-    if (!c || !k) return null;
-    return { cx: Math.round(c.x), cy: Math.round(c.y), nmPerCssPixel: 1 / k };
+    return this.view?.viewport() ?? null;
   }
 
   async leaveSheet() {

@@ -6,6 +6,7 @@
 
 import { edgePan } from "../auto-pan";
 import type { SheetDrawing, SheetDrawnItem } from "../protocol";
+import type { Viewport } from "../view";
 import { TouchGestures, type TouchDrag } from "../touch";
 import { inside, type Box, type Point } from "./geometry";
 
@@ -124,6 +125,20 @@ export class SheetView {
   middle(): Point {
     const { w, h } = this.size();
     return { x: (w / 2 - this.tx) / this.k, y: (h / 2 - this.ty) / this.k };
+  }
+
+  /** The view's middle (nm) and zoom, as the other editors' views have it. */
+  viewport(): Viewport {
+    const m = this.middle();
+    return { cx: Math.round(m.x * NM), cy: Math.round(m.y * NM), nmPerCssPixel: NM / this.k };
+  }
+
+  showViewport({ cx, cy, nmPerCssPixel }: Viewport) {
+    const { w, h } = this.size();
+    this.k = Math.max(MIN_SCALE, Math.min(MAX_SCALE, NM / nmPerCssPixel));
+    this.tx = w / 2 - (cx / NM) * this.k;
+    this.ty = h / 2 - (cy / NM) * this.k;
+    this.apply();
   }
 
   /** @a box: mm; the page without it. */
