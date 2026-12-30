@@ -821,6 +821,8 @@ export class SymbolTools implements ToolHandler {
       this.noteTool();
     }
     this.d.onSelection(r);
+    // (The press's selection can come after the drag's first moves: what the others see goes on)
+    if (this.moving && !this.moving.ending && this.moving.kind !== "fixed" && this.pointer) this.d.onMoving(this.moving.from, this.pointer);
   }
 
   /** KiCad's context menu, on the selection or what is at @a world. */

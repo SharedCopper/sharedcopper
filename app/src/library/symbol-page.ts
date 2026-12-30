@@ -116,6 +116,7 @@ function symbolTools(kind: SymbolKind, { client, editor, view, session, stage, t
     onPointer: (w) => editor.presence({ cursor: { x: Math.round(w.x), y: Math.round(w.y) } }),
     onMoving: (from, to) => {
       const boxes = tools.boxes;
+      if (dragBox?.kiids.join() !== tools.selection.join()) dragBox = null;
       if (!dragBox && boxes.length) {
         const x = Math.min(...boxes.map((b) => b[0]));
         const y = Math.min(...boxes.map((b) => b[1]));
