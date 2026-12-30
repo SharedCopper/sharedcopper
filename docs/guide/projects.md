@@ -48,6 +48,10 @@ project's libraries, settings, and 3D models, and the repository's other files, 
 original's history, members, and mirror aren't copied. A copy of a private repository is private, and a copy of a public
 one gets the visibility your organization gives new repositories.
 
+To copy the project as it was, open **History**, and choose **Make a copy from this version** from a version's `⋯` menu.
+The copy has the schematic, the board, the libraries, and the settings as they were when that version was made. The
+repository's other files are copied as they are now.
+
 With a new name, the project's files are renamed as KiCad's **File → Save As…** renames them. Its libraries keep
 their names, so nothing that uses them breaks. Libraries that belong to the original's organization aren't copied: the
 symbols and footprints already in the design stay as they are, but a copy in another organization can't place new ones

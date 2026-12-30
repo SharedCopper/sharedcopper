@@ -6,7 +6,7 @@
 // new repo in one of the user's orgs or folders (chips; ?org=<slug>[&folder=<path>] picks it), starting from an
 // empty KiCad project (?start=empty picks it) or an upload: a board or a whole KiCad project (a folder, or its zip),
 // or another tool's design (converted to KiCad in this browser or on the server). ?copy=<a repo's path> (Make a Copy, in
-// the editor's menu) starts from that repo as it is now.
+// the editor's menu) starts from that repo as it is now, or as it was at a version (&at=schematic:12, from History).
 
 // (First: the feedback dialog's recent errors start here)
 import "./feedback/errors";
@@ -714,6 +714,8 @@ const STARTS: { value: Start; label: string }[] = [
 const copyPath = newRepoPage ? new URLSearchParams(location.search).get("copy") : null;
 /** The repo to copy, once its record is here. */
 let copyOf: { repo: RepoInfo; name: string; title: string; board: boolean } | null = null;
+/** &at=schematic:12 or board:8: the copy is of the project as it was when that version was made. */
+const copyAt = ((at) => at && { doc: at[1] as "schematic" | "board", seq: Number(at[2]) })(/^(schematic|board):(\d+)$/.exec(new URLSearchParams(location.search).get("at") ?? ""));
 if (copyPath) STARTS.unshift({ value: "copy", label: "Copy" });
 let start: Start = copyPath ? "copy" : (STARTS.find((s) => s.value === new URLSearchParams(location.search).get("start"))?.value ?? "upload");
 const nameInput = $<HTMLInputElement>("name");
@@ -1013,6 +1015,25 @@ function suggestCopyName() {
   nameInput.value = suggested = into === [repo.org, repo.folder].filter(Boolean).join("/") ? `${name}-copy` : name;
 }
 
+/** GET .../history/<seq>/project: the versions a project's documents had when one of them was made. */
+interface ProjectVersions {
+  doc: "schematic" | "board";
+  seq: number;
+  at: number;
+  name?: string;
+  schematic: number | null;
+  board: number | null;
+}
+
+/** "on 2026-12-29 at 2:41 PM PST: the schematic at version 12 (Rev A) and the board at version 8" */
+function versionText(v: ProjectVersions) {
+  const of = (doc: "schematic" | "board") => (v[doc] === null ? [] : [`the ${doc} at version ${v[doc]}${doc === v.doc && v.name ? ` (${v.name})` : ""}`]);
+  const time = new Date(v.at);
+  const date = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit" }).format(time);
+  const clock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit", hour12: true, timeZoneName: "short" }).format(time);
+  return `on ${date} at ${clock}: ${[...of("schematic"), ...of("board")].join(" and ")}`;
+}
+
 /** Look up the repo ?copy= names, and say what a copy of it has. */
 async function loadCopy(path: string) {
   const about = $("copy-about");
@@ -1026,9 +1047,23 @@ async function loadCopy(path: string) {
     return;
   }
   const board = !repo.projects.length;
+  let when: string | null = null;
+  if (copyAt) {
+    const doc = copyAt.doc === "board" ? `boards/${encodeURIComponent(board ? of.id : (repo.projects[0].board ?? ""))}` : `projects/${encodeURIComponent(of.id)}/schematic`;
+    const then = await fetch(`/api/${doc}/history/${copyAt.seq}/project`);
+    if (!then.ok) {
+      if (then.status !== 404) throw new Error(`HTTP ${then.status}`);
+      about.replaceChildren(h("p", { className: "error", role: "alert", text: "The version to copy isn't there." }));
+      return;
+    }
+    when = versionText((await then.json()) as ProjectVersions);
+  }
   copyOf = { repo, name: of.name, title: of.title ?? "", board };
+  const from = h("a", { href: repo.url, text: repo.path });
   about.replaceChildren(
-    h("p", {}, "Copies ", h("a", { href: repo.url, text: repo.path }), board ? " as it is now. Its history stays with the original." : " as it is now, with its libraries and any other files in the repository. Its history stays with the original."),
+    when
+      ? h("p", {}, "Copies ", from, ` as it was ${when}. ${board ? "" : "Any other files in the repository are copied as they are now. "}Its history stays with the original.`)
+      : h("p", {}, "Copies ", from, board ? " as it is now. Its history stays with the original." : " as it is now, with its libraries and any other files in the repository. Its history stays with the original."),
     ...(repo.visibility === "private" ? [h("p", { className: "muted small", text: "The original is private, so the copy is private too." })] : []),
   );
   if (start !== "copy") return;
@@ -1047,7 +1082,7 @@ async function createProject(org: string, folder: string[]) {
     const res = await fetch("/api/projects", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ name: nameInput.value.trim(), title: titleInput.value, org, folder: folder.join("/"), template: start === "template" ? templates.chosen!.id : undefined, copy }),
+      body: JSON.stringify({ name: nameInput.value.trim(), title: titleInput.value, org, folder: folder.join("/"), template: start === "template" ? templates.chosen!.id : undefined, copy, at: copy && copyAt ? copyAt : undefined }),
     });
     const body = (await res.json()) as { url?: string; error?: string };
     if (!res.ok || !body.url) throw new Error(body.error ?? `HTTP ${res.status}`);

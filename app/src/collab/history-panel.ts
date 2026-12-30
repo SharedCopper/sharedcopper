@@ -111,6 +111,8 @@ export interface HistoryDeps {
   setReadOnly(on: boolean): void;
   /** Open the panel (it may be collapsed) and load it. */
   reveal(): void;
+  /** The page that makes a copy of the project as it was at a version. null: this person can't make one. */
+  copyUrl(seq: number): string | null;
 }
 
 /** The items whose history the canvas's menu shows at once (the server takes as many). */
@@ -507,6 +509,8 @@ export class HistoryPanel {
     const done = () => button.setAttribute("aria-expanded", "false");
     const upload = v.seq === 0;
     const actions = this.subject.actions?.(v) ?? [];
+    const copy = this.deps.copyUrl(v.seq);
+    if (copy) actions.push({ id: "copy", label: "Make a copy from this version", run: () => void (location.href = copy) });
     this.menu.open({
       at: { x: r.left, y: r.bottom + 2 },
       label: `Version ${v.seq}`,

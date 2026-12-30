@@ -672,7 +672,8 @@ HTTP (a project's schematic: the same under `/api/projects/<id>/schematic/histor
 older page, every named version; the last page ends with seq 0, the upload; with `item=<kiid>`, up to 50 times, only the
 versions that touched those items, each `summary` saying what it did to them, and `items: {kiids, label?}`);
 `GET /api/boards/<id>/history/<seq>/document` (the document as it was at a version: a board's file, a schematic's sheet
-files as JSON);
+files as JSON); `GET /api/boards/<id>/history/<seq>/project` (`{doc, seq, at, name?, schematic, board}`: the version each of
+the project's documents had when that one was made, which `POST /api/projects` with `{copy, at: {doc, seq}}` copies);
 `GET /api/boards/<id>/history/<seq>/restore` (`{seq, target, ops}`);
 `PUT /api/boards/<id>/history/names/<seq>` (JSON `{name, by}`), `DELETE` the same path;
 `POST /api/boards/<id>/history/plan` (JSON `PlanRequest` `{mode: "restore" | "revert" | "replay" | "compare",

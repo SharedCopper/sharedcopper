@@ -19,7 +19,11 @@ export class HistoryDock {
   /** The section has been open: what comes into it loads. */
   private opened = false;
 
-  constructor(private readonly views: Views) {
+  constructor(
+    private readonly views: Views,
+    /** The page that makes a copy of the project as it was at a version of one of its documents (null: not for this person). */
+    readonly copyUrl: (of: HistoryOf, seq: number) => string | null,
+  ) {
     this.choice = new Segmented<HistoryOf>(
       "History of",
       [

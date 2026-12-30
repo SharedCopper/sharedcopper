@@ -16,7 +16,7 @@ import { createHash, randomBytes } from "node:crypto";
 import type { MetaDb } from "./db.ts";
 import * as t from "./db/schema.ts";
 import type { OrgRole } from "./auth.ts";
-import type { FolderSettings } from "./db/schema.ts";
+import type { CopiedFrom, FolderSettings } from "./db/schema.ts";
 import { checkSlug, SlugError, slugProblem, toSlug } from "./slugs.ts";
 import type { AliasRequest } from "../../app/src/account-types.ts";
 
@@ -131,6 +131,7 @@ export interface Repo {
   createdBy: string | null;
   /** The trash folder holding it, or null. */
   trash: string | null;
+  copiedFrom: CopiedFrom | null;
 }
 
 /** A repo's current names (repoNames). */
@@ -164,6 +165,7 @@ const repoColumns = {
   createdAt: t.repos.createdAt,
   createdBy: t.repos.createdBy,
   trash: t.repos.trash,
+  copiedFrom: t.repos.copiedFrom,
 };
 
 const orgColumns = {
@@ -728,6 +730,7 @@ export class AccountsDb {
     description?: string | null;
     visibility?: RepoVisibility;
     createdBy?: string | null;
+    copiedFrom?: CopiedFrom;
   }): Promise<Repo> {
     const folderId = o.folderId ?? null;
     if (folderId && (await this.folder(folderId))?.orgId !== o.orgId) throw new Error(`folder ${folderId} isn't in organization ${o.orgId}`);
@@ -749,6 +752,7 @@ export class AccountsDb {
       createdAt: Date.now(),
       createdBy: o.createdBy ?? null,
       trash: null,
+      copiedFrom: o.copiedFrom ?? null,
     };
     await this.db.drizzle.insert(t.repos).values({ ...repo, manifest: null }).run();
     return repo;

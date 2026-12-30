@@ -124,7 +124,8 @@
 // under /api/projects/<id>/library/history, with ?path=<the library's path in the project>):
 // GET /api/boards/<id>/history?before=<seq>&limit=<n> (a page of versions, newest first, and the named
 // ones; with ?item=<kiid>, repeated for more, the versions that touched those items and what each did to them);
-// GET /api/boards/<id>/history/<seq>/restore (the ops that bring the document back to <seq>,
+// GET /api/boards/<id>/history/<seq>/project ({doc, seq, at, name?, schematic, board}: the versions the project's documents
+// had when that one was made); GET /api/boards/<id>/history/<seq>/restore (the ops that bring the document back to <seq>,
 // which the client applies as its own group); PUT /api/boards/<id>/history/names/<seq> (JSON {name, by}:
 // name or rename a version); DELETE /api/boards/<id>/history/names/<seq>; POST
 // /api/boards/<id>/history/plan (B1b: JSON PlanRequest, restore an area or items, revert, replay,
@@ -212,6 +213,7 @@ import { OwnedLibraries } from "./owned-libs.ts";
 import { OwnedLibraryDocs, type OwnedLibraryDocsOptions } from "./owned-library-docs.ts";
 import { cleanPath, isModelFile, isProjectPath, kindOf, MAX_MODEL_BYTES, SCH_DOC_PREFIX, selectProject, type ProjectMeta } from "./projects.ts";
 import { AccountsDb, agentIdentity, type Repo } from "./accounts-db.ts";
+import type { CopiedFrom } from "./db/schema.ts";
 import { Access, atLeast, cachePurgerFromEnv, publicReposPolicy, type AccessScope, type CachePurger, type Level, type Viewer } from "./access.ts";
 import { Auth, authSecret, oidcProviders, SetupCode, signInMethods, signupPolicy } from "./auth.ts";
 import { accountsRoute } from "./accounts-http.ts";
@@ -493,6 +495,8 @@ if (db) {
 }
 // The projects as git repositories (B3b): git's own http-backend, so git must be installed
 let gitBridge: FileGitBridge | null = null;
+/** Reads a project as it was at any version. */
+let pastProjects: ProjectGitSource | null = null;
 // The projects' thumbnails in the lists (thumbnails.ts)
 let thumbnails: Thumbnails | null = null;
 // The browser's 3D view's models (model-glb.ts)
@@ -515,6 +519,7 @@ if (projects && db) {
   const acc = accounts!;
   const publicUrl = cfg.publicUrl;
   const source = new ProjectGitSource({ projects, host, jobs, core, renderer });
+  pastProjects = source;
   gitBridge = new FileGitBridge({
     source,
     commits: new DbGitCommitStore(db),
@@ -1008,7 +1013,7 @@ const uploadBytes = (req: IncomingMessage) => Number(req.headers["content-length
  * or one above it); an org or folder they can't see is a 404, as one that doesn't exist. The org's quotas must have
  * room for it: a private repo (its default visibility), and @a bytes more storage.
  */
-async function inNewRepo<T>(viewer: Viewer | null, where: { org?: string; folder?: string; visibility?: "private"; description?: string | null }, name: string, bytes: number, create: (repo: string) => Promise<T>): Promise<T> {
+async function inNewRepo<T>(viewer: Viewer | null, where: { org?: string; folder?: string; visibility?: "private"; description?: string | null; copiedFrom?: CopiedFrom }, name: string, bytes: number, create: (repo: string) => Promise<T>): Promise<T> {
   if (!accounts || !access) throw bad(400, "this server has no data dir; uploads are off");
   if (!viewer) throw bad(401, "sign in to upload");
   const { org, folder } = where;
@@ -1033,7 +1038,7 @@ async function inNewRepo<T>(viewer: Viewer | null, where: { org?: string; folder
     if (visibility === "private") await quotas.checkPrivateRepos(o.id);
     await quotas.checkStorage(o.id, bytes);
   }
-  const repo = await accounts.createRepo({ orgId: o.id, folderId, name, description: where.description, visibility, createdBy: viewer.userId });
+  const repo = await accounts.createRepo({ orgId: o.id, folderId, name, description: where.description, visibility, createdBy: viewer.userId, copiedFrom: where.copiedFrom });
   try {
     return await create(repo.id);
   } catch (e) {
@@ -1069,6 +1074,8 @@ async function historyApi(
   onNamed?: () => void,
   /** A board's: its named versions have these (GET .../history/<seq>/fabrication). */
   fabrication?: FabricationFiles | null,
+  /** The project the document is of. */
+  project?: string | null,
 ) {
   const mayWrite = () => {
     if (!who.write) throw who.viewer ? bad(403, "you can view this document's history but not name its versions") : bad(401, "sign in to name versions");
@@ -1132,6 +1139,18 @@ async function historyApi(
     const { data } = doc.save(seq);
     res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Length": data.length, ...cacheHeaders("private") });
     return void res.end(data);
+  }
+  // The whole project when a version was made (what a copy from it has): each document's version, and when that was
+  if (rest.length === 2 && rest[1] === "project") {
+    if (req.method !== "GET") return json(res, 405, { error: "method not allowed" });
+    const seq = seqArg(rest[0]);
+    const kind = doc.id.startsWith(SCH_DOC_PREFIX) ? ("schematic" as const) : ("board" as const);
+    const then = project
+      ? await pastProjects?.stateAt(project, kind, seq)
+      : seq <= doc.seq && { state: { schematic: null, board: seq }, at: doc.versions(seq - 1, seq)[0]?.at ?? origin.at };
+    if (!then) return json(res, 404, { error: `there is no version ${seq}` });
+    const name = doc.names().find((n) => n.seq === seq)?.name;
+    return json(res, 200, { doc: kind, seq, at: then.at, ...(name ? { name } : {}), schematic: then.state.schematic, board: then.state.board });
   }
   if (rest.length === 2 && rest[1] === "restore") {
     if (req.method !== "GET") return json(res, 405, { error: "method not allowed" });
@@ -1400,6 +1419,7 @@ async function boardApi(req: IncomingMessage, res: ServerResponse, id: string, d
       who,
       project ? () => mirrors?.soon(project) : undefined,
       fabrication,
+      project,
     );
   }
 
@@ -1756,7 +1776,8 @@ async function changeFiles(meta: ProjectMeta, input: ImportInput): Promise<Impor
 
 /**
  * Make a Copy (POST /api/projects with a JSON body's `copy`, a repo's path): the project or the board alone there as it
- * is now, with the repository's other files, in a new repo. Anyone who can read it can. A private one's copy starts
+ * is now, or (`at`: {doc: "schematic" | "board", seq}) as it was when that version was made, with the repository's other
+ * files as they are, in a new repo. Anyone who can read it can. A private one's copy starts
  * private, whatever its organization's new repos are.
  */
 async function copyApi(res: ServerResponse, viewer: Viewer, b: Record<string, unknown>) {
@@ -1770,21 +1791,30 @@ async function copyApi(res: ServerResponse, viewer: Viewer, b: Record<string, un
   const name = b.name === source.name ? source.name : projectName(b.name);
   if (name instanceof Error) return json(res, 400, { error: name.message });
   const text = (v: unknown) => (typeof v === "string" && v ? v : undefined);
+  const at = b.at as { doc?: unknown; seq?: unknown } | undefined;
+  if (at !== undefined && (!["schematic", "board"].includes(at?.doc as string) || !Number.isInteger(at.seq))) return json(res, 400, { error: 'at is {doc: "schematic" or "board", seq}' });
+  const gone = () => json(res, 404, { error: "The version to copy isn't there." });
   const where = { org: text(b.org), folder: text(b.folder), visibility: (await access!.isPublic(from)) ? undefined : ("private" as const), description: from.description };
+  const copiedFrom = (state: { schematic: number | null; board: number | null }) => ({ ...where, copiedFrom: { repo: from.id, id: source.id, schematic: state.schematic, board: state.board } });
   const as = { title: text(b.title), uploadedBy: viewer.name };
   try {
     if (!held.length) {
-      const now = await withDoc(host, source.id, (doc) => ({ pcb: doc.save().data, pro: doc.pro }));
-      if (!now) return json(res, 404, { error: "no such board" });
-      const meta = await inNewRepo(viewer, where, name, now.pcb.length, (repo) => store!.create({ ...as, ...now, fileName: `${name}.kicad_pcb`, repo }));
+      const then = await withDoc(host, source.id, (doc) => {
+        const seq = at ? (at.seq as number) : doc.seq;
+        return at?.doc === "schematic" || seq < 0 || seq > doc.seq ? null : { seq, pcb: doc.save(seq).data, pro: doc.projectFileAt(seq) };
+      });
+      if (!then) return gone();
+      const { seq, ...board } = then;
+      const meta = await inNewRepo(viewer, copiedFrom({ schematic: null, board: seq }), name, board.pcb.length, (repo) => store!.create({ ...as, ...board, fileName: `${name}.kicad_pcb`, repo }));
       return json(res, 201, (await boardsWithUrls([meta]))[0]);
     }
-    const now = await projectNow(projects!.meta(source.id), "native", false);
-    if (!now.ok) return json(res, now.status, now.body);
+    const state = at ? (await pastProjects!.stateAt(source.id, at.doc as "schematic" | "board", at.seq as number))?.state : await pastProjects!.state(source.id);
+    if (!state) return gone();
+    const then = await pastProjects!.files(source.id, state);
     const others = gitBridge ? await gitBridge.otherFiles(source.id) : [];
-    const files = copiedFiles(now.files, now.sheets, others.map((f) => f.path), source.name, name);
+    const files = copiedFiles(then.files, then.sheets, others.map((f) => f.path), source.name, name);
     const bytes = [...files.values()].reduce((n, f) => n + f.length, 0) + others.reduce((n, f) => n + f.bytes, 0);
-    const meta = await inNewRepo(viewer, where, name, bytes, (repo) => projects!.create({ ...as, files, repo }));
+    const meta = await inNewRepo(viewer, copiedFrom(state), name, bytes, (repo) => projects!.create({ ...as, files, repo }));
     if (others.length) {
       try {
         await gitBridge!.copyOtherFiles(source.id, meta.id, viewer.name, "Add the copied project's other files");
@@ -1924,6 +1954,8 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
         { at: meta.createdAt, by: meta.uploadedBy ?? null, what: "Uploaded project" },
         who,
         () => mirrors?.soon(id),
+        null,
+        id,
       ),
     );
 

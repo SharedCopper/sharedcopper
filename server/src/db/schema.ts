@@ -103,6 +103,15 @@ export const appSettings = sqliteTable(
 
 /** Repos (/<org>[/<folder>...]/<repo>): what an org owns, shares and syncs with git. Global rows (accounts-db.ts's
  *  asynchronous repository; D1 when hosted). */
+/** What a repo is a copy of: another's project (or its board alone), at these versions. The copy's own begin at 0. */
+export interface CopiedFrom {
+  repo: string;
+  /** The project's id, or the board's alone. */
+  id: string;
+  schematic: number | null;
+  board: number | null;
+}
+
 export const repos = sqliteTable(
   "repos",
   {
@@ -129,6 +138,8 @@ export const repos = sqliteTable(
     trash: text(),
     /** FolderSettings for this repo, as written (null: none set). */
     settings: text({ mode: "json" }).$type<FolderSettings>(),
+    /** What it was copied from (null: nothing). */
+    copiedFrom: text("copied_from", { mode: "json" }).$type<CopiedFrom>(),
   },
   (t) => [uniqueIndex("repos_parent_slug").on(t.orgId, sql`coalesce(${t.folderId}, '')`, t.slug)],
 );

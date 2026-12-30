@@ -1991,6 +1991,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       applyReadOnly();
     },
     reveal: () => page.history.reveal("board"),
+    copyUrl: (seq) => page.history.copyUrl("board", seq),
   });
   page.history.add("board", historyBody, () => history.open());
 

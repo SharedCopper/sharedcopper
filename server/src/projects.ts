@@ -477,20 +477,24 @@ export class ProjectStore {
   schematicFiles(doc: DocSession, format: string, force: boolean, boardPro: Uint8Array | null):
     | { ok: true; files: Record<string, string>; format?: string }
     | { ok: false; status: number; body: object } {
-    if (format === "native") {
-      const files = decodeSheets(doc.save().data);
-      const pro = Object.keys(files).find((p) => p.endsWith(".kicad_pro"));
-      if (boardPro && pro) {
-        const merged = this.core.projectFileWithBoard(files[pro], Buffer.from(boardPro).toString("utf8"));
-        if (!merged) throw new Error(`${doc.id}: the schematic's or the board's project file is not a JSON object`);
-        files[pro] = merged;
-      }
-      return { ok: true, files };
-    }
+    if (format === "native") return { ok: true, files: this.sheetFiles(doc, boardPro) };
     if (format !== "kicad10" && format !== "kicad9") return { ok: false, status: 400, body: { error: `unknown format ${format}` } };
     const r = doc.exportSchematic(format === "kicad10" ? "10.0" : "9.0", false, force, boardPro);
     if (!r.ok) return { ok: false, status: 409, body: { error: r.error ?? "export refused", report: r } };
     return { ok: true, files: r.files, format: `${r.targetName} (${r.schVersion})` };
+  }
+
+  /** The schematic @a doc's sheet files and project file at version @a seq, in this KiCad's own format; the board's
+   *  sections of the project file come from @a boardPro. */
+  sheetFiles(doc: DocSession, boardPro: Uint8Array | null, seq = doc.seq): Record<string, string> {
+    const files = decodeSheets(doc.save(seq).data);
+    const pro = Object.keys(files).find((p) => p.endsWith(".kicad_pro"));
+    if (boardPro && pro) {
+      const merged = this.core.projectFileWithBoard(files[pro], Buffer.from(boardPro).toString("utf8"));
+      if (!merged) throw new Error(`${doc.id}: the schematic's or the board's project file is not a JSON object`);
+      files[pro] = merged;
+    }
+    return files;
   }
 
   /** Is @a pro the project file that a download gives now (schematicFiles()), in any of its formats? */

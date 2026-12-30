@@ -1,0 +1,1 @@
+ALTER TABLE `repos` ADD `copied_from` text;

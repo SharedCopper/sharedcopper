@@ -295,6 +295,35 @@ export class ProjectGitSource implements GitProjectSource {
     });
   }
 
+  /** The project as it was when version @a seq of its @a doc was made, and when that was. Null: there's no such version. */
+  async stateAt(id: string, doc: GitVersion["doc"], seq: number): Promise<{ state: GitState; at: number } | null> {
+    const first = await this.initial(id);
+    if (first.state[doc] === seq) return { state: first.state, at: first.plan.at };
+    const step = (await this.steps(id, first.state, await this.state(id))).find((s) => s.state[doc] === seq);
+    return step ? { state: step.state, at: step.at } : null;
+  }
+
+  /** The project's files at @a state, in this KiCad's own format, and which of them are its sheets (Make a Copy). */
+  async files(id: string, state: GitState): Promise<{ files: Map<string, Uint8Array>; sheets: Set<string> }> {
+    const files = new Map(await this.projects.filesAt(id, state.imports));
+    return this.withDocs(id, ({ meta, sch, board }) => {
+      const boardPro = board && state.board !== null ? board.projectFileAt(state.board) : null;
+      const sheets = this.projects.sheetFiles(sch, boardPro, state.schematic);
+      for (const [p, text] of Object.entries(sheets)) files.set(p, utf8.encode(text));
+      if (board && state.board !== null) files.set(`${meta.name}.kicad_pcb`, board.save(state.board).data);
+      this.customRules(files, meta, boardPro);
+      return { files, sheets: new Set(Object.keys(sheets).filter((p) => p.endsWith(".kicad_sch"))) };
+    });
+  }
+
+  /** The custom rules the board holds (rules.ts) as <name>.kicad_dru. */
+  private customRules(files: Map<string, Uint8Array>, meta: ProjectMeta, boardPro: Uint8Array | null) {
+    const rules = boardPro ? splitRules(this.core, boardPro).rules : null;
+    const dru = `${meta.name}.kicad_dru`;
+    if (rules) files.set(dru, utf8.encode(rules));
+    else if (rules === "") files.delete(dru);
+  }
+
   models(id: string, state: GitState): Set<string> {
     return this.projects.modelsAt(id, state.imports);
   }
@@ -338,11 +367,7 @@ export class ProjectGitSource implements GitProjectSource {
       const boardPro = board && state.board !== null ? board.projectFileAt(state.board) : null;
       for (const [p, d] of await this.exportDoc(meta, "schematic", sch, state.schematic, boardPro)) tree.set(p, d);
       if (board && state.board !== null) for (const [p, d] of await this.exportDoc(meta, "board", board, state.board)) tree.set(p, d);
-      // The custom rules the board holds (rules.ts) as <name>.kicad_dru
-      const rules = boardPro ? splitRules(this.core, boardPro).rules : null;
-      const dru = `${meta.name}.kicad_dru`;
-      if (rules) tree.set(dru, utf8.encode(rules));
-      else if (rules === "") tree.delete(dru);
+      this.customRules(tree, meta, boardPro);
       return tree;
     });
   }

@@ -21,7 +21,8 @@ What B1 left over ([parity.md](parity.md) "B1", [history-b1b.md](history-b1b.md)
 
 - [x] a. The schematic's History: core (an item's place and name, the changes drawn, a second schematic on the canvas), server (a version's sheets), the panel
 - [x] b. One item's history, on boards and sheets: "Show History" in the canvas's menu
-- [ ] c. A new project from a version, and bringing its changes back
+- [x] c1. A new project from a version: "Make a copy from this version" in a version's menu opens Make a Copy, with the schematic, the board, and the libraries as they were when that version was made
+- [ ] c2. Bringing a copy's changes back: a three-way merge. What changed between the version the copy started from and the copy now is applied to the live original as if it had been made there at that version: an item only the copy changed takes the copy's, different properties of one item both stay, and an item both changed the same way in is a conflict, kept live unless it's taken (as in a replay). The same merge serves files imported with a `base` that isn't the live version (B3), and a git push whose base has moved on
 - [ ] Copy review, guide, gate (`history`, `sch-history`, `project`, `sch-collab`, `mcad-panel`, `proposals-panel`)
 
 ## Findings
@@ -33,4 +34,6 @@ What B1 left over ([parity.md](parity.md) "B1", [history-b1b.md](history-b1b.md)
 - Someone who may only view a project couldn't go from sheet to sheet with the keys (Page Up, Page Down, Alt+Backspace): all keys were off, those included. Fixed with this.
 - The journal keeps an item's state after each change, not what changed. `server/src/item-history.ts` compares it with the item's state before (the previous version that touched it, or the upload), with KiCad's own property names and units (`item_changes.h`). Which versions touched an item is an index in memory, read from the journal the first time somebody asks. A zone's refills aren't listed.
 - "Restore Selection to Version…" with only a symbol's field selected on a sheet restored nothing: an op names the symbol. The server now takes a part for its item.
-- Tests on this machine: `sch-history` 11/11 with b (9/9 before), `project` 26/26, `history` up to its operations (17 of 17 checks; the rest needs the build host's data). The MCAD and proposals panels' tests run on the build host.
+- What a whole project was at a version is what the git remote's timeline (`git-plan.ts`) already works out: each document's version then, and the imports before it. Make a Copy reads both a version and the project as it is now that way (`ProjectGitSource.files()`), so there is one way to do it.
+- A repository says what it's a copy of (`repos.copied_from`: the repository, the project, and its versions), which c2 needs.
+- Tests on this machine: `sch-history` 12/12 with b and c1 (9/9 before), `project` 26/26, `history` up to its operations (17 of 17 checks; the rest needs the build host's data). The MCAD and proposals panels' tests run on the build host.

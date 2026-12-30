@@ -675,6 +675,7 @@ export async function openProject(opts: {
       void pane.look(on);
     },
     reveal: () => opts.history.reveal("sch"),
+    copyUrl: (seq) => opts.history.copyUrl("sch", seq),
   });
   opts.history.add("sch", historyBody, () => history.open());
   if (!board) {

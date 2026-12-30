@@ -12,6 +12,9 @@
 //   H7  a sheet that a version has and the live schematic doesn't, and the other way round
 //   H8  a project without a board has the section too, folded until it's opened, and remembers that
 //   H9  a viewer can look at versions and go from sheet to sheet
+//   H10 one symbol's history, from the sheet's menu: what each version did to it; a version of it restored alone
+//   H11 the same of a footprint on the board
+//   H12 a copy of the project from a version: its sheets as they were, and the board as it was then
 // Usage: as library-editor.mjs
 import { testAccount } from "../../server/test/test-org.ts";
 import { base, context, crashed, createDemo, createProject, dataDir, ev, finish, out, pageErrors, renderer, runs, site, sleep, step, until, viewer, watch } from "./library-harness.mjs";
@@ -474,6 +477,50 @@ try {
     await shot(alice, "h11");
     step("H11 a footprint's history", { "named": heading === `History of ${fp.ref}`, "what each did": /^Unlocked; Value: .* → Other$/.test(texts[0]) && texts[1] === "Locked" }, { heading, texts, at });
     await ev(alice, () => window.sharedcopper.views.set("sch"));
+  }
+
+  if (runs("H12")) {
+    // The schematic at its first change: the board didn't change until later
+    await ev(alice, () => window.sharedcopper.views.set("sch"));
+    await ev(alice, async () => {
+      const { client, collab } = window.sharedcopper;
+      const fp = (await collab.list("FOOTPRINT")).find((i) => i.ref && !i.locked);
+      await collab.session.edit(() => client.request("sharedcopper.edit.v1.SetProps", { kiid: fp.kiid, values: { Value: "Later" } }));
+      await collab.session.settled(10000);
+    });
+    const was = await alice.page.evaluate(async ([v, id]) => (await fetch(`/api/projects/${id}/schematic/history/${v}/document`)).json(), [v1, site.projectId]);
+    const { page } = alice;
+    await page.click(`#sch-history-body .history-row-line:has([data-seq="${v1}"]) .history-row-menu`, { timeout: 3000 }).catch(async () => {
+      // (Changes one after the other are one row)
+      await page.locator("#sch-history-body .history-expand").last().click();
+      await page.click(`#sch-history-body .history-row-line:has([data-seq="${v1}"]) .history-row-menu`);
+    });
+    await Promise.all([page.waitForURL((u) => u.pathname === "/new", { timeout: 30000 }), page.click('.popup-menu [role=menuitem]:has-text("Make a copy from this version")')]);
+    await page.waitForFunction(() => document.getElementById("name").value !== "", null, { timeout: 20000 });
+    const about = await page.evaluate(() => document.getElementById("copy-about").textContent);
+    await page.screenshot({ path: join(out, "h12-new.png") });
+    await page.fill("#name", "From one");
+    await Promise.all([page.waitForURL((u) => u.pathname !== "/new", { timeout: 60000 }), page.click("#submit")]);
+    await page.waitForFunction(() => window.sharedcopper?.project?.session?.connected && window.sharedcopper?.collab?.session?.connected, null, { timeout: 90000 });
+    const copy = await page.evaluate(async () => {
+      const { project, collab } = window.sharedcopper;
+      const id = (await (await fetch(`/api/repos${location.pathname}`)).json()).projects[0].id;
+      return {
+        sheets: await (await fetch(`/api/projects/${id}/schematic/history/0/document`)).json(),
+        seqs: [project.session.serverSeq, collab.session.serverSeq],
+        values: (await collab.list("FOOTPRINT")).filter((f) => f.value === "Later").length,
+      };
+    });
+    const same = (files, name) => Object.entries(files).filter(([p]) => p.endsWith(".kicad_sch")).map(([p, t]) => [p.replace(name, "X"), t.replaceAll(`(project "${name}"`, '(project "X"')]).sort();
+    const [a, b] = [same(was, "complex_hierarchy"), same(copy.sheets, "From one")];
+    const missing = await page.evaluate(async (path) => (await fetch("/api/projects", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ copy: path, name: "No", at: { doc: "schematic", seq: 9999 } }) })).status, site.projectUrl.slice(1));
+    step(
+      "H12 a copy from a version",
+      { "says which": new RegExp(`the schematic at version ${v1} and the board at version 0`).test(about), "the sheets as they were": a.length === 2 && JSON.stringify(a) === JSON.stringify(b), "its own history": copy.seqs.join() === "0,0", "the board as it was": !copy.values, "no such version": missing === 404 },
+      { about, copy: { ...copy, sheets: Object.keys(copy.sheets) }, sizes: [a, b].map((x) => x.map(([p, t]) => [p, t.length])), missing },
+    );
+    await page.goto(`${base}${site.projectUrl}?name=Alice&renderer=${renderer}&view=sch`);
+    await page.waitForFunction(() => window.sharedcopper?.project?.session?.connected, null, { timeout: 60000 });
   }
 
   if (runs("H9")) {

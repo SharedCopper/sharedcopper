@@ -121,7 +121,9 @@ let view: BoardView | null = null;
 let board = 0;
 /** What the page shows: the board, the schematic, the board in 3D, or two of them. */
 const views = new Views();
-const historyDock = new HistoryDock(views);
+const historyDock = new HistoryDock(views, (of, seq) =>
+  repoInfo && signedInMe?.user ? `/new?copy=${encodeURIComponent(repoInfo.path)}&at=${of === "sch" ? "schematic" : "board"}:${seq}` : null,
+);
 /** Extra view callbacks (the collaboration layer adds its own). */
 const viewHooks: ViewCallbacks = {};
 /** Active copper layer callback (wired by collaboration routing). */
