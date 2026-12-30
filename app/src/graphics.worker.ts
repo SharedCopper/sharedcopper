@@ -6,6 +6,7 @@
 // Import Graphics dialog (app/src/collab/import-dialog.ts), which ends it when the dialog closes.
 
 import { startImporter, type GraphicsPreview, type ImporterModule } from "./convert-formats";
+import { withSpokenErrors } from "./core-errors";
 import { fetchFontIndex, fontFetcher } from "./fonts";
 import { moduleMemory, SMALL_MB } from "./module-memory";
 
@@ -32,7 +33,7 @@ function load(base: string) {
       print: () => {},
       printErr: (t: string) => console.debug(`[importer] ${t}`),
     });
-    startImporter(m, { index }, Math.min(8, navigator.hardwareConcurrency || 4));
+    startImporter(withSpokenErrors(m), { index }, Math.min(8, navigator.hardwareConcurrency || 4));
     return m;
   })();
   return importer;

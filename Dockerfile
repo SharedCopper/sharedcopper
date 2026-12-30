@@ -177,12 +177,13 @@ COPY server/drizzle server/drizzle
 COPY server/git-hooks server/git-hooks
 COPY server/scripts server/scripts
 # The server imports the wire protocol's and the account pages' types from the app; Node strips
-# type-only imports, those files are here for readers and tools. It runs the conversion code, the
-# repo URL rules, the feedback kinds and limits, the thumbnail kinds and view-state keys, how sizes read (quota
+# type-only imports, those files are here for readers and tools. It runs the conversion code, what KiCad's code threw
+# as errors with their text, the repo URL rules, the feedback kinds and limits, the thumbnail kinds and view-state keys, how sizes read (quota
 # messages), and heading anchors (the terms) it shares with the page.
 COPY app/src/collab/protocol.ts app/src/collab/protocol.ts
 COPY app/src/account-types.ts app/src/account-types.ts
 COPY app/src/convert-formats.ts app/src/convert-formats.ts
+COPY app/src/core-errors.ts app/src/core-errors.ts
 COPY app/src/repo-urls.ts app/src/repo-urls.ts
 COPY app/src/feedback-types.ts app/src/feedback-types.ts
 COPY app/src/thumbnail-kinds.ts app/src/thumbnail-kinds.ts

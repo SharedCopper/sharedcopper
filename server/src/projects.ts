@@ -256,12 +256,8 @@ export function selectProject(input: Map<string, Uint8Array>) {
   return { name, root, files, kinds, skipped: skipped.sort(), board: files.get(`${name}.kicad_pcb`) ?? null };
 }
 
-/**
- * A load error from the core, as the end of a sentence. A C++ exception from deeper in KiCad reaches JavaScript without its
- * message (ISSUES.md), so that one says only that the file did not load.
- */
+/** A load error from the core, as the end of a sentence. */
 function loadError(e: unknown, prefix: RegExp) {
-  if (String(e) === "[object WebAssembly.Exception]") return " (it isn't a file KiCad can load)";
   return `: ${String((e as Error).message ?? e).replace(prefix, "")}`;
 }
 

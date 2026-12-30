@@ -10,6 +10,7 @@ import { join, posix } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parentPort, workerData } from "node:worker_threads";
 import type { DrcMarker, DrcResult, DrcViolation, ErcResult, PcbDrcReport } from "../../app/src/collab/protocol.ts";
+import { withSpokenErrors } from "../../app/src/core-errors.ts";
 import { coreModuleArgs } from "./core-log.ts";
 import { loadCore, type CoreOptions, type ExportReport, type KiCadCore } from "./core.ts";
 import {
@@ -52,7 +53,7 @@ const getModels = () =>
     const mod = (await import(pathToFileURL(join((workerData as CoreOptions).coreDir, "kicad-web-models.mjs")).href)) as {
       default: (arg?: object) => Promise<KiCadModels>;
     };
-    return mod.default(coreModuleArgs("kicad-web-models"));
+    return withSpokenErrors(await mod.default(coreModuleArgs("kicad-web-models")));
   })());
 
 /** Where a check's official libraries are, one folder a library. */

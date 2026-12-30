@@ -6,6 +6,7 @@
 
 /// <reference lib="webworker" />
 
+import { withSpokenErrors } from "../core-errors";
 import { fetchFontIndex, fontFetcher, installFontIndex } from "../fonts";
 import { Frames, newCanvas, type CanvasCore } from "../frames";
 import type { CameraOp, Envelope, Events, Notifications, RequestOf, RequestType, ResponseOf } from "../protocol";
@@ -99,6 +100,7 @@ const handlers: { [T in Handled]: (p: RequestOf<T>) => Promise<ResponseOf<T>> | 
       Promise.race([mod.default({ ...(fontsUrl ? fontFetcher(fontsUrl) : {}), ...moduleMemory(SMALL_MB), ...wasm?.options }), ...(wasm ? [wasm.failed] : [])]),
       fontsUrl ? fetchFontIndex(fontsUrl) : null,
     ]);
+    withSpokenErrors(c);
     const moduleMs = performance.now() - t;
     const cfg = "/home/web_user/.config/kicad/10.99";
     c.FS.mkdirTree(cfg);

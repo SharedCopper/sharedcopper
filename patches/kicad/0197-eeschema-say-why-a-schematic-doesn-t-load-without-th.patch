@@ -1,0 +1,48 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Wed, 30 Dec 2026 09:05:35 -0800
+Subject: [PATCH] eeschema: say why a schematic doesn't load without the editor
+
+EESCHEMA_HELPERS::LoadSchematic() dropped what the reader said: kicad-cli
+printed "Failed to load schematic" for a syntax error, without the file, the
+line, or the reason. And a subsheet that can't be read left an empty sheet
+without a word, so an ERC, a plot, or a netlist was of part of the design.
+
+Both are now reported, the second as a warning.
+
+Assisted-by: Claude Code
+---
+ eeschema/eeschema_helpers.cpp | 13 ++++++++++++-
+ 1 file changed, 12 insertions(+), 1 deletion(-)
+
+diff --git a/eeschema/eeschema_helpers.cpp b/eeschema/eeschema_helpers.cpp
+index 20577acca93d555ec06863500d4f40ff9c55fa35..6fd9f12929b798eea6f93dc58db12ac78151b76c 100644
+--- a/eeschema/eeschema_helpers.cpp
++++ b/eeschema/eeschema_helpers.cpp
+@@ -192,7 +192,6 @@ SCHEMATIC* EESCHEMA_HELPERS::LoadSchematic( const wxString& aFileName,
+             if( !error.IsEmpty() )
+             {
+                 loadedSheets.clear();
+-                aRootReporter->Report( error, RPT_SEVERITY_ERROR );
+                 THROW_IO_ERROR( error );
+             }
+ 
+@@ -264,6 +263,18 @@ SCHEMATIC* EESCHEMA_HELPERS::LoadSchematic( const wxString& aFileName,
+                     rootSheet->SetName( _( "Root" ) );
+             }
+         }
++
++        // A subsheet that can't be read doesn't stop the load, but it is empty then
++        if( aRootReporter && !pi->GetError().IsEmpty() )
++            aRootReporter->Report( pi->GetError(), RPT_SEVERITY_WARNING );
++    }
++    catch( const IO_ERROR& ioe )
++    {
++        if( aRootReporter )
++            aRootReporter->Report( ioe.What(), RPT_SEVERITY_ERROR );
++
++        schematic->SetProject( nullptr );
++        return nullptr;
+     }
+     catch( ... )
+     {

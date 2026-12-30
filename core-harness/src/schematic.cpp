@@ -263,6 +263,28 @@ KIFACE* SHAREDCOPPER::CvpcbKiface()
 }
 
 
+namespace
+{
+/// What KiCad's loader said of subsheets whose files are there and that it can't read. It goes on without them, so
+/// saving the schematic would empty those files. (A file that isn't there, or a sheet inside itself, is a sheet
+/// that KiCad opens too, empty.)
+wxString unreadSheets( const wxString& aSaid )
+{
+    wxString unread;
+
+    for( const wxString& line : wxSplit( aSaid, '\n', '\0' ) )
+    {
+        if( line.StartsWith( wxS( "Unable to open " ) ) || line.StartsWith( wxS( "Could not load sheet '" ) ) )
+            continue;
+
+        unread += line + wxS( "\n" );
+    }
+
+    return unread.Strip( wxString::both );
+}
+} // namespace
+
+
 int SHAREDCOPPER::SchLoad( const wxString& aPath, bool aRequireRoot, wxString* aError )
 {
     auto start = CLOCK::now();
@@ -293,6 +315,13 @@ int SHAREDCOPPER::SchLoad( const wxString& aPath, bool aRequireRoot, wxString* a
 
     auto s = std::make_unique<SCH_SESSION>();
     s->schematic.reset( sch );
+
+    if( wxString unread = unreadSheets( rootReporter.GetMessages() ); !unread.IsEmpty() )
+    {
+        *aError = unread;
+        return 0;
+    }
+
     s->path = fn.GetFullPath();
     s->tools = std::make_unique<TOOL_MANAGER>();
     s->tools->SetEnvironment( sch, nullptr, nullptr, KifaceSch().KifaceSettings(), nullptr );

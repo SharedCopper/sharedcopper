@@ -185,7 +185,10 @@ int schLoad( val aFiles, std::string aRoot )
         std::string rel = keys[i].as<std::string>();
 
         if( rel.empty() || rel[0] == '/' || rel.find( ".." ) != std::string::npos )
+        {
+            RemoveTree( dir );
             throw std::runtime_error( "schLoad: bad file name '" + rel + "'" );
+        }
 
         std::string path = dir + "/" + rel;
         MakeDirs( path.substr( 0, path.rfind( '/' ) ) );
@@ -196,7 +199,10 @@ int schLoad( val aFiles, std::string aRoot )
     int      h = SHAREDCOPPER::SchLoad( wxString::FromUTF8( dir + "/" + aRoot ), true, &err );
 
     if( !h )
-        throw std::runtime_error( "schLoad: " + err.ToStdString() );
+    {
+        RemoveTree( dir );
+        throw std::runtime_error( "schLoad: " + LoadErrorText( err, dir ) );
+    }
 
     g_schDirs[h] = dir;
     g_schRoots[h] = aRoot;

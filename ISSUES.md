@@ -169,29 +169,6 @@ before starting on it; remove it or mark it fixed with the commit hash when done
   long as we serve the binary, wherever it is hosted. A third-party repo (PCBJam's fork above
   all) can disappear or force-push without notice.
 
-## Production: schematic saves and board compat fail with "null function or function signature mismatch"
-
-- **What:** on https://sharedcopper.tomsawyerlabs.com (revision `9626825`, up ~45 min), seen
-  2026-11-25 2:55 PM PST (22:55Z) with read-only GETs: `GET /api/projects/<id>/schematic` and
-  `.../download` answer 500 `{"error":"null function or function signature mismatch"}` for both
-  projects (`3282fb38ec`, `ff86a62977`), and so does `GET /api/boards/d805329c64/compat?target=10.0`;
-  the board's native download and the project and history JSON still work. The same image
-  (`ghcr.io/cinderblock/sharedcopper` with that revision) on a copy of the same files, uploaded
-  fresh, answers 200 on all of them, also with the project created by the image that was live when
-  it was uploaded (`5746bd9`). So it looks like one earlier call trapped in the server's core and
-  left it unusable for later ones; what trapped is unknown (the server log would show it).
-- **Repro:** not yet outside production. The probes above, on the live server.
-- **Why it matters:** every project page's schematic and every project download is broken until
-  the server restarts, and nothing says so: the server keeps answering `/health` as healthy.
-- **Fixed (B3a, to confirm after the next deploy):** reproduced in one core by opening a schematic before
-  the first board: `LoadBoard` made the first board's project active, which unloads the active project
-  (`SETTINGS_MANAGER::LoadProject`, "No MDI yet"), the schematic's, and the next call into it traps in
-  `SCHEMATIC::Settings()` ("function signature mismatch"; symbolized with a `--profiling-funcs` build).
-  A server whose first core call after a start is a schematic's (a page whose schematic hello arrives
-  first) gets there. `LoadBoard` now makes a project active only when none is open, as `SchLoad` does;
-  `server/test/import-test.ts` checks it. If the board's compat still fails after the deploy, it is
-  something else: reopen this.
-
 ## A board item's protobuf state differs between two loads of the same board
 
 - **What:** every top-level item's state (`collabStateOf`) ends in a field holding a UUID that is new on
@@ -201,26 +178,6 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Why it matters:** anything that compares states across handles sees every item as changed: B1's
   `restoreOps` sends a modify for every item the journal touched since the target, even unchanged ones, and
   a footprint's modify replaces it (it moves to the end of KiCad's list). The import (B3a) compares `fp`.
-
-## KiCad's load errors don't reach the server (a file that won't load says only that)
-
-- **What:** a sheet or board KiCad can't parse makes the core throw a C++ exception that reaches
-  JavaScript as `[object WebAssembly.Exception]`, without KiCad's message (the core is built without
-  Emscripten's exception helpers, and `schLoad`/`loadBoardNamed` don't catch it). B3a's import (and a
-  git push, B3b) said "KiCad could not read the imported schematic: [object WebAssembly.Exception]";
-  the server now says "(it isn't a file KiCad can load)" instead (`projects.ts` `loadError`).
-- **Repro:** `POST /api/projects/<id>/files` with a `.kicad_sch` holding `(kicad_sch (version 20250114) (this is not`.
-- **Why it matters:** the user gets no line number or reason for a file KiCad desktop would explain.
-
-## A job worker's core stays dead after a wasm abort (fixed: the runner replaces a worker whose core aborted, `server/test/jobs-test.ts`)
-
-- **What:** M11 g's first browser run: an ODB++ export aborted the job worker's wasm core (`S3D_CACHE::GetModel is
-  editor-only and not available`, fixed by KiCad patch 0082); `server/src/job-worker.ts` answers the job with the error
-  and keeps the same core instance, which an Emscripten abort leaves unusable, for the jobs after it.
-- **Repro:** make a core call abort inside a job (an export the web core cannot run), then run DRC or another export on
-  the same server.
-- **Why it matters:** one aborting job could fail every later job (DRC, fills, exports, autoroute's board side) until
-  the server restarts.
 
 ## Project-sync's two-browser test can fail U4 and U5 on WebGPU
 

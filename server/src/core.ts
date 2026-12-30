@@ -6,6 +6,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { withSpokenErrors } from "../../app/src/core-errors.ts";
 import { coreModuleArgs } from "./core-log.ts";
 import { LIBRARY_MODEL_VARS, LIBRARY_MODELS_DIR, MODEL_SCENES_DIR } from "./models.ts";
 
@@ -199,7 +200,7 @@ export async function loadCore(opts: CoreOptions): Promise<KiCadCore> {
     default: (arg?: object) => Promise<KiCadCore>;
   };
   // KiCad's own asserts and wx log lines go to stderr; kept out of the server's log unless asked (core-log.ts)
-  const core = await mod.default(coreModuleArgs(opts.build ?? "kicad-web-core"));
+  const core = withSpokenErrors(await mod.default(coreModuleArgs(opts.build ?? "kicad-web-core")));
 
   const cfg = "/home/web_user/.config/kicad";
   for (const dir of [cfg, `${cfg}/10.99`]) {

@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parentPort, workerData } from "node:worker_threads";
 import { coreModuleArgs } from "./core-log.ts";
+import { withSpokenErrors } from "../../app/src/core-errors.ts";
 import { convertWith, type ImporterModule, type SourceFile } from "../../app/src/convert-formats.ts";
 
 const { module, fontsDir, threads, files, choice } = workerData as {
@@ -20,7 +21,7 @@ const { module, fontsDir, threads, files, choice } = workerData as {
 try {
   const create = ((await import(pathToFileURL(module).href)) as { default: (arg?: object) => Promise<ImporterModule> }).default;
   // KiCad's asserts and log lines stay out of the server's log unless asked (core-log.ts)
-  const importer = await create(coreModuleArgs("kicad-web-import"));
+  const importer = withSpokenErrors(await create(coreModuleArgs("kicad-web-import")));
   const fonts =
     fontsDir && existsSync(fontsDir)
       ? readdirSync(fontsDir)

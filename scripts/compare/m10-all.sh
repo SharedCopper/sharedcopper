@@ -91,6 +91,8 @@ S=$ROOT/scripts
 # the server's job runner (no core)
 step jobs in_image playwright node "$ROOT/server/test/jobs-test.ts"
 # the router seam (no core, no router)
+# What KiCad says of a file it can't read, and that a sheet it can't read isn't taken for an empty one
+step load-errors in_image playwright node "$ROOT/server/test/load-errors-test.ts" --core "$BUILD/wasm/kicad/extra/core-harness"
 step router in_image playwright node "$ROOT/server/test/router-test.ts"
 # the board rules a DSN leaves out, through the wasm core (no router)
 step router-rules in_image playwright node "$ROOT/server/test/router-rules-test.ts" --core "$BUILD/wasm/kicad/extra/core-harness" --demos "$BUILD/src/kicad/demos"

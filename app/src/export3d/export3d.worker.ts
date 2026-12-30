@@ -3,6 +3,7 @@
 // Export 3D's worker: the core with OpenCASCADE (/core/kicad-web-core-mcad.mjs), which nothing else in a page loads. It
 // keeps the core and the models it fetched for the next file, until the dialog closes (dialog.ts ends it).
 
+import { withSpokenErrors } from "../core-errors";
 import { fetchFontIndex, fontFetcher, installFontIndex } from "../fonts";
 import type { DownloadProgress } from "../protocol";
 import { CORE_MB, moduleMemory } from "../module-memory";
@@ -32,7 +33,7 @@ async function load(base: string): Promise<Core3D> {
   ]);
   const said = (text: string) => console.debug(`[export 3D] ${text}`);
   const c = await Promise.race([mod.default({ ...fontFetcher(fonts), ...moduleMemory(CORE_MB), ...wasm.options, print: said, printErr: said }), wasm.failed]);
-  prepareCore(c, Math.min(8, navigator.hardwareConcurrency || 4), Date.now());
+  prepareCore(withSpokenErrors(c), Math.min(8, navigator.hardwareConcurrency || 4), Date.now());
   installFontIndex(c, index);
   c.init("{}");
   return c;

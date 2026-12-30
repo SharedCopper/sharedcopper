@@ -463,6 +463,10 @@ if( EMSCRIPTEN )
     find_file( SHAREDCOPPER_WX_JS wx.js PATH_SUFFIXES share/wx-wasm REQUIRED )
     find_file( SHAREDCOPPER_WX_DOM_JS wx-dom.js PATH_SUFFIXES share/wx-wasm REQUIRED )
 
+    # What the modules give JavaScript besides Embind's functions: the files, and what KiCad's code threw
+    # (app/src/core-errors.ts)
+    set( SHAREDCOPPER_LINK_JS -sEXPORTED_RUNTIME_METHODS=FS,getExceptionMessage,decrementExceptionRefcount )
+
     set( SHAREDCOPPER_LINK_COMMON
         # SHELL: keeps CMake from de-duplicating the repeated --pre-js flag.
         "SHELL:--pre-js ${SHAREDCOPPER_WX_JS}" "SHELL:--pre-js ${SHAREDCOPPER_WX_DOM_JS}"
@@ -489,7 +493,7 @@ if( EMSCRIPTEN )
         ${SHAREDCOPPER_LINK_COMMON}
         -lembind -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createKiCadCore
         -sENVIRONMENT=node,worker -sEXIT_RUNTIME=0 -sFORCE_FILESYSTEM=1
-        -sEXPORTED_RUNTIME_METHODS=FS
+        ${SHAREDCOPPER_LINK_JS}
         )
     set_target_properties( kicad-web-core PROPERTIES SUFFIX ".mjs" )
 
@@ -502,7 +506,7 @@ if( EMSCRIPTEN )
         ${SHAREDCOPPER_LINK_COMMON}
         -lembind -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createKiCadBoard
         -sENVIRONMENT=node,worker -sEXIT_RUNTIME=0 -sFORCE_FILESYSTEM=1
-        -sEXPORTED_RUNTIME_METHODS=FS
+        ${SHAREDCOPPER_LINK_JS}
         "-Wl,--why-extract=${CMAKE_CURRENT_BINARY_DIR}/kicad-web-board.why-extract.txt"
         )
     set_target_properties( kicad-web-board PROPERTIES SUFFIX ".mjs" )
@@ -522,7 +526,7 @@ if( EMSCRIPTEN )
         -sINITIAL_MEMORY=128MB
         -lembind -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createKiCadImporter
         -sENVIRONMENT=node,worker -sEXIT_RUNTIME=0 -sFORCE_FILESYSTEM=1
-        -sEXPORTED_RUNTIME_METHODS=FS
+        ${SHAREDCOPPER_LINK_JS}
         )
     set_target_properties( kicad-web-import PROPERTIES SUFFIX ".mjs" )
     # the core and the importer ship together: building the core builds both
@@ -555,7 +559,7 @@ if( EMSCRIPTEN )
         -sINITIAL_MEMORY=128MB
         -lembind -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createKiCadGerber
         -sENVIRONMENT=node,worker -sEXIT_RUNTIME=0 -sFORCE_FILESYSTEM=1
-        -sEXPORTED_RUNTIME_METHODS=FS
+        ${SHAREDCOPPER_LINK_JS}
         )
     set_target_properties( kicad-web-gerber PROPERTIES SUFFIX ".mjs" )
     add_dependencies( kicad-web-core kicad-web-gerber )
@@ -620,7 +624,7 @@ if( EMSCRIPTEN )
         -sINITIAL_MEMORY=128MB
         -lembind -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createKiCadModels
         -sENVIRONMENT=node,worker -sEXIT_RUNTIME=0 -sFORCE_FILESYSTEM=1
-        -sEXPORTED_RUNTIME_METHODS=FS
+        ${SHAREDCOPPER_LINK_JS}
         )
     set_target_properties( kicad-web-models PROPERTIES SUFFIX ".mjs" )
     add_dependencies( kicad-web-core kicad-web-models )
@@ -689,7 +693,7 @@ if( EMSCRIPTEN )
         "-sPTHREAD_POOL_SIZE=2*Math.min(8,globalThis.navigator?.hardwareConcurrency??4)+4"
         -lembind -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createKiCadCore
         -sENVIRONMENT=node,worker -sEXIT_RUNTIME=0 -sFORCE_FILESYSTEM=1
-        -sEXPORTED_RUNTIME_METHODS=FS
+        ${SHAREDCOPPER_LINK_JS}
         )
     set_target_properties( kicad-web-core-mcad PROPERTIES SUFFIX ".mjs" )
     add_dependencies( kicad-web-core kicad-web-core-mcad )

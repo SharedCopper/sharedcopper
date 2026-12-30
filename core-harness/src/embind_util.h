@@ -14,9 +14,11 @@
 #include <emscripten/bind.h>
 #include <emscripten/val.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <regex>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -75,6 +77,19 @@ inline void RemoveTree( const std::string& aDir )
 {
     std::error_code ec;
     std::filesystem::remove_all( aDir, ec );
+}
+
+
+/// What KiCad said of files it can't load, on one line: where first, with the names that the files have in the project (@a
+/// aDir: where they are in the virtual filesystem). KiCad says "Expecting '(' in '/work/3/a.kicad_sch', line 2, offset
+/// 5.", which becomes "a.kicad_sch, line 2, offset 5: Expecting '('".
+inline std::string LoadErrorText( wxString aError, const std::string& aDir )
+{
+    aError.Replace( wxString::FromUTF8( aDir + "/" ), wxEmptyString );
+    static const std::regex where( "([^\n]+) in '([^'\n]*)', (line \\d+, offset \\d+)\\." );
+    std::string said = std::regex_replace( std::string( aError.Trim( true ).Trim( false ).utf8_str() ), where, "$2, $3: $1" );
+    std::replace( said.begin(), said.end(), '\n', ' ' );
+    return said;
 }
 
 

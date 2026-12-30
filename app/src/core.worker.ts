@@ -6,6 +6,7 @@
 
 /// <reference lib="webworker" />
 
+import { withSpokenErrors } from "./core-errors";
 import { fetchFontIndex, fontFetcher, installFontIndex } from "./fonts";
 import type { GerberRequests } from "./gerber/types";
 import { Frames, newCanvas, type CanvasCore, type CanvasState } from "./frames";
@@ -874,6 +875,7 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
       Promise.race([mod.default({ ...(fontsUrl ? fontFetcher(fontsUrl) : {}), ...moduleMemory(CORE_MB), ...wasm?.options }), ...(wasm ? [wasm.failed] : [])]),
       fontsUrl ? fetchFontIndex(fontsUrl) : null,
     ]);
+    withSpokenErrors(c);
     const moduleMs = performance.now() - t;
 
     // Same pinned configuration as the M0 comparisons: no global libraries, a thread cap.

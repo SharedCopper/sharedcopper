@@ -5,6 +5,7 @@
 // worker: the page ends it afterwards (convert.ts).
 
 import { convertWith, type ImporterModule, type ImportReply, type SourceFile } from "./convert-formats";
+import { withSpokenErrors } from "./core-errors";
 import { fetchFontIndex, fontFetcher } from "./fonts";
 import { moduleMemory, SMALL_MB } from "./module-memory";
 
@@ -41,7 +42,7 @@ self.onmessage = async (e: MessageEvent<ConvertRequest>) => {
       printErr: (t: string) => console.debug(`[importer] ${t}`),
     });
     post({ progress: "converting" });
-    post({ reply: convertWith(importer, { files, choice, fonts: { index }, threads: Math.min(8, navigator.hardwareConcurrency || 4) }) });
+    post({ reply: convertWith(withSpokenErrors(importer), { files, choice, fonts: { index }, threads: Math.min(8, navigator.hardwareConcurrency || 4) }) });
   } catch (err) {
     post({ error: String((err as Error)?.message ?? err) });
   }

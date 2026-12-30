@@ -324,7 +324,10 @@ int loadBoardNamed( val aPcb, val aPro, std::string aStem )
     int      h = SHAREDCOPPER::LoadBoard( wxString::FromUTF8( pcb ), &err );
 
     if( !h )
-        throw std::runtime_error( "loadBoard: " + err.ToStdString() );
+    {
+        RemoveTree( dir );
+        throw std::runtime_error( "loadBoard: " + LoadErrorText( err, dir ) );
+    }
 
     g_paths[h] = dir;
     g_stems[h] = aStem;

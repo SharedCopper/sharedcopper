@@ -36,6 +36,9 @@ Bugs a desktop user can hit, fixable on their own with no web code.
   increment c4).
 - **0130** A dimension's text angle is lost through Serialize/Deserialize (0022's bug for board text, in
   `PCB_DIMENSION_BASE::Deserialize()`): a dimension whose text isn't kept aligned comes back at 0°.
+- **0197** `kicad-cli` says only "Failed to load schematic" for a file with a syntax error, without the file, the line, or
+  the reason; and a subsheet that can't be read becomes an empty sheet without a word, so an ERC, a netlist, or a plot
+  is of part of the design. `EESCHEMA_HELPERS::LoadSchematic()` reports both.
 - **0139** Picking the points of a Coincident, Midpoint, or other point constraint shows no marker on the point the
   click would take unless a badge is showing: `CONSTRAINT_BADGE_ITEM::ViewDraw()` returns early without badges, and
   badges show only on hover by default.
