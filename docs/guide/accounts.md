@@ -114,8 +114,9 @@ private repository at an alias link is still a 404 to anyone who can't read it.
 
 ## Roles and permissions
 
-What you can do in a repository comes from your role in its organization, or in a folder it's in, whichever is
-higher (see [Folder members](#folder-members); per-repo collaborators are not implemented yet):
+What you can do in a repository comes from your role in its organization, in a folder it's in (see
+[Folder members](#folder-members)), or in that project alone (see [Sharing one project](#sharing-one-project)),
+whichever is higher:
 
 - **Viewer**: read access. Open boards and schematics in read-only mode (edits and server jobs are disabled), browse
   history, download files, run exports, and `git fetch` or `git clone`.
@@ -145,6 +146,36 @@ Only organization owners can invite members, change roles, or remove members:
 Under **Members**, owners can change any member's role with the segmented role control or click **Remove** (or
 **Leave** on their own row). An organization must always keep at least one owner: if you are the only owner, promote
 someone else to **Owner** before changing your own role or leaving.
+
+### Sharing one project
+
+You can share a project, or a board on its own, with people outside your organization. They see that project and nothing
+else of yours. Its owners do this in the editor: click **Share**.
+
+**To add someone who has an account:**
+
+1. Under **People on this project**, enter their **Handle**.
+2. Choose **Viewer** or **Editor**, and click **Add**. The project is on their home page right away.
+
+If you own the organization, **All of** your organization next to **This project** sends an invitation to the whole
+organization instead.
+
+**To invite people with a link:**
+
+1. Under **Invite link**, choose what they join as, when the link expires, and how many people can join with it.
+2. Click **Create Link**, then **Copy**. The link is shown only once. If you lose it, make another.
+3. Send it. Whoever opens it sees who invites them to what, signs in if needed, and clicks **Join project**.
+
+Joining needs a SharedCopper account. On an invite-only server, someone new needs a sign-up invite from a server admin
+first.
+
+The dialog lists the project's links with how many people joined and when each expires. **Revoke** stops a link. People
+who already joined keep their access until you click **Remove** next to their name. Someone who loses access while the
+project is open can't change it anymore, and their page says so.
+
+People you share a project with can't share it further, and don't see who else is on it. They can leave with **Share** →
+**Leave**. An editor of a project can also place parts from the organization's [libraries](libraries.md), but not change
+them.
 
 ## Repositories and visibility
 

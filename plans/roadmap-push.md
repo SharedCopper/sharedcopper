@@ -411,6 +411,29 @@ Pin and gate swaps belong to the router's thread.
 - [x] b: Make a Copy: server (`copy-project.ts`, `copyApi`), New repository (`/new?copy=`), menu, guide, checks in `project` (P22), `access-test`, and `git-overlay-test`
 - [x] c: Project Files: server, page (`pages/files.ts`, `pages/file-list.ts`), guide, tests (`project-files`, unit `file-list`). A project file exactly as downloaded no longer counts as a change of settings, in Update Files too
 - [x] d: add a board or a schematic: server (`newBoard`, `addSchematic`; an import or a push may add the board), page (`new-board.ts`), guide, tests (`other-half`)
+- [x] Gemini review of all of it. Taken: row actions that always show, a first board named as the PCB it is, a button to choose a board, focus on a dialog's main button, contrast, titles that follow the choice on New repository, plainer errors, guide gaps
+- [ ] The gate, merge
+
+## P2: sharing one project
+
+### Decisions
+
+- A project has **members of its own**, viewers and editors, on the pattern of folder members: the role reaches that project alone and only ever raises what someone has already. Its owners stay the organization's and folders' owners.
+- An **invite link** makes people members. It has a role, an end (or none), and a number of people (or no limit). Only a hash of its code is kept, so it is shown once.
+- Opening a link changes nothing, so a chat's preview doesn't use it up; joining takes a click and a sign-in. Whoever has that access already goes straight to the project. A link for viewers never lowers an editor.
+- Revoking a link leaves the people who joined. They are removed one by one, and their open pages stop.
+- The Share dialog has all of it, for the project's owners. Members see only their own role, and can leave.
+- An editor of one project may read its organization's libraries, since the project uses them. A viewer may not.
+- The comment role comes with B2.
+
+### Open question for Cameron
+
+- On a server where sign-up is by invitation, should a project's invite link also let someone new make an account? Recommendation: no for now. Sign-up stays with the server's admins, so a link that gets around lets nobody new onto the server.
+
+### Steps
+
+- [x] Server: tables, access, routes (`repo-share.ts`), checks in `access-test`
+- [x] The Share dialog (`share-people.ts`) and the link's page (`pages/join.ts`), guide, a browser test (`sharing`)
 - [ ] Gemini review
 - [ ] The gate, merge
 

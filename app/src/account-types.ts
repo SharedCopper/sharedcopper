@@ -286,3 +286,44 @@ export interface OrgUsage {
   /** For server admins: the org's own limits over the server's (PUT /api/orgs/<slug>/quota), or null. */
   override?: Partial<QuotaLimits> | null;
 }
+
+/** One of a repo's own members: they reach this repo alone (server/src/repo-share.ts). */
+export interface RepoMember {
+  userId: string;
+  name: string;
+  handle: string | null;
+  role: "editor" | "viewer";
+  since: number;
+}
+
+/** A link that makes people a repo's members, without its code. */
+export interface RepoLink {
+  id: string;
+  role: "editor" | "viewer";
+  createdAt: number;
+  expiresAt: number | null;
+  /** How many people may join with it (null: any number), and how many have. */
+  maxUses: number | null;
+  uses: number;
+  /** It still lets someone in. */
+  open: boolean;
+}
+
+/** Who a repo is shared with (GET /api/repos/<repo path>/-/members). */
+export interface RepoShare {
+  members: RepoMember[];
+  links: RepoLink[];
+}
+
+/** What a share link opens (GET /api/join/<code>). */
+export interface JoinInfo {
+  name: string;
+  /** Its organization's name. */
+  org: string;
+  /** Who made the link. */
+  by: string | null;
+  role: "editor" | "viewer";
+  /** The repo's page, for someone who has that access already. */
+  url: string | null;
+  signedIn: boolean;
+}

@@ -5,6 +5,7 @@
 //
 //   /login                        sign in, or make an account (login.ts)
 //   /settings                     the signed-in user's account (settings.ts)
+//   /join/<code>                  an invite link to one project (join.ts)
 //   /oauth/consent                an app asks to act for the signed-in user (oauth-consent.ts)
 //   /<org>                        an organization, or a user's page (org.ts)
 //   /<org>/<folder path>          a folder in it (folder.ts; plans/orgs-and-folders.md)
@@ -33,6 +34,7 @@ async function route() {
   if (segs.length === 1 && segs[0] === "settings") return (await import("./settings")).settingsPage(main, me);
   if (segs.length === 1 && (segs[0] === "terms" || segs[0] === "privacy")) return (await import("./legal")).legalPage(main, me, segs[0]);
   if (segs.length === 1) return (await import("./org")).orgPage(main, me, segs[0]);
+  if (segs.length === 2 && segs[0] === "join") return (await import("./join")).joinPage(main, me, segs[1]);
   if (segs.length === 2 && segs[0] === "oauth" && segs[1] === "consent") return (await import("./oauth-consent")).consentPage(main, me);
   if (segs.length === 2 && segs[0] === "admin" && segs[1] === "feedback") return (await import("./feedback-admin")).feedbackAdminPage(main, me);
   if (segs.length === 2 && segs[0] === "admin" && segs[1] === "names") return (await import("./names-admin")).namesAdminPage(main, me);

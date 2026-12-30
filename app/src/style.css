@@ -6393,12 +6393,124 @@ a.help-btn:focus-visible {
   text-decoration: underline;
 }
 
-.share-invite-form {
+.share-add {
   display: grid;
   gap: 8px;
-  margin-top: 4px;
-  padding-top: 10px;
+}
+
+.share-choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+
+.share-dialog .segmented button {
+  flex-basis: auto;
+  padding: 4px 10px;
+  white-space: nowrap;
+}
+
+.share-create {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.share-made {
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  border-radius: 8px;
+}
+
+.share-made[hidden],
+.share-list[hidden] {
+  display: none;
+}
+
+.share-list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  list-style: none;
+}
+
+.share-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 7px 10px;
+}
+
+.share-list li + li {
   border-top: 1px solid var(--border-subtle);
+}
+
+.share-list li.off strong {
+  color: var(--muted);
+}
+
+.share-who {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+  min-width: 0;
+  margin-right: auto;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.share-who strong {
+  font-weight: 600;
+}
+
+.share-row-end {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.share-row-end:has(.confirm) {
+  flex-basis: 100%;
+  justify-content: flex-end;
+}
+
+.share-dialog .confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  font-size: 12.5px;
+}
+
+.share-dialog .confirm-buttons {
+  display: flex;
+  gap: 6px;
+}
+
+.share-dialog .row-error {
+  flex-basis: 100%;
+  color: var(--danger);
+  font-size: 12px;
+}
+
+/* A time in a line of text; a click shows it in UTC */
+.share-note .time {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
 }
 
 .share-invite-row {

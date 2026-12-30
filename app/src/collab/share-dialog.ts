@@ -1,17 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // The editor's Share & Access dialog (#share-dialog): one-click copy for the project link, current view link,
-// and Git remote URL; live Private / Public visibility toggle for repository owners; inline invite-by-handle
-// for organization owners; and direct links to Manage members and Repository settings.
+// and Git remote URL; live Private / Public visibility toggle, the people on this project, and invite links for its
+// owners (share-people.ts); and direct links to Manage members and Repository settings.
 
-import type { OrgPage, OrgRole } from "../account-types";
+import type { OrgPage, RepoShare } from "../account-types";
 import type { RepoInfo } from "../repo-urls";
 import { icon } from "../icons";
+import { loadMe } from "../pages/menu";
 import { Segmented } from "./controls";
+import { loadShare, membershipSection, peopleSections } from "./share-people";
 
 interface RepoAccess {
   signedIn: boolean;
   admin: boolean;
+  /** The viewer's own role in this repo alone, if they have one. */
+  member: "editor" | "viewer" | null;
 }
 
 const encodePath = (path: string) => path.split("/").map(encodeURIComponent).join("/");
@@ -123,23 +127,27 @@ export class ShareDialog {
   }
 
   async open() {
-    this.renderBase(null, null);
+    this.renderBase(null, null, null, null);
     if (!this.dialog.open) this.dialog.showModal();
     const apiBase = `/api/repos/${encodePath(this.repo.path)}`;
     try {
       const [freshRepo, access] = await Promise.all([
         fetchJson<RepoInfo>(apiBase).catch(() => this.repo),
-        fetchJson<RepoAccess>(`${apiBase}/-/access`).catch(() => ({ signedIn: false, admin: false })),
+        fetchJson<RepoAccess>(`${apiBase}/-/access`).catch((): RepoAccess => ({ signedIn: false, admin: false, member: null })),
       ]);
       this.repo = freshRepo;
-      const orgPage = access.signedIn ? await fetchJson<OrgPage>(`/api/orgs/${encodeURIComponent(this.repo.org)}`).catch(() => null) : null;
-      this.renderBase(access, orgPage);
+      const [orgPage, share, me] = await Promise.all([
+        access.signedIn ? fetchJson<OrgPage>(`/api/orgs/${encodeURIComponent(this.repo.org)}`).catch(() => null) : null,
+        access.admin ? loadShare(this.repo).catch(() => null) : null,
+        access.member ? loadMe().catch(() => null) : null,
+      ]);
+      this.renderBase(access, orgPage, share, me?.user?.handle ?? null);
     } catch {
       // Base links stay usable even if access details fail
     }
   }
 
-  private renderBase(access: RepoAccess | null, orgPage: OrgPage | null) {
+  private renderBase(access: RepoAccess | null, orgPage: OrgPage | null, share: RepoShare | null, me: string | null) {
     const repo = this.repo;
     const projectUrl = `${location.origin}${repo.url}`;
     const gitUrl = `${location.origin}${repo.gitUrl}`;
@@ -190,7 +198,7 @@ export class ShareDialog {
               this.repo = await fetchJson<RepoInfo>(apiBase, { method: "PATCH", body: JSON.stringify({ visibility: next }) });
               const isPub = this.repo.visibility === "public" && !why;
               this.onVisibilityChange(isPub);
-              visStatus.textContent = isPub ? "Public: anyone with the link can view." : `Private: only ${repo.org}'s members can access.`;
+              visStatus.textContent = isPub ? "Public: anyone with the link can view." : `Private: only ${repo.org}'s members and people on this project can open it.`;
             } catch (err) {
               visControl.set(this.repo.visibility);
               visStatus.textContent = `Not changed: ${(err as Error).message}`;
@@ -220,8 +228,8 @@ export class ShareDialog {
           icon(effectivePublic ? "globe" : "lock"),
           Object.assign(document.createElement("span"), {
             textContent: effectivePublic
-              ? "Public — anyone with the link can view this project."
-              : `Private — only members of ${repo.org}${repo.folder ? ` (or folder ${repo.folder})` : ""} can access.`,
+              ? "Public: anyone with the link can view this project."
+              : `Private: only members of ${repo.org}${repo.folder ? ` (or folder ${repo.folder})` : ""} and people on this project can open it.`,
           }),
         );
         accessSection.append(pill);
@@ -241,8 +249,8 @@ export class ShareDialog {
       orgLink.className = "share-inline-link";
       orgLink.href = `/${encodeURIComponent(repo.org)}#members`;
       orgLink.textContent = "Manage members";
-      peopleBar.append(peopleSummary, orgLink);
-      if (repo.folder) {
+      peopleBar.append(peopleSummary, ...(orgPage?.role === "owner" ? [orgLink] : []));
+      if (repo.folder && access.admin) {
         const folderLink = document.createElement("a");
         folderLink.className = "share-inline-link";
         folderLink.href = `/${encodePath(`${repo.org}/${repo.folder}`)}#members`;
@@ -250,77 +258,9 @@ export class ShareDialog {
         peopleBar.append(folderLink);
       }
       accessSection.append(peopleBar);
-
-      if (orgPage?.role === "owner") {
-        const inviteForm = document.createElement("form");
-        inviteForm.className = "share-invite-form";
-        const handleInput = document.createElement("input");
-        handleInput.type = "text";
-        handleInput.placeholder = "Invite by handle (e.g. alice)";
-        handleInput.maxLength = 40;
-        handleInput.spellcheck = false;
-        handleInput.autocomplete = "off";
-        handleInput.setAttribute("aria-label", "Invite member by handle");
-
-        let role: OrgRole = "editor";
-        const roleSeg = new Segmented<OrgRole>(
-          "Invite role",
-          [
-            ["viewer", "Viewer"],
-            ["editor", "Editor"],
-            ["owner", "Owner"],
-          ],
-          role,
-          (r) => (role = r),
-        );
-
-        const inviteBtn = document.createElement("button");
-        inviteBtn.type = "submit";
-        inviteBtn.className = "primary-btn";
-        inviteBtn.textContent = "Invite";
-
-        const inviteStatus = document.createElement("div");
-        inviteStatus.className = "share-status";
-        inviteStatus.setAttribute("role", "status");
-
-        inviteForm.addEventListener("submit", async (e) => {
-          e.preventDefault();
-          const who = handleInput.value.trim().replace(/^@/, "");
-          if (!who) {
-            inviteStatus.textContent = "Type a teammate's handle.";
-            inviteStatus.classList.add("error");
-            return;
-          }
-          inviteBtn.disabled = true;
-          inviteStatus.textContent = "Sending invitation…";
-          inviteStatus.classList.remove("error");
-          try {
-            await fetchJson(`/api/orgs/${encodeURIComponent(repo.org)}/invitations`, {
-              method: "POST",
-              body: JSON.stringify({ handle: who, role }),
-            });
-            handleInput.value = "";
-            inviteStatus.textContent = `Invited @${who} as ${role}. They can accept on their home page or in Settings.`;
-          } catch (err) {
-            inviteStatus.textContent = `Couldn't invite: ${(err as Error).message}`;
-            inviteStatus.classList.add("error");
-          } finally {
-            inviteBtn.disabled = false;
-          }
-        });
-
-        const inviteRow = document.createElement("div");
-        inviteRow.className = "share-invite-row";
-        inviteRow.append(handleInput, roleSeg.el, inviteBtn);
-        inviteForm.append(
-          Object.assign(document.createElement("div"), { className: "share-section-title", textContent: `Invite to ${orgPage.org.name}` }),
-          inviteRow,
-          inviteStatus,
-        );
-        accessSection.append(inviteForm);
-      }
     }
 
-    this.body.replaceChildren(linksSection, accessSection);
+    const people = share ? peopleSections(repo, orgPage, share, copyRow) : access?.member && me ? [membershipSection(repo, access.member, me)] : [];
+    this.body.replaceChildren(linksSection, accessSection, ...people);
   }
 }

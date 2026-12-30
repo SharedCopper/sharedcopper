@@ -80,6 +80,33 @@ export interface Invite {
   note: string | null;
 }
 
+/** What a repo's own member may be: its owners are its organization's and folders'. */
+export type RepoRole = "editor" | "viewer";
+export const REPO_ROLES: readonly RepoRole[] = ["viewer", "editor"];
+
+/** A repo's own member (repo_members), with their handle: their personal org's slug. */
+export interface RepoMember {
+  userId: string;
+  name: string;
+  handle: string | null;
+  role: RepoRole;
+  since: number;
+}
+
+/** A share link, without its code. */
+export interface RepoLink {
+  id: string;
+  role: RepoRole;
+  createdBy: string | null;
+  createdAt: number;
+  expiresAt: number | null;
+  maxUses: number | null;
+  uses: number;
+}
+
+/** Whether share link @a l still lets someone new in. */
+export const linkOpen = (l: RepoLink) => (l.expiresAt === null || l.expiresAt > Date.now()) && (l.maxUses === null || l.uses < l.maxUses);
+
 /** Which sign-up invites to delete together: no sign-ups left, past their expiry, either of those, or every one. */
 export const INVITE_GROUPS = ["used", "expired", "inactive", "all"] as const;
 export type InviteGroup = (typeof INVITE_GROUPS)[number];
@@ -1020,6 +1047,113 @@ export class AccountsDb {
     return role;
   }
 
+  // ---- Repo members (their roles reach that repo alone: access.ts) and the share links that make them
+
+  /** @a userId's own roles in repos (not what they have by an org or a folder), by repo. */
+  async repoMemberships(userId: string): Promise<Map<string, RepoRole>> {
+    const rows = await this.db.drizzle.select({ repoId: t.repoMembers.repoId, role: t.repoMembers.role }).from(t.repoMembers).where(eq(t.repoMembers.userId, userId)).all();
+    return new Map(rows.map((r) => [r.repoId, r.role]));
+  }
+
+  /** @a userId's own role in repo @a repoId (null: none). */
+  async repoRole(userId: string, repoId: string): Promise<RepoRole | null> {
+    const r = await this.db.drizzle
+      .select({ role: t.repoMembers.role })
+      .from(t.repoMembers)
+      .where(and(eq(t.repoMembers.repoId, repoId), eq(t.repoMembers.userId, userId)))
+      .get();
+    return r?.role ?? null;
+  }
+
+  /** Repo @a repoId's own members, by name. */
+  async repoMembers(repoId: string): Promise<RepoMember[]> {
+    const personal = alias(t.organization, "personal");
+    return this.db.drizzle
+      .select({ userId: t.user.id, name: t.user.name, handle: personal.slug, role: t.repoMembers.role, since: t.repoMembers.createdAt })
+      .from(t.repoMembers)
+      .innerJoin(t.user, eq(t.user.id, t.repoMembers.userId))
+      .leftJoin(personal, eq(personal.personalOf, t.user.id))
+      .where(eq(t.repoMembers.repoId, repoId))
+      .orderBy(asc(t.user.name))
+      .all();
+  }
+
+  /** Make @a userId a member of repo @a repoId with @a role, or change their role there. */
+  async setRepoMember(repoId: string, userId: string, role: RepoRole): Promise<void> {
+    await this.db.drizzle
+      .insert(t.repoMembers)
+      .values({ repoId, userId, role, createdAt: Date.now() })
+      .onConflictDoUpdate({ target: [t.repoMembers.repoId, t.repoMembers.userId], set: { role } })
+      .run();
+  }
+
+  /** Remove @a userId from repo @a repoId's own members; whether they were one. */
+  async removeRepoMember(repoId: string, userId: string): Promise<boolean> {
+    const gone = await this.db.drizzle
+      .delete(t.repoMembers)
+      .where(and(eq(t.repoMembers.repoId, repoId), eq(t.repoMembers.userId, userId)))
+      .returning({ userId: t.repoMembers.userId })
+      .all();
+    return gone.length > 0;
+  }
+
+  private readonly linkColumns = {
+    id: t.repoLinks.id,
+    role: t.repoLinks.role,
+    createdBy: t.repoLinks.createdBy,
+    createdAt: t.repoLinks.createdAt,
+    expiresAt: t.repoLinks.expiresAt,
+    maxUses: t.repoLinks.maxUses,
+    uses: t.repoLinks.uses,
+  };
+
+  /** A new share link to repo @a repoId; its code (shown once: only its hash is kept). */
+  async createRepoLink(repoId: string, o: { role: RepoRole; createdBy: string; days: number | null; maxUses: number | null }): Promise<{ link: RepoLink; code: string }> {
+    const code = randomBytes(24).toString("base64url");
+    const now = Date.now();
+    const link: RepoLink = { id: generateId(), role: o.role, createdBy: o.createdBy, createdAt: now, expiresAt: o.days === null ? null : now + o.days * 86_400_000, maxUses: o.maxUses, uses: 0 };
+    await this.db.drizzle.insert(t.repoLinks).values({ ...link, repoId, codeHash: codeHash(code) }).run();
+    return { link, code };
+  }
+
+  /** Repo @a repoId's share links, the used up and expired ones too, newest first. */
+  async repoLinks(repoId: string): Promise<RepoLink[]> {
+    return this.db.drizzle.select(this.linkColumns).from(t.repoLinks).where(eq(t.repoLinks.repoId, repoId)).orderBy(desc(t.repoLinks.createdAt)).all();
+  }
+
+  /** Delete share link @a id of repo @a repoId; whether there was one. */
+  async deleteRepoLink(repoId: string, id: string): Promise<boolean> {
+    return (await this.db.drizzle.delete(t.repoLinks).where(and(eq(t.repoLinks.repoId, repoId), eq(t.repoLinks.id, id))).returning({ id: t.repoLinks.id }).all()).length > 0;
+  }
+
+  /** The share link @a code is of, open or not, with its repo and who made it; null: none (or its repo is in the
+   *  trash). */
+  async repoLinkOf(code: string): Promise<{ link: RepoLink; repo: Repo; by: string | null } | null> {
+    const r = await this.db.drizzle
+      .select({ ...this.linkColumns, repoId: t.repoLinks.repoId, by: t.user.name })
+      .from(t.repoLinks)
+      .leftJoin(t.user, eq(t.user.id, t.repoLinks.createdBy))
+      .where(eq(t.repoLinks.codeHash, codeHash(code)))
+      .get();
+    const repo = r && (await this.repo(r.repoId));
+    if (!r || !repo || repo.trash) return null;
+    const { repoId: _, by, ...link } = r;
+    return { link, repo, by };
+  }
+
+  /** Count someone in with share link @a id, in one statement (two people never share the last use); whether it was
+   *  still open. */
+  async useRepoLink(id: string): Promise<boolean> {
+    const l = t.repoLinks;
+    const r = await this.db.drizzle
+      .update(l)
+      .set({ uses: sql`${l.uses} + 1` })
+      .where(and(eq(l.id, id), or(isNull(l.maxUses), gt(l.maxUses, l.uses)), or(isNull(l.expiresAt), gt(l.expiresAt, Date.now()))))
+      .returning({ id: l.id })
+      .get();
+    return r !== undefined;
+  }
+
   /** Folder @a folderId's own members, by name (each one's handle: their personal org's slug). */
   async folderMembers(folderId: string): Promise<{ userId: string; name: string; handle: string | null; role: OrgRole; since: number }[]> {
     const personal = alias(t.organization, "personal");
@@ -1065,8 +1199,8 @@ export class AccountsDb {
     return rows.map((r) => ({ ...r, path: trees.get(r.orgId)!.path(r.id) })).sort((a, b) => `${a.org}/${a.path}`.localeCompare(`${b.org}/${b.path}`));
   }
 
-  /** The repos @a userId reaches through their orgs and their folders (at any depth under them), not in the trash,
-   *  newest first. */
+  /** The repos @a userId reaches: through their orgs, their folders (at any depth under them), and their own roles in
+   *  repos. Not in the trash, newest first. */
   async reposOf(userId: string): Promise<Repo[]> {
     const orgs = new Set((await this.memberships(userId)).keys());
     const mine = (await this.userFolders(userId)).filter((f) => !orgs.has(f.orgId));
@@ -1074,13 +1208,14 @@ export class AccountsDb {
     const folderIds = new Set<string>();
     for (const f of mine) for (const x of [{ id: f.id }, ...trees.get(f.orgId)!.descendants(f.id)]) folderIds.add(x.id);
     const byOrg = await this.reposIn([...orgs]);
-    if (!folderIds.size) return byOrg;
-    const byFolder = await this.db.drizzle
+    const own = [...(await this.repoMemberships(userId)).keys()];
+    if (!folderIds.size && !own.length) return byOrg;
+    const others = await this.db.drizzle
       .select(repoColumns)
       .from(t.repos)
-      .where(and(inArray(t.repos.folderId, [...folderIds]), isNull(t.repos.trash)))
+      .where(and(or(inArray(t.repos.folderId, [...folderIds]), inArray(t.repos.id, own)), isNull(t.repos.trash)))
       .all();
-    return [...byOrg, ...byFolder].sort((a, b) => b.createdAt - a.createdAt);
+    return [...byOrg, ...others.filter((r) => !orgs.has(r.orgId))].sort((a, b) => b.createdAt - a.createdAt);
   }
 
   /** Change repo @a id's name, description or visibility (not its slug: moveRepo). */

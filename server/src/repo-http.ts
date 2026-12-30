@@ -26,7 +26,9 @@
 //                                          (level admin); a new slug renames it, an org or folder moves it (the
 //                                          viewer must be able to make repos there); the old path redirects
 //   DELETE /api/repos/<repo path>          its owners: its documents and the repo go to the trash
-//   GET /api/repos/<repo path>/-/access    what the viewer may do there ({level, read, write, admin}): per user
+//   GET /api/repos/<repo path>/-/access    what the viewer may do there ({level, read, write, admin, member: their
+//                                          own role in this repo alone, or null}): per user
+//   /api/repos/<repo path>/-/members, /-/links   its own members and share links (repo-share.ts)
 //
 // Canonical URLs: a renamed or moved repo's (or folder's) old path (route_redirects) answers 301 (GET, HEAD) or
 // 308 (anything else: a git push) to the same path under its new one; a route-shape alias answers 302 (307 for
@@ -56,6 +58,7 @@ import type { MetaDb } from "./db.ts";
 import type { GitBridge } from "./git.ts";
 import { QuotaError, type Quotas } from "./quotas.ts";
 import { bad, cacheHeaders, isolation, json, readJson, repoCacheHeaders } from "./http.ts";
+import { repoShare } from "./repo-share.ts";
 import { SlugError, slugProblem } from "./slugs.ts";
 
 export interface RepoHttp {
@@ -447,13 +450,14 @@ async function repoApi(d: RepoHttp, req: IncomingMessage, res: ServerResponse, p
   const level = found?.kind === "repo" && found.rest[0] !== ".git" ? await d.access.level(viewer, found.repo) : null;
   if (found?.kind !== "repo" || !level) return json(res, 404, { error: `no repo ${segs.join("/")}` });
   const { rest } = found;
+  let { repo } = found;
   if (rest[0] === "-") {
+    if (await repoShare(d, req, res, { repo, level, viewer }, rest.slice(1))) return;
     if (rest.length !== 2 || rest[1] !== "access") return json(res, 404, { error: "unknown endpoint" });
     if (!readOnly(req)) return json(res, 405, { error: "method not allowed" });
-    return json(res, 200, { signedIn: viewer !== null, level, read: true, write: atLeast(level, "write"), admin: atLeast(level, "admin") }, cacheHeaders("private"));
+    return json(res, 200, { signedIn: viewer !== null, level, read: true, write: atLeast(level, "write"), admin: atLeast(level, "admin"), member: viewer && (await d.accounts.repoRole(viewer.userId, repo.id)) }, cacheHeaders("private"));
   }
   if (rest.length && !readOnly(req)) return json(res, 405, { error: "method not allowed (a repo's settings are at its own path)" });
-  let { repo } = found;
   if (req.method === "DELETE") {
     if (!atLeast(level, "admin")) return json(res, 403, { error: "only an owner can delete this repo" });
     const gone = await d.trashRepo(repo);

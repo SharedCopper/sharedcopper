@@ -2359,6 +2359,8 @@ async function route(req: IncomingMessage, res: ServerResponse) {
       // A user's own library in its editor (the page asks /api/me/libraries, so the shell says nothing of it)
       if (parts.length === 3 && parts[0] === "settings" && (parts[1] === "symbols" || parts[1] === "footprints") && sendPage(req, res, appDir, "library.html", "shell", cfg.publicUrl)) return;
       if (parts.length === 1 && parts[0] === "new" && sendPage(req, res, appDir, "boards.html", "shell", cfg.publicUrl)) return;
+      // A share link's page (it asks /api/join/<code>, so the shell says nothing of the repo)
+      if (parts.length === 2 && parts[0] === "join" && sendPage(req, res, appDir, "account.html", "private", cfg.publicUrl)) return;
       // The server admins' pages: feedback, and orgs' name requests (each asks its /api/admin/... API, which says
       // who may read it)
       if (parts.length === 2 && parts[0] === "admin" && (parts[1] === "feedback" || parts[1] === "names") && sendPage(req, res, appDir, "account.html", "shell", cfg.publicUrl)) return;

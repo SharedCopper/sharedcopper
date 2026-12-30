@@ -228,7 +228,7 @@ docker exec sharedcopper node server/src/admin.ts org alias remove --org you-too
 Every request belongs to a user, authenticated via a session (browser pages) or an API token (scripts and git). API
 keys (`scp_...`) are created while signed in with `POST /api/auth/api-key/create` `{"name": "..."}` and sent as
 `Authorization: Bearer <token>` or as git's password. SharedCopper's own routes (`/api/me`, `/api/orgs`, `/api/folders`, `/api/repos`,
-`/api/projects`, ...) take either; better-auth's `/api/auth/*` routes take only a session. What a user may do in a repo comes from their role in its org, or in a folder it's in (the highest):
+`/api/projects`, ...) take either; better-auth's `/api/auth/*` routes take only a session. What a user may do in a repo comes from their role in its org, in a folder it's in, or in that repo alone (the highest):
 
 - **viewer**: read access (pages, files, downloads, history, exports, and `git fetch`; on the WebSocket, a read-only
   watcher whose edits and jobs are refused).
@@ -236,7 +236,8 @@ keys (`scp_...`) are created while signed in with `POST /api/auth/api-key/create
 - **owner**: read, write, and admin access (repo settings via `PATCH /api/repos/<repo path>` with `{name, description,
   visibility, slug, folder, org, settings}`, mirrors, deleting, folders and their members, and org settings).
 
-Server admins can read everything. Per-repo collaborators are still to come. A repo someone cannot read returns `404`
+Server admins can read everything. A repo's own members are viewers or editors; its owners add them by handle or with an
+invite link (`/join/<code>`). A repo someone cannot read returns `404`
 (the same as one that does not exist); a write they may not make returns `403` (`401` when signed out). Lists show what
 the user can read, and `GET /api/repos/<repo path>/-/access` returns what they may do there. Each user's view of a
 document (zoom, layers, and grid) is stored on the server (`/api/viewstate/<key>`); when signed out, it is stored in
@@ -716,6 +717,11 @@ Core board and project endpoints (see the feature sections below for exports, au
   `{name, slug}` (a new shared org, the caller its owner), `GET /api/orgs/<org>`, `POST /api/orgs/<org>/folders`,
   `GET|PATCH|DELETE /api/folders/<org>/<path>` (see [Access and visibility](#access-and-visibility))
 - `GET|PATCH|DELETE /api/repos/<repo path>` (`<org>[/<folder path>]/<repo>`), `GET /api/repos/<repo path>/-/access`
+- `GET /api/repos/<repo path>/-/members`: who one repository is shared with, and its invite links (its owners).
+  `PUT /api/repos/<repo path>/-/members/<handle>` `{role: "viewer" | "editor"}` adds someone or changes their role;
+  `DELETE` removes them (or yourself). `POST /api/repos/<repo path>/-/links` `{role, days: 1-365 | null, maxUses: 1-1000 |
+  null}` makes an invite link (a signed-in session, not a token) and answers its `path` once; `DELETE …/-/links/<id>`
+  revokes it. `GET /api/join/<code>` says what a link opens, and `POST` joins
 - `GET /api/boards`, `POST /api/boards` (multipart: `pcb`, `pro`, `dru`, `title`, and `by`)
 - `POST /api/convert` (multipart: `files` for another tool's design, one or more, with `paths`, a JSON list of each
   file's path, when they come from a folder; `title`). It returns `201 {id, url, converted}`: a project when the design

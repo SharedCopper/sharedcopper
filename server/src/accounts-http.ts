@@ -2,7 +2,7 @@
 //
 // The server's own account routes, beside better-auth's /api/auth/* (auth.ts):
 //
-//   GET /join/<code>      an invite's link: keeps the code in an HttpOnly cookie that only a sign-up reads
+//   GET /join/<code>      a share link's page (repo-share.ts), or an invite's link: keeps the code in an HttpOnly cookie that only a sign-up reads
 //                         (auth.ts INVITE_COOKIE), then goes to the sign-in page (/login), where the sign-up is.
 //                         404 for a code that's used up, expired or unknown; a browser goes to
 //                         /login?error=invite_invalid instead, which says so
@@ -72,6 +72,7 @@ import { fromNodeHeaders } from "better-auth/node";
 import type { AliasRequest, FolderEntry, FolderPage, Me, OrgPage, OrgSummary, OrgUsage, QuotaLimits, SignInMethods } from "../../app/src/account-types.ts";
 import { atLeast, type Access, type AccessScope, type Viewer } from "./access.ts";
 import { folderSettingChecks, INVITE_GROUPS, type AccountsDb, type Folder, type FolderTree } from "./accounts-db.ts";
+import { joinRepo } from "./repo-share.ts";
 import { INVITE_COOKIE, SETUP_COOKIE, type Auth, type OrgRole, type SetupCode } from "./auth.ts";
 import { bad, cacheHeaders, isolation, json, readJson } from "./http.ts";
 import { folderAt, repoSummaries } from "./repo-http.ts";
@@ -106,7 +107,14 @@ const encodePath = (path: string) => path.split("/").map(encodeURIComponent).joi
 /** Answer @a req if it is one of these routes (@a parts: its path's segments); whether it was. */
 export async function accountsRoute(d: AccountsHttp, req: IncomingMessage, res: ServerResponse, parts: string[]): Promise<boolean> {
   if (parts[0] === "join" && parts.length === 2) {
+    // (A share link's page is the app's: main.ts serves it. It says so too when someone signed in has a dead link)
+    if ((await d.accounts.repoLinkOf(parts[1])) !== null) return false;
+    if ((await d.accounts.validInvite(parts[1])) === null && (await d.auth.requestViewer(req)) !== null) return false;
     await join(d, req, res, parts[1]);
+    return true;
+  }
+  if (parts[0] === "api" && parts[1] === "join" && parts.length === 3) {
+    await joinRepo(d, req, res, parts[2]);
     return true;
   }
   if (parts[0] === "setup" && parts.length === 2) {

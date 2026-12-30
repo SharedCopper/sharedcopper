@@ -129,6 +129,47 @@ export const repos = sqliteTable(
   (t) => [uniqueIndex("repos_parent_slug").on(t.orgId, sql`coalesce(${t.folderId}, '')`, t.slug)],
 );
 
+/** A repo's own members: their role reaches this repo alone, and only ever raises what their org and folder roles give
+ *  (access.ts). Someone outside the org may be one: by its owners, or by a share link. */
+export const repoMembers = sqliteTable(
+  "repo_members",
+  {
+    repoId: text("repo_id")
+      .notNull()
+      .references(() => repos.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    role: text().notNull().$type<"editor" | "viewer">(),
+    /** ms since the epoch */
+    createdAt: real("created_at").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.repoId, t.userId] }), index("repo_members_user").on(t.userId), check("repo_members_role", sql`${t.role} in ('editor', 'viewer')`)],
+);
+
+/** Share links: a code opens /join/<code>, where someone signed in becomes a member of the repo. Only the code's
+ *  SHA-256 is kept. */
+export const repoLinks = sqliteTable(
+  "repo_links",
+  {
+    id: text().primaryKey(),
+    repoId: text("repo_id")
+      .notNull()
+      .references(() => repos.id, { onDelete: "cascade" }),
+    /** SHA-256 of the code, hex. */
+    codeHash: text("code_hash").notNull().unique(),
+    role: text().notNull().$type<"editor" | "viewer">(),
+    createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),
+    /** ms since the epoch; null: it doesn't expire. */
+    createdAt: real("created_at").notNull(),
+    expiresAt: real("expires_at"),
+    /** How many people may join with it (null: any number), and how many have. */
+    maxUses: integer("max_uses"),
+    uses: integer().notNull().default(0),
+  },
+  (t) => [index("repo_links_repo").on(t.repoId), check("repo_links_role", sql`${t.role} in ('editor', 'viewer')`)],
+);
+
 /** Sign-up invites (SIGNUP=invite, auth.ts): a code opens /join/<code>, and a sign-up through an HTTP endpoint
  *  (an OAuth/OIDC callback, a passkey sign-up) needs one with uses left. Only the code's SHA-256 is kept. */
 export const signupInvites = sqliteTable("signup_invites", {

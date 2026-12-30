@@ -13,15 +13,16 @@
 // The role's `repo` statements (auth.ts roles) say which: owner → admin, editor → write, viewer → read. The role is
 // the highest of the viewer's role in the repo's org and their own roles in its folder and the folders above it
 // (plans/orgs-and-folders.md, GitLab's subgroups): a folder's members reach everything in it, and a folder role only
-// ever raises an org role. Someone outside the org may be a folder's member. There are no per-repo collaborators.
+// ever raises an org role. Someone outside the org may be a folder's member, or a repo's: a repo's own members
+// (added by its owners, or by a share link: repo-share.ts) are its editors and viewers, and reach that repo alone.
 //
 // A repo is public — readable signed out — only when every level allows it: the server (PUBLIC_REPOS=allow), its
 // org (allowPublicRepos, owners set it; personal orgs too) and the repo itself (visibility "public"). Its data is
 // then the same bytes for every viewer, cached at the edge (http.ts class `public`) and purged by tag
 // (CachePurger) whenever any of the three changes.
 //
-// An organization's libraries (owned-libs.ts) are read by everyone with a role in it or in a folder of it, since every
-// project there may use them, and changed by its editors and owners. A public repo doesn't make them public.
+// An organization's libraries (owned-libs.ts) are read by everyone with a role in it or in a folder of it, and by the
+// editors of a repo of its, since every project there may use them, and changed by its editors and owners. A public repo doesn't make them public.
 //
 // Someone who can't read a repo gets the same 404 as for a repo that doesn't exist: names don't leak.
 
@@ -92,7 +93,7 @@ export class Access {
   async level(viewer: Viewer | null, repo: Repo): Promise<Level | null> {
     let level: Level | null = null;
     if (viewer) {
-      const role = await this.accounts.roleIn(viewer.userId, repo.orgId, repo.folderId);
+      const role = maxRole(await this.accounts.roleIn(viewer.userId, repo.orgId, repo.folderId), await this.accounts.repoRole(viewer.userId, repo.id));
       if (role) level = roleLevel(role);
       if (viewer.admin && !level) level = "read";
     }
@@ -117,13 +118,15 @@ export class Access {
     const level = await this.folderLevel(viewer, orgId, null);
     if (!viewer || level) return level;
     const { byId } = await this.accounts.folderTree(orgId);
-    return [...(await this.accounts.folderMemberships(viewer.userId)).keys()].some((f) => byId.has(f)) ? "read" : null;
+    if ([...(await this.accounts.folderMemberships(viewer.userId)).keys()].some((f) => byId.has(f))) return "read";
+    const edits = [...(await this.accounts.repoMemberships(viewer.userId))].filter(([, role]) => role === "editor").map(([id]) => id);
+    return [...(await this.accounts.repos(edits)).values()].some((r) => r.orgId === orgId) ? "read" : null;
   }
 
   /**
    * Whether @a viewer may see folder @a folderId of org @a orgId (its page, its name in a list): they have a role there
    * (in the org, or in it or a folder above it), they're a member of a folder inside it (they pass through it to get
-   * there), they're a server admin, or a repo inside it is one they can read (a public one). Otherwise it isn't there
+   * there), they're a server admin, or a repo inside it is one they can read (a public one, or one of their own). Otherwise it isn't there
    * for them: the same 404 as no folder.
    */
   async canSeeFolder(viewer: Viewer | null, orgId: string, tree: FolderTree, folderId: string): Promise<boolean> {
@@ -133,22 +136,23 @@ export class Access {
       const mine = await this.accounts.folderMemberships(viewer.userId);
       if (inside.some((id) => mine.has(id))) return true;
     }
-    if (!this.publicRepos) return false;
+    if (!this.publicRepos && !(viewer && (await this.accounts.repoMemberships(viewer.userId)).size)) return false;
     const repos = await this.accounts.reposInFolders(orgId, inside);
     const levels = await this.levels(viewer, repos);
     return repos.some((r) => levels.get(r.id));
   }
 
-  /** level() of each of @a repos at once (a list: two membership queries, then one folders and one settings query
+  /** level() of each of @a repos at once (a list: three membership queries, then one folders and one settings query
    *  per org). */
   async levels(viewer: Viewer | null, repos: Iterable<Repo>): Promise<Map<string, Level | null>> {
     const roles = viewer ? await this.accounts.memberships(viewer.userId) : new Map<string, OrgRole>();
     const folderRoles = viewer ? await this.accounts.folderMemberships(viewer.userId) : new Map<string, OrgRole>();
+    const repoRoles = viewer ? await this.accounts.repoMemberships(viewer.userId) : new Map<string, OrgRole>();
     const trees = new Map<string, FolderTree>();
     const allows = new Map<string, boolean>();
     const out = new Map<string, Level | null>();
     for (const repo of repos) {
-      let role = roles.get(repo.orgId) ?? null;
+      let role = maxRole(roles.get(repo.orgId) ?? null, repoRoles.get(repo.id) ?? null);
       if (folderRoles.size && repo.folderId && role !== "owner") {
         if (!trees.has(repo.orgId)) trees.set(repo.orgId, await this.accounts.folderTree(repo.orgId));
         for (const f of trees.get(repo.orgId)!.chain(repo.folderId)) role = maxRole(role, folderRoles.get(f.id) ?? null);

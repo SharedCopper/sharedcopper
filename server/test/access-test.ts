@@ -13,6 +13,8 @@
 //       read-only and their ops are rejected; the peer is the account: its name and user id)
 //   uploads (into an org they can add repos to), copies (of what they can read; a private repo's is private), view state
 //   per user (/api/viewstate)
+//   one repo shared: members added by handle and by a link (its limit, its end, joining twice, leaving), who reach
+//     that repo and nothing else of its org
 //   public: an owner makes the repo public: the edge purged (repo and org tags), its data class `public`
 //     with Cache-Tag and no cookie, read signed out (a guest watcher on the WebSocket); the org's owner
 //     turns public repos off through better-auth's organization update: the org's tag purged, private again
@@ -26,6 +28,7 @@ import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "n
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createRequire } from "node:module";
+import { DatabaseSync } from "node:sqlite";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -261,6 +264,81 @@ try {
     put.status === 204 && JSON.stringify(mine.state) === JSON.stringify({ grid: 254000, polar: true }) && theirs.state === null && (await as(people["other org"], vs)).status === 404 && (await as(null, vs)).status === 401,
     { put: put.status, mine, theirs },
   );
+
+  // ---- One repo shared, with someone outside its org
+  {
+    const bob = people["other org"];
+    const cara = testAccount(data, { login: "cara", name: "Cara" });
+    const repoApi = `/api/repos/${TEST_ORG}/${slug}`;
+    type Share = { members: { handle: string; role: string }[]; links: { id: string; role: string; uses: number; open: boolean }[]; link: string; path: string; error?: string };
+    const call = async <B = Share>(who: TestAccount | null, method: string, path: string, body?: unknown) => {
+      const r = await as(who, path, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+      return { status: r.status, body: (await r.json()) as B };
+    };
+    const reads = async (who: TestAccount) => (await as(who, `/api/projects/${id}`)).status;
+    const writes = async (who: TestAccount) => (await as(who, `/api/projects/${id}/schematic/history/names/0`, { method: "PUT", body: JSON.stringify({ name: `Named by ${who.name}` }) })).status;
+    const beside = (await copy(owner, TEST_ORG)).body.url;
+
+    const refused = [
+      (await call(people.editor, "GET", `${repoApi}/-/members`)).status,
+      (await call(people.editor, "PUT", `${repoApi}/-/members/bob`, { role: "viewer" })).status,
+      (await call(people.editor, "POST", `${repoApi}/-/links`, { role: "viewer", days: 7, maxUses: 1 })).status,
+      (await call(bob, "GET", `${repoApi}/-/members`)).status,
+      (await call(null, "GET", `${repoApi}/-/members`)).status,
+    ];
+    const byToken = await fetch(`${base}${repoApi}/-/links`, { method: "POST", headers: { authorization: `Bearer ${owner.token}`, "content-type": "application/json" }, body: JSON.stringify({ role: "viewer", days: 7, maxUses: 1 }) });
+    const badOnes = [];
+    for (const b of [{ role: "owner", days: 7, maxUses: 1 }, { role: "viewer", days: 0, maxUses: 1 }, { role: "viewer", days: 7, maxUses: 1.5 }, { role: "viewer" }]) badOnes.push((await call(owner, "POST", `${repoApi}/-/links`, b)).status);
+    check("share: only the repo's owners see and change who it's shared with; a link needs a session, a role, and its limits", refused.join() === "403,403,403,404,404" && byToken.status === 403 && badOnes.join() === "400,400,400,400", { refused, byToken: byToken.status, badOnes });
+
+    const made = await call(owner, "POST", `${repoApi}/-/links`, { role: "viewer", days: 7, maxUses: 1 });
+    const code = made.body.path.split("/")[2];
+    type Info = { name: string; org: string; by: string; role: string; url: string | null; signedIn: boolean };
+    const seen = [await call<Info>(null, "GET", `/api/join/${code}`), await call<Info>(bob, "GET", `/api/join/${code}`)];
+    const unsigned = (await call(null, "POST", `/api/join/${code}`)).status;
+    const byKey = (await fetch(`${base}/api/join/${code}`, { method: "POST", headers: { authorization: `Bearer ${bob.token}` } })).status;
+    check(
+      "share: a link says who shares what, signed out too, and looking uses nothing up; joining takes a sign-in",
+      made.status === 201 && !JSON.stringify(made.body.links).includes(code) && seen.every((s) => s.status === 200 && s.body.org === "Test" && s.body.by === "Test" && s.body.role === "viewer" && s.body.url === null) && !seen[0].body.signedIn && seen[1].body.signedIn && unsigned === 401 && byKey === 403 && (await reads(bob)) === 404,
+      { made: made.status, seen, unsigned, byKey },
+    );
+
+    const joined = await call<{ url: string }>(bob, "POST", `/api/join/${code}`);
+    const late = await call(cara, "POST", `/api/join/${code}`);
+    const again = await call<{ url: string }>(bob, "POST", `/api/join/${code}`);
+    const listed = ((await (await as(bob, "/api/projects")).json()) as { id: string; url: string }[]).filter((p) => p.url.startsWith(`/${TEST_ORG}/`)).map((p) => p.id);
+    const now = await call(owner, "GET", `${repoApi}/-/members`);
+    const mine = await call<{ level: string; member: string }>(bob, "GET", `${repoApi}/-/access`);
+    const ws = await hello(bob, `sch:${id}`);
+    check(
+      "share: who joins reads that repo, and nothing else of its org; the one use is used up, but the one who joined goes in again",
+      joined.status === 200 && joined.body.url === created.url && late.status === 410 && again.status === 200 && (await reads(bob)) === 200 && (await writes(bob)) === 403 && ws.welcome?.readOnly === true && listed.join() === id && (await as(bob, `/api/repos${beside}`)).status === 404 && now.body.members.map((m) => `${m.handle} ${m.role}`).join() === "bob viewer" && now.body.links[0].uses === 1 && !now.body.links[0].open && mine.body.level === "read" && mine.body.member === "viewer",
+      { joined, late, again: again.status, listed, now: now.body, mine: mine.body, beside },
+    );
+
+    // A link for editors raises a viewer; one with no limits lets anyone in, until it's deleted
+    const editors = await call(owner, "POST", `${repoApi}/-/links`, { role: "editor", days: null, maxUses: null });
+    await call(bob, "POST", `/api/join/${editors.body.path.split("/")[2]}`);
+    const raised = [await writes(bob), (await gitRefs(bob, created.gitUrl, "git-receive-pack")).status, (await as(bob, repoApi, { method: "PATCH", body: JSON.stringify({ description: "x" }) })).status];
+    const gone = await call(owner, "DELETE", `${repoApi}/-/links/${editors.body.link}`);
+    const dead = (await call(cara, "POST", `/api/join/${editors.body.path.split("/")[2]}`)).status;
+    check("share: an editor by a link edits and pushes, but isn't an owner; a deleted link is dead, and who joined stays", raised.join() === "200,200,403" && gone.body.links.length === 1 && dead === 404 && (await writes(bob)) === 200, { raised, gone, dead });
+
+    const old = await call(owner, "POST", `${repoApi}/-/links`, { role: "viewer", days: 1, maxUses: null });
+    const db = new DatabaseSync(join(data, "sharedcopper.db"));
+    db.prepare("update repo_links set expires_at = ? where id = ?").run(Date.now() - 1000, old.body.link);
+    db.close();
+    const expired = await call(cara, "GET", `/api/join/${old.body.path.split("/")[2]}`);
+    const put = await call(owner, "PUT", `${repoApi}/-/members/${encodeURIComponent("@Cara")}`, { role: "editor" });
+    const lowered = await call(owner, "PUT", `${repoApi}/-/members/cara`, { role: "viewer" });
+    const nobody = await call(owner, "PUT", `${repoApi}/-/members/nobody-here`, { role: "viewer" });
+    check("share: an expired link says so; an owner adds someone by handle and changes their role", expired.status === 410 && /expired/.test(expired.body.error!) && put.status === 200 && (await reads(cara)) === 200 && (await writes(cara)) === 403 && lowered.body.members.length === 2 && nobody.status === 404, { expired, put: put.body.members, lowered: lowered.body.members, nobody });
+
+    const other = (await call(bob, "DELETE", `${repoApi}/-/members/cara`)).status;
+    const left = await call<{ left: boolean }>(bob, "DELETE", `${repoApi}/-/members/bob`);
+    const removed = await call(owner, "DELETE", `${repoApi}/-/members/cara`);
+    check("share: a member can leave, not remove another; an owner removes them", other === 403 && left.body.left === true && removed.body.members.length === 0 && (await reads(bob)) === 404 && (await reads(cara)) === 404, { other, left, removed: removed.body });
+  }
 
   // ---- Public: the owner makes it public
   purges.length = 0;
