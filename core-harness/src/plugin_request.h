@@ -77,21 +77,30 @@ struct PLUGIN_REPLY
 {
     std::string response;   ///< KiCad's ApiResponse, serialized
     /// {"ops": what changed for good, "gone"?: how many items a commit changed that are gone, "filled"?: it filled zones,
-    /// "select"?: [KIIDs] to select now, "unhandled": it may be for the project's other document}
+    /// "select"?: [KIIDs] to select now, "unhandled": it may be for the project's other document,
+    /// "open"?: is a commit of the plugin's open, "held"?: how many changes are held for review,
+    /// "moving"?: it was refused for that}
     nlohmann::json result;
 };
 
 /// Run @a aRequest (an ApiRequest, serialized) on @a aDocument. @a aAsk: {"write": may it change the document?,
-/// "client": a name for the plugin that runs, "selection": [KIIDs]}. Its open commit is kept here, for that client and
+/// "client": a name for the plugin that runs, "selection": [KIIDs], "why"?: what to say to a plugin that may not write,
+/// "hold"?: its edits wait for review, so all that it writes is kept until PluginTake(), "moving"?: something follows the
+/// person's pointer, so nothing may be written now (AS_BUSY)}. Its open commit is kept here, for that client and
 /// @a aKey (the document).
 PLUGIN_REPLY PluginRequest( PLUGIN_DOCUMENT& aDocument, const std::string& aKey, const std::string& aRequest,
                             const nlohmann::json& aAsk );
+
+/// What the plugin @a aClient wrote that is held for review, and no longer is: {"ops": for CollabApply(), "gone": how many
+/// changes don't apply any more, "messages": [what the plugin said about them]}. A commit that it has open is left out.
+nlohmann::json PluginTake( PLUGIN_DOCUMENT& aDocument, const std::string& aKey, const std::string& aClient );
 
 /// The plugin @a aClient is gone: so is what it had open.
 void PluginForget( const std::string& aClient );
 
 /// Of a board and a schematic. @a aAskJson: as above, and a schematic's "sheet" (the KIID path of the one on screen).
 PLUGIN_REPLY BoardPluginRequest( int aBoard, const std::string& aRequest, const std::string& aAskJson );
+std::string  BoardPluginTake( int aBoard, const std::string& aClient );
 PLUGIN_REPLY SchPluginRequest( int aSch, const std::string& aRequest, const std::string& aAskJson );
 } // namespace SHAREDCOPPER
 

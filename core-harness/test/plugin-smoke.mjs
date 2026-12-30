@@ -5,7 +5,8 @@
 //   writes     create, update, and delete, each one op group, which another copy takes and an undo takes back
 //   commits    the document stays as it is until the commit ends; reads within it see it; somebody else's edits meanwhile
 //              (one of them deletes what the commit changed); a dropped commit; what a wrong EndCommit is told
-//   refusals   a plugin that may only read, commands that aren't for plugins, another project, what isn't a request
+//   review     edits that are held: seen by the plugin, dropped in part, taken as one
+//   refusals   while something is moved, a plugin that may only read, commands that aren't for plugins, another project, what isn't a request
 //   selection  asked, added to, and cleared, as the page has it
 //
 //   node plugin-smoke.mjs <kicad-web-core.mjs> <board.kicad_pcb> <schematic project dir> <root.kicad_sch>
@@ -70,7 +71,7 @@ const BAD = ApiStatusCode.AS_BAD_REQUEST;
 const { CMA_COMMIT, CMA_DROP } = editor.CommitAction;
 
 /** What a document of either kind has to do. */
-function kind({ name, copies, run, save, apply, stateOf, documentType, header, itemType, itemSchema, make: item, changed, read }) {
+function kind({ name, copies, run, take, save, apply, stateOf, documentType, header, itemType, itemSchema, make: item, changed, read }) {
   const [S, A, B] = copies;
   const on = (h) => (schema, value, o) => ask((bytes, json) => run(h, bytes, json), schema, value, o);
   const a = on(A);
@@ -183,7 +184,44 @@ function kind({ name, copies, run, save, apply, stateOf, documentType, header, i
   check(`${name}: nor does a plugin that is gone`, getAll().length === had && begin().status === OK);
   core.pluginForget("test");
 
+  // While the person moves something: reads, but no writes
+  r = createItems([item(1)], { moving: true });
+  check(`${name}: nothing is written while something is moved`, r.status === ApiStatusCode.AS_BUSY && r.moving && r.ops.length === 0 && saves()[0] === start, r);
+  check(`${name}: a read goes on`, getAll({ moving: true }).length === had);
+  const waits = begin({ moving: true }).message.id;
+  check(`${name}: a commit doesn't end then`, end(waits, CMA_COMMIT, { moving: true }).status === ApiStatusCode.AS_BUSY && end(waits, CMA_DROP).status === OK);
+
+  // Edits that wait for review: all of them are kept, whether in a commit or not
+  if (take) {
+    const hold = { hold: true };
+    r = createItems([item(1), item(2)], hold);
+    const [p, q] = r.message.createdItems.map((c) => unpack(c.item));
+    check(`${name}: held for review`, r.status === OK && r.held === 2 && !r.open && r.ops.length === 0 && saves()[0] === start, r);
+    check(`${name}: the plugin sees them`, getAll(hold).length === had + 2);
+    let id = begin(hold).message.id;
+    check(`${name}: its commits are one at a time too`, begin(hold).status === BAD);
+    remove([idOf(p)], hold);
+    r = createItems([item(3)], hold);
+    check(`${name}: a commit within it is open`, r.open && r.held === 2, r);
+    r = end(id, CMA_DROP, hold);
+    check(`${name}: dropping it leaves what was before`, r.status === OK && r.held === 2 && !r.open && byId([idOf(p), idOf(q)], hold).message?.items.length === 2, r);
+    check(`${name}: and it is over`, end(id, CMA_COMMIT, hold).status === BAD);
+    id = begin(hold).message.id;
+    update([changed(q, 5)], hold);
+    r = end(id, CMA_COMMIT, hold);
+    check(`${name}: a commit within it adds to it`, r.status === OK && r.held === 2 && r.ops.length === 0, r);
+    begin(hold);
+    createItems([item(4)], hold);
+    const taken = take(A, "test");
+    check(`${name}: taken, without the commit that didn't end`, taken.ops.length === 2 && taken.ops.every((o) => o.kind === "add") && taken.messages.join() === "Test", taken);
+    check(`${name}: nothing is held any more`, take(A, "test").ops.length === 0 && getAll(hold).length === had && saves()[0] === start);
+    const s = J(apply(S, JSON.stringify(taken.ops), true));
+    check(`${name}: what was taken applies elsewhere`, s.ok && s.ops.length === 2 && J(apply(S, JSON.stringify(inverse(s.ops)), false)).ok && saves()[0] === start, s);
+  }
+
   // Refusals
+  r = createItems([item(1)], { write: false, why: "only looking" });
+  check(`${name}: why it may not write`, r.status === BAD && r.error === "only looking", r);
   for (const [what, r] of [
     ["create", createItems([item(1)], { write: false })],
     ["a commit", begin({ write: false })],
@@ -235,6 +273,7 @@ function kind({ name, copies, run, save, apply, stateOf, documentType, header, i
     name: "board",
     copies,
     run: (h, b, j) => core.boardPluginRequest(h, b, j),
+    take: (h, client) => J(core.boardPluginTake(h, client)),
     save: (h) => Buffer.from(core.collabSave(h)).toString(),
     apply: core.collabApply,
     stateOf: core.collabStateOf,

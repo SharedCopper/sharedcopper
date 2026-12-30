@@ -19,6 +19,8 @@ export const LIMITS = {
   messagesPerSecond: 5_000,
   /** One request to a host that it may send to, ms. */
   requestMs: 60_000,
+  /** Items that it changes; then the person is asked whether it may go on, and again after as many more. */
+  itemsChanged: 5_000,
   /** Its panels at once. */
   panels: 8,
   /** What it keeps in the browser for a person, bytes (a text's characters count as two). */

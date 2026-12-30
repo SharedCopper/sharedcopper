@@ -648,8 +648,9 @@ export interface AutorouteResult {
 export type ClientMessage =
   | { t: "hello"; doc: string; clientId: string; name: string; color: string; resume?: ResumeFrom }
   /** One local commit. baseSeq: the last server seq this client had applied when it made it.
-   *  source: the other document's state it was computed from (Update PCB from Schematic). */
-  | { t: "ops"; gid: string; baseSeq: number; ops: CapturedOp[]; sentAt: number; source?: OpSource }
+   *  source: the other document's state it was computed from (Update PCB from Schematic).
+   *  via: the plugin that made it for this person. */
+  | { t: "ops"; gid: string; baseSeq: number; ops: CapturedOp[]; sentAt: number; source?: OpSource; via?: string }
   | ({ t: "presence" } & PresenceState)
   | { t: "job"; jid: string; kind: "drc" | "fill" | "erc" }
   /** Zones that an edit of this page left to fill: in its browser that takes too long. */

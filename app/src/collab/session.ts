@@ -112,6 +112,8 @@ export interface PendingGroup {
   origin: "edit" | "undo" | "redo" | "retract";
   /** Another document's state the group was computed from (Update PCB from Schematic). */
   source?: OpSource;
+  /** The plugin that made it. */
+  via?: string;
 }
 
 export interface RemotePeer extends Peer {
@@ -734,21 +736,18 @@ export class CollabSession {
   }
 
   /** Send @a ops as one group (pending until the echo); returns its gid. */
-  private commitLocal(ops: CapturedOp[], origin: PendingGroup["origin"], source?: OpSource): string | undefined {
+  private commitLocal(ops: CapturedOp[], origin: PendingGroup["origin"], source?: OpSource, via?: string): string | undefined {
     if (!ops.length) return undefined;
     this.lastOps = ops;
     this.confirm(ops);
-    const group: PendingGroup = { gid: uid(), baseSeq: this.serverSeq, baseGid: this.serverGid, ops, sentAt: Date.now(), origin, source };
+    const group: PendingGroup = { gid: uid(), baseSeq: this.serverSeq, baseGid: this.serverGid, ops, sentAt: Date.now(), origin, source, via };
     this.pending.push(group);
     this.keepSoon();
     if (origin === "redo" || origin === "edit") this.undoStack.push(ops);
     if (origin === "edit") this.clearRedo();
     if (origin === "undo") this.redoStack.push(ops);
     if (origin === "retract") this.undoStack.pop();
-    this.madeAt.set(ops, this.others);
-    if (this.toFill.size) this.leftBy.push(ops);
-    this.send({ t: "ops", gid: group.gid, baseSeq: group.baseSeq, ops, sentAt: group.sentAt, source });
-    this.sendFills();
+    this.send({ t: "ops", gid: group.gid, baseSeq: group.baseSeq, ops, sentAt: group.sentAt, source, via });
     this.note(`${origin}: sent ${ops.map((o) => `${o.kind} ${o.type} ${o.kiid.slice(-8)}${o.props ? ` [${o.props.join(", ")}]` : ""}`).join("; ")} at base ${group.baseSeq}`);
     this.changed();
     return group.gid;
@@ -857,6 +856,22 @@ export class CollabSession {
       if (r.ok && r.notice) this.onNotice?.(r.notice);
       // (this page's own change of the project settings: Schematic Setup's net classes on the board)
       if (r.ok && touchesProject(r.ops)) for (const l of this.projectFileListeners) l();
+      return r;
+    });
+  }
+
+  /**
+   * A plugin's request to the core, which may be an edit (plugins/design.ts). @a via: its name, for the history. @a fn is
+   * told whether something follows the pointer, or a dialog shows what it would do: nothing may be written then. (Areas
+   * that others reserved are about what a person has selected, so they don't stop it, as they don't stop an agent.)
+   */
+  pluginRequest<R extends EditResult & { filled?: boolean }>(via: string, fn: (moving: boolean) => Promise<R>): Promise<R> {
+    return this.run(async () => {
+      const r = await fn(this.dragging);
+      if (!r.ok || !r.ops.length) return r;
+      r.ops = await this.refill(r.ops, r.filled ? false : undefined);
+      this.commitLocal(r.ops, "edit", undefined, via);
+      if (touchesProject(r.ops)) for (const l of this.projectFileListeners) l();
       return r;
     });
   }
@@ -1412,7 +1427,7 @@ export class CollabSession {
     this.confirm(g.ops);
     this.pending.push(g);
     if (this.unsent && this.kept.has(g.gid)) this.unsent.keep([g]).catch((e) => this.note(`could not keep a group made again: ${e}`));
-    this.send({ t: "ops", gid: g.gid, baseSeq: g.baseSeq, ops: g.ops, sentAt: Date.now(), source: g.source });
+    this.send({ t: "ops", gid: g.gid, baseSeq: g.baseSeq, ops: g.ops, sentAt: Date.now(), source: g.source, via: g.via });
   }
 
   private async madeAgain(ops: CapturedOp[]): Promise<EditResult & { gone?: number }> {
@@ -1728,7 +1743,7 @@ export class CollabSession {
     this.live();
     if (run?.status === "running" && run.by === this.clientId) this.sendNow({ t: "autoroutePlan", jid: run.jid });
     this.expect([...this.pending, ...waiting], false);
-    for (const g of this.pending) this.send({ t: "ops", gid: g.gid, baseSeq: g.baseSeq, ops: g.ops, sentAt: g.sentAt, source: g.source });
+    for (const g of this.pending) this.send({ t: "ops", gid: g.gid, baseSeq: g.baseSeq, ops: g.ops, sentAt: g.sentAt, source: g.source, via: g.via });
     for (const g of waiting) await this.remake(g);
     for (const z of this.filling) this.toFill.add(z);
     this.sendFills();

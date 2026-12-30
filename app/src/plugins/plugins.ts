@@ -4,6 +4,7 @@
 
 import { ours } from "virtual:sharedcopper-plugins";
 import type { MenuItem } from "../collab/menu";
+import type { Designs } from "./design";
 import { Kept } from "./keep";
 import { readManifest, type Manifest, type Permission } from "./manifest";
 import type { Running } from "./running";
@@ -22,10 +23,10 @@ export class Plugins {
   /** Those that come with the app. */
   private readonly ours: Installed[];
 
-  /** @a user: who is signed in ("" for nobody): what a plugin keeps is that person's. @a problem: tells the person. */
+  /** @a user: who is signed in ("" for nobody): what a plugin keeps is that person's. */
   constructor(
     private readonly user: () => string,
-    private readonly problem: (text: string) => void,
+    private readonly designs: Designs,
   ) {
     this.ours = ours.map((p) => {
       const m = readManifest(p.manifest);
@@ -59,7 +60,7 @@ export class Plugins {
   }
 
   async run(plugin: Installed, action: string) {
-    const code = await import("./running").catch((e) => this.problem(`${plugin.manifest.name} didn't load: ${(e as Error).message}`));
+    const code = await import("./running").catch((e) => this.designs.say(`${plugin.manifest.name} didn't load: ${(e as Error).message}`));
     if (!code) return;
     const id = plugin.manifest.identifier;
     let r = this.running.get(id);
@@ -68,6 +69,7 @@ export class Plugins {
       r = new code.Running(
         plugin,
         new Kept(this.user(), id),
+        this.designs,
         (ended) => this.running.get(id) === ended && this.running.delete(id),
         (again) => void this.run(plugin, again),
       );

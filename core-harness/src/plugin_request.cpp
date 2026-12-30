@@ -158,6 +158,18 @@ struct OPEN_COMMIT
     KEPT_OPS              kept;
     std::set<std::string> touched;   ///< the items that it made, changed, or deleted, and those in them
     int                   gone = 0;  ///< the changes that no longer apply, because somebody deleted the item
+
+    /// For a plugin whose edits wait for review: everything it writes is kept, until PluginTake(). What it calls a commit
+    /// is a part of that, which it can still drop.
+    struct HELD
+    {
+        bool                     begun = false;
+        KEPT_OPS                 before;       ///< what was kept when the plugin's own commit began
+        int                      goneBefore = 0;
+        std::vector<std::string> messages;     ///< what the plugin said about its commits
+    };
+
+    std::optional<HELD> held;
 };
 
 
@@ -388,6 +400,20 @@ API_RESULT runWithin( PLUGIN_DOCUMENT& aDocument, OPEN_COMMIT& aCommit, PLUGIN_C
 }
 
 
+/// The plugin's own commit, within what is held for review, is over.
+void endHeld( OPEN_COMMIT& aCommit, bool aKeep )
+{
+    if( !aKeep )
+    {
+        aCommit.kept = std::move( aCommit.held->before );
+        aCommit.gone = aCommit.held->goneBefore;
+    }
+
+    aCommit.held->before = KEPT_OPS();
+    aCommit.held->begun = false;
+}
+
+
 /// BeginCommit and EndCommit, as API_HANDLER_EDITOR answers them.
 API_RESULT beginOrEnd( PLUGIN_DOCUMENT& aDocument, const std::pair<std::string, std::string>& aKey, bool aBegin,
                        const ApiRequest& aRequest, json& aResult )
@@ -408,21 +434,33 @@ API_RESULT beginOrEnd( PLUGIN_DOCUMENT& aDocument, const std::pair<std::string, 
         return refuse( ApiStatusCode::AS_UNHANDLED, "" );
     }
 
-    auto it = g_commits.find( aKey );
+    auto       it = g_commits.find( aKey );
+    const bool open = it != g_commits.end() && ( !it->second->held || it->second->held->begun );
 
     if( aBegin )
     {
-        if( it != g_commits.end() )
+        if( open )
             return refuse( ApiStatusCode::AS_BAD_REQUEST, "a commit is already in progress" );
 
-        auto                commit = std::make_unique<OPEN_COMMIT>();
+        if( it == g_commits.end() )
+            it = g_commits.emplace( aKey, std::make_unique<OPEN_COMMIT>() ).first;
+
+        OPEN_COMMIT& commit = *it->second;
+
+        if( commit.held )
+        {
+            commit.id = KIID();
+            commit.held->begun = true;
+            commit.held->before = commit.kept;
+            commit.held->goneBefore = commit.gone;
+        }
+
         BeginCommitResponse response;
-        response.mutable_id()->set_value( commit->id.AsStdString() );
-        g_commits.emplace( aKey, std::move( commit ) );
+        response.mutable_id()->set_value( commit.id.AsStdString() );
         return answer( response );
     }
 
-    if( it == g_commits.end() )
+    if( !open )
         return refuse( ApiStatusCode::AS_BAD_REQUEST, "there is no commit in progress" );
 
     OPEN_COMMIT& commit = *it->second;
@@ -431,6 +469,19 @@ API_RESULT beginOrEnd( PLUGIN_DOCUMENT& aDocument, const std::pair<std::string, 
     {
         return refuse( ApiStatusCode::AS_BAD_REQUEST,
                        "the id " + end.id().value() + " does not match the commit in progress" );
+    }
+
+    if( end.action() != CommitAction::CMA_COMMIT && end.action() != CommitAction::CMA_DROP )
+        return refuse( ApiStatusCode::AS_BAD_REQUEST, "a commit ends with CMA_COMMIT or CMA_DROP" );
+
+    if( commit.held )
+    {
+        endHeld( commit, end.action() == CommitAction::CMA_COMMIT );
+
+        if( end.action() == CommitAction::CMA_COMMIT && !end.message().empty() )
+            commit.held->messages.push_back( end.message() );
+
+        return answer( EndCommitResponse() );
     }
 
     if( end.action() == CommitAction::CMA_COMMIT )
@@ -449,10 +500,6 @@ API_RESULT beginOrEnd( PLUGIN_DOCUMENT& aDocument, const std::pair<std::string, 
         }
 
         aResult["gone"] = commit.gone;
-    }
-    else if( end.action() != CommitAction::CMA_DROP )
-    {
-        return refuse( ApiStatusCode::AS_BAD_REQUEST, "a commit ends with CMA_COMMIT or CMA_DROP" );
     }
 
     g_commits.erase( it );
@@ -614,7 +661,7 @@ API_RESULT handle( PLUGIN_DOCUMENT& aDocument, const std::string& aKey, const st
 
     const std::pair<std::string, std::string> key( aAsk.value( "client", "" ), aKey );
     const bool                                write = aAsk.value( "write", false );
-    const std::string                         mayNot = "this plugin may not change the design";
+    const std::string                         mayNot = aAsk.value( "why", "this plugin may not change the design" );
     request.mutable_header()->set_client_name( key.first );
 
     if( isCommon( type ) )
@@ -623,10 +670,34 @@ API_RESULT handle( PLUGIN_DOCUMENT& aDocument, const std::string& aKey, const st
         return common.Handle( request );
     }
 
+    const auto hold = [&]()
+    {
+        if( !aAsk.value( "hold", false ) || g_commits.contains( key ) )
+            return;
+
+        g_commits[key] = std::make_unique<OPEN_COMMIT>();
+        g_commits[key]->held.emplace();
+    };
+
+    // What the person moves isn't to change under them, not even for a moment
+    const auto busy = [&]() -> bool
+    {
+        aResult["moving"] = aAsk.value( "moving", false );
+        return aResult["moving"];
+    };
+    const std::string isBusy = "the person who runs this plugin is moving something";
+
     if( const bool begin = type == nameOf<BeginCommit>(); begin || type == nameOf<EndCommit>() )
     {
-        return write ? beginOrEnd( aDocument, key, begin, request, aResult )
-                     : refuse( ApiStatusCode::AS_BAD_REQUEST, mayNot );
+        if( !write )
+            return refuse( ApiStatusCode::AS_BAD_REQUEST, mayNot );
+
+        if( begin )
+            hold();
+        else if( busy() )
+            return refuse( ApiStatusCode::AS_BUSY, isBusy );
+
+        return beginOrEnd( aDocument, key, begin, request, aResult );
     }
 
     const auto command = aDocument.Commands().find( type );
@@ -640,7 +711,13 @@ API_RESULT handle( PLUGIN_DOCUMENT& aDocument, const std::string& aKey, const st
     if( command->second == PLUGIN_COMMAND::WRITE && !write )
         return refuse( ApiStatusCode::AS_BAD_REQUEST, mayNot );
 
-    if( auto commit = g_commits.find( key ); commit != g_commits.end() )
+    if( ( command->second == PLUGIN_COMMAND::WRITE || g_commits.contains( key ) ) && busy() )
+        return refuse( ApiStatusCode::AS_BUSY, isBusy );
+
+    if( command->second == PLUGIN_COMMAND::WRITE )
+        hold();
+
+    if( const auto commit = g_commits.find( key ); commit != g_commits.end() )
         return runWithin( aDocument, *commit->second, command->second, request );
 
     return run( aDocument, command->second, request, aResult["ops"] );
@@ -689,6 +766,15 @@ PLUGIN_REPLY SHAREDCOPPER::PluginRequest( PLUGIN_DOCUMENT& aDocument, const std:
 
     // (The page then asks the project's other document)
     const bool unhandled = response.status().status() == ApiStatusCode::AS_UNHANDLED;
+
+    if( const auto it = g_commits.find( { aAsk.value( "client", "" ), aKey } ); it != g_commits.end() )
+    {
+        reply.result["open"] = !it->second->held || it->second->held->begun;
+
+        if( it->second->held )
+            reply.result["held"] = it->second->kept.Ops().size();
+    }
+
     reply.result["unhandled"] = unhandled;
 
     if( unhandled && response.status().error_message().empty() )
@@ -696,6 +782,27 @@ PLUGIN_REPLY SHAREDCOPPER::PluginRequest( PLUGIN_DOCUMENT& aDocument, const std:
 
     response.SerializeToString( &reply.response );
     return reply;
+}
+
+
+json SHAREDCOPPER::PluginTake( PLUGIN_DOCUMENT& aDocument, const std::string& aKey, const std::string& aClient )
+{
+    json       taken{ { "ops", json::array() }, { "gone", 0 }, { "messages", json::array() } };
+    const auto it = g_commits.find( { aClient, aKey } );
+
+    if( it == g_commits.end() || !it->second->held )
+        return taken;
+
+    OPEN_COMMIT& commit = *it->second;
+
+    if( commit.held->begun )
+        endHeld( commit, false );
+
+    taken["ops"] = again( aDocument, commit.kept.Ops(), commit.gone );
+    taken["gone"] = commit.gone;
+    taken["messages"] = commit.held->messages;
+    g_commits.erase( it );
+    return taken;
 }
 
 

@@ -81,6 +81,7 @@ import type {
   UpdateSchematicResult,
   ReannotateResult,
   ViewerOptions,
+  PluginAnswer,
 } from "./protocol";
 import type { PcbDrcReport } from "./collab/protocol";
 import type { GraphicsPreview } from "./convert-formats";
@@ -126,6 +127,11 @@ interface KiCadCore extends CanvasCore {
   collabApply(board: number, opsJson: string, capture: boolean): string;
   collabRedo(board: number, opsJson: string): string;
   collabStateOf(board: number, kiid: string): string;
+  /** A plugin's ApiRequest on the board or the schematic (core-harness/src/plugin_request.h). @a ask: a PluginAsk. */
+  boardPluginRequest(board: number, request: Uint8Array, ask: string): { response: Uint8Array; result: string };
+  schPluginRequest(sch: number, request: Uint8Array, ask: string): { response: Uint8Array; result: string };
+  boardPluginTake(board: number, client: string): string;
+  pluginForget(client: string): void;
   collabFingerprint(board: number, kiid: string): string;
   editDragBegin(board: number, kiidsJson: string): string;
   editDragMove(board: number, dx: number, dy: number): string;
@@ -976,6 +982,27 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
     return edit((c, b) => c.collabRedo(b, JSON.stringify(ops)));
   },
 
+  "sharedcopper.plugin.v1.Request"({ document, request, ask }) {
+    const board = document === "board";
+    const { response, result } = board ? need().boardPluginRequest(needBoard(), request, JSON.stringify(ask)) : need().schPluginRequest(needSch(), request, JSON.stringify(ask));
+    const r = JSON.parse(result) as Omit<PluginAnswer, "ok" | "response">;
+    if (r.error) throw new Error(r.error);
+    // (Within a commit, a read makes what it holds, and takes it back)
+    if (r.ops.length || r.open || r.held !== undefined) {
+      if (board) scheduleFrame(surfaces.board);
+      if (surfaces.sch.viewer) scheduleFrame(surfaces.sch, !board);
+    }
+    return { ...r, ok: true, response };
+  },
+  "sharedcopper.plugin.v1.Take"({ client }) {
+    const r = JSON.parse(need().boardPluginTake(needBoard(), client)) as ResponseOf<"sharedcopper.plugin.v1.Take"> & { error?: string };
+    if (r.error) throw new Error(r.error);
+    return r;
+  },
+  "sharedcopper.plugin.v1.Forget"({ client }) {
+    need().pluginForget(client);
+    return {};
+  },
   async "sharedcopper.collab.v1.StatesOf"({ of, kiids }) {
     const states = [];
     for (const kiid of kiids) states.push(await handlers[of]({ kiid }));

@@ -242,3 +242,13 @@ PLUGIN_REPLY SHAREDCOPPER::BoardPluginRequest( int aBoard, const std::string& aR
     BOARD_DOCUMENT document( aBoard );
     return PluginRequest( document, "board " + std::to_string( aBoard ), aRequest, json::parse( aAskJson ) );
 }
+
+
+std::string SHAREDCOPPER::BoardPluginTake( int aBoard, const std::string& aClient )
+{
+    if( !GetBoard( aBoard ) || !GetToolManager( aBoard ) )
+        return R"({"error":"bad board handle"})";
+
+    BOARD_DOCUMENT document( aBoard );
+    return PluginTake( document, "board " + std::to_string( aBoard ), aClient ).dump();
+}

@@ -1531,6 +1531,40 @@ export interface EditResult {
   source?: OpSource;
 }
 
+/** Who sends a plugin's request, and on what terms (core-harness/src/plugin_request.h). */
+export interface PluginAsk {
+  client: string;
+  write: boolean;
+  /** What a plugin that may not write is told. */
+  why?: string;
+  /** Its edits wait for review: all that it writes is kept until it's taken. */
+  hold?: boolean;
+  /** Something follows the person's pointer: nothing may be written now. */
+  moving?: boolean;
+  selection: string[];
+  sheet?: string;
+}
+
+/** What came of a plugin's request. */
+export interface PluginAnswer extends EditResult {
+  /** KiCad's ApiResponse. */
+  response: Uint8Array;
+  /** It filled zones itself. */
+  filled?: boolean;
+  /** Changes of its commit that don't apply any more. */
+  gone?: number;
+  /** What to select now. */
+  select?: string[];
+  /** It may be for the project's other document. */
+  unhandled: boolean;
+  /** A commit of the plugin's is open. */
+  open?: boolean;
+  /** Changes held for review. */
+  held?: number;
+  /** Refused, because of what follows the pointer. */
+  moving?: boolean;
+}
+
 /** A line of a KiCad dialog's report panel (WX_HTML_REPORT_PANEL), in its order. */
 export interface ReportLine {
   severity: "error" | "warning" | "action" | "info" | "exclusion" | "ignore" | "debug" | "undefined";
@@ -3934,6 +3968,11 @@ export interface Requests extends GerberRequests {
    *  it leaves stale: without what it changed on items that are @a gone. */
   "sharedcopper.collab.v1.Redo": [{ ops: CapturedOp[] }, EditResult & { gone?: number; filled?: boolean }];
   /** Many of a document's items at once: what `of` says of each. */
+  /** A plugin's request (an ApiRequest) on a document that is open here. */
+  "sharedcopper.plugin.v1.Request": [{ document: "board" | "schematic"; request: Uint8Array; ask: PluginAsk }, PluginAnswer];
+  /** What a plugin wrote on the board that is held for review, and what it said about it; it's no longer held. */
+  "sharedcopper.plugin.v1.Take": [{ client: string }, { ops: ApplyOp[]; gone: number; messages: string[] }];
+  "sharedcopper.plugin.v1.Forget": [{ client: string }, Record<string, never>];
   "sharedcopper.collab.v1.StatesOf": [{ of: StateOfRequest; kiids: string[] }, { states: { state: ItemState | null; rounded?: boolean }[] }];
   /** `rounded`: applying the state may give an item a nanometer off from this one (a footprint at an odd angle). */
   "sharedcopper.collab.v1.StateOf": [{ kiid: string }, { state: ItemState | null; rounded?: boolean; parent?: string }];

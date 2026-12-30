@@ -3,6 +3,7 @@
 // A plugin that runs: its box, what it can call, and its panels. It starts with its first action and ends when its last
 // panel is closed. Loaded with the first plugin that runs.
 
+import { DesignAccess, type Designs } from "./design";
 import { PluginHost, Refusal, type Method } from "./host";
 import type { Kept } from "./keep";
 import { LIMITS } from "./limits";
@@ -29,6 +30,9 @@ export class Running {
   /** The window that is there until its first panel comes. */
   private first: PluginPanel | null;
   private readonly host: Promise<PluginHost>;
+  private readonly design: DesignAccess;
+  /** The person is asked something, and their answer goes here. */
+  private question: ((yes: boolean) => void) | null = null;
   private started: PluginHost | null = null;
   private action = "";
   private busy = 0;
@@ -38,10 +42,14 @@ export class Running {
   constructor(
     plugin: Installed,
     kept: Kept,
+    designs: Designs,
     private readonly onEnd: (r: Running) => void,
     private readonly again: (action: string) => void,
   ) {
     this.plugin = plugin;
+    const { manifest, allowed } = plugin;
+    const mayWrite = [manifest.permissions, allowed].every((all) => all.includes("design:write"));
+    this.design = new DesignAccess(designs, manifest.name, mayWrite, (changed) => this.goOn(changed));
     this.first = this.window();
     this.host = this.start(kept);
     this.host.catch((e) => this.end(e instanceof Error ? e.message : String(e)));
@@ -90,6 +98,7 @@ export class Running {
           await kept.set(wanted(body, "key", 200), value === null ? null : JSON.stringify(value));
         },
       },
+      "design.request": { needs: () => "design:read", run: async (_, data, signal) => ({ data: await this.design.request(data, signal) }) },
       "package.read": { needs: free, run: async (body) => ({ data: await this.plugin.file(wanted(body, "path", 500)) }) },
     };
     const host = new PluginHost({
@@ -100,7 +109,7 @@ export class Running {
       onProblem: (text) => console.warn(`${manifest.name}: ${text}`),
       onEnd: (why) => this.end(why ?? undefined),
       onQuiet: (quiet) => [this.first, ...this.panels.values()].forEach((p) => p?.busy(quiet)),
-      visible: () => !document.hidden && this.panels.size > 0,
+      visible: () => !document.hidden && (this.panels.size > 0 || !!this.question),
     });
     this.started = host;
     await host.start();
@@ -124,6 +133,20 @@ export class Running {
       this.busy--;
       this.rest();
     }
+  }
+
+  /** It has changed very much: may it go on? */
+  private goOn(changed: number): Promise<boolean> {
+    // (One that has no window open gets one for the question)
+    const panel = this.first ?? [...this.panels.values()].at(-1) ?? (this.first = this.window());
+    return new Promise((resolve) => {
+      this.question = (yes) => {
+        this.question = null;
+        resolve(yes);
+        if (!yes) this.end(`${this.plugin.manifest.name} was stopped`);
+      };
+      panel.ask(`${this.plugin.manifest.name} has changed ${changed.toLocaleString()} items. Let it continue?`, (yes) => this.question?.(yes));
+    });
   }
 
   private show(body: unknown) {
@@ -162,7 +185,9 @@ export class Running {
     if (this.over) return;
     this.over = true;
     clearTimeout(this.idle);
+    this.question?.(false);
     this.started?.end();
+    void this.design.end();
     for (const p of [this.first, ...this.panels.values()]) {
       if (why) p?.ended(why);
       else p?.close();

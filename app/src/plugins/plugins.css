@@ -99,6 +99,7 @@
 .plugin-panel-message {
   flex: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   padding: 10px 14px;
@@ -114,6 +115,11 @@
   from {
     visibility: hidden;
   }
+}
+
+.plugin-panel[data-state="asks"] .plugin-panel-message {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel));
 }
 
 .plugin-panel[data-state="ended"] .plugin-panel-message {

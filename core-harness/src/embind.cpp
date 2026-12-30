@@ -53,7 +53,7 @@
  *   viewerShowDiff(v, beforeBoard, json) -> JSON (the history's visual diff, viewer.h; beforeBoard 0 clears)
  *
  * Plugins (plugin_request.h): boardPluginRequest(h, request, askJson) -> {response: Uint8Array, result: JSON}, and a
- *   schematic's schPluginRequest() (embind_sch.cpp); pluginForget(client)
+ *   schematic's schPluginRequest() (embind_sch.cpp); boardPluginTake(h, client) -> JSON; pluginForget(client)
  *
  * Project files (project_file.h, design_rules.h):
  *   projectFileWithBoard(schematicProject, boardProject) -> the one .kicad_pro of both (project_file.h)
@@ -988,5 +988,6 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "selectionCandidates", &SHAREDCOPPER::SelectionCandidates );
 
     emscripten::function( "boardPluginRequest", &boardPluginRequest );
+    emscripten::function( "boardPluginTake", &SHAREDCOPPER::BoardPluginTake );
     emscripten::function( "pluginForget", &SHAREDCOPPER::PluginForget );
 }

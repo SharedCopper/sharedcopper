@@ -201,7 +201,7 @@ import { isPersonalKind, isThumbnailKind, THUMBNAIL_IMAGE_MAX_BYTES } from "../.
 import { GitHubApp, MirrorConfigError, MirrorSecrets, MirrorService } from "./git-mirror.ts";
 import { githubWebhook, readWebhookSecret } from "./github-webhook.ts";
 import { FileJournalStore, MemoryCheckpointStore, MemoryJournalStore, MemoryNameStore } from "./journal.ts";
-import { CHECKPOINT_REPLAY_MS, DocSession } from "./session.ts";
+import { CHECKPOINT_REPLAY_MS, DocSession, viaPlugin } from "./session.ts";
 import { unzipSync, zipSync } from "fflate";
 import { ImportError, type ImportInput, type ImportResult } from "./import.ts";
 import { decodeSheets } from "./model.ts";
@@ -1462,8 +1462,19 @@ async function boardApi(req: IncomingMessage, res: ServerResponse, id: string, d
   }
 
   // Agents' proposals (B5 review; mcp.ts): GET lists them; POST .../<pid>/plan previews one (a History plan),
-  // POST .../<pid>/answer {accept, reason?} accepts (one group) or rejects it
+  // POST .../<pid>/answer {accept, reason?} accepts (one group) or rejects it. POST {via, ops, note?} proposes what a
+  // plugin made for this person (app/src/plugins/design.ts)
   if (what === "proposals") {
+    if (parts.length === 4 && req.method === "POST") {
+      if (!who.write) throw who.viewer ? bad(403, "you can view this board but not change it") : bad(401, "sign in to change this board");
+      const { via, ops, note } = (await readJson(req, MAX_PART_KB)) as { via?: unknown; ops?: unknown; note?: unknown };
+      if (typeof via !== "string" || !via.trim() || !Array.isArray(ops) || !ops.length) return json(res, 400, { error: "expected {via, ops, note?}" });
+      const r = doc.agentEdit([(core, board) => core.collabApply(board, JSON.stringify(ops), true)], viaPlugin(via, who.viewer?.name ?? "Guest"), "propose", {
+        userId: who.viewer?.userId ?? "",
+        note: typeof note === "string" && note.trim() ? note.trim().slice(0, 2000) : null,
+      });
+      return r.ok ? json(res, 200, { proposal: r.proposal ?? null, summary: r.summary }) : json(res, 409, { error: r.error });
+    }
     if (parts.length === 4) {
       if (req.method !== "GET") return json(res, 405, { error: "method not allowed" });
       return json(res, 200, doc.proposals());

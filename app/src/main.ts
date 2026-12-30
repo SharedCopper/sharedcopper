@@ -70,6 +70,7 @@ import { Views, type ViewMode } from "./views";
 import type { ViewState } from "./viewstate";
 import type { Export3DDialog } from "./export3d/dialog";
 import type { Pane3D } from "./view3d/pane";
+import type { Designs, OpenDesign } from "./plugins/design";
 import { Plugins } from "./plugins/plugins";
 import type { SceneFootprint } from "./view3d/scene";
 import { tapText } from "./fingers";
@@ -236,8 +237,9 @@ function wireRepoChrome(info: RepoInfo) {
   renderPopoverLinks();
 }
 
+const repoApi = (path: string) => `/api/repos/${path.split("/").map(encodeURIComponent).join("/")}`;
 const pageTarget: Promise<PageTarget | null> = repoPage
-  ? fetchJson<RepoInfo>(`/api/repos/${repoPage.path.split("/").map(encodeURIComponent).join("/")}`).then((info) => {
+  ? fetchJson<RepoInfo>(repoApi(repoPage.path)).then((info) => {
       repoPath = info.path;
       wireRepoChrome(info);
       const target = pageTargetOf(repoPage, info);
@@ -993,12 +995,30 @@ stage.addEventListener("drop", (e) => {
 let project: Awaited<ReturnType<typeof openProject>> | null = null;
 /** The name this page goes by (the history's author of what it does over HTTP). */
 let pageUser = "";
-const plugins = new Plugins(
-  () => signedInMe?.user?.id ?? "",
-  (text) => status(text),
-);
+/** What the page's plugins may ask about (plugins/design.ts). */
+const designs: Designs = {
+  core: client,
+  open: () => {
+    const open: OpenDesign[] = [];
+    if (boardSession && boardSelection) open.push({ kind: "board", session: boardSession, ...boardSelection });
+    if (project) {
+      const { session, tools, pane } = project;
+      open.push({ kind: "schematic", session, selection: () => tools.selection, select: (kiids) => tools.select(kiids), sheet: () => pane.current?.path });
+    }
+    return views.active === "sch" ? open.reverse() : open;
+  },
+  reviewed: async () => {
+    if (!repoPath) return false;
+    // (As it is set now, or else as it was when the page opened)
+    const info = await fetchJson<RepoInfo>(repoApi(repoPath)).catch(() => repoInfo!);
+    return info.settings.agentReview === "review" || info.agentReviewInherited.length > 0;
+  },
+  say: status,
+};
+const plugins = new Plugins(() => signedInMe?.user?.id ?? "", designs);
 /** The live board's session, and the page's project (for feedback's details). */
 let boardSession: CollabSession | null = null;
+let boardSelection: Pick<OpenDesign, "selection" | "select"> | null = null;
 let feedbackProject: ProjectInfo | null = null;
 
 async function fetchJson<T>(url: string): Promise<T> {
@@ -1201,6 +1221,7 @@ async function startBoard(projectInfo: ProjectInfo | null) {
   document.body.classList.add("collab");
   const api = await startCollab(collabPage, params);
   boardSession = api.session;
+  boardSelection = { selection: () => api.tool.selection, select: (kiids) => api.select(kiids) };
   selectOnBoard = (kiids) => api.select(kiids);
   saved3d = {
     get state() {

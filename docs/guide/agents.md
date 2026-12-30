@@ -101,7 +101,7 @@ a `note` saying why. Agents' edits are always held when review is turned on for 
 [Require review](#require-review)).
 
 When a proposal is waiting, the board editor shows a **Proposals** button in its toolbar with the number
-waiting. It opens the **Agent proposals** panel, with a card for each proposal: who made it, its note, what it changes,
+waiting. It opens the **Proposals** panel, with a card for each proposal: who made it, its note, what it changes,
 and when.
 
 - **Preview** shows the board as it would be after the change, in KiCad's diff colors, as History previews a restore

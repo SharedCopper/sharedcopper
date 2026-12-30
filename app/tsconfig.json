@@ -11,7 +11,7 @@
     "isolatedModules": true,
     "skipLibCheck": true,
     "types": ["vite/client"],
-    "paths": { "@sharedcopper/plugin": ["../plugins/api/src/index.ts"] },
+    "paths": { "@sharedcopper/plugin": ["../plugins/api/src/index.ts"], "@sharedcopper/plugin/design": ["../plugins/api/src/design.ts"] },
     "noEmit": true
   },
   "include": ["src", "../plugins", "vite.config.ts", "guide-plugin.ts", "plugin-bundles.ts", "pointer-plugin.ts"]

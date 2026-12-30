@@ -2,7 +2,7 @@
 //
 // The agent review switch (plans/mcp-agents.md step 5a): an org's, a folder's, a repo's, an API token's, or a
 // connected app's (step 8). Review anywhere wins: an agent's edit (MCP, with an API token or an app) waits as a proposal for an editor to accept in the board
-// editor's Agent proposals panel. The server keeps the setting (an org's column, the others' settings records) and
+// editor's Proposals panel. The server keeps the setting (an org's column, the others' settings records) and
 // takes a change only from a signed-in session, never a token.
 
 import type { AgentReviewRule } from "../account-types";

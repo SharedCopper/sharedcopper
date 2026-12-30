@@ -12,7 +12,7 @@
 // side, as a PNG: MCP clients show raster images). Edits (an editor's or owner's token): place_footprints, move_items,
 // flip_items, set_fields, set_properties, delete_items, each one group in the board's history by the agent, live for
 // everyone (DocSession.agentEdit), with dryRun only what it would change, or with propose held for a person to accept
-// (list_proposals; the editor's Agent proposals panel). Schematics: schematic_summary, and set_symbol_fields (live or
+// (list_proposals; the editor's Proposals panel). Schematics: schematic_summary, and set_symbol_fields (live or
 // dryRun: the schematic editor has no proposals panel yet). On a server with the AI assistant: ask_assistant, which asks
 // it about a design on the account's credits, or with its user's own API key (ai/http.ts askForAgent).
 //

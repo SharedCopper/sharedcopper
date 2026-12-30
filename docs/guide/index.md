@@ -85,7 +85,7 @@ Follow these steps to bring a KiCad design into SharedCopper, edit it with a tea
 - [Git and mirrors](git.md): cloning, pulling, and pushing over HTTPS with API tokens, commit and tag generation,
   two-way mirrors to GitHub or other git hosts, generated README sections, and the `sharedcopper/renders` branch.
 - [AI agents](agents.md): connecting Claude Code or another MCP agent through the browser or with an API token; what
-  agents can read, check, and edit; reviewing their edits in **Agent proposals**; requiring review; and revoking
+  agents can read, check, and edit; reviewing their edits in **Proposals**; requiring review; and revoking
   access under **Connected apps**.
 - [Phones and tablets](touch.md): moving the view, selecting, moving, and drawing with your fingers, and the panels on a
   small screen.

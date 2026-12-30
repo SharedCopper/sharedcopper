@@ -103,8 +103,20 @@ The numbers are first guesses, all in one table in the code. A first-party plugi
 
 - **What a plugin sends is KiCad's envelope** (`ApiRequest` and `ApiResponse`, as bytes), so `kicad-python` needs no translation later.
 - **A list says which commands pass**, as `read` or `write`; everything else is answered with KiCad's `AS_UNHANDLED`. Not on it: whatever saves, opens, closes, or reverts a document, runs an action or a job, or needs a window. The core checks the list itself, on the type it is about to run, and is told whether this plugin may write.
-- **An open commit isn't held on the document.** KiCad changes the items at once and waits for `EndCommit`, but here others' edits arrive meanwhile, and one of them may delete what the commit has in its hands. So the writes between `BeginCommit` and `EndCommit` are kept as a list. Each is tried on the document in a commit that is taken back, for its answer; a read within the commit is made the same way, on top of the list. `EndCommit` runs the list in one commit, which gives one group of ops and one undo step.
+- **An open commit isn't held on the document.** KiCad changes the items at once and waits for `EndCommit`, but here others' edits arrive meanwhile, and one of them may delete what the commit has in its hands. So what is written between `BeginCommit` and `EndCommit` is kept as ops. Each write is made on the document, answered, and taken back within one call; a read within the commit is made the same way, on top of what is kept. `EndCommit` makes the kept ops again on the document as it is then, as one edit and one undo step.
 - What no longer applies when the commit lands (an item that somebody deleted) is left out, and the answer says which.
+
+### In the app (`app/src/plugins/design.ts`), 2026-12-30
+
+- **The page doesn't read the messages.** `design.request` carries bytes both ways. The core says beside the answer what changed, what to select, and whether the request may be for the project's other document (the one on screen is asked first).
+- **An edit goes through the person's session**, with the plugin's name (`via`) beside theirs in the history: "Teardrop Helper · Ana". Their undo takes it back.
+- **While the person drags something**, or a dialog previews on the board, a plugin's writes wait, for 10 s at most, and then it's told `busy` (KiCad's `AS_BUSY`). Reads go on, except within an open commit.
+- **Review:** where agents' edits wait for review, the core holds all that the plugin writes, in or out of a commit, and the plugin sees it done. After 1.5 s without a write, and when the plugin ends, that is one proposal, with the commits' messages as its note. The panel is called "Proposals" now, since it isn't only agents' any more. On a schematic, such a plugin may not write, as an agent may not: there are no proposals for schematics yet.
+- **Very many changes:** after 5,000 items the person is asked in the plugin's window whether it may go on, and again after 5,000 more. It's asked before the next request, so one large edit isn't cut in half.
+- **Areas that others reserved don't stop a plugin**, as they don't stop an agent: they're about what a person has selected.
+- **The TypeScript package** has `@sharedcopper/plugin/design`: `board()` and `schematic()`, items by kind, `create`, `update`, `remove`, `select`, and `edit(message, change)`, which is dropped when `change` throws. `request()` sends any other of KiCad's messages. The messages are generated from KiCad's `.proto` files (`bun run messages`) and aren't in git; `scripts/plugins/messages.sh` refreshes the `.proto` files after a KiCad update.
+- **How long it takes** (this machine, the unoptimized core): 5,000 tracks in one request 0.3 s; 200 requests of one track each within a commit 2.3 to 3.7 s, and the commit's end 0.05 s. A plugin should send many items in one request.
+- **Size:** the handlers add 2 MB to the unoptimized core module (60 to 62 MB). To measure with the gate's optimized build.
 
 ## The manifest
 
@@ -138,8 +150,8 @@ Some plugins can't run in a browser: those with native code, those that start ot
 ## Steps
 
 - [x] a. The box, the port, the permission check, and the limits (`app/src/plugins/`, `app/public/plugin-box.html`), with plugins written to break out in three browsers (`app/test/plugins.mjs`, gate step `plugins`)
-- [x] b. Commands, panels, plots, and kept data; the TypeScript package (`plugins/api`); the PCB Calculator on it (`plugins/calculator`). Tests: `app/test/plugin-panel.mjs`, `app/test/calculator-engine.mjs`, and three unit test files. Progress comes with the first plugin that needs it (the simulator)
-- [ ] c. The design API: KiCad's handlers in the core, commits as ops, and the review setting
+- [x] b. Commands, panels, plots, and kept data; the TypeScript package (`plugins/api`); the PCB Calculator on it (`plugins/calculator`). Tests: `app/test/plugin-panel.mjs`, `app/test/calculator-engine.mjs`, and three unit test files. Reviewed with Gemini, nearly all of it taken; the guide's page is `docs/guide/pcb-calculator.md`. Progress comes with the first plugin that needs it (the simulator)
+- [x] c. The design API: KiCad's handlers in the core, commits as ops, and the review setting. Tests: `core-harness/test/plugin-smoke.mjs` (gate step `plugin-smoke`) and `app/test/plugin-design.mjs` (in the step `plugins`)
 - [ ] d. Layers over the canvas and the 3D view; checks that land in the violations panels
 - [ ] e. Installing from a file, the Plugins page, and a project's plugins
 - [ ] f. Python: Pyodide in the box, `kicad-python` unchanged, tried on real plugins from KiCad's catalog

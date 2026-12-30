@@ -52,6 +52,8 @@ export class PluginPanel {
   private next: PanelShow | null = null;
   private frame = 0;
   private drawn = false;
+  /** Shows what the person is asked; it stays until they answer. */
+  private question: (() => void) | null = null;
   private readonly fit = () => this.place(this.el.getBoundingClientRect());
 
   constructor(o: PanelOptions) {
@@ -117,7 +119,7 @@ export class PluginPanel {
     this.items.update(p.items);
     if (this.drawn) return;
     this.drawn = true;
-    this.say();
+    this.busy(false);
     // (A finger's first field would bring the keyboard up over what there is to see)
     if (this.el !== document.activeElement || matchMedia(PHONE).matches) return;
     const visible = (what: string) => [...this.body.querySelectorAll<HTMLElement>(what)].find((e) => e.checkVisibility());
@@ -126,9 +128,28 @@ export class PluginPanel {
 
   /** The plugin answers nothing for now, because it is busy (or stuck), or does again. */
   busy(on: boolean) {
-    if (on) this.say("busy", `${this.o.plugin.name} isn't responding`, h("button", { type: "button", text: "Stop", onclick: () => this.o.onStop() }));
+    if (this.question) this.question();
+    else if (on) this.say("busy", `${this.o.plugin.name} isn't responding`, h("button", { type: "button", text: "Stop", onclick: () => this.o.onStop() }));
     else if (this.drawn) this.say();
     else this.say("starting", `Starting ${this.o.plugin.name}\u2026`);
+  }
+
+  /** Ask the person something about the plugin. */
+  ask(text: string, answer: (yes: boolean) => void) {
+    const reply = (yes: boolean) => {
+      this.question = null;
+      this.busy(false);
+      answer(yes);
+    };
+    this.question = () =>
+      this.say(
+        "asks",
+        text,
+        h("button", { type: "button", text: "Continue", onclick: () => reply(true) }),
+        h("button", { type: "button", text: "Stop", onclick: () => reply(false) }),
+      );
+    this.question();
+    this.focus();
   }
 
   /** The plugin ended: @a why. What it showed stays, but does nothing. */
@@ -136,6 +157,7 @@ export class PluginPanel {
     cancelAnimationFrame(this.frame);
     this.room.menu.close();
     this.body.inert = true;
+    this.question = null;
     this.say("ended", why, h("button", { type: "button", text: "Start again", onclick: () => this.o.onAgain() }));
   }
 

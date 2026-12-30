@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
-/* The Assistant (right dock, under Agent proposals; assistant-panel.ts, plans/ai-allowance.md). */
+/* The Assistant (right dock, under Proposals; assistant-panel.ts, plans/ai-allowance.md). */
 
 /* (Never so little that its content is gone: then the dock scrolls) */
 .assistant-panel:not(.collapsed) {

@@ -195,6 +195,12 @@ const canonicalOps = (ops: CapturedOp[]): CanonicalOp[] =>
     ...(o.kind === "add" && o.files ? { files: o.files } : {}),
   }));
 
+/** The author of what the plugin @a via made for @a name, as an agent's edits have it: "Teardrop Helper · Ana". */
+export function viaPlugin(via: unknown, name: string): string {
+  const plugin = typeof via === "string" ? via.replace(/\p{C}/gu, "").trim().slice(0, 100) : "";
+  return plugin ? `${plugin} · ${name}` : name;
+}
+
 /**
  * Several commits' captured ops as one group's: per item, its first before-state and its last after-state (an item
  * added and then removed is no change; one removed and added back is a modify).
@@ -901,7 +907,7 @@ export class DocSession {
       seq,
       gid: msg.gid,
       clientId: c.peer.clientId,
-      author: c.peer.name,
+      author: viaPlugin(msg.via, c.peer.name),
       baseSeq: msg.baseSeq,
       at: Date.now(),
       ops: planned.apply,
@@ -2090,7 +2096,7 @@ export class DocSession {
   planProposal(id: string): HistoryPlan {
     const p = this.pendingProposal(id);
     const stale = this.proposalChanged(p);
-    if (stale.length) throw Object.assign(new Error(`${stale.length} of the items it changes changed since it was made: the agent can propose it again`), { status: 409, stale });
+    if (stale.length) throw Object.assign(new Error(`${stale.length} of the items it changes changed since it was made: it can be proposed again`), { status: 409, stale });
     const plan = this.planOps(this.seq, p.ops, { doc: this.id, seq: p.baseSeq, what: `Proposal by ${p.author}` }, []);
     if (!plan) throw new Error("the board moved on while planning");
     return plan;
@@ -2105,7 +2111,7 @@ export class DocSession {
     let seq: number | undefined;
     if (accept) {
       const stale = this.proposalChanged(p);
-      if (stale.length) throw Object.assign(new Error(`${stale.length} of the items it changes changed since it was made: the agent can propose it again`), { status: 409, stale });
+      if (stale.length) throw Object.assign(new Error(`${stale.length} of the items it changes changed since it was made: it can be proposed again`), { status: 409, stale });
       const r = this.applyServerGroup(`proposal-${p.id}`, p.ops, `${p.author} (accepted by ${by})`);
       if (!r.ok) throw Object.assign(new Error(`the proposal didn't apply: ${r.error}`), { status: 409 });
       seq = r.seq;

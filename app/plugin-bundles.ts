@@ -30,7 +30,7 @@ export function pluginBundles(plugins: Record<string, Record<string, string>>): 
       const bundle = await rolldown({
         input: at(`${id.slice(ONE.length + 1)}/src/main.ts`),
         platform: "browser",
-        resolve: { alias: { "@sharedcopper/plugin": at("api/src/index.ts") } },
+        resolve: { alias: { "@sharedcopper/plugin/design": at("api/src/design.ts"), "@sharedcopper/plugin": at("api/src/index.ts") } },
         onLog: (level, log) => {
           if (level === "warn") this.warn(log);
         },

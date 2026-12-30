@@ -15,8 +15,11 @@
 //     },
 //   });
 //
+// The open board and schematic are in "@sharedcopper/plugin/design" (design.ts).
+//
 // A panel is a function that says what it holds now. It is asked again after everything a person does in it.
 
+import { ask, listen, send, type Message } from "./port";
 import { VERSION, type ButtonView, type ChoiceView, type ColumnsView, type DrawingView, type EntryView, type GroupView, type NumberView, type PagesView, type PanelInput, type PanelShow, type PlotView, type ResultsView, type SwitchView, type TableView, type TextView, type Tone, type View } from "./views";
 
 export * from "./views";
@@ -69,14 +72,7 @@ export const FREQUENCY = [
   { label: "Hz", scale: 1 },
 ];
 
-/** What the app refused: `code` is "not-allowed", "bad-request", "busy", or "failed". */
-export class Refused extends Error {
-  readonly code: string;
-  constructor(code: string, message: string) {
-    super(message);
-    this.code = code;
-  }
-}
+export { Refused } from "./port";
 
 export interface Panel {
   /** Show it as it is now, after something other than a person changed it. */
@@ -96,34 +92,13 @@ export interface App {
   file(path: string): Promise<Uint8Array<ArrayBuffer>>;
 }
 
-interface Message {
-  t: "call" | "reply" | "event";
-  id?: number;
-  method?: string;
-  body?: string;
-  data?: Uint8Array<ArrayBuffer>;
-  error?: { code: string; message: string };
-}
-
 interface Open {
   show(): void;
   input(m: PanelInput): void;
   closed(): void;
 }
 
-let port: MessagePort;
-let calls = 0;
-const waiting = new Map<number, { resolve(m: Message): void; reject(e: Error): void }>();
 const panels = new Map<string, Open>();
-
-/** Call the app. */
-function ask(method: string, body?: unknown): Promise<Message> {
-  return new Promise((resolve, reject) => {
-    const id = ++calls;
-    waiting.set(id, { resolve, reject });
-    port.postMessage({ t: "call", id, method, body: JSON.stringify(body) });
-  });
-}
 
 /** @a items as they go to the app: each that has something to do gets an id, and what it does goes to @a on. */
 function wire(items: Items, on: Map<string, NonNullable<Built["on"]>>): View[] {
@@ -190,13 +165,6 @@ const app: App = {
 /** What the plugin does for each of its actions (plugin.json, "actions"), by the action's entry point. */
 export function plugin(actions: Record<string, (app: App) => void | Promise<void>>) {
   const hear = async (m: Message) => {
-    if (m.t === "reply") {
-      const w = waiting.get(m.id!);
-      waiting.delete(m.id!);
-      if (m.error) w?.reject(new Refused(m.error.code, m.error.message));
-      else w?.resolve(m);
-      return;
-    }
     const body = m.body === undefined ? undefined : JSON.parse(m.body);
     if (m.t === "event") {
       if (m.method === "panel.input") panels.get((body as PanelInput).panel)?.input(body as PanelInput);
@@ -204,21 +172,19 @@ export function plugin(actions: Record<string, (app: App) => void | Promise<void
       return;
     }
     // (Only whether it can answer)
-    if (m.method === "ping") return port.postMessage({ t: "reply", id: m.id });
+    if (m.method === "ping") return send({ t: "reply", id: m.id });
     try {
       const { action } = body as { action: string };
       if (m.method !== "action.run" || !Object.hasOwn(actions, action)) throw new Error(`There is no ${action ?? m.method}`);
       await actions[action](app);
-      port.postMessage({ t: "reply", id: m.id });
+      send({ t: "reply", id: m.id });
     } catch (e) {
-      port.postMessage({ t: "reply", id: m.id, error: { code: "failed", message: String((e as Error)?.message ?? e) } });
+      send({ t: "reply", id: m.id, error: { code: "failed", message: String((e as Error)?.message ?? e) } });
       throw e;
     }
   };
-  self.onmessage = (e: MessageEvent) => {
-    if (port || !e.ports[0]) return;
-    port = e.ports[0];
-    port.onmessage = (m) => void hear(m.data as Message);
-    port.postMessage({ t: "event", method: "ready", body: JSON.stringify({ version: VERSION }) });
-  };
+  listen(
+    () => send({ t: "event", method: "ready", body: JSON.stringify({ version: VERSION }) }),
+    (m) => void hear(m),
+  );
 }

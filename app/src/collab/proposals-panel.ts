@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // The Proposals panel (plans/mcp-agents.md step 5d): agents' edits held for review (an MCP edit tool called with
-// propose: true), one card each: who, their note, what it does. Preview shows it with History's diff
+// propose: true), and plugins' (app/src/plugins/design.ts), one card each: who, their note, what it does. Preview shows it with History's diff
 // (HistoryPanel.showExternal); Accept applies it on the server as one group by "<agent> (accepted by <name>)", or
 // says the board changed under it (409); Reject keeps an optional reason the agent reads (list_proposals).
 //
@@ -125,7 +125,7 @@ export class ProposalsPanel {
     } catch (e) {
       if (token !== this.loadToken) return;
       this.loaded = true;
-      this.deps.root.replaceChildren(el("p", { className: "empty-note" }, `Couldn't load agent proposals: ${e instanceof Error ? e.message : e}`));
+      this.deps.root.replaceChildren(el("p", { className: "empty-note" }, `Couldn't load the proposals: ${e instanceof Error ? e.message : e}`));
     }
   }
 
@@ -167,14 +167,14 @@ export class ProposalsPanel {
         count.hidden = !n;
         count.textContent = String(n);
       }
-      if (n) toggle.setAttribute("aria-label", `Agent proposals, ${n} waiting`);
+      if (n) toggle.setAttribute("aria-label", `Proposals, ${n} waiting`);
       else toggle.removeAttribute("aria-label");
     }
     const b = this.deps.badge;
     b.hidden = !n;
     const badge = b.querySelector<HTMLElement>(".drc-badge");
     if (badge) badge.textContent = String(n);
-    b.setAttribute("aria-label", `Agent proposals, ${n} waiting`);
+    b.setAttribute("aria-label", `Proposals, ${n} waiting`);
   }
 
   private button(label: string, onClick: () => void, cls: string, focus: string, disabled = false) {
@@ -225,9 +225,9 @@ export class ProposalsPanel {
       reason.type = "text";
       reason.className = "proposal-reason";
       reason.value = this.rejecting.reason;
-      reason.placeholder = "Reason for the agent (optional)";
+      reason.placeholder = "Reason (optional)";
       reason.dataset.focus = `reason-${p.id}`;
-      reason.setAttribute("aria-label", "Reason for rejecting (optional; sent to the agent)");
+      reason.setAttribute("aria-label", "Reason for rejecting (optional; an agent reads it)");
       reason.maxLength = 2000;
       reason.addEventListener("input", () => {
         if (this.rejecting) this.rejecting.reason = reason.value;
