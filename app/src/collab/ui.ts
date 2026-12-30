@@ -799,11 +799,23 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   // (the card is the selected zone's once its settings are in: a change before that is the next zone's, not
   // one of the selected zone's settings mixed with the next zone's)
   let zoneShown: string | null = null;
+  /** Puts the next zone's settings back, while the panel shows a selected zone's. */
+  let nextZone: (() => void) | null = null;
+  const keepNextZone = () => {
+    const [rule, thieving, layers, keepout] = [zoneRuleArea, zoneThieving, zoneLayers, zoneKeepout];
+    const values = ["net", "clearance", "minWidth", "padConnection", "thermalGap", "thermalSpokeWidth", "fillMode"].map((n) => [n, zf<HTMLInputElement>(n).value]);
+    return () => {
+      [zoneRuleArea, zoneThieving, zoneLayers, zoneKeepout] = [rule, thieving, layers, keepout];
+      for (const [n, v] of values) zf<HTMLInputElement>(n).value = v;
+      fillZoneLayers();
+    };
+  };
   const zoneSelected = async (kiid: string | null) => {
     zoneShown = kiid;
     if (kiid) {
       const { info } = await page.client.request("sharedcopper.zone.v1.Info", { kiid });
       if (zoneShown !== kiid) return;
+      if (!selectedZone) nextZone = keepNextZone();
       selectedZone = kiid;
       zoneTitle.textContent = "Selected zone settings";
       renderZoneKind();
@@ -813,6 +825,9 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     }
     selectedZone = null;
     zoneTitle.textContent = "New zone settings";
+    // (It takes after a copper zone, as pcbnew's; a rule area has no net or sizes to take, and Z draws a zone)
+    if (zoneKind() !== "copper") nextZone?.();
+    nextZone = null;
     renderZoneKind();
     clearNewZone();
   };

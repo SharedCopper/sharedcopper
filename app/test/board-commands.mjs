@@ -521,7 +521,17 @@ try {
       }
     }
     const level = ([x, y]) => x < 1e-6 || y < 1e-6;
-    // The same setting is the zone tool's; / takes the next one
+    // The same setting is the zone tool's; / takes the next one (and the next zone isn't a rule area for one that was selected)
+    const rule = await ev(alice, async (kiid) => {
+      const { client, session } = window.sharedcopper.collab;
+      const { settings } = await client.request("sharedcopper.zone.v1.Defaults", { layer: 0 });
+      const r = await session.edit(() => client.request("sharedcopper.zone.v1.FromItems", { items: [kiid], strategy: "centerline", gap: 0, deleteOriginals: false, settings: { ...settings, ruleArea: true, keepout: { tracks: true } } }));
+      if (!r.ok) throw new Error(r.error);
+      return r.ops.find((o) => o.kind === "add")?.kiid;
+    }, id(410));
+    await ev(alice, (k) => window.sharedcopper.collab.select([k]), rule);
+    const kind = (name) => alice.page.waitForFunction((k) => document.querySelector(`#zone-kind [data-kind="${k}"]`)?.getAttribute("aria-checked") === "true", name, { timeout: 5000 }).then(() => true, () => false);
+    const asRule = await kind("rule");
     await alice.page.keyboard.press("z");
     await alice.page.waitForTimeout(200);
     const zoneHint = (await alice.page.locator(".step-hint:not([hidden])").textContent()).trim();
@@ -534,6 +544,7 @@ try {
       at45: drawn["45°"].slope.length > 0 && drawn["45°"].slope.every((s) => level(s) || Math.abs(s[0] - s[1]) < 1e-6),
       at90: drawn["90°"].slope.length > 0 && drawn["90°"].slope.every(level),
       any: drawn.Any.slope.length === 1 && !level(drawn.Any.slope[0]) && Math.abs(drawn.Any.slope[0][0] - drawn.Any.slope[0][1]) > 1,
+      "a rule area was selected": asRule,
       zone: zoneHint.startsWith("Draw Zone: Click the first corner"),
       same: same === "Any",
       next: next === "45°",

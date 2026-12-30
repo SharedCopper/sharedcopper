@@ -209,6 +209,8 @@ try {
     await page.click(`#into [data-org="${TEST_ORG}"]`);
     await page.setInputFiles("#files", zipPath);
     await page.fill("#title", "Complex hierarchy demo");
+    // (What is in the files is read first)
+    await page.waitForFunction(() => !document.querySelector("#drop-text").textContent.startsWith("Drop a"), null, { timeout: 15000 });
     const dropText = await page.textContent("#drop-text");
     await Promise.all([page.waitForURL(onRepoPage, { timeout: 120000 }), page.click("#submit")]);
     const at = await repoAt(page);
@@ -234,6 +236,8 @@ try {
     await page.goto(`${base}/new`);
     await page.click(`#into [data-org="${TEST_ORG}"]`);
     await page.setInputFiles("#folder", folderPath);
+    // (What is in the files is read first)
+    await page.waitForFunction(() => !document.querySelector("#drop-text").textContent.startsWith("Drop a"), null, { timeout: 15000 });
     const dropText = await page.textContent("#drop-text");
     await Promise.all([page.waitForURL(onRepoPage, { timeout: 120000 }), page.click("#submit")]);
     const at = await repoAt(page);
