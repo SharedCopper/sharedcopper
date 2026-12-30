@@ -1,0 +1,49 @@
+A paused simulation goes on with the analysis that it was paused in
+
+"resume" ran every analysis of the circuit again: with .op and .tran, each resume gave another op plot, and a .ac before
+a .tran ran from its start. A pause didn't stop the analyses after it, either.
+
+diff --git a/src/spicelib/analysis/cktdojob.c b/src/spicelib/analysis/cktdojob.c
+--- a/src/spicelib/analysis/cktdojob.c
++++ b/src/spicelib/analysis/cktdojob.c
+@@ -173,6 +173,9 @@ CKTdoJob(CKTcircuit* ckt, int reset, TSKtask* task)
+ 
+     error2 = OK;
+ 
++    /* The analysis that a pause was in goes on; those before it are done, and those after it still to do */
++    JOB *paused = reset ? NULL : ckt->CKTcurJob;
++
+     /* Analysis order is important */
+     for (i = 0; i < ANALmaxnum; i++) {
+ 
+@@ -183,6 +186,10 @@ CKTdoJob(CKTcircuit* ckt, int reset, TSKtask* task)
+ 
+         for (job = task->jobs; job; job = job->JOBnextJob) {
+             if (job->JOBtype == i) {
++                int restart = reset || !paused;
++                if (paused && job != paused)
++                    continue;
++                paused = NULL;
+                 ckt->CKTcurJob = job;
+                 error = OK;
+                 if (analInfo[i]->an_init)
+@@ -191,7 +198,7 @@ CKTdoJob(CKTcircuit* ckt, int reset, TSKtask* task)
+                     error = CKTic(ckt);
+                 if (!error) {
+ #ifdef XSPICE
+-                    if (reset) {
++                    if (restart) {
+                         /* gtri - begin - 6/10/91 - wbk - Setup event-driven data */
+                         error = EVTsetup(ckt);
+                         if (error) {
+@@ -202,7 +209,9 @@ CKTdoJob(CKTcircuit* ckt, int reset, TSKtask* task)
+                         /* gtri - end - 6/10/91 - wbk - Setup event-driven data */
+                     }
+ #endif
+-                    error = analInfo[i]->an_func(ckt, reset);
++                    error = analInfo[i]->an_func(ckt, restart);
++                    if (error == E_PAUSE)
++                        return error;
+                     /* txl, cpl addition */
+                     if (error == 1111) break;
+                 }

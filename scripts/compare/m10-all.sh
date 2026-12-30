@@ -189,6 +189,7 @@ step areas bash "$S/areas-test.sh" cairo
 step offline bash "$S/offline-test.sh" cairo
 step plugin-smoke bash "$S/plugins/smoke.sh"
 step plugins bash "$S/plugins-test.sh"
+step simulator-smoke bash "$S/simulator/smoke.sh"
 step browsers bash "$S/browsers-test.sh"
 step design-blocks bash "$S/design-blocks-test.sh" cairo webgpu
 step sch-groups-smoke bash "$S/sch-groups/smoke.sh"

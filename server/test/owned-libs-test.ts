@@ -102,6 +102,27 @@ test("design blocks in a project: library files, not its sheets or its board", (
   assert.deepEqual(p.skipped, []);
 });
 
+test("simulation models in a project: SPICE's and IBIS's files, and what sheets and models name", () => {
+  for (const p of ["a.lib", "sub/OPA1641.LIB", "a.sub", "a.cir", "IRF-Power-VDMOS.mod", "2n2222.model", "a.lib.spice", "a.sp", "a.inc", "ibis_v1_1.ibs"]) assert.equal(kindOf(p), "simulation", p);
+  for (const p of ["a.net", "a.raw", "notes.txt", "state.in", "p.kicad_blocks/B.kicad_block/a.lib"]) assert.equal(kindOf(p), null, p);
+  assert.equal(kindOf("a.wbk"), "settings");
+  const p = selectProject(
+    files({
+      "p/p.kicad_pro": "{}",
+      "p/p.kicad_sch": '(property "Sim.Library" "models/odd.txt" (at 0 0)) (property "Sim.Params" "state_file=1 file=\\"C:\\\\x\\\\wave.csv\\"")',
+      "p/count.lib": '.model c d_state(state_file = "state-3bit.in")',
+      "p/state-3bit.in": "0 0s",
+      "p/other.in": "x",
+      "p/models/odd.txt": ".subckt a 1 2",
+      "p/notes.txt": "x",
+      "p/p-cache.lib": "EESchema-LIBRARY Version 2.4\n#encoding utf-8",
+      "p/p-backups/old.lib": "x",
+    }),
+  );
+  assert.deepEqual([...p.kinds].filter(([, k]) => k === "simulation").map(([f]) => f).sort(), ["count.lib", "models/odd.txt", "state-3bit.in"]);
+  assert.deepEqual(p.skipped, ["p/notes.txt", "p/other.in", "p/p-backups/old.lib", "p/p-cache.lib"]);
+});
+
 test("storage: in the personal org, gone with the account", async () => {
   const { userId, org } = await user("storage");
   const other = await user("storage-other");

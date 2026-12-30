@@ -31,7 +31,7 @@ Checked against the code on 2026-12-28.
 10. **P6: project lifecycle.** Written; the gate is left.
 11. **P2: sharing.** Written; the gate is left. The comment role goes with B2.
 12. **P5: browsers and devices.** Written; the gate and a measured first load are left. Steps below.
-13. **M18: plugins.** The design is written, and its sandbox was tried in three browsers: [m18-plugins.md](m18-plugins.md). The questions are answered ("Probably" on the sandbox: it merges only after Cameron has seen it tested). Steps a to e are written: the box, panels with the PCB Calculator, the design API, layers over the canvas and checks, and installing one. Next is g, the simulator (M15), then f, Python. Then M15 (the simulator) and M16's calculator as first-party plugins.
+13. **M18: plugins.** The design is written, and its sandbox was tried in three browsers: [m18-plugins.md](m18-plugins.md). The questions are answered ("Probably" on the sandbox: it merges only after Cameron has seen it tested). Steps a to e are written: the box, panels with the PCB Calculator, the design API, layers over the canvas and checks, and installing one. Next is g, the simulator ([m15-simulator.md](m15-simulator.md)), and after it f, Python.
 14. **B track without "needs yes":** B6 continuous checks, B8 follow mode, soft locks, and offline editing, B9 remote compute, B10 more suggesters, and what's left of B1 (the schematic's History panel, per-item history, branching) and B3 (merging a push that isn't on the tip).
 
 Why M12 e and f come before M13: they build on the library documents while those are fresh.

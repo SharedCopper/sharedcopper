@@ -35,6 +35,7 @@ export const ICONS = {
   ruleArea: line("M3 4 12 2.8l1.2 9L4.3 13.2zM6.4 6.4l3.4 3.4M9.8 6.4 6.4 9.8"),
   draw: PENCIL,
   measure: line("M1.8 10.7 10.7 1.8l3.5 3.5-8.9 8.9zM4.4 8.1l1.4 1.4M6.8 5.7l1.8 1.8M9.1 3.4l1.4 1.4"),
+  simulator: line("M2.2 2.2v11.6h11.6M4.4 9.4c.7-6.4 2.9-6.4 4.2-1.4s3.3 4.6 4.6-3.4"),
   text: line("M3.2 5V3h9.6v2M8 3v10M6 13h4"),
   textBox: box(2, 2.5, 12, 11) + line("M5.3 6.6V5.8h5.4v.8M8 5.8v4.7"),
   table: box(2, 2.5, 12, 11) + line("M2 6.2h12M2 9.8h12M6.2 6.2v7.3"),

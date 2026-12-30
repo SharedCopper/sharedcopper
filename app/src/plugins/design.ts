@@ -10,7 +10,8 @@
 import type { CoreClient } from "../client";
 import type { Document } from "../../../plugins/api/src/layers";
 import type { CollabSession } from "../collab/session";
-import type { PluginAnswer, PluginFindings } from "../protocol";
+import type { Circuit, CircuitOptions } from "../../../plugins/api/src/circuit";
+import type { PluginAnswer, PluginFindings, WantedFile } from "../protocol";
 import { Refusal } from "./host";
 import type { LayerPlace, PaintSheets } from "./layers";
 import { LIMITS } from "./limits";
@@ -34,6 +35,8 @@ export interface Designs {
   reviewed(): Promise<boolean>;
   /** What lies on the board in the 3D view (null: nothing). */
   on3d(paint: PaintSheets | null): void;
+  /** A file of the project's, or of KiCad's own beside its symbol libraries; null: there is none. */
+  modelFile(file: WantedFile): Promise<ArrayBuffer | null>;
   /** Hears when the canvases on screen are others. */
   onView(heard: () => void): void;
   say(text: string): void;
@@ -50,6 +53,16 @@ const LOOK_AGAIN_MS = 50;
 const REVIEW_MS = 30_000;
 /** Edits that come this close together are told as one, ms. */
 const CHANGED_AFTER_MS = 250;
+
+/** What a plugin asks of a circuit. */
+function readOptions(body: unknown): CircuitOptions {
+  const o = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
+  const { command, voltages, currents, power, events } = o;
+  if (command !== undefined && (typeof command !== "string" || command.length > 1000)) throw new Refusal("bad-request", '"command" must be a text of up to 1000 characters');
+  for (const [key, value] of Object.entries({ voltages, currents, power, events }))
+    if (value !== undefined && typeof value !== "boolean") throw new Refusal("bad-request", `"${key}" must be true or false`);
+  return JSON.parse(JSON.stringify({ command, voltages, currents, power, events })) as CircuitOptions;
+}
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -75,6 +88,8 @@ export class DesignAccess {
   private tell: ((document: Document) => void) | null = null;
   /** The person asked for what it does now: what it finds then is shown to them. */
   private asked = false;
+  /** The model files that its circuits had. */
+  private readonly models = new Map<string, WantedFile>();
 
   /** @a mayWrite: the person allowed it. @a more: asks the person whether it may go on. */
   constructor(
@@ -150,6 +165,29 @@ export class DesignAccess {
       if (!answer.unhandled) break;
     }
     return answer!.response;
+  }
+
+  /** The schematic as a circuit for a simulator, with the model files that it names, as they are in the project now. */
+  async circuit(body: unknown): Promise<Circuit> {
+    const { session } = this.document("schematic");
+    const options = readOptions(body);
+    const absent = new Set<string>();
+    let wants = [...this.models.values()];
+    for (;;) {
+      const files: Record<string, ArrayBuffer> = {};
+      await Promise.all(
+        wants.map(async (w) => {
+          const data = await this.page.modelFile(w);
+          if (data) files[w.path] = data;
+          else absent.add(w.path);
+          if (data) this.models.set(w.path, w);
+          else this.models.delete(w.path);
+        }),
+      );
+      const r = await session.exclusive(() => this.page.core.request("sharedcopper.sim.v1.Circuit", { options: { ...options, absent: [...absent] }, files }, Object.values(files)));
+      if (!r.wants) return r;
+      wants = r.wants;
+    }
   }
 
   /** An action starts. @a asked: the person's. */

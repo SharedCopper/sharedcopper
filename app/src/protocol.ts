@@ -14,6 +14,7 @@ import type { ApplyOp, AutorouteSwap, AutorouteSwapped, CapturedOp, ErcViolation
 import type { GraphicsPreview } from "./convert-formats";
 import type { GerberRequests } from "./gerber/types";
 import type { LayerPreset } from "./layer-presets";
+import type { Circuit, CircuitOptions } from "../../plugins/api/src/circuit";
 export type { OpSource } from "./collab/protocol";
 
 export interface Envelope<T extends string = string, P = unknown> {
@@ -2728,6 +2729,15 @@ export type PointEditEvent =
   | { type: "cancel" };
 
 /** The footprint libraries' search index (scripts/fplib/bundle.mjs). */
+/** A model file that a circuit names and the core doesn't have. */
+export interface WantedFile {
+  /** Where the core looks for it. */
+  path: string;
+  /** Its path in the project, or beside KiCad's symbol libraries. */
+  name: string;
+  library?: boolean;
+}
+
 /** The symbol libraries' search index (scripts/symlib/bundle.mjs). */
 export interface SymIndex {
   version: string;
@@ -3985,6 +3995,9 @@ export interface Requests extends GerberRequests {
   /** What a plugin wrote on the board that is held for review, and what it said about it; it's no longer held. */
   "sharedcopper.plugin.v1.Take": [{ client: string }, { ops: ApplyOp[]; gone: number; messages: string[] }];
   "sharedcopper.plugin.v1.Forget": [{ client: string }, Record<string, never>];
+  /** The open schematic's circuit for a simulator (core-harness/src/sch_simulation.h), once every model file that it
+   *  names is there: `files`, by the path in the core that it was wanted at, are written first. */
+  "sharedcopper.sim.v1.Circuit": [{ options: CircuitOptions & { absent?: string[] }; files: Record<string, ArrayBuffer> }, { wants: WantedFile[] } | (Circuit & { wants?: undefined })];
   "sharedcopper.collab.v1.StatesOf": [{ of: StateOfRequest; kiids: string[] }, { states: { state: ItemState | null; rounded?: boolean }[] }];
   /** `rounded`: applying the state may give an item a nanometer off from this one (a footprint at an odd angle). */
   "sharedcopper.collab.v1.StateOf": [{ kiid: string }, { state: ItemState | null; rounded?: boolean; parent?: string }];
@@ -4278,8 +4291,8 @@ export interface Requests extends GerberRequests {
    * the markers now as a report, a server job's report shown, the markers removed, and a violation
    * excluded or included again (an op on the project's exclusion set).
    */
-  "sharedcopper.scherc.v1.Libraries": [Record<string, never>, { ok: boolean; symbols?: LibraryNeed[]; footprints?: LibraryNeed[] }];
-  "sharedcopper.scherc.v1.Run": [Record<string, never>, SchErcReport];
+  /** With the project's simulation models, by their paths in it (they aren't loaded with the sheets). */
+  "sharedcopper.scherc.v1.Run": [{ models?: Record<string, ArrayBuffer> }, SchErcReport];
   "sharedcopper.scherc.v1.Report": [Record<string, never>, SchErcReport];
   "sharedcopper.scherc.v1.Show": [{ report: { violations: ErcViolation[] } }, SchErcReport];
   "sharedcopper.scherc.v1.Findings": [PluginFindings, SchErcReport & { added: string[] }];

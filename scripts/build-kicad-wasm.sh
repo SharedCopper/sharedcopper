@@ -18,6 +18,10 @@ if grep -q "retrieving port" "$LOGS/kicad-$action.log"; then
   grep "retrieving port" "$LOGS/kicad-$action.log" >&2
   exit 1
 fi
-# The PCB Calculator's module, beside the core's (some seconds)
-[ "$status" != 0 ] || [ "$action" != build ] || in_image emsdk bash scripts/wasm/calc.sh
+# The PCB Calculator's module, beside the core's (some seconds), and the simulator's engine (some minutes the first time)
+if [ "$status" = 0 ] && [ "$action" = build ]; then
+  in_image emsdk bash scripts/wasm/calc.sh
+  bash "$ROOT/scripts/fetch-ngspice.sh"
+  in_image emsdk bash scripts/wasm/spice.sh
+fi
 exit "$status"

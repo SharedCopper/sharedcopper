@@ -20,7 +20,7 @@ area pcb: board-module-smoke asserts-smoke view3d-smoke view3d pcb-drawing-smoke
 area sch: library-tables-smoke library-tables library-editor-smoke library-editor footprint-editor-smoke footprint-editor browsers library-loop org-libraries project-files other-half sharing follow areas checks sch-history history merge-copy offline touch drawing-sheet-smoke drawing-sheet sch-groups-smoke sch-shapes-smoke sch-commands-smoke sheet-drawing design-blocks-smoke design-blocks project-sync-smoke project-sync-oracle project-sync pin-swap-smoke pin-swap cvpcb-smoke cvpcb sch-decoupling-smoke sch-decoupling fields-table-smoke fields-table sch-symbols-smoke sch-symbols sch-setup-smoke sch-setup sch-find-smoke sch-find sch-exports-smoke sch-exports sch-collab-smoke sch-collab project schview
 area gerber: gerber-smoke gerbers
 area corpus: convert convert-test sch m0 plotrefs
-area service: jobs router metrics loading plugin-smoke plugins image deploy
+area service: jobs router metrics loading plugin-smoke plugins simulator-smoke image deploy
 
 # app: the viewer in two browsers, a minute: a wasm module that won't start shows here
 always: *-smoke jobs app image deploy
@@ -47,6 +47,10 @@ scripts/compare/gate-steps.py -> all
 .dockerignore -> all
 scripts/lib/** -> all
 scripts/wasm/calc.sh -> plugins image
+scripts/wasm/spice.sh -> simulator-smoke plugins image
+scripts/fetch-ngspice.sh -> simulator-smoke plugins image
+patches/ngspice/** -> simulator-smoke plugins image
+ngspice.lock -> simulator-smoke plugins image
 scripts/wasm/** -> all
 scripts/native/** -> all
 scripts/inputs/** -> all
@@ -242,6 +246,12 @@ core-harness/src/plugin_*.* -> plugin-smoke plugins
 core-harness/test/plugin-smoke.mjs -> plugin-smoke
 plugins/api/proto/** -> plugin-smoke plugins
 plugins/*.* -> plugin-smoke plugins image
+core-harness/src/sch_simulation.* -> simulator-smoke plugins
+core-harness/spice/** -> simulator-smoke plugins image
+core-harness/test/spice-smoke.mjs -> simulator-smoke
+core-harness/test/simulation-* -> simulator-smoke
+scripts/simulator/** -> simulator-smoke
+plugins/simulator/src/engine.ts -> simulator-smoke plugins
 core-harness/src/sch_find.* -> sch-find
 core-harness/src/sch_groups.* -> sch-groups-smoke sch-symbols
 core-harness/src/sch_commands.* -> sch-commands-smoke sheet-drawing

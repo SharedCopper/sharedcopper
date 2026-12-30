@@ -57,7 +57,8 @@ import { ImportGraphicsDialog } from "../collab/import-dialog";
 import { OutlinesDialog } from "../collab/outlines-dialog";
 import { LibraryTablesDialog } from "../collab/library-tables-dialog";
 import { PageLibraries, type LibraryPages } from "../libraries";
-import { isDrawingSheet, isLibraryFile, isModelFile } from "../project-files";
+import type { ProjectFiles } from "../account-types";
+import { isDrawingSheet, isLibraryFile, isModelFile, isSimulationFile } from "../project-files";
 import { offerPlaced, openedFrom } from "../placed";
 import { SymbolChooser, SymbolLibrary } from "./symbol-chooser";
 import { symbolsPlaced } from "./symbols-placed";
@@ -153,10 +154,11 @@ export async function openProject(opts: {
   const { client, project, board, views } = opts;
   const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
-  // ---- The schematic into the core: every file KiCad reads for it (not the board), the sheets as
+  // ---- The schematic into the core: every file KiCad reads for it (not the board; the simulation models wait until
+  // something needs them), the sheets as
   // the schematic document holds them now (the welcome), the rest as uploaded
   opts.status(`Loading schematic for ${project.name}…`);
-  const wanted = project.files.filter((f) => f.kind !== "board" && f.kind !== "schematic" && f.kind !== "model");
+  const wanted = project.files.filter((f) => f.kind !== "board" && f.kind !== "schematic" && f.kind !== "model" && f.kind !== "simulation");
   const files: Record<string, ArrayBuffer> = {};
   await Promise.all(
     wanted.map(async (f) => {
@@ -177,17 +179,19 @@ export async function openProject(opts: {
   const sheetsB64 = welcome.board;
   session.reloadWhenNeeded(opts.status, opts.deleted);
   session.onNotice = opts.status;
-  // An import that changed only libraries and 3D models: into this page, once though both documents tell of it
+  // An import that changed only libraries and models: into this page, once though both documents tell of it
   const libraries = PageLibraries.of(client);
   let modelImport = 0;
   const libraryFiles = (change: { import: number; files: string[]; by: string }) => {
-    const parts = change.files.filter((f) => !isModelFile(f));
+    const simulation = (f: string) => isSimulationFile(f) || project.files.some((p) => p.path === f && p.kind === "simulation");
+    const parts = change.files.filter((f) => !isModelFile(f) && !simulation(f));
     if (!parts.every(isLibraryFile)) return null;
     const who = change.by || "Someone";
     if (parts.length < change.files.length && change.import > modelImport) {
       modelImport = change.import;
-      opts.onModelFiles?.();
-      if (!parts.length) opts.status(`${who} updated the project's 3D models`);
+      const only3d = !change.files.some(simulation);
+      if (change.files.some(isModelFile)) opts.onModelFiles?.();
+      if (!parts.length) opts.status(`${who} updated the project's ${only3d ? "3D models" : change.files.every(simulation) ? "simulation models" : "3D and simulation models"}`);
     }
     if (!parts.length) return Promise.resolve();
     return libraries.projectFilesChanged(project.id, { ...change, files: parts }).then(() => opts.status(`${who} updated the project's ${parts.every(isDrawingSheet) ? "drawing sheets" : "libraries"}`));
@@ -443,6 +447,21 @@ export async function openProject(opts: {
       await pane.setViewport({ cx: v.x, cy: v.y, nmPerCssPixel: 12700 });
     },
     checks: opts.checks,
+    simulationModels: async () => {
+      const api = `/api/projects/${encodeURIComponent(project.id)}/files`;
+      const list = await fetch(api);
+      if (!list.ok) throw new Error(`the project's files: HTTP ${list.status}`);
+      const all = await Promise.all(
+        ((await list.json()) as ProjectFiles).files
+          .filter((f) => f.kind === "simulation")
+          .map(async (f): Promise<[string, ArrayBuffer]> => {
+            const res = await fetch(`${api}/${encodePath(f.path)}`, { cache: "no-cache" });
+            if (!res.ok) throw new Error(`${f.path}: HTTP ${res.status}`);
+            return [f.path, await res.arrayBuffer()];
+          }),
+      );
+      return Object.fromEntries(all);
+    },
     onMessage: opts.status,
   });
   // pcbnew's Update PCB from Schematic and eeschema's Update Schematic from PCB

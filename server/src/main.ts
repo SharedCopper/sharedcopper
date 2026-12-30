@@ -1840,11 +1840,11 @@ async function listFiles(meta: ProjectMeta): Promise<ProjectFiles> {
 async function changeFiles(meta: ProjectMeta, input: ImportInput): Promise<ImportResult> {
   const write = new Map<string, Uint8Array>();
   const kicad = new Map<string, Uint8Array>();
+  const ours = new Set(db!.projectFiles(meta.id).map((f) => f.path));
   for (const [raw, data] of input.files) {
     const path = cleanPath(raw);
-    if (path) (kindOf(path) ? kicad : write).set(path, data);
+    if (path) (kindOf(path) || ours.has(path) ? kicad : write).set(path, data);
   }
-  const ours = new Set(db!.projectFiles(meta.id).map((f) => f.path));
   const remove = (input.remove ?? []).filter((p) => !ours.has(p));
   const others = write.size + remove.length > 0;
   if (others && !gitBridge) throw new ImportError(400, "This server has no git repositories, so a project can only have KiCad's files.");
@@ -2235,8 +2235,8 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
 
   if (what === "files") {
     const path = parts.slice(4).join("/");
-    const remember = await rememberDownload(req, query, id);
-    const data = await projects.file(id, path);
+    // The project's own, else one that came to its repository with a push
+    const data = (await projects.file(id, path)) ?? (await gitBridge?.file(id, `refs/heads/${GIT_BRANCH}`, path))?.bytes ?? null;
     if (!data) return json(res, 404, { error: "no such file in the project" });
     // (One to change in KiCad: this browser's own answer, which remembers what it was made from)
     if (query.get("save") === "1") return attachment(res, posix.basename(path), data, remember);

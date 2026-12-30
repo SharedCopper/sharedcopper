@@ -123,4 +123,6 @@ const index = {
 };
 writeFileSync(join(out, "index.json"), JSON.stringify(index));
 for (const f of ["sym-lib-table", "LICENSE.md"]) if (files.has(f)) writeFileSync(join(out, f), files.get(f));
+// What the simulation symbols' models are in
+for (const [path, data] of files) if (/^[^/]+\.sp$/.test(path)) writeFileSync(join(out, path), data);
 console.log(JSON.stringify({ version, libraries: libs.length, symbols: symbols.length, bundleBytes: bytes }));

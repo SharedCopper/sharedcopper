@@ -14,5 +14,8 @@ export const isLibraryFile = (path: string) =>
 /** A 3D model of the project's (server/src/projects.ts isModelFile): only the 3D view reads it. */
 export const isModelFile = (path: string) => /\.(stp|step|stpz|stepz|igs|iges|wrl|wrz|x3d)$|\.(stp|step)\.gz$/i.test(path);
 
+/** A file of models for the simulator (server/src/projects.ts isSimulationFile): only simulations and the ERC read it. */
+export const isSimulationFile = (path: string) => /\.(lib|sub|subckt|cir|ckt|mod|model|mdl|inc|sp|spi|spice|ibs)$/i.test(path);
+
 /** A file of a design block: its sheet and layout are none of the project's own. */
 export const inDesignBlock = (path: string) => /\.kicad_block\//.test(path);

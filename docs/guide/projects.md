@@ -103,6 +103,8 @@ a `.zip` containing them, such as the one KiCad's **File → Archive Project** m
 - The project's own symbol, footprint, and design block libraries, library tables (`sym-lib-table`, `fp-lib-table`,
   `design-block-lib-table`), settings, `.kicad_dru` custom rules, drawing sheets, and simulation workbooks.
 - 3D models of up to 50 MB each (STEP, IGES, VRML, and X3D), for the [3D view](board-editor.md#3d-view).
+- Simulation models of up to 50 MB each (SPICE's `.lib`, `.sub`, `.mod`, `.cir`, and the like, and IBIS's `.ibs`), and
+  any other file that a symbol or a model names for a simulation.
 
 Backups and generated outputs are skipped. On the home page, each project card displays its sheet
 count, symbol count, and an expandable sheet hierarchy where every sheet links straight into that sheet.
@@ -316,7 +318,7 @@ menu, or with **Files** in the repository's settings.
   They go into the folder you're looking at. If they would replace a file, change the schematic or the board, or reload
   open pages, SharedCopper shows the changes first, and nothing happens until you click **Update files**. At the top of the
   repository, dropping the project's own folder updates the project instead of putting a second copy in it.
-- **Delete** removes a library, a 3D model, a settings file, or a file that isn't KiCad's, or a folder of them. Parts
+- **Delete** removes a library, a 3D or simulation model, a settings file, or a file that isn't KiCad's, or a folder of them. Parts
   already placed from a library stay. A sheet's file goes when you delete the sheet in the schematic, and the board and
   the project file go with the project.
 

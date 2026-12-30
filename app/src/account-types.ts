@@ -31,7 +31,7 @@ export interface ProjectFiles {
   files: {
     path: string;
     /** KiCad's files (server/src/projects.ts FileKind), or any other in the repository. */
-    kind: "project" | "schematic" | "board" | "library" | "settings" | "model" | "other";
+    kind: "project" | "schematic" | "board" | "library" | "settings" | "model" | "simulation" | "other";
     /** null: not known without saving it (the board), or it has none of its own (a link). */
     bytes: number | null;
     special?: "link" | "submodule";

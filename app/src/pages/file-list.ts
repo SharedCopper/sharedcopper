@@ -67,6 +67,8 @@ export function describe(row: FileRow, root: string): { what: string; icon: Icon
       return { what: /lib-table$/.test(row.name) ? "Library table" : ext === "kicad_dru" ? "Custom design rules" : "Settings", icon: "settings" };
     case "model":
       return { what: "3D model", icon: "model" };
+    case "simulation":
+      return { what: "Simulation model", icon: "simulator" };
     default:
       return { what: ext ? `${ext.toUpperCase()} file` : "File", icon: "datasheet" };
   }
@@ -107,7 +109,7 @@ export function downloadUrl(file: ProjectFile, repo: Pick<RepoInfo, "url" | "def
 }
 
 /** Can it be deleted here? The project's documents and their settings go in the editors, or with the project. */
-export const deletable = (f: ProjectFile) => f.kind === "library" || f.kind === "settings" || f.kind === "model" || f.kind === "other";
+export const deletable = (f: ProjectFile) => f.kind === "library" || f.kind === "settings" || f.kind === "model" || f.kind === "simulation" || f.kind === "other";
 
 /** Where a chosen file goes: under @a folder, by its path in the folder it was chosen with. Null: not one to add (a
  *  repository's own folder, or what an operating system leaves in one). */

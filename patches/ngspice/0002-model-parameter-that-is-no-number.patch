@@ -1,0 +1,17 @@
+A model's unknown parameter that isn't a number is a warning with every C library
+
+strtod() may set errno to EINVAL when there is no number to read (ISO C allows it, POSIX says "may fail", and musl does):
+INPgetMod() took that for an overflow and ended the program, instead of saying "unrecognized parameter - ignored".
+
+diff --git a/src/spicelib/parser/inpgmod.c b/src/spicelib/parser/inpgmod.c
+--- a/src/spicelib/parser/inpgmod.c
++++ b/src/spicelib/parser/inpgmod.c
+@@ -180,7 +180,7 @@
+                 errno = 0;    /* To distinguish success/failure after call */
+                 dval = strtod(parm, &endptr);
+                 /* Check for various possible errors */
+-                if ((errno == ERANGE && dval == HUGE_VAL) || errno != 0) {
++                if (errno == ERANGE) {
+                     perror("strtod");
+                     controlled_exit(EXIT_FAILURE);
+                 }

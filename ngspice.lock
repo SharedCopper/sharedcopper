@@ -1,0 +1,5 @@
+# The ngspice release that the simulator's engine is built from (scripts/fetch-ngspice.sh; shell syntax).
+NGSPICE_VERSION=47
+# (A release moves to old-releases/ when the next one is out)
+NGSPICE_URL="https://downloads.sourceforge.net/project/ngspice/ng-spice-rework/47/ngspice-47.tar.gz https://downloads.sourceforge.net/project/ngspice/ng-spice-rework/old-releases/47/ngspice-47.tar.gz"
+NGSPICE_SHA256=894e649651f1838a14095e5a5439e7d3aa63e87ede14d283173fda4fcdef675f

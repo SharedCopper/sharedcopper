@@ -179,7 +179,7 @@ Some plugins can't run in a browser: those with native code, those that start ot
 - [x] d. Layers over the canvas and the 3D view; checks that land in the violations panels. Tests: `plugin-smoke`, G10 to G13 of `app/test/plugin-design.mjs`, and `app/test/unit/plugin-marks.test.ts`
 - [x] e. Installing from a file, the Plugins view, and a project's plugins. Tests: `app/test/plugin-list.mjs` (in the step `plugins`) and `app/test/unit/plugin-package.test.ts`
 - [ ] f. Python: Pyodide in the box, `kicad-python` unchanged, tried on real plugins from KiCad's catalog
-- [ ] g. The simulator (M15)
+- [ ] g. The simulator (M15): [m15-simulator.md](m15-simulator.md)
 - [ ] h. KiCad's catalog: themes and libraries first, then plugins that can run here
 - [ ] The guide, a page for people who write plugins, and a Gemini review
 

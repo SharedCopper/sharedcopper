@@ -24,6 +24,8 @@ export interface ErcPanelHost {
   goTo(v: ErcViolation): Promise<void>;
   /** Run the plugins that check schematics. */
   checks(): Promise<unknown>;
+  /** The files of the project that simulation models are in, by their paths, as they are now. */
+  simulationModels(): Promise<Record<string, ArrayBuffer>>;
   onMessage(text: string): void;
 }
 
@@ -159,8 +161,8 @@ export class ErcPanel {
     this.status.textContent = "Running ERC…";
     this.runButton.disabled = true;
     try {
-      await this.ui.libraries();
-      const r = await this.session.exclusive(() => this.core.request("sharedcopper.scherc.v1.Run", {}));
+      const models = await this.ui.simulationModels();
+      const r = await this.session.exclusive(() => this.core.request("sharedcopper.scherc.v1.Run", { models }, Object.values(models)));
       if (!r.ok) throw new Error(r.error ?? "ERC failed");
       this.report = r;
       this.source = { seq, where: "page" };

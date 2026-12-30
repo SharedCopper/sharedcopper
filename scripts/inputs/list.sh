@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Every build input pinned by sha256, one per line: "<sha256> <file name> <url>..." (sorted), for the mirror
 # (scripts/inputs/mirror.sh). The pins stay where their fetchers read them: fonts.lock, fplib.lock, symlib.lock,
-# templates.lock, freerouting.lock, scripts/wasm/versions.sh (the wasm dependencies' sources).
+# templates.lock, freerouting.lock, ngspice.lock, scripts/wasm/versions.sh (the wasm dependencies' sources).
 #
 #   scripts/inputs/list.sh
 set -euo pipefail
@@ -27,6 +27,8 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd)
   line "$TEMPLATES_SHA256" "$TEMPLATES_URL"
   . "$ROOT/freerouting.lock"
   line "$FREEROUTING_SHA256" "$FREEROUTING_URL"
+  . "$ROOT/ngspice.lock"
+  line "$NGSPICE_SHA256" $NGSPICE_URL
   . "$ROOT/scripts/wasm/versions.sh"
   for v in $(sed -n 's/^\([A-Z0-9_]*\)_SHA256=.*/\1/p' "$ROOT/scripts/wasm/versions.sh"); do
     urls=${v}_URL

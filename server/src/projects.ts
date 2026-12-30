@@ -117,7 +117,7 @@ export interface SheetInfo {
   pageMils: [number, number];
 }
 
-export type FileKind = "project" | "schematic" | "board" | "library" | "settings" | "model";
+export type FileKind = "project" | "schematic" | "board" | "library" | "settings" | "model" | "simulation";
 
 export interface ProjectFile {
   path: string;
@@ -155,10 +155,34 @@ export const DESIGN_BLOCK_FILE = /(?:^|\/)[^/]+\.kicad_blocks\/([^/]+)\.kicad_bl
 /** A 3D model, as KiCad's 3D view reads one (kicad-web-models convert()). */
 export const isModelFile = (path: string) => /\.(stp|step|stpz|stepz|igs|iges|wrl|wrz|x3d)$|\.(stp|step)\.gz$/i.test(path);
 
-/** The largest 3D model a project keeps: git hosts take no file over 100 MB, and warn at half of that. */
+/** A file of models for the simulator: SPICE's, by the names that manufacturers give them, and IBIS's. */
+export const isSimulationFile = (path: string) => /\.(lib|sub|subckt|cir|ckt|mod|model|mdl|inc|sp|spi|spice|ibs)$/i.test(path);
+
+/** The largest model (3D, or the simulator's) a project keeps: git hosts take no file over 100 MB, and warn at half of that. */
 export const MAX_MODEL_BYTES = 50 * 1000 * 1000;
 
-/** What a project upload keeps: KiCad's own project, schematic, board, library and settings files, and 3D models. */
+/** Kinds of file that are the project's when it has them, but not by their path alone: one that only the repository has is
+ *  a file like any other there. */
+const isModelKind = (kind: FileKind | null) => kind === "model" || kind === "simulation";
+
+/** KiCad 5's symbol libraries end in .lib too, and nothing reads them here. */
+const isOldLibrary = (path: string, data: Uint8Array) => /\.lib$/i.test(path) && Buffer.from(data.subarray(0, 16)).toString("latin1") === "EESchema-LIBRARY";
+
+/** The files that sheets and simulation models name for the simulator, whatever they are called: a symbol's Sim.Library, and
+ *  the data of a model (file="state.in"). By their names alone, as they are often named from elsewhere. */
+function namedForSimulation(files: Iterable<[string, Uint8Array]>): Set<string> {
+  const names = new Set<string>();
+  for (const [path, data] of files) {
+    if (!isSimulationFile(path) && !/\.kicad_sch$/i.test(path)) continue;
+    const text = Buffer.from(data.buffer, data.byteOffset, data.byteLength).toString("latin1");
+    for (const re of [/file\s*=\s*\\?"([^"\\\n]+)/gi, /\(property\s+"Sim\.Library"\s+"([^"\n]+)"/g])
+      for (const m of text.matchAll(re)) names.add(posix.basename(m[1].replace(/\\/g, "/")));
+  }
+  return names;
+}
+
+/** What a project upload keeps: KiCad's own project, schematic, board, library and settings files, 3D models, and the
+ *  simulator's. */
 export function kindOf(path: string): FileKind | null {
   // (a block's sheet and layout are none of the project's own; KiCad reads nothing else in its folder)
   if (/\.kicad_block\//i.test(path)) return DESIGN_BLOCK_FILE.test(path) ? "library" : null;
@@ -169,7 +193,7 @@ export function kindOf(path: string): FileKind | null {
   if (/\.(kicad_sym|kicad_mod|kicad_wks|kicad_dbl|kicad_httplib)$/i.test(base)) return "library";
   if (/^(sym-lib-table|fp-lib-table|design-block-lib-table)$/.test(base) || /\.(kicad_prl|kicad_dru|kicad_jobset|wbk)$/i.test(base))
     return "settings";
-  return isModelFile(base) ? "model" : null;
+  return isModelFile(base) ? "model" : isSimulationFile(base) ? "simulation" : null;
 }
 
 /** Editor leftovers that look like project files but are not the project. */
@@ -179,12 +203,12 @@ export function isLeftover(path: string) {
 
 /** A path of the KiCad project in its git repository (B3b/B3d): what a push imports through B3a and
  *  SharedCopper's commits write. Every other path (README.md, docs/, firmware/, editor leftovers,
- *  SharedCopper's own .sharedcopper/) is kept in git as it is and never imported. A 3D model is of the
- *  project when the project has it (an upload or an import brought it: modelsAt()); one that only the
- *  repository has is a file like any other there. */
+ *  SharedCopper's own .sharedcopper/) is kept in git as it is and never imported. A 3D model or a simulation
+ *  model is of the project when the project has it (an upload or an import brought it: modelsAt()); one that
+ *  only the repository has is a file like any other there. */
 export function isProjectPath(path: string) {
   const kind = kindOf(path);
-  return !!kind && kind !== "model" && !isLeftover(path) && !path.startsWith(".sharedcopper/");
+  return !!kind && !isModelKind(kind) && !isLeftover(path) && !path.startsWith(".sharedcopper/");
 }
 
 /** An uploaded path as a clean relative POSIX path, or null if it cannot be one. */
@@ -237,15 +261,16 @@ export function selectProject(input: Map<string, Uint8Array>) {
   const files = new Map<string, Uint8Array>();
   const kinds = new Map<string, FileKind>();
   const skipped: string[] = [];
+  const named = namedForSimulation([...all].filter(([p]) => p.startsWith(dir)));
   for (const [p, data] of all) {
     if (!p.startsWith(dir)) {
       skipped.push(p);
       continue;
     }
     const rel = p.slice(dir.length);
-    const kind = kindOf(rel);
+    const kind = kindOf(rel) ?? (named.has(posix.basename(rel)) ? "simulation" : null);
     // Only the project's own board (KiCad opens <name>.kicad_pcb with <name>.kicad_pro)
-    if (!kind || isLeftover(rel) || (kind === "model" && data.length > MAX_MODEL_BYTES) || (kind === "board" && rel !== `${name}.kicad_pcb`) || (kind === "project" && rel !== `${name}.kicad_pro`)) {
+    if (!kind || isLeftover(rel) || (isModelKind(kind) && (data.length > MAX_MODEL_BYTES || isOldLibrary(rel, data))) || (kind === "board" && rel !== `${name}.kicad_pcb`) || (kind === "project" && rel !== `${name}.kicad_pro`)) {
       skipped.push(p);
       continue;
     }
@@ -264,7 +289,8 @@ function loadError(e: unknown, prefix: RegExp) {
 
 /** The document kinds whose files the documents hold (not the project's other files). */
 const DOC_KINDS = new Set<string>(["schematic", "project", "board"]);
-/** The files the core reads for the schematic: not the board (its own document), nor the 3D models. */
+/** The files the core reads for the schematic (its simulation models are for the ERC and the SPICE netlist): not the board
+ *  (its own document), nor the 3D models. */
 const forSchematic = (kind: FileKind) => kind !== "board" && kind !== "model";
 
 export class ProjectStore {
@@ -771,12 +797,12 @@ export class ProjectStore {
     return files;
   }
 
-  /** The paths of the 3D models the project had after its first @a n imports. */
+  /** The paths of the 3D models and simulation models the project had after its first @a n imports. */
   modelsAt(id: string, n: number): Set<string> {
-    const models = new Set(this.db.projectFiles(id).filter((f) => f.kind === "model").map((f) => f.path));
+    const models = new Set(this.db.projectFiles(id).filter((f) => isModelKind(f.kind)).map((f) => f.path));
     for (const r of this.imports(id).slice(n).reverse()) {
       for (const f of r.files) {
-        if (f.kind !== "model") continue;
+        if (!isModelKind(f.kind as FileKind)) continue;
         if (f.action === "added") models.delete(f.path);
         else models.add(f.path);
       }
@@ -830,10 +856,12 @@ export class ProjectStore {
           board = await this.host.acquire(meta.board);
           if (!board) throw new Error(`project ${id}: its board ${meta.board} is missing`);
         }
+        const named = namedForSimulation(input.files);
         if (!input.dryRun)
           for (const [raw, data] of input.files) {
             const p = cleanPath(raw);
-            if (p && kindOf(p) && !isLeftover(p)) await putAddressed(this.blobs, `projects/${id}/blobs`, data);
+            const wanted = p && (kindOf(p) || named.has(posix.basename(p)) || meta.files.some((f) => f.path === p));
+            if (wanted && !isLeftover(p)) await putAddressed(this.blobs, `projects/${id}/blobs`, data);
           }
         let current: Map<string, Uint8Array>;
         do {
@@ -904,14 +932,15 @@ export class ProjectStore {
     const others = new Map<string, { data: Uint8Array; kind: FileKind }>();
     let pro: Uint8Array | null = null;
     let pcb: Uint8Array | null = null;
+    const named = namedForSimulation(files);
     for (const [p, data] of files) {
-      const kind = kindOf(p);
-      if (!kind || isLeftover(p)) {
+      const kind = kindOf(p) ?? (named.has(posix.basename(p)) || stored.get(p)?.kind === "simulation" ? "simulation" : null);
+      if (!kind || isLeftover(p) || isOldLibrary(p, data)) {
         warnings.push(`skipped ${p}: not a file KiCad opens with the project`);
         continue;
       }
-      if (kind === "model" && data.length > MAX_MODEL_BYTES) {
-        warnings.push(`skipped ${p}: a 3D model can be at most ${MAX_MODEL_BYTES / 1e6} MB`);
+      if (isModelKind(kind) && data.length > MAX_MODEL_BYTES) {
+        warnings.push(`skipped ${p}: a ${kind === "model" ? "3D" : "simulation"} model can be at most ${MAX_MODEL_BYTES / 1e6} MB`);
         continue;
       }
       if (kind === "schematic") sheets.set(p, data);

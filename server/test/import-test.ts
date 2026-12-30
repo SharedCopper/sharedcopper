@@ -34,7 +34,7 @@ import { sha256 } from "../src/blobs.ts";
 import { loadCore, type KiCadCore } from "../src/core.ts";
 import { ImportError, type ImportInput, type ImportResult } from "../src/import.ts";
 import { JobRunner } from "../src/jobs.ts";
-import { decodeSheets, PROJECT_FILE_KIID } from "../src/model.ts";
+import { decodeSheets, PROJECT_FILE_KIID, type SchematicModel } from "../src/model.ts";
 import { openData } from "../src/data.ts";
 import { testRepo } from "./test-org.ts";
 import type { DocHost } from "../src/doc-host.ts";
@@ -358,6 +358,25 @@ try {
     await projects.importFiles(withModel.id, { files: new Map(), remove: ["3d/a.step"], author: "test" });
     const at = [0, 1, 2].map((n) => [...projects.modelsAt(withModel.id, n)].sort().join());
     check("models: an import removes one; which there were after each import", models().join() === "3d/b.wrl" && at.join(" | ") === "3d/a.step | 3d/a.step,3d/b.wrl | 3d/b.wrl", { models: models(), at });
+
+    // ---- 8. simulation models: as the 3D ones, and the schematic has them, for its ERC and its SPICE netlist
+    const kinds = () => projects.meta(withModel.id).files.filter((f) => f.kind === "simulation").map((f) => f.path).sort().join();
+    const sim = await projects.importFiles(withModel.id, { files: new Map([["spice/count.lib", enc.encode('.model c d_state(state_file="count.in")')], ["spice/count.in", enc.encode("0 0s")], ["spice/plain.txt", enc.encode("x")], ["old.lib", enc.encode("EESchema-LIBRARY Version 2.4")]]), author: "test" });
+    const has = () => {
+      const copy = dm.copyNow("sim");
+      const { files } = (dm.model as SchematicModel).jobFiles(copy);
+      dm.model.free(copy);
+      return Object.keys(files).filter((p) => p.startsWith("spice/")).sort().join();
+    };
+    check(
+      "simulation models: an import adds them with the data they name, and leaves the documents alone",
+      kinds() === "spice/count.in,spice/count.lib" && dm.seq === seqBefore && !sim.versions.schematic && sim.warnings.filter((w) => w.startsWith("skipped")).length === 2,
+      { kinds: kinds(), seq: [seqBefore, dm.seq], warnings: sim.warnings },
+    );
+    check("simulation models: the schematic's jobs have them", has() === "spice/count.in,spice/count.lib", has());
+    // (Its data alone, now: it is one because the project has it)
+    await projects.importFiles(withModel.id, { files: new Map([["spice/count.in", enc.encode("0 1s")]]), author: "test" });
+    check("simulation models: a replaced one", (await text("spice/count.in")) === "0 1s" && kinds() === "spice/count.in,spice/count.lib");
   }
 
   void boards;

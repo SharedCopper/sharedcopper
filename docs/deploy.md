@@ -761,9 +761,10 @@ Core board and project endpoints (see the feature sections below for exports, au
   the project; `409` if it has one)
 - `GET /api/projects`, `POST /api/projects` (multipart: `zip`, or `files` with `paths`, a JSON list of each file's path
   in the folder; `title`, and `by`)
-- `GET /api/projects/<id>`, `GET /api/projects/<id>/files/<path>` (as uploaded)
+- `GET /api/projects/<id>`, `GET /api/projects/<id>/files/<path>` (as uploaded, or else as the repository has it now)
 - `GET /api/projects/<id>/files` (every file of the repository as it is now: `{files: [{path, kind, bytes, special?}]}`,
-  `kind` being `project`, `schematic`, `board`, `library`, `settings`, `model`, or `other` for a file that isn't KiCad's)
+  `kind` being `project`, `schematic`, `board`, `library`, `settings`, `model` (3D), `simulation` (SPICE and IBIS models,
+  and the data they name), or `other` for a file that isn't KiCad's)
 - `GET /api/projects/<id>/plugins` (the plugins that the project offers, the folders `plugins/<name>/` of its repository
   with a `plugin.json`: `{plugins: [{folder, manifest, files, version}]}`, `version` being a hash over all of its files),
   `GET /api/projects/<id>/plugins/<name>/<path>` (one of their files)

@@ -1026,6 +1026,7 @@ const designs: Designs = {
     const info = await fetchJson<RepoInfo>(repoApi(repoPath)).catch(() => repoInfo!);
     return info.settings.agentReview === "review" || info.agentReviewInherited.length > 0;
   },
+  modelFile: async (file) => (feedbackProject ? (await import("./plugins/model-files")).modelFile(feedbackProject.id, file) : null),
   on3d: (paint) => {
     sheets3d = paint;
     pane3d?.sheetsChanged();

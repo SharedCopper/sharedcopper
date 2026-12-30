@@ -25,11 +25,13 @@ import { DocumentType, type DocumentSpecifier } from "./messages/common/types/ba
 import { KiCadObjectType as Type } from "./messages/common/types/enums_pb";
 import * as schCommands from "./messages/schematic/schematic_commands_pb";
 import * as sch from "./messages/schematic/schematic_types_pb";
+import type { Circuit, CircuitOptions } from "./circuit";
 import type { At, Document, Finding, LayerContent, LayerShow } from "./layers";
 import { ask, on, Refused } from "./port";
 
 export { Refused };
 export type * from "./layers";
+export type * from "./circuit";
 
 /** The kinds of items there are, by what KiCad calls them. */
 const KINDS = [
@@ -354,6 +356,11 @@ export class Schematic extends Design {
 
   async nets(): Promise<sch.SchematicNet[]> {
     return (await request(schCommands.GetSchematicNetlistSchema, { document: this.document }, schCommands.SchematicNetlistResponseSchema)).nets;
+  }
+
+  /** It as a circuit for a simulator: KiCad's SPICE netlist, and the model files that it includes. */
+  async circuit(options: CircuitOptions = {}): Promise<Circuit> {
+    return JSON.parse((await ask("design.circuit", options)).body!) as Circuit;
   }
 }
 

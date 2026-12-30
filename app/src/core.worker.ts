@@ -321,6 +321,7 @@ interface KiCadCore extends CanvasCore {
   /** Not in kicad-web-board, which has no schematic half: only that keeps what it read of a library. */
   libFilesChanged?(): void;
   schProjectDir(sch: number): string;
+  schSimulationCircuit(sch: number, optionsJson: string): string;
   schFieldsTableOpen(sch: number, requestJson: string): string;
   schFieldsTableView(sch: number): string;
   schFieldsTableDo(sch: number, actionsJson: string): string;
@@ -996,6 +997,14 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
     }
     return { ...r, ok: true, response };
   },
+  "sharedcopper.sim.v1.Circuit"({ options, files }) {
+    const { FS } = need();
+    for (const [path, data] of Object.entries(files)) {
+      FS.mkdirTree(path.slice(0, path.lastIndexOf("/")));
+      FS.writeFile(path, new Uint8Array(data));
+    }
+    return JSON.parse(need().schSimulationCircuit(needSch(), JSON.stringify(options))) as ResponseOf<"sharedcopper.sim.v1.Circuit">;
+  },
   "sharedcopper.plugin.v1.Take"({ client }) {
     const r = JSON.parse(need().boardPluginTake(needBoard(), client)) as ResponseOf<"sharedcopper.plugin.v1.Take"> & { error?: string };
     if (r.error) throw new Error(r.error);
@@ -1586,11 +1595,22 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   "sharedcopper.sch.v1.Sheets"() {
     return { sheets: JSON.parse(need().schSheets(needSch())) as SheetInfo[] };
   },
-  "sharedcopper.scherc.v1.Libraries"() {
-    return JSON.parse(need().schErcLibraryNeeds(needSch(), LIB_ROOT.symbol, LIB_ROOT.footprint));
-  },
-  "sharedcopper.scherc.v1.Run"() {
-    return schEdit((c, s) => c.schErcRun(s, JSON.stringify({ symbolRoot: LIB_ROOT.symbol, footprintRoot: LIB_ROOT.footprint })));
+  "sharedcopper.scherc.v1.Run"({ models = {} }) {
+    return schEdit((c, s) => {
+      const dir = c.schProjectDir(s);
+      const paths = Object.entries(models).map(([name, data]) => {
+        const path = `${dir}/${name}`;
+        c.FS.mkdirTree(path.slice(0, path.lastIndexOf("/")));
+        c.FS.writeFile(path, new Uint8Array(data));
+        return path;
+      });
+      try {
+        return c.schErcRun(s);
+      } finally {
+        // (They can be others by the next time)
+        for (const path of paths) c.FS.unlink(path);
+      }
+    });
   },
   "sharedcopper.scherc.v1.Report"() {
     return JSON.parse(need().schErcReport(needSch())) as SchErcReport;

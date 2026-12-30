@@ -9,6 +9,7 @@
 #   kicad-libs  KiCad at kicad.lock + patches/kicad, every library, no harness   the long one
 #   core        + core-harness: kicad-web-core, -board, -import, -gerber, -models and -core-mcad (.mjs/.wasm), and the
 #               calculators' formulas (kicad-web-calc.wasm)
+#   spice       the simulator's engine: ngspice at ngspice.lock (scripts/wasm/spice.sh)                      ~2 min
 #   fonts       the pinned font set (scripts/fonts.sh)
 #   web         the web app (Vite), typechecks of app and server
 #   server-deps the server's runtime packages (ws, fflate, drizzle-orm, @octokit/auth-app)
@@ -79,6 +80,19 @@ RUN --mount=type=cache,id=sharedcopper-ccache-wasm,target=/ccache \
 COPY scripts/wasm/calc.sh scripts/wasm/calc.sh
 RUN bash scripts/wasm/calc.sh /out/core/kicad-web-calc.wasm
 
+# ---- spice: ngspice, for the simulator (plugins/simulator)
+FROM toolchain AS spice
+COPY scripts/lib scripts/lib
+COPY scripts/inputs/fetch.sh scripts/inputs/fetch.sh
+COPY ngspice.lock ngspice.lock
+COPY patches/ngspice patches/ngspice
+COPY scripts/fetch-ngspice.sh scripts/fetch-ngspice.sh
+COPY scripts/wasm/spice.sh scripts/wasm/spice.sh
+COPY core-harness/spice core-harness/spice
+RUN bash scripts/fetch-ngspice.sh \
+ && bash scripts/wasm/spice.sh /out/spice/ngspice.mjs \
+ && rm -rf build .cache
+
 # ---- jre: the Java runtime Freerouting runs on (copied into the runtime below)
 FROM ${TEMURIN_IMAGE} AS jre
 
@@ -141,6 +155,7 @@ RUN cd plugins && bun install --frozen-lockfile
 COPY app app
 COPY plugins plugins
 COPY docs/guide docs/guide
+COPY --from=spice /out/spice/ngspice.mjs build/wasm/spice/ngspice.mjs
 COPY server server
 RUN cd app && bun run build \
  && cd ../server && bun run typecheck
@@ -168,6 +183,7 @@ FROM ghcr.io/sharedcopper/sharedcopper:base-runtime-024a52dfd54b AS runtime
 ARG FREEROUTING_VERSION
 WORKDIR /app
 COPY --from=core /out/core core
+COPY --from=spice /out/spice/ngspice.wasm core/
 COPY --from=fonts /out/fonts fonts
 COPY --from=fplib /out-fplib fplib
 COPY --from=symlib /out-symlib symlib

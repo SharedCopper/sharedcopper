@@ -153,6 +153,7 @@ export class Running {
       },
       "findings.show": { needs: read, run: (body) => this.design.found(body).then(() => void (this.elsewhere = true)) },
       "design.request": { needs: read, run: async (_, data, signal) => ({ data: await this.design.request(data, signal) }) },
+      "design.circuit": { needs: read, run: async (body) => ({ body: JSON.stringify(await this.design.circuit(body)) }) },
       "file.open": { needs: () => "files", run: openFile },
       "file.save": { needs: () => "files", run: saveFile },
       "clipboard.write": { needs: () => "clipboard", run: copyText },

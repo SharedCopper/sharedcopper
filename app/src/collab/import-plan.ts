@@ -112,9 +112,9 @@ export const planChanges = (p: ImportAnswer) =>
 /** Whether the files give the project its first board. */
 export const addsBoard = (files: { kind: string; action: string }[]) => files.some((f) => f.kind === "board" && f.action === "added");
 
-/** Whether it changes a file open pages' cores read as they opened: not libraries or 3D models, nor what isn't KiCad's. */
+/** Whether it changes a file open pages' cores read as they opened: not libraries or models, nor what isn't KiCad's. */
 const planSettings = (p: ImportAnswer) =>
-  p.files.some((f) => f.action !== "unchanged" && f.kind !== "other" && f.kind !== "board" && !isLibraryFile(f.path) && !isModelFile(f.path));
+  p.files.some((f) => f.action !== "unchanged" && f.kind !== "other" && f.kind !== "simulation" && f.kind !== "board" && !isLibraryFile(f.path) && !isModelFile(f.path));
 
 /** Whether open pages reload for it. */
 export const planReloads = (p: ImportAnswer) => addsBoard(p.files) || planSettings(p);

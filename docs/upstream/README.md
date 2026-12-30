@@ -363,6 +363,8 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
 |---|---|---|
 | Clipper2 | `ProcessIntersectList()` sorts coincident intersections with `std::sort`; results differ by standard library ([draft](clipper2-stable-sort-intersections.md), our 0020) | **Fixed upstream** in [PolyClipping/Clipper2 f774daf](https://github.com/PolyClipping/Clipper2/commit/f774daf12) (2026-11-09). KiCad master still vendors the old code (`std::sort` at `thirdparty/clipper2/.../clipper.engine.cpp:2630`, checked at KiCad `75499699`, 2026-11-25). Item for KiCad: bump the vendored Clipper2; then drop 0020. |
 | naga (wgpu) | SPIR-V → WGSL fails on combined image samplers (`uniform sampler2D`, `invalid id`) in naga 30.0.2 ([webgpu-rhi.md](../design/webgpu-rhi.md)); we split samplers in the shader source instead | Check naga's issues for an existing report before drafting anything. |
+| ngspice | `resume` runs every analysis of the circuit again, from the first, instead of going on with the one that was paused (`CKTdoJob()`; `patches/ngspice/0001`, on ngspice 47) | Ours only. Useful to anybody who pauses a circuit with two analyses; check its tracker before drafting anything. |
+| ngspice | A model's unknown parameter that isn't a number ends the program where `strtod()` sets `EINVAL` (musl), instead of a warning (`INPgetMod()`; `patches/ngspice/0002`, on ngspice 47) | Ours only. A one-line fix; check its tracker before drafting anything. |
 
 ## Fixed upstream
 
