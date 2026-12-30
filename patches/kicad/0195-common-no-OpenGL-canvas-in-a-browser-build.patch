@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 29 Dec 2026 20:11:40 -0800
+Subject: [PATCH] common: no OpenGL canvas in a browser build
+
+EDA_DRAW_PANEL_GAL linked OPENGL_GAL and its loader, half a megabyte that a
+browser can't run.
+
+Assisted-by: Claude Code
+---
+ common/draw_panel_gal.cpp | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/common/draw_panel_gal.cpp b/common/draw_panel_gal.cpp
+index a183859b93acc88a3513062a4a1c8dac8cdc68b0..e5e5ac91e1673edae9c3874a2961ee50ad1d358c 100644
+--- a/common/draw_panel_gal.cpp
++++ b/common/draw_panel_gal.cpp
+@@ -1359,6 +1359,7 @@ bool EDA_DRAW_PANEL_GAL::GetScreenshot( wxImage& aDstImage )
+     if( !m_gal )
+         return false;
+ 
++#ifndef __EMSCRIPTEN__ // (a browser has no OpenGL: neither the backend nor its loader is linked)
+     if( m_backend == GAL_TYPE_OPENGL )
+     {
+         DoRePaint( false );
+@@ -1369,6 +1370,7 @@ bool EDA_DRAW_PANEL_GAL::GetScreenshot( wxImage& aDstImage )
+ 
+         return static_cast<KIGFX::OPENGL_GAL*>( m_gal )->GetScreenshot( aDstImage );
+     }
++#endif
+ 
+     if( m_backend == GAL_TYPE_MODERN && m_renderThread )
+     {
+@@ -1474,6 +1476,7 @@ bool EDA_DRAW_PANEL_GAL::SwitchBackend( GAL_TYPE aGalType )
+     {
+         switch( aGalType )
+         {
++#ifndef __EMSCRIPTEN__
+         case GAL_TYPE_OPENGL:
+         {
+             wxString errormsg = KIGFX::OPENGL_GAL::CheckFeatures( m_options );
+@@ -1503,6 +1506,7 @@ bool EDA_DRAW_PANEL_GAL::SwitchBackend( GAL_TYPE aGalType )
+ 
+             break;
+         }
++#endif
+ 
+         case GAL_TYPE_CAIRO:
+             new_gal = new KIGFX::CAIRO_GAL( m_options, this, this, this );

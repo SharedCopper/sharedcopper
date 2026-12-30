@@ -92,9 +92,9 @@ bash scripts/build-native.sh oracle-clipper   # kicad-cli with only the Clipper2
   `kicad-web-board.mjs` is the core without eeschema, linked from the same objects with
   `core-harness/src/board_faces.cpp` in place of the full core's faces and without `src/embind_sch.cpp` (the
   schematic's Embind calls). The page loads it for a standalone board page, `/view`, and `?board=`; projects and their
-  boards load `kicad-web-core.mjs`, and `?core=full` forces the full core (used by the schematic tests' pages). Its
-  link writes `kicad-web-board.why-extract.txt`, which should name no `libeeschema*` member. Building `kicad-web-core`
-  builds it too.
+  boards load `kicad-web-core.mjs`, and `?core=full` forces the full core (used by the schematic tests' pages). The
+  build fails if its link takes anything of eeschema (`core-harness/no-eeschema.cmake`, from the link's
+  `kicad-web-board.why-extract.txt`). Building `kicad-web-core` builds it too.
 - **Other-tool importer module** ([core-size.md](../../plans/core-size.md)): KiCad's importers for Altium, Eagle, PADS,
   Allegro, CADSTAR, EasyEDA, and other formats, schematics and boards (`kicad-cli`'s `sch import` and `pcb import` jobs,
   KiCad patches 0085, 0086, and 0168 to 0170) build as a separate module (`kicad-web-import.mjs`) that the main core

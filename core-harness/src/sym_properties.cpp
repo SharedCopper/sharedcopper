@@ -9,6 +9,7 @@
  */
 
 #include "sym_properties.h"
+#include "base64.h"
 #include "embedded_piece.h"
 #include "sch_collab.h"
 #include "sch_tool_state.h"
@@ -723,7 +724,7 @@ void changeEmbedded( LIB_SYMBOL& s, const json& c )
     {
         const std::string name = add.value( "name", "" );
         std::string       error;
-        json              entry = EmbeddedEntry( name, SchBase64Decode( add.value( "data", "" ) ), &error );
+        json              entry = EmbeddedEntry( name, SHAREDCOPPER::Base64Decode( add.value( "data", "" ) ), &error );
 
         if( entry.is_null() )
             refuse( error, "embedded" );
@@ -1004,7 +1005,7 @@ json step( int aLib, const json& in )
         if( !EmbeddedBytes( *symbol, in.value( "name", "" ), &bytes ) )
             return fail( "The symbol has no such file" );
 
-        return { { "ok", true }, { "data", SchBase64Encode( bytes ) } };
+        return { { "ok", true }, { "data", SHAREDCOPPER::Base64Encode( bytes ) } };
     }
 
     if( op == "inherited" )

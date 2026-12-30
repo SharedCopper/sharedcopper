@@ -7,11 +7,14 @@
 #define SHAREDCOPPER_HEADLESS_APP_H
 
 #include <kiway.h>
+#include <nlohmann/json_fwd.hpp>
 #include <wx/string.h>
 
+#include <optional>
 #include <string>
 
 class JOB;
+class NETLIST;
 class PGM_BASE;
 class PROJECT;
 class PROGRESS_REPORTER;
@@ -45,6 +48,12 @@ struct HEADLESS_FACES
     /// A board changed (a commit): the schematics it serves draw their decoupling links again
     /// (decoupling_common.h SchDecouplingBoardChanged), or nullptr without the schematic
     void ( *schBoardChanged )( int aBoard );
+    /// Its drawing sheet files changed: every open schematic draws its sheet again (sch_viewer.h
+    /// SchViewerDrawingSheetsChanged), or nullptr without the schematic
+    void ( *schDrawingSheetsChanged )();
+    /// An open schematic's netlist, for the DRC's parity tests (project_libs.h ReadSchematicNetlist), or nullptr without it
+    std::optional<nlohmann::json> ( *schNetlist )( int aSch, bool aAllowDuplicateSheetNames, NETLIST& aNetlist,
+                                                   const wxString& aNotAnnotatedMessage );
 };
 
 const HEADLESS_FACES& HeadlessFaces();

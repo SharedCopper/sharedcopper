@@ -7,6 +7,7 @@
  */
 
 #include "fp_properties.h"
+#include "base64.h"
 #include "capture.h"
 #include "embedded_piece.h"
 #include "fp_library.h"
@@ -946,7 +947,7 @@ json step( int aLib, const json& in )
         if( !EmbeddedBytes( *footprint, in.value( "name", "" ), &bytes ) )
             return fail( "The footprint has no such file" );
 
-        return { { "ok", true }, { "data", SchBase64Encode( bytes ) } };
+        return { { "ok", true }, { "data", SHAREDCOPPER::Base64Encode( bytes ) } };
     }
 
     if( op == "check" )

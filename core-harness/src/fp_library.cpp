@@ -8,6 +8,7 @@
  */
 
 #include "fp_library.h"
+#include "base64.h"
 #include "fp_pads.h"
 #include "pcb_drawing.h"
 #include "pcb_measure.h"
@@ -154,7 +155,7 @@ std::string fingerprint( const std::string& aText )
 
 std::string encode( const std::string& aText )
 {
-    return SHAREDCOPPER::SchBase64Encode( aText );
+    return SHAREDCOPPER::Base64Encode( aText );
 }
 
 
@@ -2158,11 +2159,11 @@ void SHAREDCOPPER::FpLibChange( BOARD* aBoard, json& aOp )
     if( !doc || !aOp.contains( "before" ) || !aOp.contains( "after" ) )
         return;
 
-    const std::string before = SchBase64Decode( aOp["before"].get<std::string>() );
+    const std::string before = SHAREDCOPPER::Base64Decode( aOp["before"].get<std::string>() );
 
     if( aOp["type"] == "FOOTPRINT" )
     {
-        footprintChange( before, SchBase64Decode( aOp["after"].get<std::string>() ), aOp );
+        footprintChange( before, SHAREDCOPPER::Base64Decode( aOp["after"].get<std::string>() ), aOp );
         return;
     }
 
@@ -2249,7 +2250,7 @@ std::string SHAREDCOPPER::FpLibApply( int aLib, const std::string& aOpsJson, boo
 
         const bool        haveFootprint = doc->footprints.count( p.id );
         BOARD_ITEM*       existing = locate( *doc, p.id, &p.owner );
-        const std::string text = SchBase64Decode( op.value( "state", "" ) );
+        const std::string text = SHAREDCOPPER::Base64Decode( op.value( "state", "" ) );
 
         if( p.kind == "add" && ( haveFootprint || existing || newItems.count( p.id ) ) )
             return errorJson( "add: an item with KIID " + kiid + " already exists", i );
@@ -2291,7 +2292,7 @@ std::string SHAREDCOPPER::FpLibApply( int aLib, const std::string& aOpsJson, boo
                         if( doc->owner.count( itemId ) || doc->footprints.count( itemId ) || !newItems.insert( itemId ).second )
                             return errorJson( "add: an item with KIID " + id + " already exists", i );
 
-                        ITEM_STATE item = parseItem( SchBase64Decode( state.get<std::string>() ) );
+                        ITEM_STATE item = parseItem( SHAREDCOPPER::Base64Decode( state.get<std::string>() ) );
                         item.item->SetUuidDirect( itemId );
                         p.items[itemId] = std::move( item );
                     }

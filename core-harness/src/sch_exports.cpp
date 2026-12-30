@@ -8,6 +8,7 @@
  */
 
 #include "sch_exports.h"
+#include "base64.h"
 #include "drawing_sheets.h"
 #include "report_collector.h"
 #include "sch_collab.h"
@@ -245,7 +246,7 @@ std::string SHAREDCOPPER::SchPlotJob( int aSch, const std::string& aOptionsJson 
     {
         wxFileName fn( output.m_outputPath );
         files.push_back( { { "name", std::string( fn.GetFullName().utf8_str() ) },
-                           { "data", SchBase64Encode( readFile( output.m_outputPath ) ) } } );
+                           { "data", SHAREDCOPPER::Base64Encode( readFile( output.m_outputPath ) ) } } );
         wxRemoveFile( output.m_outputPath );
     }
 
@@ -322,7 +323,7 @@ std::string SHAREDCOPPER::SchNetlistJob( int aSch, const std::string& aOptionsJs
         wxFileName fn( path );
         fn.MakeRelativeTo( dir );
         files.push_back( { { "name", std::string( fn.GetFullPath( wxPATH_UNIX ).utf8_str() ) },
-                           { "data", SchBase64Encode( readFile( path ) ) } } );
+                           { "data", SHAREDCOPPER::Base64Encode( readFile( path ) ) } } );
     }
 
     wxFileName::Rmdir( dir, wxPATH_RMDIR_RECURSIVE );

@@ -168,6 +168,7 @@ set( SHAREDCOPPER_CLI_DIR ${CMAKE_SOURCE_DIR}/kicad/cli )
 # The headless program itself, which every module (but the Gerber viewer's) and the command line link: pcbnew's face,
 # KiCad's editor-only symbols, and kicad-cli's command base.
 add_library( core_harness_base STATIC
+    src/base64.cpp
     src/headless_app.cpp
     ${KICAD_WEB_LAYER}/stubs/pcbnew_headless_stubs.cpp
     ${SHAREDCOPPER_CLI_DIR}/command.cpp
@@ -408,6 +409,8 @@ if( EMSCRIPTEN )
     find_library( SHAREDCOPPER_PNG_LIBRARY NAMES png16 png REQUIRED )
     find_library( SHAREDCOPPER_GLU_LIBRARY NAMES GLU REQUIRED )
     target_link_libraries( core_harness_base PUBLIC ${SHAREDCOPPER_PNG_LIBRARY} ${SHAREDCOPPER_GLU_LIBRARY} )
+    # (before KiCad's own, which is never read then)
+    target_sources( core_harness_base PRIVATE src/no_icons.cpp )
 endif()
 
 # The registrar objects must be linked by each executable directly (object libraries only reach
@@ -480,6 +483,10 @@ if( EMSCRIPTEN )
         "-Wl,--why-extract=${CMAKE_CURRENT_BINARY_DIR}/kicad-web-board.why-extract.txt"
         )
     set_target_properties( kicad-web-board PROPERTIES SUFFIX ".mjs" )
+    add_custom_command( TARGET kicad-web-board POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -DWHY=${CMAKE_CURRENT_BINARY_DIR}/kicad-web-board.why-extract.txt
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/no-eeschema.cmake
+        VERBATIM )
     add_dependencies( kicad-web-core kicad-web-board )
 
     # The importer module: the browser loads it only to convert a file there, the server to convert

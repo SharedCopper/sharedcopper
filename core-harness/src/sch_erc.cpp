@@ -12,6 +12,7 @@
  */
 
 #include "sch_erc.h"
+#include "base64.h"
 #include "headless_app.h"
 #include "sch_collab.h"
 #include "sch_selection.h"
@@ -115,7 +116,7 @@ json violationJson( SCHEMATIC& aSch, SCH_MARKER* aMarker, SCH_SCREEN* aScreen )
     json                      v;
 
     // (the sort key is bytes: base64, as the op states)
-    v["key"] = SHAREDCOPPER::SchBase64Encode( ERC_EXCLUSION::FromMarker( *aMarker ).GetSortKey() );
+    v["key"] = SHAREDCOPPER::Base64Encode( ERC_EXCLUSION::FromMarker( *aMarker ).GetSortKey() );
     v["code"] = utf8( item->GetSettingsKey() );
     v["title"] = utf8( item->GetErrorText( false ) );
     v["description"] = utf8( item->GetErrorMessage( false ) );
@@ -155,7 +156,7 @@ json violationJson( SCHEMATIC& aSch, SCH_MARKER* aMarker, SCH_SCREEN* aScreen )
     aMarker->Serialize( any );
     std::string bytes;
     any.SerializeToString( &bytes );
-    v["marker"] = SHAREDCOPPER::SchBase64Encode( bytes );
+    v["marker"] = SHAREDCOPPER::Base64Encode( bytes );
     return v;
 }
 
@@ -245,13 +246,13 @@ std::string SHAREDCOPPER::SchErcExclusionsState( SCHEMATIC& aSch )
     for( const ERC_EXCLUSION& exclusion : aSch.ErcSettings().m_ErcExclusions )
         js.push_back( exclusion );
 
-    return SchBase64Encode( js.dump() );
+    return SHAREDCOPPER::Base64Encode( js.dump() );
 }
 
 
 bool SHAREDCOPPER::SchErcSetExclusionsState( SCHEMATIC& aSch, const std::string& aState, std::string* aError )
 {
-    json js = json::parse( SchBase64Decode( aState ), nullptr, false );
+    json js = json::parse( SHAREDCOPPER::Base64Decode( aState ), nullptr, false );
 
     if( !js.is_array() )
     {
@@ -338,7 +339,7 @@ std::string SHAREDCOPPER::SchErcShow( int aSch, const std::string& aReportJson )
         google::protobuf::Any any;
         kiapi::schematic::ErcMarker msg;
 
-        if( !any.ParseFromString( SchBase64Decode( v.value( "marker", "" ) ) ) || !any.UnpackTo( &msg ) )
+        if( !any.ParseFromString( SHAREDCOPPER::Base64Decode( v.value( "marker", "" ) ) ) || !any.UnpackTo( &msg ) )
             continue;
 
         // The sheets the report names may be gone since (the document moved on): those markers go
@@ -396,7 +397,7 @@ std::string SHAREDCOPPER::SchErcExclude( int aSch, const std::string& aJson )
 
     for( auto& [m, screen] : ercMarkers( *sch ) )
     {
-        if( SchBase64Encode( ERC_EXCLUSION::FromMarker( *m ).GetSortKey() ) == key )
+        if( SHAREDCOPPER::Base64Encode( ERC_EXCLUSION::FromMarker( *m ).GetSortKey() ) == key )
             marker = m;
     }
 

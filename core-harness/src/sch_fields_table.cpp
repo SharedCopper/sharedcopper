@@ -10,6 +10,7 @@
  */
 
 #include "sch_fields_table.h"
+#include "base64.h"
 #include "report_collector.h"
 #include "sch_collab.h"
 #include "sch_erc.h"
@@ -1136,13 +1137,13 @@ std::string SHAREDCOPPER::SchBomPresetsState( SCHEMATIC& aSch )
 {
     const SCHEMATIC_SETTINGS& s = aSch.Settings();
     json                      j = { { "bom_presets", s.m_BomPresets }, { "bom_fmt_presets", s.m_BomFmtPresets } };
-    return SchBase64Encode( j.dump() );
+    return SHAREDCOPPER::Base64Encode( j.dump() );
 }
 
 
 bool SHAREDCOPPER::SchBomSetPresetsState( SCHEMATIC& aSch, const std::string& aState, std::string* aError )
 {
-    json j = json::parse( SchBase64Decode( aState ), nullptr, false );
+    json j = json::parse( SHAREDCOPPER::Base64Decode( aState ), nullptr, false );
 
     try
     {

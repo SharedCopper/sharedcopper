@@ -10,6 +10,7 @@
  */
 
 #include "sch_symbol_edits.h"
+#include "base64.h"
 #include "report_collector.h"
 #include "sch_collab.h"
 #include "sch_erc.h"
@@ -600,13 +601,13 @@ std::string SHAREDCOPPER::SchSetCurrentVariant( int aSch, const std::string& aNa
 std::string SHAREDCOPPER::SchVariantsState( SCHEMATIC& aSch )
 {
     // SCHEMATIC_SETTINGS' "variants" parameter's form, for every variant the schematic knows
-    return SchBase64Encode( variantsJson( aSch ).dump() );
+    return SHAREDCOPPER::Base64Encode( variantsJson( aSch ).dump() );
 }
 
 
 bool SHAREDCOPPER::SchVariantsSetState( SCHEMATIC& aSch, const std::string& aState, std::string* aError )
 {
-    json j = json::parse( SchBase64Decode( aState ), nullptr, false );
+    json j = json::parse( SHAREDCOPPER::Base64Decode( aState ), nullptr, false );
 
     if( !j.is_array() )
     {
@@ -678,8 +679,8 @@ void SHAREDCOPPER::SchAppendProjectItemOp( SCHEMATIC& aSch, const char* aKiid, c
     // `before` gives `after` (each is a whole value)
     if( item->mergeable )
     {
-        json b = json::parse( SchBase64Decode( aBefore ), nullptr, false );
-        json a = json::parse( SchBase64Decode( after ), nullptr, false );
+        json b = json::parse( SHAREDCOPPER::Base64Decode( aBefore ), nullptr, false );
+        json a = json::parse( SHAREDCOPPER::Base64Decode( after ), nullptr, false );
 
         if( b.is_object() && a.is_object() )
         {

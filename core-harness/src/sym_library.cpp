@@ -10,6 +10,7 @@
  */
 
 #include "sch_collab.h"
+#include "base64.h"
 #include "sym_library.h"
 #include "sym_pin_table.h"
 #include "sym_viewer.h"
@@ -385,7 +386,7 @@ SYMBOL_STATE parseSymbolState( const std::string& aText )
 
 std::string encode( const std::string& aText )
 {
-    return SHAREDCOPPER::SchBase64Encode( aText );
+    return SHAREDCOPPER::Base64Encode( aText );
 }
 
 
@@ -1836,7 +1837,7 @@ std::string SHAREDCOPPER::SymLibApply( int aLib, const std::string& aOpsJson, bo
 
         const bool        haveSymbol = doc->symbols.count( p.id );
         SCH_ITEM*         existing = locate( *doc, p.id, &p.owner );
-        const std::string text = SchBase64Decode( op.value( "state", "" ) );
+        const std::string text = SHAREDCOPPER::Base64Decode( op.value( "state", "" ) );
 
         if( p.kind == "add" && ( haveSymbol || existing || newItems.count( p.id ) ) )
             return errorJson( "add: an item with KIID " + kiid + " already exists", i );
@@ -1878,7 +1879,7 @@ std::string SHAREDCOPPER::SymLibApply( int aLib, const std::string& aOpsJson, bo
                         if( locate( *doc, itemId, nullptr ) || doc->symbols.count( itemId ) || !newItems.insert( itemId ).second )
                             return errorJson( "add: an item with KIID " + id + " already exists", i );
 
-                        p.items[itemId] = parseItem( SchBase64Decode( state.get<std::string>() ) );
+                        p.items[itemId] = parseItem( SHAREDCOPPER::Base64Decode( state.get<std::string>() ) );
                     }
 
                     // Each of KiCad's own fields once: one left out would get a KIID of its own in every copy

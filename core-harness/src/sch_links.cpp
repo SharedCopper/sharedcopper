@@ -8,6 +8,7 @@
  */
 
 #include "sch_links.h"
+#include "base64.h"
 #include "embedded_piece.h"
 #include "sch_collab.h"
 #include "sch_design_blocks.h"
@@ -210,7 +211,7 @@ json SHAREDCOPPER::SchLinkFile( SCHEMATIC& aSch, const SCH_ITEM* aItem, const st
     for( auto files = stack.rbegin(); files != stack.rend(); ++files )
     {
         if( *files && EmbeddedBytes( **files, aName, &bytes ) )
-            return { { "name", aName }, { "data", SchBase64Encode( bytes ) } };
+            return { { "name", aName }, { "data", SHAREDCOPPER::Base64Encode( bytes ) } };
     }
 
     return nullptr;

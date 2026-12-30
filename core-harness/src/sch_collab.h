@@ -112,9 +112,6 @@ std::string SchListItems( int aSch, const std::string& aFile, int aLimit );
 /// and its ops go to @a aPushed.
 std::unique_ptr<SCH_COMMIT> SchMakeToolCommit( int aSch, std::function<void( const nlohmann::json& )> aPushed );
 
-/// Base64 as the op states use it.
-std::string SchBase64Encode( const std::string& aBytes );
-std::string SchBase64Decode( const std::string& aText );
 
 /// The sheet files under @a aSheet (its own and its sub-sheets', recursively) as KiCad saves them,
 /// {"<path in the project>": base64}: what a sheet's add carries when the files are new to the

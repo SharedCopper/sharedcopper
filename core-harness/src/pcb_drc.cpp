@@ -9,9 +9,11 @@
  */
 
 #include "pcb_drc.h"
+#include "base64.h"
 #include "collab.h"
 #include "drc_libraries.h"
 #include "harness.h"
+#include "headless_app.h"
 #include "project_libs.h"
 #include "sch_collab.h"
 #include "selection.h"
@@ -184,7 +186,7 @@ json violationJson( BOARD& aBoard, PCB_MARKER& aMarker )
 
     kiapi::board::DrcMarker msg;
     PCB_MARKER::ToProto( msg, aMarker );
-    v["marker"] = SHAREDCOPPER::SchBase64Encode( msg.SerializeAsString() );
+    v["marker"] = SHAREDCOPPER::Base64Encode( msg.SerializeAsString() );
     return v;
 }
 
@@ -338,7 +340,7 @@ void redraw( int aBoard )
 
 std::string SHAREDCOPPER::DrcExclusionKey( const std::string& aSortKey )
 {
-    std::string key = SchBase64Encode( aSortKey );
+    std::string key = SHAREDCOPPER::Base64Encode( aSortKey );
 
     for( char& c : key )
     {
@@ -438,14 +440,14 @@ std::string SHAREDCOPPER::PcbDrcRun( int aBoard, int aSch, const std::string& aO
     bool    parity = false;
     json    parityError;
 
-    if( opts.value( "parity", false ) && aSch <= 0 )
+    if( opts.value( "parity", false ) && ( aSch <= 0 || !HeadlessFaces().schNetlist ) )
     {
         parityError = "No schematic is open.";
     }
     else if( opts.value( "parity", false ) )
     {
-        if( std::optional<json> e = ReadSchematicNetlist( aSch, false, netlist,
-                                                          _( "Schematic parity tests require a fully annotated schematic." ) ) )
+        if( std::optional<json> e = HeadlessFaces().schNetlist(
+                    aSch, false, netlist, _( "Schematic parity tests require a fully annotated schematic." ) ) )
         {
             parityError = e->value( "error", "" );
         }
@@ -521,7 +523,7 @@ std::string SHAREDCOPPER::PcbDrcShow( int aBoard, const std::string& aReportJson
         {
             kiapi::board::DrcMarker msg;
 
-            if( !msg.ParseFromString( SchBase64Decode( v.value( "marker", "" ) ) ) )
+            if( !msg.ParseFromString( SHAREDCOPPER::Base64Decode( v.value( "marker", "" ) ) ) )
                 continue;
 
             PCB_MARKER* marker = PCB_MARKER::FromProto( msg );

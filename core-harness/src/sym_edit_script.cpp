@@ -5,6 +5,7 @@
  */
 
 #include "sym_edit_script.h"
+#include "base64.h"
 #include "library_script.h"
 #include "sch_collab.h"
 #include "sym_library.h"
@@ -52,14 +53,14 @@ json replaceIn( int aLib, const json& aStep )
             continue;
         }
 
-        std::string text = SchBase64Decode( json::parse( SymLibStateOf( aLib, item["kiid"] ) )["state"] );
+        std::string text = SHAREDCOPPER::Base64Decode( json::parse( SymLibStateOf( aLib, item["kiid"] ) )["state"] );
         size_t      at = text.find( from );
 
         if( at == std::string::npos )
             continue;
 
         text.replace( at, from.size(), to );
-        json op = { { "kind", "modify" }, { "kiid", item["kiid"] }, { "state", SchBase64Encode( text ) } };
+        json op = { { "kind", "modify" }, { "kiid", item["kiid"] }, { "state", SHAREDCOPPER::Base64Encode( text ) } };
         return json::parse( SymLibApply( aLib, json::array( { op } ).dump(), true ) );
     }
 

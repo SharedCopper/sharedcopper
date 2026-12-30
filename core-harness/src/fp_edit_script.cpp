@@ -5,6 +5,7 @@
  */
 
 #include "fp_edit_script.h"
+#include "base64.h"
 #include "basics.h"
 #include "collab.h"
 #include "fp_library.h"
@@ -592,14 +593,14 @@ json replaceIn( int aLib, const json& aStep )
 
     for( const std::string& kiid : itemsNamed( aLib, aStep ) )
     {
-        std::string text = SchBase64Decode( stateOf( aLib, kiid )["state"] );
+        std::string text = SHAREDCOPPER::Base64Decode( stateOf( aLib, kiid )["state"] );
         size_t      at = text.find( from );
 
         if( at == std::string::npos )
             continue;
 
         text.replace( at, from.size(), to );
-        return applied( aLib, { { { "kind", "modify" }, { "kiid", kiid }, { "state", SchBase64Encode( text ) } } } );
+        return applied( aLib, { { { "kind", "modify" }, { "kiid", kiid }, { "state", SHAREDCOPPER::Base64Encode( text ) } } } );
     }
 
     return { { "ok", false }, { "error", "no such item with \"" + from + "\"" } };
@@ -625,7 +626,7 @@ json groupPads( int aLib, const json& aStep )
     return applied( aLib, { { { "kind", "add" },
                               { "kiid", id },
                               { "parent", footprintNamed( aLib, aStep["footprint"] ) },
-                              { "state", SchBase64Encode( text ) } } } );
+                              { "state", SHAREDCOPPER::Base64Encode( text ) } } } );
 }
 
 

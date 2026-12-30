@@ -1,0 +1,78 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 29 Dec 2026 20:11:40 -0800
+Subject: [PATCH] eeschema: the simulator's parameter tables without a template
+ instance for each row
+
+NGSPICE_MODEL_INFO_MAP adds 7,900 parameters with std::vector::emplace_back(),
+which is instantiated for every combination of string literal lengths, and
+converts each literal where it is called. That made about 7 MB of code, in an
+engine of 58 MB.
+
+The parameter lists have an emplace_back() of their own, that takes plain
+strings. The tables are unchanged.
+
+Assisted-by: Claude Code
+---
+ eeschema/sim/sim_model_ngspice.cpp | 12 ++++++++++++
+ eeschema/sim/sim_model_ngspice.h   | 17 +++++++++++++++--
+ 2 files changed, 27 insertions(+), 2 deletions(-)
+
+diff --git a/eeschema/sim/sim_model_ngspice.cpp b/eeschema/sim/sim_model_ngspice.cpp
+index 333574f64428bade40771557a9b8855931907c0c..565715fcca60c1102c8ef0536e0e12a76fa5474b 100644
+--- a/eeschema/sim/sim_model_ngspice.cpp
++++ b/eeschema/sim/sim_model_ngspice.cpp
+@@ -316,6 +316,18 @@ SIM_MODEL_NGSPICE::MODEL_TYPE SIM_MODEL_NGSPICE::getModelType() const
+ }
+ 
+ 
++void SIM_MODEL_NGSPICE::PARAM_INFOS::emplace_back( const char* aName, unsigned aId, SIM_MODEL::PARAM::DIR aDir,
++                                                   SIM_VALUE::TYPE aType, const char* aUnit,
++                                                   SIM_MODEL::PARAM::CATEGORY aCategory, const char* aDefaultValue,
++                                                   const char* aLegacyUnusedValue, const char* aDescription,
++                                                   bool aIsSpiceInstanceParam, bool aIsInstanceParam,
++                                                   const char* aSpiceModelName )
++{
++    push_back( SIM_MODEL::PARAM::INFO( aName, aId, aDir, aType, aUnit, aCategory, aDefaultValue, aLegacyUnusedValue,
++                                       aDescription, aIsSpiceInstanceParam, aIsInstanceParam, aSpiceModelName ) );
++}
++
++
+ const SIM_MODEL_NGSPICE::MODEL_INFO& SIM_MODEL_NGSPICE::ModelInfo( MODEL_TYPE aType )
+ {
+     // Lazy first-touch init.  Spice library parsing parallelizes via the thread pool,
+diff --git a/eeschema/sim/sim_model_ngspice.h b/eeschema/sim/sim_model_ngspice.h
+index 7646bc4ffcd58b1f5bcff89c2ab25b8cf84f8a5f..2a449eae25d55cca93c8264bd21d5fe8a0093774 100644
+--- a/eeschema/sim/sim_model_ngspice.h
++++ b/eeschema/sim/sim_model_ngspice.h
+@@ -89,6 +89,19 @@ protected:
+         HISIMHV2
+     )
+ 
++    /**
++     * A model's parameters.  The tables that fill it have thousands of rows, and with the vector's own emplace_back()
++     * each combination of string literal lengths is one more template instance (megabytes of code in all).
++     */
++    struct PARAM_INFOS : public std::vector<SIM_MODEL::PARAM::INFO>
++    {
++        void emplace_back( const char* aName, unsigned aId, SIM_MODEL::PARAM::DIR aDir, SIM_VALUE::TYPE aType,
++                           const char* aUnit, SIM_MODEL::PARAM::CATEGORY aCategory, const char* aDefaultValue = "",
++                           const char* aLegacyUnusedValue = "", const char* aDescription = "",
++                           bool aIsSpiceInstanceParam = false, bool aIsInstanceParam = false,
++                           const char* aSpiceModelName = "" );
++    };
++
+     struct MODEL_INFO
+     {
+         std::string name;
+@@ -96,8 +109,8 @@ protected:
+         std::string variant2;
+         std::vector<std::string> pinNames;
+         std::string description;
+-        std::vector<SIM_MODEL::PARAM::INFO> modelParams;
+-        std::vector<SIM_MODEL::PARAM::INFO> instanceParams;
++        PARAM_INFOS modelParams;
++        PARAM_INFOS instanceParams;
+     };
+ 
+     static const MODEL_INFO& ModelInfo( MODEL_TYPE aType );

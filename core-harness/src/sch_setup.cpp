@@ -11,6 +11,7 @@
  */
 
 #include "sch_setup.h"
+#include "base64.h"
 #include "project_pieces.h"
 #include "sch_collab.h"
 #include "sch_page.h"
@@ -765,7 +766,7 @@ json setChecked( int aSch, SCHEMATIC& aSch_, const PIECE& aPiece, const json& aB
     if( !problem.empty() )
         return errorReply( problem, invalid );
 
-    std::string beforeState = SHAREDCOPPER::SchBase64Encode( aBefore.dump() );
+    std::string beforeState = SHAREDCOPPER::Base64Encode( aBefore.dump() );
     setPiece( aSch_, aPiece, want );
 
     // The parameters' own ranges (PARAM's min and max: a value outside loads as the default), and what
@@ -804,15 +805,15 @@ std::vector<std::string> SHAREDCOPPER::SchSettingsDiff( const json& aBefore, con
 std::optional<std::string> SHAREDCOPPER::SchProjectItemMergeState( const std::string& aNow, const std::string& aState,
                                                                    const std::vector<std::string>& aProps )
 {
-    json now = json::parse( SchBase64Decode( aNow ), nullptr, false );
-    json theirs = json::parse( SchBase64Decode( aState ), nullptr, false );
+    json now = json::parse( SHAREDCOPPER::Base64Decode( aNow ), nullptr, false );
+    json theirs = json::parse( SHAREDCOPPER::Base64Decode( aState ), nullptr, false );
 
     std::optional<json> merged = MergeJsonProps( now, theirs, aProps );
 
     if( !merged )
         return std::nullopt;
 
-    return SchBase64Encode( merged->dump() );
+    return SHAREDCOPPER::Base64Encode( merged->dump() );
 }
 
 
@@ -825,7 +826,7 @@ bool SHAREDCOPPER::SchSetupIsPiece( const std::string& aKiid )
 std::string SHAREDCOPPER::SchSetupPieceState( SCHEMATIC& aSch, const std::string& aKiid )
 {
     const PIECE* piece = pieceOf( aKiid );
-    return piece ? SchBase64Encode( pieceJson( aSch, *piece ).dump() ) : "";
+    return piece ? SHAREDCOPPER::Base64Encode( pieceJson( aSch, *piece ).dump() ) : "";
 }
 
 
@@ -833,7 +834,7 @@ bool SHAREDCOPPER::SchSetupPieceSetState( SCHEMATIC& aSch, const std::string& aK
                                           std::string* aError )
 {
     const PIECE* piece = pieceOf( aKiid );
-    json         state = json::parse( SchBase64Decode( aState ), nullptr, false );
+    json         state = json::parse( SHAREDCOPPER::Base64Decode( aState ), nullptr, false );
 
     if( !piece || !state.is_object() )
     {
@@ -1029,7 +1030,7 @@ std::string SHAREDCOPPER::SchEmbeddedFileAdd( int aSch, const std::string& aJson
 
     const PIECE* piece = pieceOf( EMBEDDED_FILES_KIID );
     std::string  error;
-    json         entry = SHAREDCOPPER::EmbeddedEntry( name, SchBase64Decode( in.value( "data", "" ) ), &error );
+    json         entry = SHAREDCOPPER::EmbeddedEntry( name, SHAREDCOPPER::Base64Decode( in.value( "data", "" ) ), &error );
 
     if( entry.is_null() )
         return errorReply( error ).dump();
@@ -1060,7 +1061,7 @@ std::string SHAREDCOPPER::SchEmbeddedFileData( int aSch, const std::string& aNam
     if( !SHAREDCOPPER::EmbeddedBytes( *sch, aName, &bytes ) )
         return errorReply( "Failed to open file '" + aName + "'." ).dump();
 
-    return json{ { "ok", true }, { "name", aName }, { "data", SchBase64Encode( bytes ) } }.dump();
+    return json{ { "ok", true }, { "name", aName }, { "data", SHAREDCOPPER::Base64Encode( bytes ) } }.dump();
 }
 
 

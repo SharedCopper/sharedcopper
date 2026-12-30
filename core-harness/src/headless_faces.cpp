@@ -9,7 +9,9 @@
 #include "headless_app.h"
 #include "decoupling_common.h"
 #include "pcb_exports.h"
+#include "project_libs.h"
 #include "sch_netlist.h"
+#include "sch_viewer.h"
 #include "schematic.h"
 
 #include <kiface_base.h>
@@ -41,6 +43,8 @@ const SHAREDCOPPER::HEADLESS_FACES& SHAREDCOPPER::HeadlessFaces()
         &SchProject,
         &SchSelfCheck,
         &SchDecouplingBoardChanged,
+        &SchViewerDrawingSheetsChanged,
+        &ReadSchematicNetlist,
     };
 
     return faces;

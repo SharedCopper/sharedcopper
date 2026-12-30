@@ -55,6 +55,7 @@
  */
 
 #include "autoroute.h"
+#include "base64.h"
 #include "board_scene.h"
 #include "cvpcb.h"
 #include "design_blocks.h"
@@ -622,7 +623,7 @@ int main( int argc, char** argv )
             {
                 fs::path path = fs::path( argv[6] ) / f.value( "name", "" );
                 fs::create_directories( path.parent_path() );
-                std::ofstream( path, std::ios::binary ) << SHAREDCOPPER::SchBase64Decode( f.value( "data", "" ) );
+                std::ofstream( path, std::ios::binary ) << SHAREDCOPPER::Base64Decode( f.value( "data", "" ) );
                 f.erase( "data" );
             }
 
@@ -831,7 +832,7 @@ int main( int argc, char** argv )
         {
             fs::path path = fs::path( argv[5] ) / f.value( "name", "" );
             fs::create_directories( path.parent_path() );
-            std::ofstream( path, std::ios::binary ) << SHAREDCOPPER::SchBase64Decode( f.value( "data", "" ) );
+            std::ofstream( path, std::ios::binary ) << SHAREDCOPPER::Base64Decode( f.value( "data", "" ) );
             f.erase( "data" );
         }
 
@@ -864,7 +865,7 @@ int main( int argc, char** argv )
 
         for( nlohmann::json& f : r["files"] )
         {
-            f["bytes"] = SHAREDCOPPER::SchBase64Decode( f.value( "data", "" ) ).size();
+            f["bytes"] = SHAREDCOPPER::Base64Decode( f.value( "data", "" ) ).size();
             f.erase( "data" );
         }
 

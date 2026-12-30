@@ -367,7 +367,9 @@ void drawingSheetFilesChanged()
 {
     SHAREDCOPPER::ReloadDrawingSheet( nullptr );
     SHAREDCOPPER::ViewerDrawingSheetsChanged();
-    SHAREDCOPPER::SchViewerDrawingSheetsChanged();
+
+    if( auto changed = SHAREDCOPPER::HeadlessFaces().schDrawingSheetsChanged )
+        changed();
 }
 
 

@@ -20,6 +20,7 @@
  */
 
 #include "project_file.h"
+#include "base64.h"
 #include "sch_collab.h"
 #include "sch_properties.h"
 #include "sch_erc.h"
@@ -89,85 +90,6 @@ namespace
 
 // ---------------------------------------------------------------------------------------------
 // Encoding helpers (as collab.cpp)
-
-const char B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-
-std::string b64encode( const std::string& aIn )
-{
-    std::string out;
-    out.reserve( ( aIn.size() + 2 ) / 3 * 4 );
-    size_t i = 0;
-
-    for( ; i + 2 < aIn.size(); i += 3 )
-    {
-        uint32_t n = ( uint8_t( aIn[i] ) << 16 ) | ( uint8_t( aIn[i + 1] ) << 8 ) | uint8_t( aIn[i + 2] );
-        out += B64[( n >> 18 ) & 63];
-        out += B64[( n >> 12 ) & 63];
-        out += B64[( n >> 6 ) & 63];
-        out += B64[n & 63];
-    }
-
-    if( i + 1 == aIn.size() )
-    {
-        uint32_t n = uint8_t( aIn[i] ) << 16;
-        out += B64[( n >> 18 ) & 63];
-        out += B64[( n >> 12 ) & 63];
-        out += "==";
-    }
-    else if( i + 2 == aIn.size() )
-    {
-        uint32_t n = ( uint8_t( aIn[i] ) << 16 ) | ( uint8_t( aIn[i + 1] ) << 8 );
-        out += B64[( n >> 18 ) & 63];
-        out += B64[( n >> 12 ) & 63];
-        out += B64[( n >> 6 ) & 63];
-        out += '=';
-    }
-
-    return out;
-}
-
-
-std::string b64decode( const std::string& aIn )
-{
-    static int8_t rev[256];
-    static bool   init = false;
-
-    if( !init )
-    {
-        std::fill( std::begin( rev ), std::end( rev ), -1 );
-
-        for( int i = 0; i < 64; ++i )
-            rev[uint8_t( B64[i] )] = i;
-
-        init = true;
-    }
-
-    std::string out;
-    out.reserve( aIn.size() / 4 * 3 );
-    uint32_t buf = 0;
-    int      bits = 0;
-
-    for( char c : aIn )
-    {
-        int8_t v = rev[uint8_t( c )];
-
-        if( v < 0 )
-            continue;
-
-        buf = ( buf << 6 ) | v;
-        bits += 6;
-
-        if( bits >= 8 )
-        {
-            bits -= 8;
-            out += char( ( buf >> bits ) & 0xff );
-        }
-    }
-
-    return out;
-}
-
 
 std::string utf8( const wxString& aStr )
 {
@@ -402,7 +324,7 @@ std::string serializeProto( const SCH_ITEM* aItem )
 
 std::string encodeState( SCHEMATIC& aSch, SCH_SCREEN* aScreen, SCH_ITEM* aItem )
 {
-    return b64encode( useSexpr( aItem->Type() ) ? formatSexpr( aSch, aScreen, aItem ) : serializeProto( aItem ) );
+    return SHAREDCOPPER::Base64Encode( useSexpr( aItem->Type() ) ? formatSexpr( aSch, aScreen, aItem ) : serializeProto( aItem ) );
 }
 
 
@@ -524,7 +446,7 @@ bool samePinPlaces( const LIB_SYMBOL& aFirst, const LIB_SYMBOL& aSecond )
 std::unique_ptr<SCH_ITEM> decodeState( SCHEMATIC& aSch, SCH_SCREEN* aContainer, const std::string& aState,
                                        std::string* aError )
 {
-    std::string bytes = b64decode( aState );
+    std::string bytes = SHAREDCOPPER::Base64Decode( aState );
 
     if( bytes.empty() )
     {
@@ -571,7 +493,7 @@ void setGroupState( SCH_GROUP* aGroup, SCH_SCREEN* aScreen, const std::string& a
     kiapi::schematic::types::Group state;
 
     // (decodeState() read it before anything changed)
-    if( !any.ParseFromString( b64decode( aState ) ) || !any.UnpackTo( &state ) || !aGroup->Deserialize( any ) )
+    if( !any.ParseFromString( SHAREDCOPPER::Base64Decode( aState ) ) || !any.UnpackTo( &state ) || !aGroup->Deserialize( any ) )
         return;
 
     std::map<KIID, SCH_ITEM*> there;
@@ -641,7 +563,7 @@ void subtreeFiles( SCHEMATIC& aSch, SCH_SHEET* aSheet, const std::set<SCH_SCREEN
         return;
 
     aSeen.insert( screen );
-    aFiles[relPath( aSch, screen )] = b64encode( formatScreen( aSch, aSheet ) );
+    aFiles[relPath( aSch, screen )] = SHAREDCOPPER::Base64Encode( formatScreen( aSch, aSheet ) );
 
     std::vector<SCH_SHEET*> subs;
 
@@ -690,7 +612,7 @@ void attachScreen( SCHEMATIC& aSch, SCH_SHEET* aSheet, SCH_SCREEN* aParentScreen
     if( !aFiles.is_object() || !aFiles.contains( key ) || !aFiles[key].is_string() )
         return;
 
-    std::string text = b64decode( aFiles[key].get<std::string>() );
+    std::string text = SHAREDCOPPER::Base64Decode( aFiles[key].get<std::string>() );
 
     try
     {
@@ -865,7 +787,7 @@ protected:
     {
         // A group's state holds its members, which the edit changes after it has staged the group
         if( aItem->Type() == SCH_GROUP_T && ( aType & CHT_TYPE ) != CHT_ADD )
-            m_groupsBefore.try_emplace( aItem->m_Uuid, b64encode( serializeProto( static_cast<SCH_ITEM*>( aItem ) ) ) );
+            m_groupsBefore.try_emplace( aItem->m_Uuid, SHAREDCOPPER::Base64Encode( serializeProto( static_cast<SCH_ITEM*>( aItem ) ) ) );
 
         SCH_COMMIT::makeEntry( aItem, aType, aCopy, aScreen );
 
@@ -960,12 +882,12 @@ private:
 
                 for( SCH_GROUP* group : empty )
                 {
-                    m_groupsBefore.try_emplace( group->m_Uuid, b64encode( serializeProto( group ) ) );
+                    m_groupsBefore.try_emplace( group->m_Uuid, SHAREDCOPPER::Base64Encode( serializeProto( group ) ) );
 
                     if( EDA_GROUP* outer = group->GetParentGroup() )
                     {
                         SCH_GROUP* outerGroup = static_cast<SCH_GROUP*>( outer->AsEdaItem() );
-                        m_groupsBefore.try_emplace( outerGroup->m_Uuid, b64encode( serializeProto( outerGroup ) ) );
+                        m_groupsBefore.try_emplace( outerGroup->m_Uuid, SHAREDCOPPER::Base64Encode( serializeProto( outerGroup ) ) );
                         record( outerGroup, CHT_MODIFY, nullptr, screen, false );
                         outer->RemoveItem( group );
                     }
@@ -1389,7 +1311,7 @@ std::string schCollabApply( int aSch, const std::string& aOpsJson, bool aCapture
             if( p.kind != "modify" && p.kind != "props" )
                 return errorJson( "project-file can only be modified", i );
 
-            std::string text = b64decode( op.value( "state", "" ) );
+            std::string text = SHAREDCOPPER::Base64Decode( op.value( "state", "" ) );
 
             if( !json::parse( text, nullptr, false, true ).is_object() )
                 return errorJson( "project-file: the state is not a KiCad project file (a JSON object)", i );
@@ -1405,7 +1327,7 @@ std::string schCollabApply( int aSch, const std::string& aOpsJson, bool aCapture
                 return errorJson( kiid + " can only be modified", i );
 
             std::string state = op.value( "state", "" );
-            json        parsed = json::parse( b64decode( state ), nullptr, false );
+            json        parsed = json::parse( SHAREDCOPPER::Base64Decode( state ), nullptr, false );
 
             if( !parsed.is_structured() )
                 return errorJson( kiid + ": the state is not KiCad's settings JSON", i );
@@ -1705,8 +1627,8 @@ std::string schCollabApply( int aSch, const std::string& aOpsJson, bool aCapture
                               { "kiid", PROJECT_FILE_KIID },
                               { "type", "PROJECT_FILE" },
                               { "parent", SchProjectFileRel( *sch ) },
-                              { "before", b64encode( projectBefore ) },
-                              { "after", b64encode( SchProjectFileText( *sch ) ) } } );
+                              { "before", SHAREDCOPPER::Base64Encode( projectBefore ) },
+                              { "after", SHAREDCOPPER::Base64Encode( SchProjectFileText( *sch ) ) } } );
     }
 
     for( const PROJECT_STATE& ps : projectStates )
@@ -1757,7 +1679,7 @@ std::string SHAREDCOPPER::SchCollabStateOf( int aSch, const std::string& aKiid )
         return json{ { "kiid", aKiid },
                      { "type", "PROJECT_FILE" },
                      { "parent", SchProjectFileRel( *sch ) },
-                     { "state", b64encode( text ) },
+                     { "state", SHAREDCOPPER::Base64Encode( text ) },
                      { "fp", fingerprint( text ) } }
                 .dump();
     }
@@ -1862,7 +1784,7 @@ std::string SHAREDCOPPER::SchProjectFileText( SCHEMATIC& aSch )
         pro.Set( "schematic.bom_fmt_presets", nlohmann::json( s.m_BomFmtPresets ) );
 
     // The design variants (sch_symbol_edits.h), as KiCad writes them
-    nlohmann::json variants = nlohmann::json::parse( SchBase64Decode( SchVariantsState( aSch ) ) );
+    nlohmann::json variants = nlohmann::json::parse( SHAREDCOPPER::Base64Decode( SchVariantsState( aSch ) ) );
 
     if( !variants.empty() || pro.Get<nlohmann::json>( "schematic.variants" ) )
         pro.Set( "schematic.variants", variants );
@@ -2399,18 +2321,6 @@ std::string SHAREDCOPPER::SchListItems( int aSch, const std::string& aFile, int 
     }
 
     return out.dump();
-}
-
-
-std::string SHAREDCOPPER::SchBase64Encode( const std::string& aBytes )
-{
-    return b64encode( aBytes );
-}
-
-
-std::string SHAREDCOPPER::SchBase64Decode( const std::string& aText )
-{
-    return b64decode( aText );
 }
 
 

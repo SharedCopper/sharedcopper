@@ -8,6 +8,7 @@
  */
 
 #include "wks_document.h"
+#include "base64.h"
 #include "drawing_sheets.h"
 #include "global_edit.h"
 #include "sch_collab.h"
@@ -941,7 +942,7 @@ namespace
 {
 std::string encoded( const json& aState )
 {
-    return SHAREDCOPPER::SchBase64Encode( aState.dump() );
+    return SHAREDCOPPER::Base64Encode( aState.dump() );
 }
 
 
@@ -1073,7 +1074,7 @@ std::string SHAREDCOPPER::WksApply( int aSheet, const std::string& aOpsJson, boo
             return failure( kind + ": a drawing sheet always has its settings", i );
 
         const json state = kind == "remove" ? json()
-                                            : json::parse( SchBase64Decode( op.value( "state", "" ) ), nullptr, false );
+                                            : json::parse( SHAREDCOPPER::Base64Decode( op.value( "state", "" ) ), nullptr, false );
 
         if( kind != "remove" && !state.is_object() )
             return failure( kind + ": the state can't be read", i );
@@ -1142,7 +1143,7 @@ std::string SHAREDCOPPER::WksStateOf( int aSheet, const std::string& aKiid )
     auto reply = [&]( const std::string& aType, const json& aState )
     {
         const std::string bytes = aState.dump();
-        return json{ { "kiid", aKiid }, { "type", aType }, { "parent", "" }, { "state", SchBase64Encode( bytes ) }, { "fp", hashOf( bytes ) } }.dump();
+        return json{ { "kiid", aKiid }, { "type", aType }, { "parent", "" }, { "state", SHAREDCOPPER::Base64Encode( bytes ) }, { "fp", hashOf( bytes ) } }.dump();
     };
 
     if( aKiid == SETUP )

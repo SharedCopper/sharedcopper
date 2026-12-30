@@ -8,6 +8,7 @@
  */
 
 #include "sch_design_blocks.h"
+#include "base64.h"
 #include "sch_collab.h"
 #include "sch_exports.h"
 #include "schematic.h"
@@ -331,7 +332,7 @@ std::string SHAREDCOPPER::SchBlockPreview( int aSch, const std::string& aRefJson
     };
 
     return json{ { "ok", true },
-                 { "svg", SchBase64Decode( plot["files"][0]["data"].get<std::string>() ) },
+                 { "svg", SHAREDCOPPER::Base64Decode( plot["files"][0]["data"].get<std::string>() ) },
                  { "bbox", { mm( box.GetX() ), mm( box.GetY() ), mm( box.GetWidth() ), mm( box.GetHeight() ) } },
                  { "symbols", symbols } }
             .dump();

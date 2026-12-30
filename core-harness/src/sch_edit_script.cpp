@@ -5,6 +5,7 @@
  */
 
 #include "sch_edit_script.h"
+#include "base64.h"
 #include "sch_clipboard.h"
 #include "sch_collab.h"
 #include "sch_drawing.h"
@@ -1352,13 +1353,13 @@ std::string SHAREDCOPPER::RunSchEditScript( int aA, int aS, int aB, const std::s
             // M10 d2: Embedded Files' Add, a file of the step's text
             stage = "embedFile";
             result = json::parse( SchEmbeddedFileAdd( me, json{ { "name", step.value( "name", "" ) },
-                                                                { "data", SchBase64Encode( step.value( "text", "" ) ) } }
+                                                                { "data", SHAREDCOPPER::Base64Encode( step.value( "text", "" ) ) } }
                                                                   .dump() ) );
             out["state"] = result.value( "state", json() );
 
             // Every copy holds the file's bytes
             json data = json::parse( SchEmbeddedFileData( me, step.value( "name", "" ) ) );
-            out["roundTrip"] = SchBase64Decode( data.value( "data", "" ) ) == step.value( "text", "" );
+            out["roundTrip"] = SHAREDCOPPER::Base64Decode( data.value( "data", "" ) ) == step.value( "text", "" );
 
             if( !out["roundTrip"].get<bool>() )
                 result = { { "ok", false }, { "error", "the embedded file's bytes differ from the file's" } };

@@ -11,6 +11,7 @@
  */
 
 #include "sch_drawing.h"
+#include "base64.h"
 #include "sch_collab.h"
 #include "sch_design_blocks.h"
 #include "sch_points.h"
@@ -779,7 +780,7 @@ void applySheetProps( SCHEMATIC& aSch, SCH_SHEET* aSheet, SCH_COMMIT& aCommit, c
         aSheet->SetFileName( aRelative );
         SHAREDCOPPER::SchAttachSheetFile(
                 handle, aSheet, parent,
-                json{ { relativeName( aSch, aAbsolute ), SHAREDCOPPER::SchBase64Encode( aBlock ) } }.dump() );
+                json{ { relativeName( aSch, aAbsolute ), SHAREDCOPPER::Base64Encode( aBlock ) } }.dump() );
 
         // Its symbols' instances, wherever the sheet it is placed on is used
         SCH_SHEET_LIST sheetHierarchy( aSheet );
@@ -1093,7 +1094,7 @@ std::string SHAREDCOPPER::SchDrawBegin( int aSch, double aX, double aY, bool aSn
             return j.dump();
         }
 
-        const std::string bytes = SchBase64Decode( props.value( "image", "" ) );
+        const std::string bytes = SHAREDCOPPER::Base64Decode( props.value( "image", "" ) );
 
         // (ReadImageFile() reads the whole buffer, not its data alone)
         wxMemoryBuffer buffer( bytes.size() );

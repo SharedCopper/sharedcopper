@@ -33,6 +33,7 @@
  */
 
 #include "collab.h"
+#include "base64.h"
 #include "basics.h"
 #include "board_file_setup.h"
 #include "board_setup.h"
@@ -108,85 +109,6 @@ namespace
 // ---------------------------------------------------------------------------------------------
 // Encoding helpers
 
-const char B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-
-std::string b64encode( const std::string& aIn )
-{
-    std::string out;
-    out.reserve( ( aIn.size() + 2 ) / 3 * 4 );
-    size_t i = 0;
-
-    for( ; i + 2 < aIn.size(); i += 3 )
-    {
-        uint32_t n = ( uint8_t( aIn[i] ) << 16 ) | ( uint8_t( aIn[i + 1] ) << 8 ) | uint8_t( aIn[i + 2] );
-        out += B64[( n >> 18 ) & 63];
-        out += B64[( n >> 12 ) & 63];
-        out += B64[( n >> 6 ) & 63];
-        out += B64[n & 63];
-    }
-
-    if( i + 1 == aIn.size() )
-    {
-        uint32_t n = uint8_t( aIn[i] ) << 16;
-        out += B64[( n >> 18 ) & 63];
-        out += B64[( n >> 12 ) & 63];
-        out += "==";
-    }
-    else if( i + 2 == aIn.size() )
-    {
-        uint32_t n = ( uint8_t( aIn[i] ) << 16 ) | ( uint8_t( aIn[i + 1] ) << 8 );
-        out += B64[( n >> 18 ) & 63];
-        out += B64[( n >> 12 ) & 63];
-        out += B64[( n >> 6 ) & 63];
-        out += '=';
-    }
-
-    return out;
-}
-
-
-std::string b64decode( const std::string& aIn )
-{
-    static int8_t rev[256];
-    static bool   init = false;
-
-    if( !init )
-    {
-        std::fill( std::begin( rev ), std::end( rev ), -1 );
-
-        for( int i = 0; i < 64; ++i )
-            rev[uint8_t( B64[i] )] = i;
-
-        init = true;
-    }
-
-    std::string out;
-    out.reserve( aIn.size() / 4 * 3 );
-    uint32_t buf = 0;
-    int      bits = 0;
-
-    for( char c : aIn )
-    {
-        int8_t v = rev[uint8_t( c )];
-
-        if( v < 0 )
-            continue; // padding, whitespace
-
-        buf = ( buf << 6 ) | v;
-        bits += 6;
-
-        if( bits >= 8 )
-        {
-            bits -= 8;
-            out += char( ( buf >> bits ) & 0xff );
-        }
-    }
-
-    return out;
-}
-
-
 std::string utf8( const wxString& aStr )
 {
     return std::string( aStr.ToUTF8() );
@@ -214,7 +136,7 @@ std::string serializeState( const BOARD_ITEM* aItem )
     aItem->Serialize( any );
     std::string bytes;
     any.SerializeToString( &bytes );
-    return b64encode( bytes );
+    return SHAREDCOPPER::Base64Encode( bytes );
 }
 
 
@@ -391,7 +313,7 @@ std::unique_ptr<BOARD_ITEM> createFromState( BOARD* aBoard, const std::string& a
 {
     google::protobuf::Any any;
 
-    if( !any.ParseFromString( b64decode( aState ) ) )
+    if( !any.ParseFromString( SHAREDCOPPER::Base64Decode( aState ) ) )
     {
         *aError = "state is not a serialized protobuf Any";
         return nullptr;
@@ -515,7 +437,7 @@ bool setGroupState( BOARD* aBoard, PCB_GROUP* aGroup, const std::string& aState,
 {
     google::protobuf::Any any;
 
-    if( !any.ParseFromString( b64decode( aState ) ) )
+    if( !any.ParseFromString( SHAREDCOPPER::Base64Decode( aState ) ) )
     {
         *aError = "state is not a serialized protobuf Any";
         return false;
@@ -1597,7 +1519,7 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
             if( !board->GetProject() )
                 return errorJson( "project-file: the board has no project", i );
 
-            std::string text = b64decode( op.value( "state", "" ) );
+            std::string text = SHAREDCOPPER::Base64Decode( op.value( "state", "" ) );
 
             if( !json::parse( text, nullptr, false, true ).is_object() )
                 return errorJson( "project-file: the state is not a KiCad project file (a JSON object)", i );
@@ -1616,7 +1538,7 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
             if( !board->GetProject() )
                 return errorJson( kiid + ": the board has no project", i );
 
-            json state = json::parse( b64decode( op.value( "state", "" ) ), nullptr, false );
+            json state = json::parse( SHAREDCOPPER::Base64Decode( op.value( "state", "" ) ), nullptr, false );
 
             if( !state.is_object() )
                 return errorJson( kiid + ": the state is not KiCad's settings JSON", i );
@@ -1862,8 +1784,8 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
         pieceOps.push_back( { { "kind", "modify" },
                               { "kiid", aKiid },
                               { "type", SHAREDCOPPER::BoardPieceType( aKiid ) },
-                              { "before", b64encode( aBefore.dump() ) },
-                              { "after", b64encode( SHAREDCOPPER::BoardPieceJson( *board, aKiid ).dump() ) } } );
+                              { "before", SHAREDCOPPER::Base64Encode( aBefore.dump() ) },
+                              { "after", SHAREDCOPPER::Base64Encode( SHAREDCOPPER::BoardPieceJson( *board, aKiid ).dump() ) } } );
     };
 
     for( const std::string& kiid : pieceKiids )
@@ -2007,8 +1929,8 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
         captured.push_back( { { "kind", "modify" },
                               { "kiid", SHAREDCOPPER::PROJECT_FILE_KIID },
                               { "type", "PROJECT_FILE" },
-                              { "before", b64encode( projectBefore ) },
-                              { "after", b64encode( projectFileText( board ) ) } } );
+                              { "before", SHAREDCOPPER::Base64Encode( projectBefore ) },
+                              { "after", SHAREDCOPPER::Base64Encode( projectFileText( board ) ) } } );
     }
 
     for( const json& op : pieceOps )
@@ -2138,8 +2060,8 @@ json pieceOp( const std::string& aKiid, const json& aBefore, const json& aAfter 
     return { { "kind", "modify" },
              { "kiid", aKiid },
              { "type", SHAREDCOPPER::BoardPieceType( aKiid ) },
-             { "before", b64encode( aBefore.dump() ) },
-             { "after", b64encode( aAfter.dump() ) },
+             { "before", SHAREDCOPPER::Base64Encode( aBefore.dump() ) },
+             { "after", SHAREDCOPPER::Base64Encode( aAfter.dump() ) },
              { "props", props },
              { "complete", true } };
 }
@@ -2244,7 +2166,7 @@ std::string SHAREDCOPPER::BoardEmbeddedFileAdd( int aBoard, const std::string& a
 
     std::string name = in.value( "name", "" );
     std::string error;
-    json        entry = EmbeddedEntry( name, b64decode( in.value( "data", "" ) ), &error );
+    json        entry = EmbeddedEntry( name, SHAREDCOPPER::Base64Decode( in.value( "data", "" ) ), &error );
 
     if( entry.is_null() )
         return fail( error );
@@ -2263,7 +2185,7 @@ std::string SHAREDCOPPER::BoardEmbeddedFileData( int aBoard, const std::string& 
     if( !board || !EmbeddedBytes( *board->GetEmbeddedFiles(), aName, &bytes ) )
         return json{ { "ok", false }, { "error", "Failed to open file '" + aName + "'." } }.dump();
 
-    return json{ { "ok", true }, { "name", aName }, { "data", b64encode( bytes ) } }.dump();
+    return json{ { "ok", true }, { "name", aName }, { "data", SHAREDCOPPER::Base64Encode( bytes ) } }.dump();
 }
 
 
@@ -2445,7 +2367,7 @@ std::string SHAREDCOPPER::CollabStateOf( int aBoard, const std::string& aKiid )
             return "null";
 
         std::string text = projectFileText( board );
-        return json{ { "kiid", aKiid }, { "type", "PROJECT_FILE" }, { "state", b64encode( text ) }, { "fp", fingerprint( text ) } }
+        return json{ { "kiid", aKiid }, { "type", "PROJECT_FILE" }, { "state", SHAREDCOPPER::Base64Encode( text ) }, { "fp", fingerprint( text ) } }
                 .dump();
     }
 
@@ -2455,7 +2377,7 @@ std::string SHAREDCOPPER::CollabStateOf( int aBoard, const std::string& aKiid )
             return "null";
 
         std::string text = SHAREDCOPPER::BoardPieceJson( *board, aKiid ).dump();
-        return json{ { "kiid", aKiid }, { "type", SHAREDCOPPER::BoardPieceType( aKiid ) }, { "state", b64encode( text ) },
+        return json{ { "kiid", aKiid }, { "type", SHAREDCOPPER::BoardPieceType( aKiid ) }, { "state", SHAREDCOPPER::Base64Encode( text ) },
                      { "fp", fingerprint( text ) } }
                 .dump();
     }

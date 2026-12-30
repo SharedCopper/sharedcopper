@@ -57,6 +57,8 @@ const SHAREDCOPPER::HEADLESS_FACES& SHAREDCOPPER::HeadlessFaces()
         nullptr,
         nullptr,
         nullptr,
+        nullptr,
+        nullptr,
     };
 
     return faces;

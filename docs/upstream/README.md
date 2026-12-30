@@ -71,6 +71,9 @@ Bugs a desktop user can hit, fixable on their own with no web code.
 - **0193** How near an item has to be to a click, 5 pixels, is a constant in four places, and counts the screen's own
   pixels, so it's less than 2 mm on a tablet and half of that on a dense display. `SetPointerReach()` sets it, for a
   finger. An item's handles are drawn at the display's density, and of several within reach, the nearest one is taken.
+- **0194** Size: the 7,900 rows of the simulator's parameter tables are 7 MB of code in a WebAssembly build of 58 MB, as
+  each combination of string lengths instantiates `emplace_back()` again. A method that takes plain strings ends that,
+  with the tables unchanged. `BuildBitmapInfo()`, the list of icons, has the same pattern (1.4 MB).
 - **0186** Performance: `BOARD::ResolveItem()` looks through the whole board for every ID that its index lacks. A caller
   that asks for thousands of new ones spends nearly all its time there (21 of 24 s for 2,100 changes on a board of
   9,000 items). `BOARD::ITEM_LOOKUP_SCOPE` indexes everything once for as long as it lives.
@@ -321,6 +324,7 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
   memory: `FormatPCB()`, `LoadSESSION( LINE_READER& )`, no temporary files or file-path design
   names; and `SetImportPlacement( false )`, routes only: a router's rounded placement no longer
   nudges every footprint).
+- **0195** A browser build has no OpenGL canvas, so `OPENGL_GAL` and its loader aren't linked (half a megabyte).
 
 ## 4. Applies only to SharedCopper
 
