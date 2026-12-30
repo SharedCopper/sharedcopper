@@ -103,7 +103,7 @@ A project from KiCad 5 or earlier is converted to the current KiCad the same way
 2. Under **Convert to KiCad** (**Convert to the current KiCad** for an older KiCad project), choose where to convert.
    Your browser remembers the choice:
    - **In this browser** (default): the original files never leave your computer. Only the converted KiCad files are
-     uploaded. The first conversion downloads the converter and KiCad's fonts.
+     uploaded. The first conversion downloads the converter and the fonts your files use.
    - **On the server**: the files are uploaded and converted in memory. Only the converted KiCad files are kept. Use it
      on a phone or a slow connection, or when a large design doesn't convert in the browser.
 3. Click **Convert and open**.

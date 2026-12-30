@@ -845,7 +845,7 @@ function chooseWhere(next: Where, focus = false) {
   }
   $("convert-hint").textContent =
     next === "browser"
-      ? "Your original files stay on this device. Only the converted KiCad files are uploaded. The first conversion downloads the converter and KiCad's fonts (about 12 MB)."
+      ? "Your original files stay on this device. Only the converted KiCad files are uploaded. The first conversion downloads the converter (about 7 MB) and the fonts your files use."
       : "Your original files are uploaded and converted in memory. Only the converted KiCad files are kept.";
   try {
     localStorage.setItem(WHERE_KEY, next);
