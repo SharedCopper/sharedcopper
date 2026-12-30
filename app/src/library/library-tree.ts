@@ -25,6 +25,9 @@ export interface TreeOptions {
   /** The most find() gives. */
   most: number;
   onPick(part: BrowsedPart): void;
+  /** Whether libraries can be pinned here, and pinning one (or not any more). */
+  canPin(): boolean;
+  onPin(library: ListedLibrary, on: boolean): void;
 }
 
 type Item = { library: ListedLibrary; part: null } | { library: ListedLibrary; part: BrowsedPart };
@@ -59,6 +62,7 @@ export class LibraryTree {
       const row = (e.target as Element).closest<HTMLElement>("[role=treeitem]");
       if (!row) return;
       const i = this.rows.indexOf(row);
+      if ((e.target as Element).closest(".lib-tree-pin")) return this.pin(i);
       if (this.items[i].part) this.go(i);
       else this.toggle(i);
     });
@@ -70,8 +74,25 @@ export class LibraryTree {
 
   /** The libraries there are now. */
   set(libraries: ListedLibrary[]) {
+    const was = this.items[this.at];
     this.libraries = libraries;
     this.render();
+    if (was && !was.part) this.goTo(was.library.nickname);
+  }
+
+  /** The keyboard on the library @a nickname. */
+  private goTo(nickname: string) {
+    this.at = this.items.findIndex((x) => !x.part && x.library.nickname === nickname);
+    this.mark();
+    this.rows[this.at]?.scrollIntoView({ block: "nearest" });
+  }
+
+  /** Pin the library of row @a i, or unpin it. (One the project pins stays.) */
+  private pin(i: number) {
+    const { library } = this.items[i];
+    if (library.pinned === "project" || !this.o.canPin()) return;
+    if (!this.items[i].part) this.at = i;
+    this.o.onPin(library, !library.pinned);
   }
 
   /** Show @a part as the one picked, its library open. */
@@ -122,17 +143,23 @@ export class LibraryTree {
     search.setAttribute("aria-controls", list.id);
   }
 
-  private libraryRow({ nickname, scope, count }: ListedLibrary, i: number) {
+  private libraryRow({ nickname, scope, count, pinned }: ListedLibrary, i: number) {
     const open = this.open.has(nickname);
     const chevron = h("span", { className: "lib-tree-chevron", "aria-hidden": "true" });
     chevron.innerHTML = iconSvg("chevronRight");
+    // (For the pointer: with the keyboard it's P, and the row says whether it's pinned)
+    const canPin = this.o.canPin() && pinned !== "project";
+    const pin = (canPin || pinned) && h("span", { className: `lib-tree-pin${pinned ? " on" : ""}${canPin ? "" : " fixed"}`, "aria-hidden": "true" });
+    if (pin) pin.innerHTML = iconSvg("pinned");
+    const label = [nickname, SCOPE[scope], pinned && (pinned === "project" ? "pinned by the project" : "pinned"), `${count.toLocaleString("en-US")} ${this.o.noun}`].filter(Boolean).join(", ");
     return h(
       "div",
-      { className: "lib-part lib-tree-library", role: "treeitem", id: `lib-tree-${i}`, "aria-level": "1", "aria-expanded": String(open), "data-library": nickname },
+      { className: "lib-part lib-tree-library", role: "treeitem", id: `lib-tree-${i}`, "aria-label": label, "aria-level": "1", "aria-expanded": String(open), "aria-keyshortcuts": canPin ? "P" : null, "data-library": nickname },
       chevron,
       h("span", { className: "lib-part-name" }, ...breakable(nickname)),
       SCOPE[scope] && h("span", { className: "lib-part-tag", text: SCOPE[scope] }),
       h("span", { className: "lib-count lib-tree-count", text: count.toLocaleString("en-US") }),
+      pin,
     );
   }
 
@@ -172,9 +199,7 @@ export class LibraryTree {
     const { nickname } = this.items[i].library;
     if (!this.open.delete(nickname)) this.open.add(nickname);
     this.render();
-    this.at = this.items.findIndex((x) => !x.part && x.library.nickname === nickname);
-    this.mark();
-    this.rows[this.at].scrollIntoView({ block: "nearest" });
+    this.goTo(nickname);
   }
 
   private key(e: KeyboardEvent, inSearch: boolean) {
@@ -185,6 +210,7 @@ export class LibraryTree {
     if (steps[e.key]) act = () => (clearTimeout(this.timer), this.go(this.at < 0 && steps[e.key] < 0 ? 0 : this.at + steps[e.key]));
     // (In the search box these are the text's)
     else if (inSearch) act = null;
+    else if (item && e.key.toLowerCase() === "p" && !e.shiftKey) act = () => this.pin(this.at);
     else if (e.key === "Home") act = () => this.go(0);
     else if (e.key === "End") act = () => this.go(this.items.length - 1);
     else if (item && !item.part && (e.key === "Enter" || e.key === " ")) act = () => this.toggle(this.at);

@@ -3724,6 +3724,61 @@ dialog::backdrop {
   font-size: 11.5px;
 }
 
+/* Under a part's preview: its editor, and its library's pin */
+.fp-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+.fp-chooser button.pin-library {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.fp-chooser button.pin-library[hidden] {
+  display: none;
+}
+
+.fp-chooser button.pin-library:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.fp-chooser button.pin-library[aria-pressed="true"] {
+  border-color: transparent;
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.fp-chooser button.pin-library[aria-disabled="true"] {
+  cursor: default;
+}
+
+.pin-library svg {
+  width: 13px;
+  height: 13px;
+}
+
+.pinned-mark {
+  display: inline-flex;
+  color: var(--accent);
+  vertical-align: -2px;
+}
+
+.pinned-mark svg {
+  width: 12px;
+  height: 12px;
+}
+
 .fp-license {
   margin-right: auto;
 }

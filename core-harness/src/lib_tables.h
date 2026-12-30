@@ -103,6 +103,15 @@ public:
     /// Tables that can't be read, with KiCad's message.
     const std::vector<wxString>& TableErrors() const { return m_errors; }
 
+    /// The pinned libraries' nicknames: those the project's file pins (KiCad's libraries.pinned_*_libs), and the
+    /// user's own ($SHAREDCOPPER_USER_LIBS/pinned.json: {"symbol": [nickname], "footprint": [nickname]}).
+    const std::vector<wxString>& PinnedByProject() const { return m_pinnedByProject; }
+    const std::vector<wxString>& PinnedByUser() const { return m_pinnedByUser; }
+    bool                         IsPinned( const wxString& aNickname ) const;
+
+    /// Both as JSON, for the page's lists: {"project": [nickname], "user": [nickname]}
+    std::string PinnedJson() const;
+
     /// Where a row's library is, whatever table it is in.
     void Resolve( const LIBRARY_TABLE_ROW& aRow, LIB_SCOPE aScope, LIBRARY_ENTRY* aEntry ) const;
 
@@ -110,6 +119,7 @@ private:
     void     addTable( const LIBRARY_TABLE& aTable, LIB_SCOPE aScope, bool aStock, bool aHidden,
                        std::vector<std::string>& aSeen );
     wxString expand( const wxString& aUri, const wxString& aBase ) const;
+    void     readPinned();
 
     LIB_KIND                          m_kind;
     const PROJECT*                    m_project;
@@ -123,6 +133,8 @@ private:
     std::vector<wxString>             m_order;
     std::map<wxString, LIBRARY_ENTRY> m_rows;
     std::vector<wxString>             m_errors;
+    std::vector<wxString>             m_pinnedByProject;
+    std::vector<wxString>             m_pinnedByUser;
 
     /// The user's switches for single libraries of KiCad's own table (KICAD_SETTINGS::m_LibOverrides):
     /// nickname -> disabled, hidden

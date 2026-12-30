@@ -4,6 +4,7 @@
 // searches, and the first match is picked; the arrow and page keys move the pick while the search keeps the focus.
 
 import type { LibraryScope } from "../protocol";
+import { pinnedMark } from "./pin-library";
 
 /** The most a list shows. */
 export const LISTED = 200;
@@ -13,6 +14,8 @@ export interface ListedPart {
   name: string;
   descr: string;
   scope: LibraryScope;
+  /** Its library is pinned. */
+  pinned?: boolean;
 }
 
 /** How a list marks a library that isn't an official one. */
@@ -126,6 +129,7 @@ export class PartList<P extends ListedPart> {
         o.dataset.id = partId(p);
         const name = Object.assign(document.createElement("span"), { className: "sym-name" });
         name.append(...breakable(this.opts.labelOf?.(p) ?? partId(p)), scopeTag(p.scope));
+        if (p.pinned) name.append(" ", pinnedMark());
         o.append(
           name,
           Object.assign(document.createElement("span"), { className: "sym-descr", textContent: p.descr }),

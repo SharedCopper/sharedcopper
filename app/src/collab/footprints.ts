@@ -36,6 +36,7 @@ export interface FootprintMatch {
   pads: number;
   kind: string;
   scope: LibraryScope;
+  pinned: boolean;
   score: number;
 }
 
@@ -63,7 +64,7 @@ export class FootprintLibrary extends LibraryList<FpRow, FpIndex> {
 
   /** @a keep: only the footprints it says yes to. */
   search(query: string, limit = 200, keep: (f: FootprintId) => boolean = () => true): FootprintMatch[] {
-    return this.match(query, limit, ([lib, name, , , pads]) => keep({ lib, name, pads })).map(({ row: [lib, name, descr, tags, pads, kind], scope, score }) => ({ lib, name, descr, tags, pads, kind, scope, score }));
+    return this.match(query, limit, ([lib, name, , , pads]) => keep({ lib, name, pads })).map(({ row: [lib, name, descr, tags, pads, kind], scope, pinned, score }) => ({ lib, name, descr, tags, pads, kind, scope, pinned, score }));
   }
 
   count(keep: (f: FootprintId) => boolean) {

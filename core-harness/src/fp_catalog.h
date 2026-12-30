@@ -29,7 +29,7 @@ std::string FootprintInfoRows( const std::string& aLibDir );
 /// The project's and the user's own footprint libraries with their footprints, read again on each call (they
 /// change under the page), and how the tables list the official ones: {"ok", "libs": [{"nickname", "scope":
 /// "project" | "org" | "user", "uri", "error"?, "footprints": [[name, description, keywords, pads, kind]]}],
-/// "official": LIBRARIES::OfficialJson(), "tableErrors": [message]}. @a aSch: 0 without a project.
+/// "official": LIBRARIES::OfficialJson(), "pinned": LIBRARIES::PinnedJson(), "tableErrors": [message]}. @a aSch: 0 without a project.
 std::string LibFootprintCatalog( int aSch, const std::string& aLibRoot );
 } // namespace SHAREDCOPPER
 

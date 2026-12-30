@@ -83,8 +83,8 @@ test("expect: what changed since is a 409, and saves nothing", async () => {
 });
 
 test("paths: library tables, switches and library files only", async () => {
-  for (const p of ["sym-lib-table", "fp-lib-table", "design-block-lib-table", "overrides.json", "libs/A.kicad_sym", "libs/R&D µ.pretty/R 0402.kicad_mod", "libs/B µ.kicad_blocks/Buck 5V.kicad_block/Buck 5V.kicad_sch", "libs/B.kicad_blocks/Buck.kicad_block/Buck.json"]) assert.ok(isOwnedLibraryPath("user", p), p);
-  assert.ok(!isOwnedLibraryPath("org", "overrides.json"));
+  for (const p of ["sym-lib-table", "fp-lib-table", "design-block-lib-table", "overrides.json", "pinned.json", "libs/A.kicad_sym", "libs/R&D µ.pretty/R 0402.kicad_mod", "libs/B µ.kicad_blocks/Buck 5V.kicad_block/Buck 5V.kicad_sch", "libs/B.kicad_blocks/Buck.kicad_block/Buck.json"]) assert.ok(isOwnedLibraryPath("user", p), p);
+  for (const p of ["overrides.json", "pinned.json"]) assert.ok(!isOwnedLibraryPath("org", p), p);
   const { userId } = await user("paths");
   for (const p of ["../x.kicad_sym", "libs/../sym-lib-table", "/sym-lib-table", "libs\\A.kicad_sym", "libs/a/A.kicad_sym", "libs/A.txt", "libs/.pretty/../A.kicad_sym", "x/sym-lib-table", "A.kicad_sym", "libs/A.pretty/B/C.kicad_mod", "libs/~A.kicad_sym", "libs/B.kicad_blocks/Buck.kicad_block/Other.kicad_sch", "libs/B.kicad_blocks/Buck.kicad_block/Buck.kicad_pro", "libs/x/B.kicad_blocks/Buck.kicad_block/Buck.json", "libs/Buck.kicad_block/Buck.json"])
     await assert.rejects(libs.save(userId, { files: files({ "libs/Good.kicad_sym": "x", [p]: "x" }) }), refused(400, /isn't a library table or a library file/), p);

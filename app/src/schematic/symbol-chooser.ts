@@ -17,6 +17,7 @@
 import type { CoreClient } from "../client";
 import { Segmented, Switch } from "../collab/controls";
 import { LISTED, PartList } from "../collab/part-list";
+import { PinButton } from "../collab/pin-library";
 import { LibraryList, type LibraryPages } from "../libraries";
 import type { LibraryScope, SchSymbolPick, SymbolPreview, SymIndex } from "../protocol";
 
@@ -31,6 +32,7 @@ export interface SymbolHit {
   units: number;
   power: boolean;
   scope: LibraryScope;
+  pinned: boolean;
   score: number;
 }
 
@@ -56,7 +58,7 @@ export class SymbolLibrary extends LibraryList<SymRow, SymIndex> {
   }
 
   search(query: string, power: boolean, limit = LISTED): SymbolHit[] {
-    return this.match(query, limit, (r) => !power || r[5]).map(({ row: [lib, name, descr, keywords, units, isPower], scope, score }) => ({ lib, name, descr, keywords, units, power: isPower, scope, score }));
+    return this.match(query, limit, (r) => !power || r[5]).map(({ row: [lib, name, descr, keywords, units, isPower], scope, pinned, score }) => ({ lib, name, descr, keywords, units, power: isPower, scope, pinned, score }));
   }
 
   async preview(lib: string, name: string, unit = 1, bodyStyle = 1): Promise<SymbolPreview> {
@@ -78,6 +80,7 @@ export class SymbolChooser {
   private readonly info: HTMLDivElement;
   private readonly unitRow: HTMLDivElement;
   private readonly editor: HTMLAnchorElement;
+  private readonly pin: PinButton;
   private readonly license: HTMLSpanElement;
   private readonly error: HTMLDivElement;
   private readonly keep: Switch;
@@ -136,7 +139,10 @@ export class SymbolChooser {
     const options = Object.assign(document.createElement("div"), { className: "sym-options" });
     options.append(this.keep.el, this.allUnits.el);
     this.editor = Object.assign(document.createElement("a"), { className: "sym-open", target: "_blank", rel: "noopener", textContent: "Open in Symbol Editor", hidden: true });
-    side.append(this.image, this.info, this.editor, this.unitRow, options);
+    this.pin = new PinButton(this.library, "symbols", d, () => this.relist(), (m) => (this.error.textContent = m));
+    const links = Object.assign(document.createElement("div"), { className: "fp-links" });
+    links.append(this.editor, this.pin.el);
+    side.append(this.image, this.info, links, this.unitRow, options);
     body.append(this.list, side);
     this.error = Object.assign(document.createElement("div"), { className: "dlg-error" });
     this.error.setAttribute("role", "alert");
@@ -207,7 +213,19 @@ export class SymbolChooser {
     else this.error.textContent = this.power ? "Choose a power symbol first" : "Choose a symbol first";
   }
 
+  /** The list in its new order, with the same symbol picked, and the same unit of it. */
+  private relist() {
+    const { preview, unit, bodyStyle } = this;
+    this.parts.fill(true);
+    const h = this.parts.picked;
+    if (!preview?.ok || h?.lib !== preview.lib || h.name !== preview.name) return;
+    this.unit = unit;
+    this.bodyStyle = bodyStyle;
+    this.load(h.lib, h.name);
+  }
+
   private select(h: SymbolHit | null) {
+    this.pin.show(h?.lib ?? null);
     this.error.textContent = "";
     this.unit = 1;
     this.bodyStyle = 1;

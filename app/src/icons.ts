@@ -95,6 +95,8 @@ export const ICONS = {
   pageSettings: box(2, 2.8, 12, 10.4) + line("M8 13.2V9.6h6"),
   everySheet: box(4.8, 2, 9.2, 7.6) + line("M11.2 12H3.4a1 1 0 0 1-1-1V5.2M8.6 14H1.6"),
   pin: ring(3.7, 8, 1.9) + line("M5.6 8h7M12.6 3.4v9.2"),
+  // (A pushpin: a library kept at the top)
+  pinned: line("M5.4 2.3h5.2M6.4 2.3v4.2L4.2 9.2h7.6L9.6 6.5V2.3M8 9.2v4.6"),
   footprint: box(4.5, 3, 7, 10) + line("M1.8 5.5h2.7M1.8 8h2.7M1.8 10.5h2.7M11.5 5.5h2.7M11.5 8h2.7M11.5 10.5h2.7"),
 
   model: line("M8 1.9 13.4 5v6L8 14.1 2.6 11V5zM2.6 5 8 8.1 13.4 5M8 8.1v6"),

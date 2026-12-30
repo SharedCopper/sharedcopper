@@ -13,6 +13,7 @@
 import type { CoreClient } from "../client";
 import { Switch } from "../collab/controls";
 import { drawPreview, FootprintLibrary } from "../collab/footprints";
+import { pinnedMark } from "../collab/pin-library";
 import type { CollabSession } from "../collab/session";
 import { iconSvg } from "../icons";
 import type { CvpcbFilters, CvpcbFootprintList, CvpcbSymbol, CvpcbSymbols, EditResult, FootprintPreview, LibraryScope } from "../protocol";
@@ -255,8 +256,9 @@ export class FootprintsPanel {
       "sch-cvpcb-libraries",
       "Footprint libraries",
       (l, row) => {
-        row.append(el("span", "cv-name", `${l.pinned ? "★ " : ""}${l.nickname}`));
-        if (l.scope !== "official") row.append(el("span", "cv-tag", l.scope === "project" ? "Project" : "Yours"));
+        row.append(el("span", "cv-name", l.nickname));
+        if (l.scope !== "official") row.append(el("span", "cv-tag", l.scope === "project" ? "Project" : l.scope === "org" ? "Organization" : "Yours"));
+        if (l.pinned) row.append(pinnedMark());
       },
       () => {
         if (this.byLibrary.get()) {

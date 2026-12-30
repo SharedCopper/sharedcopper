@@ -149,7 +149,7 @@ std::string SHAREDCOPPER::LibSymbolCatalog( int aSch, const std::string& aLibRoo
         errors.push_back( utf8( e ) );
 
     return json( { { "ok", true }, { "libs", libs }, { "official", json::parse( tables.OfficialJson() ) },
-                   { "tableErrors", errors } } )
+                   { "pinned", json::parse( tables.PinnedJson() ) }, { "tableErrors", errors } } )
             .dump();
 }
 

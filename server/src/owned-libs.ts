@@ -6,6 +6,7 @@
 //   sym-lib-table, fp-lib-table, design-block-lib-table
 //                                 their library tables, KiCad's files (none yet: for a user, KiCad's default one)
 //   overrides.json                a user's switches for single libraries of KiCad's own table
+//   pinned.json                   the libraries a user pinned: {"symbol": [nickname], "footprint": [nickname]}
 //   libs/...                      the libraries uploaded (<name>.kicad_sym, <name>.kicad_symdir/<symbol>.kicad_sym,
 //                                 <name>.pretty/<footprint>.kicad_mod, <name>.kicad_blocks/<block>.kicad_block/...)
 //
@@ -61,7 +62,7 @@ export const MAX_LIBRARY_FILES = 20_000;
 /** Whether @a path is one of a user's or an organization's library files. */
 export function isOwnedLibraryPath(kind: OwnerKind, path: string) {
   if (/^(sym-lib-table|fp-lib-table|design-block-lib-table)$/.test(path)) return true;
-  if (kind === "user" && path === "overrides.json") return true;
+  if (kind === "user" && /^(overrides|pinned)\.json$/.test(path)) return true;
   const library = /^libs\/([^/]+\.pretty\/[^/]+\.kicad_mod|([^/]+\.kicad_symdir\/)?[^/]+\.kicad_sym)$/.test(path) || (/^libs\/[^/]+\/[^/]+\/[^/]+$/.test(path) && DESIGN_BLOCK_FILE.test(path));
   return library && !isLeftover(path);
 }

@@ -3675,6 +3675,8 @@ export type LibraryCatalog<Content> = {
     error?: string;
   } & Content)[];
   official: OfficialLibraries;
+  /** The pinned libraries' nicknames: those the project's file pins, and the user's own (libraries.ts, PINNED). */
+  pinned: { project: string[]; user: string[] };
   /** Tables that can't be read. */
   tableErrors: string[];
 };

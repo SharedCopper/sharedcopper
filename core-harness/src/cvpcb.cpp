@@ -241,21 +241,9 @@ std::string SHAREDCOPPER::CvpcbSymbols( int aSch, const std::string& aLibRoot, b
     };
 
     std::set<wxString, LIBRARY_SORT> pinned, others;
-    std::vector<wxString>             pinnedNames;
-
-    if( project )
-        pinnedNames = project->GetProjectFile().m_PinnedFootprintLibs;
-
-    auto process = [&]( const wxString& aNickname )
-    {
-        if( std::find( pinnedNames.begin(), pinnedNames.end(), aNickname ) != pinnedNames.end() )
-            pinned.insert( aNickname );
-        else
-            others.insert( aNickname );
-    };
 
     for( const wxString& nickname : nicknames )
-        process( nickname );
+        ( libs.IsPinned( nickname ) ? pinned : others ).insert( nickname );
 
     json libraries = json::array();
 

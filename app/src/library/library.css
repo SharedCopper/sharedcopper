@@ -188,6 +188,44 @@
   font-weight: 400;
 }
 
+/* A library's pin: there when it's on, and otherwise while the pointer or the keyboard is on the row */
+.lib-tree-pin {
+  display: inline-flex;
+  flex: none;
+  margin: -4px -6px -4px -2px;
+  padding: 6px;
+  border-radius: 5px;
+  color: var(--muted);
+  opacity: 0;
+}
+
+.lib-tree-pin svg {
+  width: 14px;
+  height: 14px;
+}
+
+.lib-tree-library:hover > .lib-tree-pin,
+.lib-tree-at > .lib-tree-pin,
+.lib-tree-pin.on {
+  opacity: 1;
+}
+
+.lib-tree-pin.on {
+  color: var(--accent);
+}
+
+.lib-tree-pin:not(.fixed):hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+/* (No pointer to hover with) */
+@media (hover: none) {
+  .lib-tree-pin {
+    opacity: 0.6;
+  }
+}
+
 .lib-tree-part {
   padding-left: 26px;
 }

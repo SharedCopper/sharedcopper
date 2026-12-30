@@ -288,6 +288,7 @@ app/src/collab/exchange-dialog.ts -> library-loop project-sync
 app/src/collab/design-block*.ts -> design-blocks
 app/src/collab/library-picker.ts -> library-loop design-blocks
 app/src/collab/footprint-chooser.ts -> library-loop project-sync library-tables footprint-editor layout
+app/src/collab/pin-library.ts -> library-loop cvpcb
 app/src/collab/part-list.ts -> design-blocks library-loop project-sync library-tables library-editor sch-collab layout
 app/src/collab/placement-links-dialog.ts -> decoupling sch-decoupling
 app/src/collab/near.ts -> decoupling sch-decoupling

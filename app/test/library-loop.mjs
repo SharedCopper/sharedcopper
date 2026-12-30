@@ -18,11 +18,14 @@
 //   B2  the footprint browser: a library opened by hand, with the keyboard; what it says of a part, and a copy of it
 //   B3  the project's libraries first, and from there to the editor
 //   B4  the way there: the menu, and the path at the top of a library's page
+//   K1  Pin Library in Add Footprint: its footprints first, with nothing typed and in a search, but not before a whole name
+//   K2  the pin in the footprint browser and Assign Footprints, nobody else's; P unpins it there
+//   K3  the libraries the project's file pins: first for everyone, and not to unpin here
 //   P1  phone width (390 px)
 //
 //   node library-loop.mjs <library-editor.mjs's arguments>
 import { join } from "node:path";
-import { api, base, context, crashed, createProject, ev, fileOf, finish, openLibrary, out, pageErrors, renderer, row, runs, site, step, until, watch } from "./library-harness.mjs";
+import { api, base, context, crashed, createProject, ev, fileOf, finish, openLibrary, out, pageErrors, renderer, row, runs, site, step, until, upload, watch } from "./library-harness.mjs";
 
 const OWN = "complex_hierarchy";
 const shot = (p, name) => p.page.screenshot({ path: join(out, `${name}.png`) });
@@ -61,6 +64,12 @@ async function find(p, id, query) {
   return chooser(p, id);
 }
 const FIELD = "#fp-field-chooser";
+/** The tooltip up in @a host. */
+const tipOf = async (p, host) => {
+  const tip = p.page.locator(`${host} > .tooltip:not([hidden])`);
+  await tip.waitFor({ timeout: 5000 }).catch(() => {});
+  return (await tip.count()) ? tip.textContent() : null;
+};
 const fieldOf = (p, ref, name = "Footprint") => ev(p, async ([r, n]) => {
   const { project } = window.sharedcopper;
   await window.sharedcopper.project.inspector.show(r);
@@ -138,6 +147,8 @@ try {
     await opened(alice, FIELD);
     const now = await chooser(alice, FIELD);
     await shot(alice, "f2-choose-footprint");
+    await alice.page.hover(`${FIELD} [data-filter=filters]`);
+    const tip = await tipOf(alice, FIELD);
     await alice.page.click(`${FIELD} [data-filter=pins]`);
     const anyPads = await chooser(alice, FIELD);
     await alice.page.click(`${FIELD} [data-filter=pins]`);
@@ -151,6 +162,7 @@ try {
       await ev(alice, () => window.sharedcopper.project.session.undo());
       const undone = await until(async () => (await fieldOf(alice, kiid)) === was, 10000);
       step("F2 a symbol's footprint: the one it has first, then what fits the symbol; one undo", {
+        filterTip: !!tip?.startsWith("Footprints named "),
         needs: symbol.pins === 2 && symbol.filters.length > 0,
         first: now.ids[0] === was && now.picked === was,
         filters: now.filters.pins === "2 pads: true" && now.filters.filters?.endsWith("true") === true,
@@ -651,6 +663,118 @@ try {
     const up = await kicad.page.waitForFunction(() => window.sharedcopperLibrary?.browser?.part, null, { timeout: 120000 }).then(() => true, () => false);
     await kicad.page.close();
     step("B4 the library browsers from the menu, and from the path at the top of a library's page", { symbols: offered.symbols === `${site.projectUrl}/-/symbols`, footprints: offered.footprints === `${site.projectUrl}/-/footprints`, up }, { offered });
+  }
+
+  // ---- Pinned libraries
+  const PINNED = "Package_DIP";
+  const ADD = "#fp-chooser";
+  const openAdd = async (p) => {
+    await ev(p, () => window.sharedcopper.project.setMode("board"));
+    await p.page.click("#add-footprint");
+    await opened(p, ADD);
+    return chooser(p, ADD);
+  };
+  const closeAdd = async (p) => {
+    await p.page.click(`${ADD} button:text-is("Cancel")`);
+    await gone(p, ADD);
+  };
+  const libOf = (id) => id.slice(0, id.indexOf(":"));
+  const pin = `${ADD} .pin-library`;
+  const pressed = (p) => p.page.getAttribute(pin, "aria-pressed");
+  const topLibraries = (p) => ev(p, () => [...document.querySelectorAll("#parts [data-library]")].slice(0, 3).map((e) => ({ name: e.dataset.library, label: e.getAttribute("aria-label"), pin: e.querySelector(".lib-tree-pin")?.className ?? null })));
+
+  if (runs("K1") || runs("K2")) {
+    const before = await openAdd(alice);
+    const searched = await find(alice, ADD, "socket");
+    const one = (await find(alice, ADD, `${PINNED}:`)).ids[2];
+    await alice.page.click(`${ADD} [data-id="${one}"]`);
+    await chooser(alice, ADD);
+    await alice.page.hover(pin);
+    const tip = await tipOf(alice, ADD);
+    const off = await pressed(alice);
+    await alice.page.click(pin);
+    const on = await until(async () => (await pressed(alice)) === "true", 10000);
+    const kept = await chooser(alice, ADD);
+    await shot(alice, "k1-pinned");
+    const socket = await find(alice, ADD, "socket");
+    const exact = await find(alice, ADD, "R_0603_1608Metric");
+    const nothing = await find(alice, ADD, "");
+    const marks = await alice.page.locator(`${ADD} [role=option] .pinned-mark`).count();
+    await closeAdd(alice);
+    if (runs("K1"))
+      step("K1 Pin Library in Add Footprint: its footprints come first, and the footprint picked stays picked", {
+        before: libOf(before.ids[0]) !== PINNED && off === "false",
+        on,
+        kept: kept.picked === one && kept.drawn === one,
+        tip: !!tip?.includes(PINNED),
+        first: libOf(nothing.ids[0]) === PINNED && marks > 0,
+        search: libOf(socket.ids[0]) === PINNED && socket.ids.length === searched.ids.length,
+        exact: exact.ids[0] === "Resistor_SMD:R_0603_1608Metric",
+      }, { before: before.ids[0], searched: searched.ids[0], one, kept: kept.picked, tip, first: nothing.ids[0], socket: socket.ids[0], exact: exact.ids[0], marks });
+
+    if (runs("K2")) {
+      await ev(alice, () => window.sharedcopper.project.setMode("sch"));
+      await alice.page.click('#sch-draw [data-action="assignFootprints"]');
+      await alice.page.waitForFunction(() => window.sharedcopper.project.footprints.list?.ok && document.querySelector("#sch-cvpcb-libraries [role=option]"), null, { timeout: 90000 });
+      const libraries = await ev(alice, () => window.sharedcopper.project.footprints.list);
+      const marked = await ev(alice, () => [...document.querySelectorAll("#sch-cvpcb-libraries [role=option]")].slice(0, 2).map((e) => !!e.querySelector(".pinned-mark")));
+      await shot(alice, "k2-assign");
+      const bob = await openProject("Bob");
+      const his = await openAdd(bob);
+      await closeAdd(bob);
+      await bob.page.close();
+      const p = await browse("footprints");
+      await still(p);
+      const top = await topLibraries(p);
+      await shot(p, "k2-browser");
+      await p.page.click(`#parts [data-library="${PINNED}"]`);
+      await p.page.keyboard.press("p");
+      const unpinned = await until(async () => (await topLibraries(p))[0].name !== PINNED, 10000);
+      const at = await ev(p, () => document.querySelector(".lib-tree-at")?.dataset.library);
+      const said = await p.page.textContent("#status");
+      // (The pointer: the pin of the row)
+      await p.page.locator('#parts [data-library="Battery"]').hover();
+      await p.page.click('#parts [data-library="Battery"] .lib-tree-pin');
+      const byPointer = await until(async () => (await topLibraries(p))[0].name === "Battery", 10000);
+      const shut = await p.page.getAttribute('#parts [data-library="Battery"]', "aria-expanded");
+      await p.page.keyboard.press("p");
+      const none = await until(async () => (await topLibraries(p))[0].name !== "Battery", 10000);
+      await p.page.close();
+      step("K2 the pin is Alice's own: first in Assign Footprints and in the browser, where P and a click change it; not Bob's", {
+        assign: libraries.libraries?.[0]?.nickname === PINNED && libraries.libraries[0].pinned && libraries.libraries.filter((l) => l.pinned).length === 1 && marked.join() === "true,false",
+        bob: libOf(his.ids[0]) !== PINNED,
+        top: top[0].name === PINNED && /pinned/.test(top[0].label) && / on\b/.test(top[0].pin),
+        unpinned: unpinned && at === PINNED && said.includes("no longer pinned"),
+        byPointer: byPointer && shut === "false",
+        none,
+      }, { assign: libraries.libraries?.slice(0, 2), error: libraries.error, his: his.ids[0], top, at, said, shut });
+    }
+  }
+
+  if (runs("K3")) {
+    const file = `${OWN}.kicad_pro`;
+    const project = JSON.parse(await fileOf(file));
+    project.libraries = { ...project.libraries, pinned_footprint_libs: ["Resistor_THT"], pinned_symbol_libs: ["Device"] };
+    await upload({ [file]: JSON.stringify(project, null, 2) });
+    const p = await browse("symbols");
+    await still(p);
+    const top = await topLibraries(p);
+    await p.page.click('#parts [data-library="Device"]');
+    await p.page.keyboard.press("p");
+    await p.page.waitForTimeout(500);
+    const after = await topLibraries(p);
+    await p.page.close();
+    const bob = await openProject("Bob");
+    const his = await openAdd(bob);
+    const button = await ev(bob, (s) => ({ text: document.querySelector(s).textContent, disabled: document.querySelector(s).getAttribute("aria-disabled") }), pin);
+    await shot(bob, "k3-by-the-project");
+    await bob.page.close();
+    step("K3 the libraries the project's file pins are first for everyone, and aren't unpinned here", {
+      top: top[0].name === "Device" && /pinned by the project/.test(top[0].label) && /fixed/.test(top[0].pin),
+      after: after[0].name === "Device",
+      his: libOf(his.ids[0]) === "Resistor_THT",
+      button: button.text === "Pinned by the Project" && button.disabled === "true",
+    }, { top, after: after[0], his: his.ids[0], button });
   }
 
   if (runs("P1")) {

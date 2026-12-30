@@ -11,6 +11,7 @@ import { attachTooltip } from "../tooltip";
 import { Switch } from "./controls";
 import { drawPreview, type FootprintId, type FootprintLibrary, type FootprintMatch } from "./footprints";
 import { LISTED, PartList, partId } from "./part-list";
+import { PinButton } from "./pin-library";
 
 /** What a symbol says about its footprint. */
 export interface FootprintNeeds {
@@ -77,6 +78,7 @@ export class FootprintChooser {
   private readonly canvas: HTMLCanvasElement;
   private readonly info: HTMLDivElement;
   private readonly editor: HTMLAnchorElement;
+  private readonly pin: PinButton;
   private readonly license: HTMLSpanElement;
   private readonly error = make("div", { className: "dlg-error" });
   private readonly ok: HTMLButtonElement;
@@ -129,6 +131,8 @@ export class FootprintChooser {
     }
     this.ok = make("button", { type: "submit", id: `${prefix}-ok`, className: "primary-btn" });
     const cancel = make("button", { type: "button", textContent: "Cancel" });
+    this.dialog = make("dialog", { id, className: "place-dialog fp-chooser" });
+    this.pin = new PinButton(library, "footprints", this.dialog, () => this.list.fill(true), (m) => (this.error.textContent = m));
     const form = make(
       "form",
       { method: "dialog" },
@@ -136,12 +140,12 @@ export class FootprintChooser {
       this.top,
       make("div", { className: "fp-head" }, this.list.search),
       this.filterRow,
-      make("div", { className: "fp-body" }, this.list.list, make("div", { className: "fp-side" }, this.canvas, this.info, this.editor)),
+      make("div", { className: "fp-body" }, this.list.list, make("div", { className: "fp-side" }, this.canvas, this.info, make("div", { className: "fp-links" }, this.editor, this.pin.el))),
       this.options,
       this.error,
       make("div", { className: "fp-foot" }, this.license, cancel, this.ok),
     );
-    this.dialog = make("dialog", { id, className: "place-dialog fp-chooser" }, form);
+    this.dialog.prepend(form);
     this.dialog.setAttribute("aria-labelledby", this.heading.id);
     this.filterTip = attachTooltip(this.switches.filters.el, "", this.dialog);
     cancel.addEventListener("click", () => this.dialog.close());
@@ -230,6 +234,7 @@ export class FootprintChooser {
   }
 
   private async pick(f: FootprintMatch | null) {
+    this.pin.show(f?.lib ?? null);
     this.error.textContent = "";
     this.dialog.setAttribute("aria-busy", String(!!f));
     const failed = (e: unknown): FootprintPreview => ({ ok: false, error: e instanceof Error ? e.message : String(e), lib: f!.lib, name: f!.name, descr: "", tags: "", pads: 0, bbox: [0, 0, 0, 0], layers: {} });

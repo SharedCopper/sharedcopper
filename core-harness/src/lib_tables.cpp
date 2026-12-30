@@ -14,6 +14,7 @@
 #include <libraries/library_table.h>
 #include <pgm_base.h>
 #include <project.h>
+#include <project/project_file.h>
 #include <richio.h>
 #include <string_utils.h>
 
@@ -48,6 +49,36 @@ wxString wx( const std::string& aStr )
 json errorReply( const std::string& aMessage )
 {
     return { { "ok", false }, { "error", aMessage } };
+}
+
+
+/// A JSON file, or a discarded value: there is none, or it can't be read.
+json readJson( const wxString& aPath )
+{
+    if( !wxFileName::FileExists( aPath ) )
+        return json( json::value_t::discarded );
+
+    wxFFile  f( aPath, wxS( "rb" ) );
+    wxString text;
+    f.ReadAll( &text, wxConvUTF8 );
+    return json::parse( utf8( text ), nullptr, false );
+}
+
+
+std::vector<wxString> strings( const json& aList )
+{
+    std::vector<wxString> out;
+
+    if( aList.is_array() )
+    {
+        for( const json& s : aList )
+        {
+            if( s.is_string() )
+                out.push_back( wx( s.get<std::string>() ) );
+        }
+    }
+
+    return out;
 }
 
 
@@ -368,14 +399,12 @@ SHAREDCOPPER::LIBRARIES::LIBRARIES( LIB_KIND aKind, const PROJECT* aProject, con
     if( const char* dir = std::getenv( "SHAREDCOPPER_ORG_LIBS" ); dir && *dir )
         m_orgDir = utf8( normalized( wx( dir ) ) );
 
-    wxString overrides = wx( m_userDir ) + wxS( "/overrides.json" );
+    if( m_kind != LIB_KIND::DESIGN_BLOCK )
+        readPinned();
 
-    if( !m_userDir.empty() && m_kind != LIB_KIND::DESIGN_BLOCK && wxFileName::FileExists( overrides ) )
+    if( !m_userDir.empty() && m_kind != LIB_KIND::DESIGN_BLOCK )
     {
-        wxFFile  f( overrides, wxS( "rb" ) );
-        wxString text;
-        f.ReadAll( &text, wxConvUTF8 );
-        json all = json::parse( utf8( text ), nullptr, false );
+        json all = readJson( wx( m_userDir ) + wxS( "/overrides.json" ) );
 
         if( const char* name = m_kind == LIB_KIND::SYMBOL ? "symbol" : "footprint";
             all.is_object() && all.contains( name ) && all[name].is_object() )
@@ -424,6 +453,65 @@ SHAREDCOPPER::LIBRARIES::LIBRARIES( LIB_KIND aKind, const PROJECT* aProject, con
         addTable( LIBRARY_TABLE( project, LIBRARY_TABLE_SCOPE::PROJECT, tableType( m_kind ) ), LIB_SCOPE::PROJECT,
                   false, false, seen );
     }
+}
+
+
+void SHAREDCOPPER::LIBRARIES::readPinned()
+{
+    const bool symbols = m_kind == LIB_KIND::SYMBOL;
+
+    if( m_project )
+    {
+        const PROJECT_FILE& file = m_project->GetProjectFile();
+        m_pinnedByProject = symbols ? file.m_PinnedSymbolLibs : file.m_PinnedFootprintLibs;
+    }
+    else if( !m_projectDir.empty() )
+    {
+        // (The library pages: the project isn't open, but its file is here)
+        wxString name = wxFindFirstFile( wx( m_projectDir ) + wxS( "/*.kicad_pro" ), wxFILE );
+        json     file = name.IsEmpty() ? json() : readJson( name );
+
+        if( file.is_object() && file.contains( "libraries" ) && file["libraries"].is_object() )
+        {
+            m_pinnedByProject = strings(
+                    file["libraries"].value( symbols ? "pinned_symbol_libs" : "pinned_footprint_libs", json() ) );
+        }
+    }
+
+    if( m_userDir.empty() )
+        return;
+
+    json mine = readJson( wx( m_userDir ) + wxS( "/pinned.json" ) );
+
+    if( mine.is_object() )
+        m_pinnedByUser = strings( mine.value( kindName( m_kind ), json() ) );
+}
+
+
+bool SHAREDCOPPER::LIBRARIES::IsPinned( const wxString& aNickname ) const
+{
+    auto has = [&]( const std::vector<wxString>& aList )
+    {
+        return std::find( aList.begin(), aList.end(), aNickname ) != aList.end();
+    };
+
+    return has( m_pinnedByProject ) || has( m_pinnedByUser );
+}
+
+
+std::string SHAREDCOPPER::LIBRARIES::PinnedJson() const
+{
+    auto list = []( const std::vector<wxString>& aNames )
+    {
+        json out = json::array();
+
+        for( const wxString& name : aNames )
+            out.push_back( utf8( name ) );
+
+        return out;
+    };
+
+    return json( { { "project", list( m_pinnedByProject ) }, { "user", list( m_pinnedByUser ) } } ).dump();
 }
 
 

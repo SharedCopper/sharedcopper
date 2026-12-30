@@ -17,6 +17,10 @@ import { kicadLibraryUrl, libraryUrl, orgLibraryUrl, userLibraryUrl, type Librar
 /** A library table's file name. */
 export const TABLE_FILE: Record<TableKind, string> = { symbol: "sym-lib-table", footprint: "fp-lib-table", block: "design-block-lib-table" };
 
+/** The user's pinned libraries, among their library files: the nicknames of each kind. */
+const PINNED = "pinned.json";
+type PinnedFile = Partial<Record<LibraryKind, string[]>>;
+
 /** Where each side's libraries are, as a table's URIs write it. */
 export const ROOT = { project: "${KIPRJMOD}", org: "${SHAREDCOPPER_ORG_LIBS}", user: "${SHAREDCOPPER_USER_LIBS}" } as const;
 
@@ -292,7 +296,8 @@ export class PageLibraries {
     const res = await fetch(`/api/projects/${encodeURIComponent(id)}`);
     if (!res.ok) throw new Error(`the project's libraries: HTTP ${res.status}`);
     const { files } = (await res.json()) as { files: { path: string }[] };
-    const wanted = kind === "footprint" ? /^fp-lib-table$|\.kicad_mod$/i : /^sym-lib-table$|\.kicad_sym$/i;
+    // (The project's file says which libraries it pins)
+    const wanted = kind === "footprint" ? /^fp-lib-table$|\.kicad_mod$|^[^/]+\.kicad_pro$/i : /^sym-lib-table$|\.kicad_sym$|^[^/]+\.kicad_pro$/i;
     await this.takeProject(id, files.map((f) => f.path).filter((p) => wanted.test(p)));
   }
 
@@ -332,6 +337,20 @@ export class PageLibraries {
   /** Save to @a side's libraries (the project's: saveProject()). */
   saveOwned(side: "org" | "user", files: Map<string, Uint8Array<ArrayBuffer>>, remove: string[], expect: Record<string, string | null>): Promise<boolean> {
     return side === "org" ? this.org!.save(files, remove, expect) : this.saveUser(files, remove, expect);
+  }
+
+  /** Pin or unpin the library @a nickname, for this user. (Another tab may have changed the file: onto that.) */
+  async pin(kind: LibraryKind, nickname: string, on: boolean) {
+    for (let tries = 0; tries < 5; tries++) {
+      const { files, text } = this.user;
+      if (!files) throw new Error("Sign in to pin libraries.");
+      const pinned = JSON.parse(text.get(PINNED) ?? "{}") as PinnedFile;
+      const others = (pinned[kind] ?? []).filter((n) => n !== nickname);
+      const file = new TextEncoder().encode(JSON.stringify({ ...pinned, [kind]: on ? [...others, nickname] : others }, null, 2));
+      if (await this.saveUser(new Map([[PINNED, file]]), [], { [PINNED]: files.get(PINNED) ?? null })) return;
+      await this.user.refresh();
+    }
+    throw new Error("Your pinned libraries keep changing in another tab. Try again.");
   }
 
   /** Save library files of the project @a id, by @a author: one import. False as saveUser(). */
@@ -387,12 +406,20 @@ export class PageLibraries {
 
 const RANK: Record<LibraryScope, number> = { project: 0, org: 1, user: 2, official: 3 };
 
+/** Whose pin keeps a library at the top: the project's (its file says so, for everyone), or the user's own. */
+export type PinnedBy = "project" | "user";
+
+/** What a pin adds to a match's score: more than a word found in the name does, and less than the whole name. */
+const PIN_SCORE = 4;
+
 /** A library as the browser lists it. */
 export interface ListedLibrary {
   /** What the tables call it. */
   nickname: string;
   scope: LibraryScope;
   count: number;
+  /** Who pinned it, if it is: it's listed first. */
+  pinned: PinnedBy | null;
   /** Null: it's nowhere this page can read it from. */
   at: LibraryAt | null;
 }
@@ -404,6 +431,7 @@ export interface LibraryMatch<Row extends LibraryRow> {
   row: Row;
   /** Whose library it is in. */
   scope: LibraryScope;
+  pinned: boolean;
   score: number;
 }
 
@@ -427,6 +455,7 @@ export abstract class LibraryList<Row extends LibraryRow, Index extends FpIndex 
   /** The own libraries the choosers leave out. */
   private hidden = new Set<string>();
   private problems: string[] = [];
+  private pins = new Map<string, PinnedBy>();
   private readonly fetched = new Map<string, Promise<void>>();
 
   constructor(
@@ -461,12 +490,29 @@ export abstract class LibraryList<Row extends LibraryRow, Index extends FpIndex 
     if (!catalog.ok) throw new Error(`${this.kind} libraries: ${catalog.error}`);
     this.own = new Map(catalog.libs.map((l) => [l.nickname, l]));
     this.hidden = hidden;
+    this.pins = new Map([...catalog.pinned.user.map((n) => [n, "user"] as const), ...catalog.pinned.project.map((n) => [n, "project"] as const)]);
     this.ownRows = rows.filter(([lib]) => !hidden.has(lib));
     const names = (this.names = officialNicknames(catalog.official, index.libs.map((l) => l.name)));
     this.read = version;
     this.officialRows = this.rowsOf(index).flatMap((r) => (names.get(r[0]) ?? []).map((n) => (n === r[0] ? r : ([n, ...r.slice(1)] as Row))));
     this.problems = [...catalog.tableErrors, ...catalog.libs.filter((l) => l.error).map((l) => l.error!)];
     return this.problems;
+  }
+
+  /** Who pinned the library @a nickname, or null. */
+  pinnedBy(nickname: string): PinnedBy | null {
+    return this.pins.get(nickname) ?? null;
+  }
+
+  /** Whether this user can pin libraries: with an account, where their pins are kept. */
+  get canPin() {
+    return !!this.libraries.user.files;
+  }
+
+  /** Pin or unpin the library @a nickname for this user; the lists have it then. */
+  async pin(nickname: string, on: boolean) {
+    await this.libraries.pin(this.kind, nickname, on);
+    await this.refresh();
   }
 
   /** Where the own library at @a path of @a side is; @a project: the project's id, if one is open. */
@@ -476,8 +522,8 @@ export abstract class LibraryList<Row extends LibraryRow, Index extends FpIndex 
     return { org: this.libraries.orgSlug!, path };
   }
 
-  /** The libraries there are to list: the project's (@a project: its id), its organization's, the user's, and KiCad's, each
-   *  by name. */
+  /** The libraries there are to list: the pinned ones, then the project's (@a project: its id), its organization's, the
+   *  user's, and KiCad's, each by name. */
   listed(project: string | null): ListedLibrary[] {
     const counts = new Map<string, number>();
     for (const rows of [this.ownRows, this.officialRows]) for (const [lib] of rows) counts.set(lib, (counts.get(lib) ?? 0) + 1);
@@ -485,10 +531,10 @@ export abstract class LibraryList<Row extends LibraryRow, Index extends FpIndex 
       .filter(([nickname]) => !this.hidden.has(nickname))
       .map(([nickname, { scope, uri }]): ListedLibrary => {
         const path = pathOf(scope, uri);
-        return { nickname, scope, count: counts.get(nickname) ?? 0, at: path === null ? null : this.at(scope, path, project) };
+        return { nickname, scope, count: counts.get(nickname) ?? 0, pinned: this.pinnedBy(nickname), at: path === null ? null : this.at(scope, path, project) };
       });
-    const official = [...this.names].flatMap(([kicad, nicknames]) => nicknames.map((nickname): ListedLibrary => ({ nickname, scope: "official", count: counts.get(nickname) ?? 0, at: { kicad } })));
-    return [...own, ...official].sort((a, b) => RANK[a.scope] - RANK[b.scope] || a.nickname.localeCompare(b.nickname));
+    const official = [...this.names].flatMap(([kicad, nicknames]) => nicknames.map((nickname): ListedLibrary => ({ nickname, scope: "official", count: counts.get(nickname) ?? 0, pinned: this.pinnedBy(nickname), at: { kicad } })));
+    return [...own, ...official].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || RANK[a.scope] - RANK[b.scope] || a.nickname.localeCompare(b.nickname));
   }
 
   /** The parts of the library @a nickname, as they are listed. */
@@ -509,7 +555,8 @@ export abstract class LibraryList<Row extends LibraryRow, Index extends FpIndex 
     return this.ownRows.filter(keep).length + this.officialRows.filter(keep).length;
   }
 
-  /** Rows matching every word of @a query (library:name, description, keywords), best first (own libraries first among equals). */
+  /** Rows matching every word of @a query (library:name, description, keywords), best first (pinned libraries' ahead of others',
+   *  and own libraries first among equals). */
   protected match(query: string, limit: number, keep: (r: Row) => boolean = () => true): LibraryMatch<Row>[] {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
     const out: LibraryMatch<Row>[] = [];
@@ -520,8 +567,9 @@ export abstract class LibraryList<Row extends LibraryRow, Index extends FpIndex 
         const id = `${lib}:${name}`.toLowerCase();
         const text = `${id} ${descr} ${keywords}`.toLowerCase();
         if (!words.every((w) => text.includes(w))) continue;
-        const score = words.reduce((s, w) => s + (name.toLowerCase() === w ? 8 : id.includes(w) ? 3 : 1), 0);
-        out.push({ row, scope: rows === this.ownRows ? (this.own.get(lib)?.scope ?? "user") : "official", score });
+        const pinned = this.pins.has(lib);
+        const score = words.reduce((s, w) => s + (name.toLowerCase() === w ? 8 : id.includes(w) ? 3 : 1), pinned ? PIN_SCORE : 0);
+        out.push({ row, pinned, scope: rows === this.ownRows ? (this.own.get(lib)?.scope ?? "user") : "official", score });
       }
     out.sort((a, b) => b.score - a.score || RANK[a.scope] - RANK[b.scope] || a.row[1].length - b.row[1].length || a.row[1].localeCompare(b.row[1]));
     return out.slice(0, limit);

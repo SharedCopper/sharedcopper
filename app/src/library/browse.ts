@@ -74,6 +74,8 @@ export class LibraryBrowser<Row extends PartRow> {
       find: (query) => this.find(query),
       total: () => this.list.total(),
       onPick: (part) => this.pick(part),
+      canPin: () => this.list.canPin,
+      onPin: (library, on) => void this.pin(library, on),
     });
   }
 
@@ -97,6 +99,18 @@ export class LibraryBrowser<Row extends PartRow> {
     this.files.clear();
     this.tree.set(this.libraries);
     if (problems.length) this.d.status(problems[0]);
+  }
+
+  private async pin({ nickname }: ListedLibrary, on: boolean) {
+    try {
+      await this.list.pin(nickname, on);
+      // (The files read stay: only the order is another)
+      this.libraries = this.list.listed(this.d.project);
+      this.tree.set(this.libraries);
+      this.d.status(on ? `${nickname} is pinned: it stays at the top of your lists` : `${nickname} is no longer pinned`);
+    } catch (e) {
+      this.d.status((e as Error).message);
+    }
   }
 
   /** The first part to show: @a name of the library @a nickname, or the first there is. */

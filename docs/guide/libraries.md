@@ -109,6 +109,21 @@ with its details.
 You can only look at parts here. To change one, click **Open in Symbol Editor** or **Open in Footprint Editor** if it's in
 one of the project's, the organization's, or your own libraries, or [**Save a Copy…**](#save-a-copy-in-another-library) if it's KiCad's.
 
+### Pin a library
+
+Pin the libraries you use all the time, and they stay at the top of your lists:
+
+- In **Add Symbol** or **Add Footprint**, pick a symbol or footprint and click **Pin Library** under its preview.
+- In a library browser, click the pin at the end of a library's row, or select the row and press `P`.
+
+Pinned libraries, marked with a pin, come first in the choosers, the library browsers, and **Assign Footprints**. In a
+search, their parts come before the others that match, except for a part whose exact name you typed. To unpin a library, click the pin
+again.
+
+Your pins are kept with your account, for every project you open, and nobody else sees them. A project can pin libraries
+too: if they were pinned in KiCad, the project's file says so. Those come first for everyone, and can only be unpinned
+in KiCad.
+
 ### Save a copy in another library
 
 **Save a Copy…**, in the library browsers and editors, puts a copy of the symbol or footprint you're looking at
