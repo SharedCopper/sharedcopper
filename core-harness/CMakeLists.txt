@@ -374,6 +374,7 @@ add_library( core_harness_common STATIC
     src/pcb_drc.cpp
     src/drc_libraries.cpp
     src/pcb_find.cpp
+    src/properties_tools.cpp
     src/pcb_net_inspector.cpp
     src/pcb_inspect.cpp
     src/viewer.cpp

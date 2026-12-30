@@ -16,7 +16,7 @@
 # Targets: step names, `@area`, `all`, `none`. Paths under `kicad:` are KiCad's files that the changed patches in
 # patches/kicad/ touch. A path no rule matches runs everything: when in doubt, run the step.
 
-area pcb: board-module-smoke asserts-smoke view3d-smoke view3d pcb-drawing-smoke import-graphics pcb-drawing item-properties-smoke item-properties track-edit-smoke track-via cleanup-edit-smoke cleanup-teardrops board-commands-smoke board-commands board-moves-smoke board-moves place-vias-smoke place-vias via-stitch-smoke via-stitch generator-edit-smoke generator-edit board-setup-smoke board-setup import-settings page-settings pcb-exports-smoke pcb-exports drc-smoke drc net-find-smoke net-find inspect-smoke inspect measure-smoke measure layer-pairs-smoke layer-pairs saved-views-smoke saved-views board-tables-smoke board-tables board-reannotate-smoke board-reannotate board-append-smoke board-append repeat-layout-smoke repeat-layout net-colors-smoke net-colors collab-smoke router-smoke router-rules zones-smoke zone-edits zone-manager constraints-smoke constraints basics-smoke selection-smoke placement-smoke collab collab-webgpu layout selection placement viewstate zoom gpu decoupling exchange app app-webgpu remote-fill
+area pcb: board-module-smoke asserts-smoke view3d-smoke view3d pcb-drawing-smoke import-graphics pcb-drawing item-properties-smoke item-properties track-edit-smoke track-via cleanup-edit-smoke cleanup-teardrops board-commands-smoke board-commands board-moves-smoke board-moves place-vias-smoke place-vias via-stitch-smoke via-stitch generator-edit-smoke generator-edit board-setup-smoke board-setup import-settings page-settings pcb-exports-smoke pcb-exports drc-smoke drc net-find-smoke net-find find-properties-smoke find-properties inspect-smoke inspect measure-smoke measure layer-pairs-smoke layer-pairs saved-views-smoke saved-views board-tables-smoke board-tables board-reannotate-smoke board-reannotate board-append-smoke board-append repeat-layout-smoke repeat-layout net-colors-smoke net-colors collab-smoke router-smoke router-rules zones-smoke zone-edits zone-manager constraints-smoke constraints basics-smoke selection-smoke placement-smoke collab collab-webgpu layout selection placement viewstate zoom gpu decoupling exchange app app-webgpu remote-fill
 area sch: library-tables-smoke library-tables library-editor-smoke library-editor footprint-editor-smoke footprint-editor browsers library-loop org-libraries project-files other-half sharing follow areas checks sch-history history merge-copy offline touch drawing-sheet-smoke drawing-sheet sch-groups-smoke sch-shapes-smoke sch-commands-smoke sheet-drawing design-blocks-smoke design-blocks project-sync-smoke project-sync-oracle project-sync pin-swap-smoke pin-swap cvpcb-smoke cvpcb sch-decoupling-smoke sch-decoupling fields-table-smoke fields-table sch-symbols-smoke sch-symbols sch-setup-smoke sch-setup sch-find-smoke sch-find sch-exports-smoke sch-exports sch-collab-smoke sch-collab project schview
 area gerber: gerber-smoke gerbers
 area corpus: convert convert-test sch m0 plotrefs
@@ -111,6 +111,13 @@ server/src/metrics.ts -> jobs metrics router
 # feature); add a feature's lines with its step. Anything else in core-harness runs everything.
 core-harness/src/pcb_inspect.* -> inspect
 core-harness/src/pcb_find.* -> net-find
+core-harness/src/properties_tools.* -> find-properties
+core-harness/test/find-properties-* -> find-properties-smoke
+scripts/find-properties/** -> find-properties-smoke
+scripts/find-properties-test.sh -> find-properties
+app/test/find-properties.mjs -> find-properties
+app/src/collab/find-properties.ts -> find-properties
+app/src/collab/match-properties.ts -> find-properties
 core-harness/src/board_scene.* -> view3d
 core-harness/src/board_render.* -> view3d
 core-harness/src/model_glb.* -> view3d
@@ -132,7 +139,7 @@ app/src/collab/move-commands.ts -> board-moves footprint-editor
 app/src/collab/point-picker.ts -> board-moves placement footprint-editor
 app/src/collab/board-command*.ts -> board-commands footprint-editor
 core-harness/src/cleanup_edit.* -> cleanup-teardrops
-core-harness/src/item_properties.* -> item-properties footprint-editor
+core-harness/src/item_properties.* -> item-properties find-properties footprint-editor
 core-harness/src/pad_properties.* -> item-properties footprint-editor
 core-harness/src/board_setup.cpp -> board-setup page-settings
 core-harness/src/saved_views.* -> saved-views board-setup viewstate net-colors
@@ -272,7 +279,7 @@ app/src/placed.ts -> library-loop
 app/src/collab/footprints-placed.ts -> library-loop
 app/src/schematic/symbols-placed.ts -> library-loop
 server/src/library-parts.ts -> library-loop org-libraries
-app/test/library-harness.mjs -> library-editor footprint-editor library-loop design-blocks org-libraries drawing-sheet project-files other-half sharing follow areas checks remote-fill sch-history merge-copy offline touch
+app/test/library-harness.mjs -> find-properties library-editor footprint-editor library-loop design-blocks org-libraries drawing-sheet project-files other-half sharing follow areas checks remote-fill sch-history merge-copy offline touch
 app/src/loading.ts -> loading app
 app/src/pages/file{name}.ts -> project-files
 app/src/collab/import-plan.ts -> project-files library-tables project other-half
@@ -338,7 +345,7 @@ server/test/history-bench.ts -> history
 server/test/history-ops.ts -> history
 server/src/derived.ts -> history merge-copy remote-fill
 app/test/step-passed.mjs -> collab decoupling deploy exchange history layout placement project selection viewstate
-app/test/edits-since.mjs -> board-append board-commands board-moves board-setup board-tables cleanup-teardrops constraints drc generator-edit history import-settings item-properties net-find pcb-drawing place-vias repeat-layout saved-views touch track-via via-stitch zone-manager
+app/test/edits-since.mjs -> find-properties board-append board-commands board-moves board-setup board-tables cleanup-teardrops constraints drc generator-edit history import-settings item-properties net-find pcb-drawing place-vias repeat-layout saved-views touch track-via via-stitch zone-manager
 app/test/sch-history.mjs -> sch-history
 scripts/sch-history-test.sh -> sch-history
 app/src/collab/merge-copy.ts -> merge-copy
@@ -352,7 +359,7 @@ scripts/merge-copy-test.sh -> merge-copy
 app/src/collab/board-setup*.ts -> board-setup
 app/src/collab/export-report.ts -> pcb-exports
 app/src/collab/fab-outputs.ts -> pcb-exports checks
-app/src/collab/find-panel.ts -> net-find
+app/src/collab/find-panel.ts -> net-find find-properties
 app/src/collab/item-properties.ts -> item-properties footprint-editor
 app/src/collab/pad-dialog.ts -> item-properties footprint-editor
 app/src/schematic/property-rows.ts -> sch-collab library-editor

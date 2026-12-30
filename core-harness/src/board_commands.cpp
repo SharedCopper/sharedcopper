@@ -25,6 +25,7 @@
 #include <pcb_textbox.h>
 #include <pcb_track.h>
 #include <tools/convert_ops.h>
+#include <tools/match_properties.h>
 #include <tools/pcb_selection.h>
 #include <tools/pcb_selection_conditions.h>
 #include <tools/shape_edit_ops.h>
@@ -165,6 +166,9 @@ json commandsFor( BOARD* aBoard, const SELECTION& aSelection )
     int        swappable = 0, tracks = 0, straight = 0;
     bool       mirrorable = false, simplifiable = false, net = false, chain = false, generated = false;
     bool       numbered = false;
+
+    // hasMatchableSource(): with several there is no saying which one to copy from
+    add( count == 1 && !MATCH_PROPERTIES_CATALOG::Family( *aSelection.Front() ).IsEmpty(), { "matchProperties" } );
 
     for( EDA_ITEM* item : aSelection )
     {

@@ -163,6 +163,11 @@ interface KiCadCore extends CanvasCore {
   boardClearStitchExclusions(board: number, json: string): string;
   pcbFind(board: number, json: string): string;
   pcbFindShow(board: number, json: string): string;
+  boardFindByProperties(board: number, json: string): string;
+  boardExpressionNames(board: number): string;
+  boardMatchInfo(board: number, kiid: string): string;
+  boardMatchTargets(board: number, json: string): string;
+  boardMatchApply(board: number, json: string): string;
   pcbNetInspector(board: number): string;
   pcbNetRename(board: number, json: string): string;
   pcbNetDelete(board: number, json: string): string;
@@ -1623,6 +1628,15 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   "sharedcopper.edit.v1.ItemsText"({ kiids }) {
     return JSON.parse(need().boardItemsText(needBoard(), JSON.stringify(kiids)));
   },
+  "sharedcopper.edit.v1.MatchInfo"({ kiid }) {
+    return JSON.parse(need().boardMatchInfo(needBoard(), kiid));
+  },
+  "sharedcopper.edit.v1.MatchTargets"(request) {
+    return JSON.parse(need().boardMatchTargets(needBoard(), JSON.stringify(request)));
+  },
+  "sharedcopper.edit.v1.MatchApply"(request) {
+    return edit((c, b) => c.boardMatchApply(b, JSON.stringify(request)));
+  },
   "sharedcopper.edit.v1.CommandState"() {
     return JSON.parse(need().boardCommandState(needBoard()));
   },
@@ -1755,6 +1769,13 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   },
   "sharedcopper.pcbfind.v1.Show"(request) {
     return edit((c, b) => c.pcbFindShow(b, JSON.stringify(request)));
+  },
+  "sharedcopper.pcbfind.v1.ByProperties"(request) {
+    if (request.select) return edit((c, b) => c.boardFindByProperties(b, JSON.stringify(request)));
+    return JSON.parse(need().boardFindByProperties(needBoard(), JSON.stringify(request)));
+  },
+  "sharedcopper.pcbfind.v1.Names"() {
+    return JSON.parse(need().boardExpressionNames(needBoard()));
   },
   "sharedcopper.pcbnets.v1.List"() {
     return JSON.parse(need().pcbNetInspector(needBoard())) as { ok: boolean; error?: string; copperLayers: number; nets: PcbNetRow[] };

@@ -133,6 +133,8 @@ step drc-smoke bash "$S/drc/smoke.sh"
 step drc bash "$S/drc-test.sh" cairo webgpu
 step net-find-smoke bash "$S/net-find/smoke.sh"
 step net-find bash "$S/net-find-test.sh" cairo webgpu
+step find-properties-smoke bash "$S/find-properties/smoke.sh"
+step find-properties bash "$S/find-properties-test.sh" cairo webgpu
 step inspect-smoke bash "$S/inspect/smoke.sh"
 step inspect bash "$S/inspect-test.sh" cairo webgpu
 step measure-smoke bash "$S/measure/smoke.sh"

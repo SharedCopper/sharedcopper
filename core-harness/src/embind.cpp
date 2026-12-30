@@ -87,6 +87,8 @@
  *   boardSetViaStitchProperties(h, json) -> ops, boardExcludeStitchVias(h, json) -> ops,
  *   boardClearStitchExclusions(h, json) -> ops;
  *   Find (pcb_find.h): pcbFind(h, json) -> the hits, pcbFindShow(h, json) -> the selection;
+ *   Find by Properties and Match Properties (properties_tools.h): boardFindByProperties(h, json) -> how many, and
+ *   the selection, boardExpressionNames(h), boardMatchInfo(h, kiid), boardMatchTargets(h, json), boardMatchApply(h, json) -> ops;
  *   the net inspector (pcb_net_inspector.h): pcbNetInspector(h), pcbNetRename(h, json) -> ops,
  *   pcbNetDelete(h, json) -> ops;
  *   Board Statistics and the inspection reports (pcb_inspect.h): pcbBoardStatistics(h, json),
@@ -240,6 +242,7 @@
 #include "board_scene.h"
 #include "fp_models.h"
 #include "item_properties.h"
+#include "properties_tools.h"
 #include "pad_properties.h"
 #include "pcb_design_blocks.h"
 #include "pcb_drawing.h"
@@ -758,6 +761,11 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "boardClearStitchExclusions", &SHAREDCOPPER::BoardClearStitchExclusions );
     emscripten::function( "pcbFind", &SHAREDCOPPER::PcbFind );
     emscripten::function( "pcbFindShow", &SHAREDCOPPER::PcbFindShow );
+    emscripten::function( "boardFindByProperties", &SHAREDCOPPER::BoardFindByProperties );
+    emscripten::function( "boardExpressionNames", &SHAREDCOPPER::BoardExpressionNames );
+    emscripten::function( "boardMatchInfo", &SHAREDCOPPER::BoardMatchInfo );
+    emscripten::function( "boardMatchTargets", &SHAREDCOPPER::BoardMatchTargets );
+    emscripten::function( "boardMatchApply", &SHAREDCOPPER::BoardMatchApply );
     emscripten::function( "pcbNetInspector", &SHAREDCOPPER::PcbNetInspector );
     emscripten::function( "pcbNetRename", &SHAREDCOPPER::PcbNetRename );
     emscripten::function( "pcbNetDelete", &SHAREDCOPPER::PcbNetDelete );

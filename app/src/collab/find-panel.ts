@@ -5,13 +5,15 @@
 // through them, wrapping at the ends when Wrap is on, as DIALOG_FIND::search() does. A hit is shown as
 // PCB_SELECTION_TOOL::FindItem shows it: a net selects all its items, anything else is selected, and the view is
 // centred on it. Find only reads the board and selects, which is this page's own. The options are this
-// browser's (pcbnew keeps them in its own settings).
+// browser's (pcbnew keeps them in its own settings). Its other two ways to search, by properties and by an
+// expression, are in find-properties.ts.
 
 import type { CoreClient } from "../client";
-import type { PcbFindHit, PcbFindOptions, PcbFindShown } from "../protocol";
+import type { PcbFindHit, PcbFindOptions, PcbFindShown, SelectionResult } from "../protocol";
 import { button, textEntry } from "../schematic/find-panel";
 import { group, panelFrame } from "../schematic/update-panel";
-import { Switch } from "./controls";
+import { Segmented, Switch } from "./controls";
+import { PropertySearch, type PropertySearchMode } from "./find-properties";
 import type { CollabSession } from "./session";
 import { reveal } from "../phone-panes";
 
@@ -19,11 +21,18 @@ export interface FindPanelHost {
   /** Centre the view on a shown hit (zooming out when it doesn't fit, as FindItem does). */
   centre(shown: PcbFindShown): Promise<void>;
   /** The selection changed in the core (FindItem's selection). */
-  selected(shown: PcbFindShown): void;
+  selected(shown: SelectionResult): void;
+  /** What is selected now, and what a title calls that. */
+  selection(): string[];
+  selectionName(): string;
+  /** All of a box (nm) into view. */
+  fit(bbox: [number, number, number, number]): Promise<void>;
   onMessage(text: string): void;
 }
 
 type Option = Exclude<keyof PcbFindOptions, "find">;
+
+type Mode = "text" | PropertySearchMode;
 
 const OPTIONS_KEY = "sharedcopper.pcbfind.options";
 
@@ -47,6 +56,11 @@ export class BoardFindPanel {
   /** The hits of the last search and the one shown (tests read them). */
   hits: PcbFindHit[] = [];
   index = -1;
+  /** Text, or by properties. */
+  readonly properties: PropertySearch;
+  private mode: Mode = "text";
+  private readonly modes: Segmented<Mode>;
+  private readonly textPane = document.createElement("div");
   private foundFor = "";
   private readonly status: HTMLDivElement;
   private readonly findInput: HTMLInputElement;
@@ -93,8 +107,46 @@ export class BoardFindPanel {
       button("Find Previous", () => void this.next(false)),
       button("Find Next", () => void this.next(true), "primary-btn"),
     );
-    host.append(head, f.row, group("Options", opts), actions, this.status);
+    this.textPane.className = "find-pane";
+    this.textPane.append(f.row, group("Options", opts), actions, this.status);
+    this.modes = new Segmented<Mode>("Find by", [["text", "Text"], ["properties", "Properties"], ["expression", "Expression"]], "text", (m) => void this.open(m));
+    this.properties = new PropertySearch({
+      core,
+      selection: () => ui.selection(),
+      selectionName: () => ui.selectionName(),
+      selected: (r) => ui.selected(r as SelectionResult),
+      fit: (bbox) => ui.fit(bbox),
+      open: (m) => void this.open(m),
+    });
+    this.properties.el.hidden = true;
+    host.append(head, this.modes.el, this.textPane, this.properties.el);
     host.hidden = true;
+    let seen = session.serverSeq;
+    session.onChange(() => {
+      if (session.serverSeq === seen) return;
+      seen = session.serverSeq;
+      if (this.byProperties) void this.properties.changed();
+    });
+  }
+
+  private get byProperties() {
+    return this.shown && this.mode !== "text";
+  }
+
+  /** Show one of the ways to search. */
+  async open(mode: Mode) {
+    this.mode = mode;
+    this.modes.set(mode);
+    this.host.hidden = false;
+    this.textPane.hidden = mode !== "text";
+    this.properties.el.hidden = mode === "text";
+    reveal(this.host);
+    if (mode === "text") this.findInput.focus();
+    else await this.properties.show(mode);
+  }
+
+  selectionChanged() {
+    if (this.byProperties) void this.properties.selectionChanged();
   }
 
   get shown() {
@@ -108,13 +160,11 @@ export class BoardFindPanel {
   /** PCB_EDIT_FRAME::ShowFindDialog(): opened with the search text focused (a lone selected footprint's
    *  reference or text's text, when there is one). */
   show(text?: string) {
-    this.host.hidden = false;
     if (text) {
       this.find = text;
       this.findInput.value = text;
     }
-    reveal(this.host);
-    this.findInput.focus();
+    void this.open("text");
     this.findInput.select();
   }
 

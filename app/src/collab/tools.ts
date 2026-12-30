@@ -561,6 +561,12 @@ export class SelectMoveTool implements ToolHandler {
     await this.endAction(d.hover);
   }
 
+  /** Another tool's box, drawn as the selection's. */
+  showBox(box: SelectionBox | null) {
+    this.box = box;
+    this.callbacks.onBox?.();
+  }
+
   boxMove(_from: Point, to: Point) {
     if (!this.box || !this.areaMoves) return;
     this.box.to = to;

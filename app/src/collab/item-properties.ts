@@ -14,6 +14,33 @@ import type { CollabSession } from "./session";
 
 let ids = 0;
 
+/** A property's value to read, with its unit; "" when it has none. */
+export function propertyText(p: BoardProperty): string {
+  const { value } = p;
+  if (value === null || value === undefined || value === "") return "";
+  const number = (scale: number, unit: string) => `${+(Number(value) / scale).toFixed(4)}${unit}`;
+  switch (p.type) {
+    case "bool":
+      return value ? "Yes" : "No";
+    case "enum":
+      return p.choices?.find((c) => c.value === value)?.label ?? String(value);
+    case "distance":
+      return `${mmValue(Number(value))} mm`;
+    case "area":
+      return number(1e12, " mm²");
+    case "angle":
+      return number(1, "°");
+    case "ratio":
+      return number(0.01, "%");
+    case "time":
+      return number(1e6, " ps");
+    case "double":
+      return number(1, "");
+    default:
+      return String(value);
+  }
+}
+
 export interface ItemPropertiesDeps {
   client: CoreClient;
   /** null: a library to look at. */

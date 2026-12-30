@@ -96,6 +96,21 @@ export class PointPicker {
     this.done?.(null);
   }
 
+  /** @a tool has the pointer until cancel() (Esc, another tool), as a pick does; @a ended runs then. */
+  hold(tool: ToolHandler, ended: () => void) {
+    this.cancel();
+    const { view } = this;
+    const before = view.tool;
+    const done = () => {
+      if (this.done !== done) return;
+      this.done = null;
+      if (view.tool === tool) view.tool = before;
+      ended();
+    };
+    this.done = done;
+    view.tool = tool;
+  }
+
   /** The next click picks an item, or a point. @a prompt: what to click. */
   pick(kind: "item" | "point", prompt: string, line?: PickLine): Promise<Picked> {
     this.cancel();

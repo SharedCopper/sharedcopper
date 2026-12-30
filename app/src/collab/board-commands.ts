@@ -12,6 +12,7 @@ import { TextClipboard } from "../clipboard";
 import type { MenuEntry, MenuItem } from "./menu";
 import type { BoardCommandDialogs } from "./board-command-dialogs";
 import type { RepeatLayoutCommands } from "./repeat-layout";
+import { MatchProperties } from "./match-properties";
 import { isMoveCommand, MoveCommands, type MoveCommandDeps } from "./move-commands";
 
 type Point = { x: number; y: number };
@@ -34,6 +35,8 @@ export interface BoardCommandDeps extends MoveCommandDeps {
   repeat?: RepeatLayoutCommands;
   /** Trim Shape, and Extend Line or Arc: drawing tools, which stay on. */
   startTool(name: "trim" | "extend"): void;
+  /** Find by Properties, for the selection (not in the footprint editor). */
+  findSimilar?(): Promise<void>;
 }
 
 /** Menu entries of the board's commands are "cmd:<name>". */
@@ -83,7 +86,7 @@ const entry = (name: string, label: string, more: Partial<MenuEntry> = {}): Menu
 export interface CommandMenus {
   /** Move, and the other ways to move. */
   move: MenuItem[];
-  /** Copy with Reference: beside Copy. */
+  /** Copy with Reference, Copy as Text, and Match Properties: beside Copy. */
   copy: MenuItem[];
   /** Mirror and Swap: beside Rotate and Flip. */
   transform: MenuItem[];
@@ -102,11 +105,13 @@ export const COPY_WITH_REFERENCE = entry("copyWithReference", "Copy with Referen
 
 export class BoardCommands {
   readonly moves: MoveCommands;
+  private readonly match: MatchProperties;
   private readonly clipboard: TextClipboard;
 
   constructor(private readonly d: BoardCommandDeps) {
     this.clipboard = new TextClipboard((text) => d.status(text));
     this.moves = new MoveCommands(d);
+    this.match = new MatchProperties(d);
   }
 
   /** What the selection's menu has of these commands. */
@@ -138,7 +143,7 @@ export class BoardCommands {
     const layers = this.trackLayers();
     return {
       move: menu("move", "Move", "position", moves),
-      copy: this.d.tool.selection.length ? [COPY_WITH_REFERENCE, ...some([entry("copyAsText", "Copy as Text", { icon: "text" })])] : [],
+      copy: this.d.tool.selection.length ? [COPY_WITH_REFERENCE, ...some([entry("copyAsText", "Copy as Text", { icon: "text" }), entry("matchProperties", "Match Properties…", { icon: "matchProperties" })])] : [],
       transform: [
         ...mirror,
         ...some([entry("swap", "Swap Positions", { key: "Alt+S", icon: "swap" })]),
@@ -185,6 +190,7 @@ export class BoardCommands {
             [entry("selectUnconnected", "Unconnected Footprints", { key: "O" }), entry("selectSameSheet", "Items on the Same Schematic Sheet")],
           ),
           ...(repeat?.select ?? []),
+          ...(this.d.findSimilar ? [entry("selectSimilar", "Items with the Same Properties…", { icon: "equal" })] : []),
         ]),
         ...menu(
           "routing",
@@ -226,6 +232,8 @@ export class BoardCommands {
     else if (name === "breakTrack") await this.breakTrack();
     else if (name === "editCorners") this.d.editCorners();
     else if (name === "copyAsText") await this.copyAsText();
+    else if (name === "selectSimilar") await this.d.findSimilar?.();
+    else if (name === "matchProperties") await this.match.start();
     else if (name === "increment" || name === "decrement") await this.apply({ command: "increment", delta: name === "increment" ? 1 : -1 });
     else if (name === "trim" || name === "extend") this.d.startTool(name);
     else if (name === "convertToZone" || name === "convertToRuleArea") await this.zones(name === "convertToRuleArea");

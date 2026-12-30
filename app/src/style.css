@@ -5560,6 +5560,110 @@ body:has(.popup-menu:not([hidden])) .touch-bar {
   background: var(--accent-fill);
 }
 
+/* What several selected items are: a kind to keep, or to deselect */
+.kind-pill {
+  position: relative;
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg);
+}
+
+.kind-pill button {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 4px 2px 8px;
+  border: 0;
+  border-radius: 999px 0 0 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.kind-pill button + button {
+  padding: 2px 6px 2px 4px;
+  border-radius: 0 999px 999px 0;
+}
+
+.kind-pill button svg {
+  width: 10px;
+  height: 10px;
+}
+
+@media (hover: hover) {
+  .kind-pill button:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+}
+
+/* The ways to search the board; what the found items have in common with the selected ones */
+.find-pane {
+  position: relative;
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.like-list {
+  display: grid;
+  max-height: 45vh;
+  overflow-y: auto;
+}
+
+.like-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 2px;
+}
+
+.like-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.like-value.none {
+  color: var(--muted);
+}
+
+.like-how[aria-pressed="true"] {
+  background: var(--accent-fill);
+  color: #fff;
+}
+
+.rules-editor.expression-entry {
+  min-height: 0;
+  resize: vertical;
+}
+
+.expression-start {
+  display: grid;
+  gap: 2px;
+  justify-items: start;
+  text-align: left;
+  white-space: normal;
+}
+
+.expression-start span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.expression-start code {
+  overflow-wrap: anywhere;
+}
+
+.dlg-note.problem {
+  color: var(--danger);
+}
+
+.match-properties {
+  display: grid;
+  gap: 4px;
+}
+
 /* Find and Replace's options; the net navigator's nets and a net's items */
 .find-options {
   display: grid;

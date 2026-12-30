@@ -452,6 +452,24 @@ wxAny anyOf( BOARD_ITEM& aItem, PROPERTY_BASE& aProp, const json& aValue )
 }
 
 
+/// The property @a aName of @a aItem if the panel lists it, else nullptr
+PROPERTY_BASE* listed( BOARD_ITEM& aItem, const wxString& aName )
+{
+    PROPERTY_MANAGER& pm = PROPERTY_MANAGER::Instance();
+    PROPERTY_BASE*    prop = pm.GetProperty( &aItem, aName );
+    const BOARD*      board = aItem.GetBoard();
+    const bool        inLibrary = board && board->IsFootprintHolder();
+
+    if( !prop || !pm.IsAvailableFor( TYPE_HASH( aItem ), prop, &aItem ) || prop->IsHiddenFromPropertiesManager()
+        || ( inLibrary ? prop->IsHiddenFromLibraryEditors() : prop->IsHiddenFromDesignEditors() ) )
+    {
+        return nullptr;
+    }
+
+    return prop;
+}
+
+
 /// The property @a aName on every item, as extractValueAndWritability() reads it: false when one
 /// lacks it (or its choices differ)
 bool common( const std::vector<BOARD_ITEM*>& aItems, const wxString& aName, json& aOut )
@@ -464,15 +482,10 @@ bool common( const std::vector<BOARD_ITEM*>& aItems, const wxString& aName, json
 
     for( BOARD_ITEM* item : aItems )
     {
-        PROPERTY_BASE* prop = pm.GetProperty( item, aName );
-        const BOARD*   board = item->GetBoard();
-        const bool     inLibrary = board && board->IsFootprintHolder();
+        PROPERTY_BASE* prop = listed( *item, aName );
 
-        if( !prop || !pm.IsAvailableFor( TYPE_HASH( *item ), prop, item ) || prop->IsHiddenFromPropertiesManager()
-            || ( inLibrary ? prop->IsHiddenFromLibraryEditors() : prop->IsHiddenFromDesignEditors() ) )
-        {
+        if( !prop )
             return false;
-        }
 
         if( prop->IgnoreValue() )
             continue;
@@ -561,6 +574,101 @@ bool isKeyNameInUse( BOARD_ITEM* aFront, const wxString& aName )
 }
 
 } // namespace
+
+
+void SHAREDCOPPER::UpdatePropertyLists( const BOARD& aBoard )
+{
+    updateLists( aBoard );
+}
+
+
+bool SHAREDCOPPER::ItemPropertyValue( BOARD_ITEM& aItem, const wxString& aName, json& aValue )
+{
+    PROPERTY_BASE* prop = listed( aItem, aName );
+    std::string    type;
+    bool           optional = false;
+
+    return prop && !prop->IgnoreValue() && !prop->IsIndeterminate( &aItem )
+           && valueOf( aItem, *prop, aValue, type, optional );
+}
+
+
+wxString SHAREDCOPPER::ItemPropertyExpression( BOARD_ITEM& aItem, const wxString& aName, bool aSame )
+{
+    PROPERTY_BASE* prop = listed( aItem, aName );
+    std::string    type;
+    bool           optional = false;
+    json           value;
+    wxString       left, right;
+
+    if( !prop || !valueOf( aItem, *prop, value, type, optional ) || value.is_null() )
+        return wxEmptyString;
+
+    auto quoted = []( wxString aText )
+    {
+        aText.Replace( wxS( "'" ), wxS( "\\'" ) );
+        return wxS( "'" ) + aText + wxS( "'" );
+    };
+
+    // DIALOG_FIND_BY_PROPERTIES::generateExpressionFromProperties(): a property of the item's type, or a footprint's
+    // field. (Custom properties are no part of the rules' language)
+    if( PROPERTY_MANAGER::Instance().GetProperty( TYPE_HASH( aItem ), aName ) )
+    {
+        left = aName;
+        left.Replace( wxS( " " ), wxS( "_" ) );
+        // (the property is the net's code)
+        left = wxS( "A." ) + ( left == wxS( "Net" ) ? wxString( wxS( "NetName" ) ) : left );
+    }
+    else if( prop->Group() == FIELDS )
+    {
+        left = wxS( "A.getField(" ) + quoted( aName ) + wxS( ")" );
+    }
+    else
+    {
+        return wxEmptyString;
+    }
+
+    auto number = [&]( double aScale, const wxString& aUnit )
+    {
+        wxString text = wxString::FromCDouble( value.get<double>() / aScale, 6 );
+
+        while( text.EndsWith( wxS( "0" ) ) )
+            text.RemoveLast();
+
+        if( text.EndsWith( wxS( "." ) ) )
+            text.RemoveLast();
+
+        return text + aUnit;
+    };
+
+    // (KiCad's dialog writes "== true", which its evaluator doesn't know)
+    if( type == "bool" )
+        return value.get<bool>() == aSame ? left : wxS( "!" ) + left;
+
+    if( type == "enum" )
+    {
+        const wxPGChoices choices = choicesOf( aItem, *prop );
+        const int         index = choices.Index( value.get<int>() );
+
+        if( index == wxNOT_FOUND )
+            return wxEmptyString;
+
+        right = quoted( choices.GetLabel( index ) );
+    }
+    else if( type == "distance" )
+        right = number( pcbIUScale.IU_PER_MM, wxS( "mm" ) );
+    else if( type == "angle" )
+        // (all of its digits: an arc's angle is what its points make it)
+        right = wxString::FromUTF8( value.dump() ) + wxS( "deg" );
+    else if( type == "time" )
+        right = number( pcbIUScale.IU_PER_PS, wxS( "ps" ) );
+    else if( value.is_number() )
+        right = number( 1, wxEmptyString );
+    else
+        right = quoted( wxString::FromUTF8( value.get<std::string>() ) );
+
+    return left + ( aSame ? wxS( " == " ) : wxS( " != " ) ) + right;
+}
 
 
 std::string SHAREDCOPPER::BoardItemProperties( int aBoard, const std::string& aKiidsJson )

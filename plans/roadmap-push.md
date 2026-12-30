@@ -227,7 +227,12 @@ In increments, each its own commit. What is in them comes from reading the code 
 - **9c3, boards, the view:** flip the board view, layer presets and viewports, outline modes (`K`), and how zones are shown.
 - **9c4, boards, the rest:** stackup, characteristics, and drill tables, append a board, settings from another board, repeat layout, geographical reannotation, and the rest of the zone and teardrop tools. Also what M13 left: VRML and IDF export, bounding boxes, and missing model markers.
 
-Pin and gate swaps belong to the router's thread.
+- **9d1, boards, by properties:** Find by Properties and by expression, keep or deselect one kind of what is selected, and Match Properties.
+- **9d2, files between tools:** Compare with File (board, schematic), Specctra DSN export and SES import, Import Netlist, footprint association files (`.cmp`), and the footprint report (`.rpt`).
+- **9d3, libraries:** bulk edit symbol library links, compare a placed symbol or footprint with its library, and pinned libraries.
+- **9d4, small ones:** the ratsnest of the selected parts, Duplicate and Increment on boards, crosshair styles, customizable shortcuts, bus syntax help, and a symbol per variant.
+
+Pin and gate swaps belong to the router's thread. Not started without a yes, because they are larger or new surfaces: translations, customizable toolbars, example projects, and a graphical rule editor.
 
 ### Decisions in 9a
 
@@ -390,6 +395,21 @@ Pin and gate swaps belong to the router's thread.
 - [x] c, e: Gemini review. All 15 points taken
 - [ ] The gate (with 9c1's), merge
 
+### Decisions in 9d1
+
+- Find by Properties is two more ways to search in the Find panel, not a dialog: **Text**, **Properties**, **Expression**. KiCad's dialog has the same two behind tabs, and its list of properties is the same as in the Properties panel.
+- The count comes before the click: the button says how many items match while the search is being made. An expression with a function (other than `getField()`) is only checked while it is typed, since a function may look at the whole board for each item.
+- Filter Selected Items is no dialog either. The inspector counts each kind of what is selected; a click keeps only that kind, and its `×` deselects it. The same for locked items.
+- Match Properties is a tool that stays on, with KiCad's own catalog of what may go where (`tools/match_properties.h`). Each click, and each box, is one undo step. What is copied is the browser's choice, as it is a preference in pcbnew.
+- A property that expressions have no form for is left out when a search becomes an expression, and the panel says which. These are numbers without a unit, optional overrides, custom properties, and yes/no values that some of the items don't have.
+
+### Steps in 9d1
+
+- [x] Core (`properties_tools`), page, guide, a core test (`find-properties-smoke`: every property of every kind of item, and the expression each search makes, on whole boards), a browser test (`find-properties`), gate steps
+- [x] The Properties panel lists the choices again (see Findings); `item-properties` I15
+- [ ] Gemini review
+- [ ] The gate, merge
+
 ## P6: project lifecycle
 
 ### Decisions
@@ -509,6 +529,8 @@ Pin and gate swaps belong to the router's thread.
 - KiCad's canvas keeps the middle of the view when its size changes. Moving the view for a panel that opens does it twice.
 - **Undoing Group with the group selected left its members marked as selected**, hidden and impossible to select. It is on the site today; fixed on this branch (`SelectionReleaseGroup` when an edit removes a group).
 - **Looking up an id that isn't on the board scans all of it**, so an edit that adds many items took their number times the board's size: on a large board, Repeat Layout took 5.9 s and applying it on another copy 14.6 s. With `ITEM_LOOKUP_SCOPE` (KiCad patch 0186) it is about 1 s and 0.3 s. Every large edit and undo gains.
+- **Properties with choices were shown as plain text** (layer, net, pad shape, footprint type, font: the live site has it, too). KiCad keeps two lists: `GetChoices( item )` for a property whose choices depend on the item, and `Choices()` for all others. Ours asked only for the first, so a net was a number to type. No test had looked at one. Fixed with 9d1; agents' `set_properties` takes a layer or a net by its name now, as its description says.
+- KiCad's Find by Properties makes expressions that its evaluator refuses (`A.Locked == true`: `Unrecognized item 'true'`), and a length such as `1.001mm` never equals a property (patch 0202).
 - KiCad's own bugs found in 9c4, fixed by patches and listed in `docs/upstream/README.md`: the IDF export's user origin in the wrong unit (0188), Update Linked Layouts losing the link (0190), IDF files' month one too low (0191).
 - The gate's `library-tables` and `project-sync` failures were the checks' own: a design block may be older than the project, and Update PCB has had eight switches since M12 e.
 - The first whole-branch gate (`all1`, on `b0899f3a`, so M12 e/f, M13, M14, M17, M16, 9a, and 9b) found gaps in the checks themselves: `convert` compared schematics byte for byte, though KiCad's importers order them by memory address (now `canon-project.py`); its DipTrace sample loses connections in KiCad's importer (`ISSUES.md`); `import-graphics` has the same order question in one DXF; the board setup oracle didn't know the page settings piece; `library-tables` expected design block libraries in the wrong order.

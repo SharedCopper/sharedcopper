@@ -345,6 +345,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   let contextMenu!: BoardContextMenu;
   let zoneSelectedHook: (kiid: string | null) => Promise<void> = async () => {};
   let zoneManagerSelection = () => {};
+  let findSelection = () => {};
   let inspectReport: InspectReportPanel | null = null;
 
   const tool = new SelectMoveTool(page.client, view, session, page.stage, {
@@ -355,6 +356,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       page.onBoardSelection?.(items);
       inspectReport?.selected(kiids);
       zoneManagerSelection();
+      findSelection();
       pointer?.refresh();
     },
     onDescribe: (text) => ($("pick").textContent = text),
@@ -1514,6 +1516,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     activeLayer: () => drawing.state.layer ?? route.activeLayer,
     routeSelected: (otherEnd) => routeSelection(otherEnd ? "otherEnd" : "route"),
     startTool: (name) => startDrawing(name),
+    findSimilar: () => findPanel.open("properties"),
     editCorners: () => void itemProperties.editCorners(),
     dialogs: new BoardCommandDialogs({
       zoneDialog,
@@ -1825,8 +1828,20 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   const findPanel = new BoardFindPanel(page.client, session, findHost, {
     centre: centreOn,
     selected: (s) => tool.adopt(s),
+    selection: () => tool.selection,
+    selectionName: () => {
+      const [item, more] = tool.selectedItems;
+      return more ? `these ${tool.selectedItems.length}` : (item?.reference || `this ${item?.type.toLowerCase() ?? "item"}`);
+    },
+    fit: async ([x, y, w, h]) => {
+      const r = page.stage.getBoundingClientRect();
+      // (a small item is not shown larger than it takes to see it among its neighbors)
+      const nmPerCss = Math.max((w * 1.2) / r.width, (h * 1.2) / r.height, 1e4);
+      await view.setViewport(x + w / 2 - (r.width / 2) * nmPerCss, y + h / 2 - (r.height / 2) * nmPerCss, nmPerCss);
+    },
     onMessage: page.status,
   });
+  findSelection = () => findPanel.selectionChanged();
   const zonesHost = document.createElement("section");
   zonesHost.id = "zone-manager";
   zonesHost.className = "panel-card sch-panel zone-manager";

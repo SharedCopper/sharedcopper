@@ -12,6 +12,12 @@
 
 #include <string>
 
+#include <nlohmann/json_fwd.hpp>
+
+class BOARD;
+class BOARD_ITEM;
+class wxString;
+
 namespace SHAREDCOPPER
 {
 /// {"ok", "description", "count", "properties": [{"name", "group", "type": "string"|"bool"|"int"|
@@ -32,6 +38,18 @@ std::string BoardSetItemProperties( int aBoard, const std::string& aJson );
 /// "removeCustomProperty" | "rename" (with "newName"), "name"}: {"ok", "ops"}. A new name must not be
 /// one of the first item's properties.
 std::string BoardItemPropertyKey( int aBoard, const std::string& aJson );
+
+// For properties_tools.cpp:
+
+/// PCB_PROPERTIES_PANEL::updateLists(): before values are read, the layer and net choices of this board.
+void UpdatePropertyLists( const BOARD& aBoard );
+
+/// The value of one property of an item, as BoardItemProperties() has it; false when the panel doesn't list it.
+bool ItemPropertyValue( BOARD_ITEM& aItem, const wxString& aName, nlohmann::json& aValue );
+
+/// "The same @a aName as this item", or another one, as a design rule's condition writes it ("A.Width == 0.2mm"); "" when
+/// there is no way to. The evaluator may still not take it: it has no numbers without a unit.
+wxString ItemPropertyExpression( BOARD_ITEM& aItem, const wxString& aName, bool aSame );
 } // namespace SHAREDCOPPER
 
 #endif

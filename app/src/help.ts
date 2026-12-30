@@ -31,6 +31,7 @@ export const HELP = {
   "preview-page": "drawing-sheets#try-it-on-another-page",
   drc: "board-editor#design-rule-check-drc",
   boardFind: "board-editor#find",
+  matchProperties: "board-editor#match-properties",
   netInspector: "board-editor#net-inspector",
   zones: "board-editor#zone-properties",
   zoneManager: "board-editor#zone-manager",

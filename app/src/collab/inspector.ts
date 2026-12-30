@@ -7,7 +7,9 @@
 
 import type { CoreClient } from "../client";
 import type { DecouplingLink, FootprintDetails, ItemInfo } from "../protocol";
-import { tooltipsOf } from "../tooltip";
+import { icon } from "../icons";
+import { h } from "../pages/ui";
+import { attachTooltip, tooltipsOf } from "../tooltip";
 import { DECOUPLES_FIELD, NEAR_FIELD } from "./placement-links-dialog";
 import { onRotationAngle, rotationAngle } from "./rotation";
 import type { CollabSession } from "./session";
@@ -403,21 +405,36 @@ export class PropertiesInspector {
 
   private renderMulti(items: ItemInfo[]) {
     $("multi-props-title").textContent = `${items.length} items selected`;
-    const counts = new Map<string, number>();
-    for (const i of items) counts.set(i.type, (counts.get(i.type) ?? 0) + 1);
-    const breakdown = $("multi-props-breakdown");
-    breakdown.replaceChildren(
-      ...[...counts.entries()].map(([type, n]) => {
-        const s = document.createElement("span");
-        s.className = "meta-pill";
-        s.textContent = `${n} ${type}${n === 1 ? "" : "s"}`;
-        return s;
-      }),
-    );
+    this.renderKinds(items);
     const fps = items.filter((i) => i.class === "FOOTPRINT");
     const changeBtn = $<HTMLButtonElement>("multi-change-fp");
     changeBtn.hidden = fps.length === 0;
     changeBtn.textContent = `Change ${fps.length} footprint${fps.length === 1 ? "" : "s"}…`;
+  }
+
+  /** pcbnew's Filter Selected Items, without its dialog: each kind of item (and the locked ones) can be kept, or left out. */
+  private renderKinds(items: ItemInfo[]) {
+    const kinds = new Map<string, ItemInfo[]>();
+    for (const i of items) kinds.set(i.type, [...(kinds.get(i.type) ?? []), i]);
+    const locked = items.filter((i) => i.locked);
+    const pills: [string, ItemInfo[]][] = [
+      ...[...kinds].map(([type, of]): [string, ItemInfo[]] => [`${of.length} ${type}${of.length === 1 ? "" : "s"}`, of]),
+      ...(locked.length ? [[`${locked.length} locked`, locked] as [string, ItemInfo[]]] : []),
+    ];
+    const breakdown = $("multi-props-breakdown");
+    // (each pill's tooltips are in it)
+    breakdown.replaceChildren(
+      ...pills.map(([label, of]) => {
+        if (of.length === items.length) return h("span", { className: "meta-pill", text: label });
+        const select = (keep: ItemInfo[]) => void this.deps.tool.select(keep.map((i) => i.kiid));
+        const only = h("button", { type: "button", onclick: () => select(of), text: label });
+        const without = h("button", { type: "button", "aria-label": `Deselect ${label}`, onclick: () => select(items.filter((i) => !of.includes(i))) }, icon("close"));
+        const pill = h("span", { className: "kind-pill", role: "group", "aria-label": label }, only, without);
+        attachTooltip(only, "Keep only these selected", pill);
+        attachTooltip(without, "Deselect these", pill);
+        return pill;
+      }),
+    );
   }
 
   /** The layer's colour dot and name (a zone on several layers: each of them). */

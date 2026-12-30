@@ -1,0 +1,62 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Wed, 30 Dec 2026 12:55:04 -0800
+Subject: [PATCH] pcbnew: lengths in rule expressions are whole internal units
+
+What a decimal fraction gives may be a little off: 1.001mm is 1000999.9999999999,
+so A.Width == 1.001mm was never true. Lengths and delays are rounded now.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ pcbnew/pcbexpr_evaluator.cpp              | 14 +++++++++-----
+ qa/tests/pcbnew/test_libeval_compiler.cpp |  2 ++
+ 2 files changed, 11 insertions(+), 5 deletions(-)
+
+diff --git a/pcbnew/pcbexpr_evaluator.cpp b/pcbnew/pcbexpr_evaluator.cpp
+index 220ce9961144a806bfe578e80a07ed4feae2ccd7..657cb46768cc604058e314441eb49662e480ea4a 100644
+--- a/pcbnew/pcbexpr_evaluator.cpp
++++ b/pcbnew/pcbexpr_evaluator.cpp
+@@ -19,6 +19,7 @@
+ 
+ #include <inspectable_impl.h>
+ 
++#include <cmath>
+ #include <cstdio>
+ #include <memory>
+ #include <mutex>
+@@ -884,14 +885,17 @@ double PCBEXPR_UNIT_RESOLVER::Convert( const wxString& aString, int unitId ) con
+ {
+     double v = wxAtof( aString );
+ 
++    // Lengths and delays on a board are whole numbers of internal units, and what a decimal fraction gives may be a
++    // little off (1.001mm is 1000999.9999999999): it would never equal the property it is compared with.
++
+     switch( unitId )
+     {
+-    case 0: return EDA_UNIT_UTILS::UI::DoubleValueFromString( pcbIUScale, EDA_UNITS::MILS, aString );
+-    case 1: return EDA_UNIT_UTILS::UI::DoubleValueFromString( pcbIUScale, EDA_UNITS::MM, aString );
+-    case 2: return EDA_UNIT_UTILS::UI::DoubleValueFromString( pcbIUScale, EDA_UNITS::INCH, aString );
++    case 0: return std::round( EDA_UNIT_UTILS::UI::DoubleValueFromString( pcbIUScale, EDA_UNITS::MILS, aString ) );
++    case 1: return std::round( EDA_UNIT_UTILS::UI::DoubleValueFromString( pcbIUScale, EDA_UNITS::MM, aString ) );
++    case 2: return std::round( EDA_UNIT_UTILS::UI::DoubleValueFromString( pcbIUScale, EDA_UNITS::INCH, aString ) );
+     case 3: return v;
+-    case 4: return EDA_UNIT_UTILS::UI::DoubleValueFromString( pcbIUScale, EDA_UNITS::FS, aString );
+-    case 5: return EDA_UNIT_UTILS::UI::DoubleValueFromString( pcbIUScale, EDA_UNITS::PS, aString );
++    case 4: return std::round( EDA_UNIT_UTILS::UI::DoubleValueFromString( pcbIUScale, EDA_UNITS::FS, aString ) );
++    case 5: return std::round( EDA_UNIT_UTILS::UI::DoubleValueFromString( pcbIUScale, EDA_UNITS::PS, aString ) );
+     default: return v;
+     }
+ };
+diff --git a/qa/tests/pcbnew/test_libeval_compiler.cpp b/qa/tests/pcbnew/test_libeval_compiler.cpp
+index fce28bdd14e16540c450187e59cb8ec56ca7cb4f..acf3109c01d3dc38b3df0d19ce422bcae457e651 100644
+--- a/qa/tests/pcbnew/test_libeval_compiler.cpp
++++ b/qa/tests/pcbnew/test_libeval_compiler.cpp
+@@ -158,6 +158,8 @@ BOOST_AUTO_TEST_CASE( SimpleExpressions )
+     test( "1.5",                       VAL( 1.5 ) );
+     test( "1,5",                       VAL( 1.5 ) );
+     test( "1mm",                       VAL( 1e6 ) );
++    test( "1.001mm",                   VAL( 1001000 ) );
++    test( "1.001mm == 1.001mm + 0mm",  VAL( 1.0 ) );
+ 
+     // Any White-space is OK
+     test( "   1 +     2    ",          VAL( 3 ) );

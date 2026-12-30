@@ -25,7 +25,7 @@ namespace SHAREDCOPPER
 {
 /// Which commands fit what is selected, by the conditions of KiCad's menus: {"ok", "commands": [names]}: the names
 /// of BoardCommand(), of SelectionCommand() (selection.h), and "mirror", "breakTrack", "routeSelected", "deleteFull",
-/// "convertToZone", and "convertToRuleArea".
+/// "convertToZone", "convertToRuleArea", and "matchProperties" (properties_tools.h).
 std::string BoardCommandState( int aBoard );
 
 /// Run one: {"command", "items": [KIIDs, as SelectionForAction() gives them], values}. Lengths are in nm.

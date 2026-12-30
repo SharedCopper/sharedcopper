@@ -77,6 +77,10 @@ Bugs a desktop user can hit, fixable on their own with no web code.
   `--user-origin-x 100` moves the board by 0.0001 mm. The dialog's own origin comes out wrong in mils, and is a million
   times too far once it has been saved in the project.
 - **0191** The date in the headers of IDF files is a month early (January is month 0).
+- **0202** A design rule's `A.Width == 1.001mm` is never true: the literal comes out as 1000999.9999999999 internal units.
+  About 3 in 100 lengths in whole micrometers are off like this. The patch rounds lengths and delays to whole units.
+  (With a check in `test_libeval_compiler.cpp`.) Beside it, not in the patch: the expressions that Find by Properties
+  makes of its own list say `A.Locked == true`, which the evaluator refuses (`Unrecognized item 'true'`).
 - **0192** `VisibilityLayerFromRenderLayer()`, `VisibilityLayerToString()` and `RenderLayerFromVisbilityString()`, the names
   of a layer preset's objects, aren't exported from kicommon, so only code inside it can call them.
 - **0193** How near an item has to be to a click, 5 pixels, is a constant in four places, and counts the screen's own

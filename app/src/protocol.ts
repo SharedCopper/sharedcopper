@@ -2990,6 +2990,23 @@ export interface BoardProperties {
   /** The groups with an add button: "Fields" (footprints), "Custom Properties" (always). */
   add?: string[];
 }
+/** Find by Properties (core-harness/src/properties_tools.h): items like others, or those an expression is true for. */
+export type PropertySearchRequest = ({ like: string[]; same?: string[]; different?: string[] } | { query: string; /** Only read it. */ check?: boolean }) & { select?: boolean; add?: boolean };
+export type PropertySearchResult = Partial<SelectionResult> & {
+  ok: boolean;
+  /** How many match, and where they are. */
+  count?: number;
+  bbox?: [number, number, number, number];
+  /** The search as an expression, and the properties one can't have. */
+  query?: string;
+  skipped?: string[];
+};
+/** What Match Properties can copy from an item. */
+export interface MatchProperty {
+  key: string;
+  label: string;
+  default: boolean;
+}
 /** The Properties panel's keys (item_properties.h BoardItemPropertyKey). */
 export type PropertyKeyAction = "addField" | "addCustomProperty" | "removeField" | "removeCustomProperty" | "rename";
 /** Edit Text and Graphics Properties (core-harness/src/global_edit.h): lengths in nm, layers by id. */
@@ -4207,6 +4224,9 @@ export interface Requests extends GerberRequests {
   "sharedcopper.pcbdrc.v1.SaveReport": [{ format: "text" | "json" }, { ok: boolean; text?: string; error?: string }];
   "sharedcopper.pcbfind.v1.Find": [PcbFindOptions, { ok: boolean; error?: string; hits: PcbFindHit[] }];
   "sharedcopper.pcbfind.v1.Show": [{ kiid?: string; net?: string | string[] }, PcbFindShown];
+  "sharedcopper.pcbfind.v1.ByProperties": [PropertySearchRequest, PropertySearchResult];
+  /** What can follow "A." in an expression. */
+  "sharedcopper.pcbfind.v1.Names": [Record<string, never>, { ok: boolean; properties: string[]; functions: string[] }];
   "sharedcopper.pcbnets.v1.List": [Record<string, never>, { ok: boolean; error?: string; copperLayers: number; nets: PcbNetRow[] }];
   "sharedcopper.pcbnets.v1.Rename": [{ net: string; name: string }, EditResult & { name?: string }];
   "sharedcopper.pcbnets.v1.Delete": [{ net: string }, EditResult & { items?: number }];
@@ -4334,6 +4354,9 @@ export interface Requests extends GerberRequests {
   /** pcbnew's Copy as Text: what the items say, a line for each. */
   "sharedcopper.edit.v1.ItemsText": [{ kiids: string[] }, { ok: boolean; error?: string; text: string }];
   /** Which commands fit the selection: BoardCommandName's, SelectionCommand's, and the menus' others. */
+  "sharedcopper.edit.v1.MatchInfo": [{ kiid: string }, { ok: boolean; error?: string; kind: string; properties: MatchProperty[] }];
+  "sharedcopper.edit.v1.MatchTargets": [{ source: string } & ({ x: number; y: number } | { from: [number, number]; to: [number, number] }), { ok: boolean; items?: string[]; text?: string }];
+  "sharedcopper.edit.v1.MatchApply": [{ source: string; targets: string[]; keys: string[] }, EditResult & { changed?: number; message?: string }];
   "sharedcopper.edit.v1.CommandState": [Record<string, never>, { ok: boolean; error?: string; commands?: string[] }];
   "sharedcopper.edit.v1.Command": [BoardCommandRequest, BoardCommandResult];
   /** pcbnew's Toggle Lock, Lock and Unlock (BOARD_EDITOR_CONTROL::modifyLockSelected): one commit. Toggle
