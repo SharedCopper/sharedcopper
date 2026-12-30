@@ -42,9 +42,18 @@ const shot = (p, name) => p.page.screenshot({ path: join(out, `${name}.png`) });
 
 // ---- Fingers
 const cdp = new WeakMap();
+/** A gesture's own time, in seconds, which only wait() moves on: a slow browser takes the events later than the fingers made them. */
+const clock = new WeakMap();
 async function send(p, type, points) {
+  if (type === "touchStart" && !clock.has(p.page)) clock.set(p.page, Date.now() / 1000);
   if (!cdp.has(p.page)) cdp.set(p.page, await p.page.context().newCDPSession(p.page));
-  await cdp.get(p.page).send("Input.dispatchTouchEvent", { type, touchPoints: points.map((t, id) => ({ x: t.x, y: t.y, id: t.id ?? id })) });
+  await cdp.get(p.page).send("Input.dispatchTouchEvent", { type, touchPoints: points.map((t, id) => ({ x: t.x, y: t.y, id: t.id ?? id })), timestamp: clock.get(p.page) });
+  if (type === "touchCancel" || (type === "touchEnd" && !points.length)) clock.delete(p.page);
+}
+/** Time goes by in a gesture. */
+async function wait(p, ms) {
+  clock.set(p.page, clock.get(p.page) + ms / 1000);
+  await sleep(ms);
 }
 const down = (p, ...points) => send(p, "touchStart", points);
 const move = (p, ...points) => send(p, "touchMove", points);
@@ -61,9 +70,9 @@ const between = (a, b, f) => ({ x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) *
 async function glideless(p, a, b, { steps = 6, pause = 150 } = {}) {
   for (let i = 1; i <= steps; i++) {
     await move(p, between(a, b, i / steps));
-    await sleep(16);
+    await wait(p, 16);
   }
-  await sleep(pause);
+  await wait(p, pause);
 }
 async function drag(p, a, b, o) {
   await down(p, a);
@@ -133,7 +142,7 @@ try {
       await down(p, middle);
       for (let i = 1; i <= 5; i++) {
         await move(p, off(middle, -14 * i, 0));
-        await sleep(12);
+        await wait(p, 12);
       }
       await up(p);
       const lifted = await place(part);
@@ -163,18 +172,23 @@ try {
       await down(p, a, b);
       for (let i = 1; i <= 8; i++) {
         await move(p, off(a, -5 * i, 0), off(b, 5 * i, 0));
-        await sleep(16);
+        await wait(p, 16);
       }
       const k1 = await C(() => window.sharedcopper.collab.view.cssPerNm());
       const same = await place(part);
       // Both down, then one is lifted and the other goes on
-      for (let i = 1; i <= 5; i++) await move(p, off(a, -40, 8 * i), off(b, 40, 8 * i));
-      await sleep(60);
+      for (let i = 1; i <= 5; i++) {
+        await wait(p, 16);
+        await move(p, off(a, -40, 8 * i), off(b, 40, 8 * i));
+      }
+      await wait(p, 60);
       const lower = await place(part);
       await up(p, { ...off(b, 40, 40), id: 1 });
+      await wait(p, 16);
       await move(p, off(a, -40, 60));
+      await wait(p, 16);
       await move(p, off(a, -40, 80));
-      await sleep(150);
+      await wait(p, 150);
       await up(p);
       const last = await place(part);
       step("F2 two fingers zoom and move the view, and one goes on moving it", {
@@ -249,8 +263,8 @@ try {
       await select([]);
       const at = await place(part);
       await down(p, at);
-      await sleep(HOLD);
-      const ring = await mark(p, "#stage");
+      await wait(p, HOLD);
+      const ring = await until(() => mark(p, "#stage"), 5000);
       await shot(p, "f5-held");
       await up(p);
       const menu = await p.page.getByRole("menuitem", { name: "Flip to Other Side" }).waitFor({ timeout: 5000 }).then(() => true, () => false);
@@ -260,7 +274,7 @@ try {
       await select([]);
       const from = off(at, -90, -90);
       await down(p, from);
-      await sleep(HOLD);
+      await wait(p, HOLD);
       await glideless(p, from, off(at, 90, 90));
       await shot(p, "f5-box");
       const during = await place(part);
@@ -284,11 +298,15 @@ try {
       const [s0, w0, at] = [await seq(), await where(part.kiid), await place(part)];
       // A second finger right away: both were for the view
       await down(p, at);
+      await wait(p, 16);
       await move(p, off(at, 14, 0));
+      await wait(p, 16);
       await move(p, off(at, 24, 0));
+      await wait(p, 16);
       await down(p, off(at, 24, 0), off(at, 24, 90));
+      await wait(p, 16);
       await move(p, off(at, 24, 20), off(at, 24, 110));
-      await sleep(50);
+      await wait(p, 50);
       await up(p);
       await selection();
       await sleep(200);
@@ -303,10 +321,12 @@ try {
       await down(p, off(at2, 60, 0), off(at2, 60, 100));
       for (let i = 1; i <= 5; i++) {
         await move(p, off(at2, 60, 0), off(at2, 60, 100 + 20 * i));
-        await sleep(16);
+        await wait(p, 16);
       }
-      const k1 = await C(() => window.sharedcopper.collab.view.cssPerNm());
-      await sleep(60);
+      const scale = () => C(() => window.sharedcopper.collab.view.cssPerNm());
+      await until(async () => (await scale()) / k0 > 1.95, 5000);
+      const k1 = await scale();
+      await wait(p, 60);
       await up(p);
       await selection();
       const [s1, end] = [await seq(), await place(await where(part.kiid))];
@@ -399,7 +419,7 @@ try {
       // A finger that stays on a button sees its name, and doesn't press it
       const rotate = await p.page.locator('#stage .touch-bar button[aria-label="Rotate"]').boundingBox();
       await send(p, "touchStart", [{ x: rotate.x + rotate.width / 2, y: rotate.y + rotate.height / 2 }]);
-      await sleep(700);
+      await wait(p, 700);
       const held = await p.page.locator("#stage .tooltip:visible").allTextContents();
       await shot(p, "e1-name");
       await up(p);
@@ -460,7 +480,7 @@ try {
       const [pa, pb] = [await place(a), await place(b)];
       const from = { x: Math.min(pa.x, pb.x) - 40, y: Math.min(pa.y, pb.y) - 40 };
       await down(p, from);
-      await sleep(HOLD);
+      await wait(p, HOLD);
       await glideless(p, from, { x: Math.max(pa.x, pb.x) + 40, y: Math.max(pa.y, pb.y) + 40 });
       await up(p);
       await until(async () => (await selection()).length > one.length, 5000);
@@ -646,7 +666,7 @@ try {
     await zoom();
     const from = off(at, -110, -110);
     await down(p, from);
-    await sleep(HOLD);
+    await wait(p, HOLD);
     await glideless(p, from, off(at, 110, 110));
     await shot(p, "g1-box");
     await up(p);
@@ -732,7 +752,7 @@ try {
     const a = { x: Math.min(t.x, o.x) - 30, y: Math.min(t.y, o.y) - 20 };
     const b = { x: Math.max(t.x, o.x) + 30, y: Math.max(t.y, o.y) + 20 };
     await down(p, a);
-    await sleep(HOLD);
+    await wait(p, HOLD);
     await glideless(p, a, b);
     await shot(p, "g2-box");
     await up(p);

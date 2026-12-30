@@ -147,7 +147,7 @@ export class TouchGestures {
     this.still();
     this.fingers.set(e.pointerId, spot(e));
     if (this.fingers.size === 1) {
-      const p: Press = { id: e.pointerId, from: spot(e), at: spot(e), e, state: "down", began: performance.now(), stops };
+      const p: Press = { id: e.pointerId, from: spot(e), at: spot(e), e, state: "down", began: e.timeStamp, stops };
       this.press = p;
       this.timer = setTimeout(() => {
         if (this.press !== p || p.state !== "down") return;
@@ -161,7 +161,7 @@ export class TouchGestures {
     const p = this.press;
     this.unhold();
     if (!p) return;
-    if ((p.state === "taken" || p.state === "asking") && performance.now() - p.began > PINCH_MS) return;
+    if ((p.state === "taken" || p.state === "asking") && e.timeStamp - p.began > PINCH_MS) return;
     if (p.state === "taken") this.target.cancel(p.e);
     p.state = "over";
     this.show(null);
@@ -192,7 +192,9 @@ export class TouchGestures {
     p.at = spot(e);
     p.e = e;
     if (p.state === "down" || p.state === "held") {
-      if (distance(p.from, p.at) > TAP_PX) this.begin(p, p.state === "held");
+      // (Held or not by when the finger moved: a busy page hears of it later, and its timer may be late too)
+      const moved = [...(e.getCoalescedEvents?.() ?? []), e].find((at) => distance(p.from, at) > TAP_PX);
+      if (moved) this.begin(p, moved.timeStamp - p.began >= HOLD_MS);
     } else if (p.state === "pan") this.panBy(e.clientX - was.clientX, e.clientY - was.clientY, e.timeStamp);
     else if (p.state === "aim") this.aimAt(p);
     else if (p.state === "taken") this.target.move(p.at, e);
@@ -210,7 +212,7 @@ export class TouchGestures {
       }
       if (this.fingers.size === 1 && (!this.press || this.press.state === "over")) {
         const [[id, at]] = this.fingers;
-        this.press = { id, from: at, at, e, state: "pan", began: performance.now(), stops: false };
+        this.press = { id, from: at, at, e, state: "pan", began: e.timeStamp, stops: false };
         this.trail = [];
       }
       return;
@@ -239,7 +241,7 @@ export class TouchGestures {
   private begin(p: Press, held: boolean) {
     this.unhold();
     this.show(null);
-    p.began = performance.now();
+    p.began = p.e.timeStamp;
     const what = this.target.drag();
     if (what === "aim") {
       p.state = "aim";
@@ -278,8 +280,10 @@ export class TouchGestures {
   private finish(p: Press, e: PointerEvent) {
     this.unhold();
     this.show(null);
-    if (p.state === "down") p.stops || this.tap(p, e);
-    else if (p.state === "held") this.target.menu(p.from, e);
+    if (p.state === "down" || p.state === "held") {
+      if (e.timeStamp - p.began >= HOLD_MS) this.target.menu(p.from, e);
+      else if (!p.stops) this.tap(p, e);
+    }
     else if (p.state === "aim") this.target.tap(this.above(p), e);
     else if (p.state === "taken") this.target.end(p.at, e);
     else if (p.state === "asking") p.lifted = e;
