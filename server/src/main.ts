@@ -318,6 +318,7 @@ const coreOptions = {
   fontsDir: cfg.fontsDir ? resolve(cfg.fontsDir) : undefined,
   threads: cfg.threads,
   fplibDir: cfg.fplibDir ? resolve(cfg.fplibDir) : undefined,
+  symlibDir: cfg.symlibDir ? resolve(cfg.symlibDir) : undefined,
 };
 const templates = cfg.templatesDir ? new Templates(resolve(cfg.templatesDir)) : null;
 const appDir = cfg.appDir ? resolve(cfg.appDir) : undefined;
@@ -451,13 +452,15 @@ if (db) {
     }),
   });
   openOwnedLibraries({ user: user.docs, org: org.docs });
-  if (store)
-    store.orgFootprints = async (board) => {
-      const at = await sharedOrgOf(board);
-      if (!at) return {};
-      const files = (await org.files.files(at)).filter((f) => f.path === "fp-lib-table" || f.path.endsWith(".kicad_mod"));
-      return Object.fromEntries(await Promise.all(files.map(async (f) => [f.path, await org.files.data(at, f)] as const)));
-    };
+  /** The files that @a want takes of the libraries of the organization that a document is in. */
+  const orgFiles = (want: RegExp) => async (doc: string) => {
+    const at = await sharedOrgOf(doc);
+    if (!at) return {};
+    const files = (await org.files.files(at)).filter((f) => want.test(f.path));
+    return Object.fromEntries(await Promise.all(files.map(async (f) => [f.path, await org.files.data(at, f)] as const)));
+  };
+  if (store) store.orgFootprints = orgFiles(/^fp-lib-table$|\.kicad_mod$/);
+  if (projects) projects.orgLibraries = orgFiles(/^(fp|sym)-lib-table$|\.kicad_(mod|sym)$/);
   host.onChange((doc) => {
     const repo = docRepoId(doc);
     if (repo) q.storageChanged(repo);

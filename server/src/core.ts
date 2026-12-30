@@ -99,7 +99,8 @@ export interface KiCadCore {
   projectFileSplitRules(projectFile: string): string;
   projectFileWithRules(projectFile: string, rules: string): string;
   /** eeschema's ERC on the schematic now (core-harness/src/sch_erc.h): the report JSON. */
-  schErcRun(sch: number): string;
+  schErcLibraryNeeds(sch: number, symbolRoot: string, footprintRoot: string): string;
+  schErcRun(sch: number, optsJson: string): string;
   /** kicad-cli's `sch export bom` (its options) and `sch export python-bom` (core-harness/src/sch_fields_table.h). */
   schBomJob(sch: number, optionsJson: string): string;
   schBomXml(sch: number): string;
@@ -182,6 +183,8 @@ export interface CoreOptions {
   /** KiCad's footprint libraries as scripts/fplib/ bundles them, optional: a job worker's DRC compares footprints with
    *  them. */
   fplibDir?: string;
+  /** Its symbol libraries as scripts/symlib/ bundles them, optional: ERC compares symbols with them. */
+  symlibDir?: string;
   /** Which build: kicad-web-core (the browsers'), or kicad-web-core-mcad (the same with OCCT and the 3D model
    *  exports: the job worker's). */
   build?: "kicad-web-core" | "kicad-web-core-mcad";

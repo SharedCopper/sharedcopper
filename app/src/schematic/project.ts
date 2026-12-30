@@ -16,7 +16,7 @@ import { CollabSession } from "../collab/session";
 import { keepEdits } from "../collab/unsent";
 import { followViewOnly } from "../collab/view-only";
 import { colorFor } from "../collab/identity";
-import type { CanvasTheme, DesignBlockRef, ItemInfo, LibraryKind, Renderer, SchAnnotateOptions, SchLink, SheetInfo, TableKind } from "../protocol";
+import type { CanvasTheme, DesignBlockRef, ItemInfo, LibraryKind, LibraryNeed, Renderer, SchAnnotateOptions, SchLink, SheetInfo, TableKind } from "../protocol";
 import type { BoardView, RendererInfo } from "../view";
 import type { ThemeController } from "../theme";
 import type { ViewMode, Views } from "../views";
@@ -422,6 +422,14 @@ export async function openProject(opts: {
     goTo: async (v) => {
       if (v.sheet && pane.sheet(v.sheet) && pane.current?.path !== v.sheet) await pane.showSheet(v.sheet);
       await pane.setViewport({ cx: v.x, cy: v.y, nmPerCssPixel: 12700 });
+    },
+    libraries: async () => {
+      await libraries.ready();
+      const { symbols: parts = [], footprints = [] } = await client.request("sharedcopper.scherc.v1.Libraries", {});
+      // One the server doesn't have stays missing: ERC reports its parts
+      const fetched = (list: LibraryNeed[], from: SymbolLibrary | FootprintLibrary) =>
+        list.filter((l) => l.official && !l.available).map((l) => from.fetch(l.official!).catch(() => undefined));
+      await Promise.all([...fetched(parts, symbols), ...fetched(footprints, footprintLibrary)]);
     },
     onMessage: opts.status,
   });

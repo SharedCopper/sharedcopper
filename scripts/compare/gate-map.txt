@@ -76,6 +76,7 @@ app/test/{name}.mjs -> {name}
 core-harness/test/{name}-smoke.mjs -> {name}
 server/test/jobs-test.ts -> jobs
 server/test/drc-libraries-test.ts -> drc
+server/test/erc-libraries-test.ts -> drc
 server/test/owned-libs-test.ts -> library-tables
 server/src/owned-libs.ts -> library-tables library-editor footprint-editor org-libraries
 server/test/library-docs-test.ts -> library-editor
@@ -167,7 +168,7 @@ core-harness/src/constraint_steps.* -> constraints
 core-harness/src/pcb_exports_3d.cpp -> view3d pcb-exports @corpus
 core-harness/src/pcb_exports*.cpp -> pcb-exports @corpus
 core-harness/src/cvpcb.cpp -> cvpcb
-core-harness/src/lib_tables.* -> library-tables cvpcb project-sync sch-symbols exchange library-loop org-libraries
+core-harness/src/lib_tables.* -> drc checks library-tables cvpcb project-sync sch-symbols exchange library-loop org-libraries
 core-harness/src/design_blocks.* -> library-tables design-blocks
 core-harness/src/sch_design_blocks.* -> design-blocks
 core-harness/src/pcb_design_blocks.* -> design-blocks board-append

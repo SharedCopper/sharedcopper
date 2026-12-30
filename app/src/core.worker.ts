@@ -507,7 +507,8 @@ interface KiCadCore extends CanvasCore {
   schClearAnnotation(sch: number, json: string): string;
   schSheetPins(sch: number, path: string): string;
   schSheetPinsSync(sch: number, json: string): string;
-  schErcRun(sch: number): string;
+  schErcLibraryNeeds(sch: number, symbolRoot: string, footprintRoot: string): string;
+  schErcRun(sch: number, optsJson: string): string;
   schErcReport(sch: number): string;
   schErcShow(sch: number, json: string): string;
   schErcClear(sch: number): void;
@@ -1484,8 +1485,11 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   "sharedcopper.sch.v1.Sheets"() {
     return { sheets: JSON.parse(need().schSheets(needSch())) as SheetInfo[] };
   },
+  "sharedcopper.scherc.v1.Libraries"() {
+    return JSON.parse(need().schErcLibraryNeeds(needSch(), LIB_ROOT.symbol, LIB_ROOT.footprint));
+  },
   "sharedcopper.scherc.v1.Run"() {
-    return schEdit((c, s) => c.schErcRun(s));
+    return schEdit((c, s) => c.schErcRun(s, JSON.stringify({ symbolRoot: LIB_ROOT.symbol, footprintRoot: LIB_ROOT.footprint })));
   },
   "sharedcopper.scherc.v1.Report"() {
     return JSON.parse(need().schErcReport(needSch())) as SchErcReport;

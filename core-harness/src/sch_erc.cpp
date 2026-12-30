@@ -14,6 +14,7 @@
 #include "sch_erc.h"
 #include "base64.h"
 #include "headless_app.h"
+#include "lib_tables.h"
 #include "sch_collab.h"
 #include "sch_selection.h"
 #include "sch_viewer.h"
@@ -28,7 +29,10 @@
 #include <erc/erc_item.h>
 #include <erc/erc_settings.h>
 #include <kiway.h>
+#include <lib_id.h>
+#include <libraries/library_manager.h>
 #include <libraries/symbol_library_adapter.h>
+#include <pgm_base.h>
 #include <project.h>
 #include <project/project_file.h>
 #include <project_sch.h>
@@ -36,6 +40,7 @@
 #include <sch_screen.h>
 #include <sch_sheet.h>
 #include <sch_sheet_path.h>
+#include <sch_symbol.h>
 #include <schematic.h>
 #include <tools/sch_selection_tool.h>
 #include <units_provider.h>
@@ -280,8 +285,80 @@ bool SHAREDCOPPER::SchErcSetExclusionsState( SCHEMATIC& aSch, const std::string&
 }
 
 
-std::string SHAREDCOPPER::SchErcRun( int aSch )
+namespace
 {
+
+/// The libraries that the schematic's symbols and their footprints name: the symbols' first.
+std::vector<SHAREDCOPPER::NAMED_LIBRARIES> namedLibraries( SCHEMATIC& aSch, const std::string& aSymbolRoot,
+                                                           const std::string& aFootprintRoot )
+{
+    using SHAREDCOPPER::LIB_KIND;
+    std::vector<SHAREDCOPPER::NAMED_LIBRARIES> named{ { LIB_KIND::SYMBOL, aSymbolRoot, {} },
+                                                      { LIB_KIND::FOOTPRINT, aFootprintRoot, {} } };
+
+    const auto add = [&]( int aList, const LIB_ID& aId )
+    {
+        if( aId.IsValid() && !aId.GetLibNickname().empty() )
+            named[aList].items[aId.GetLibNickname()].insert( aId.GetLibItemName() );
+    };
+
+    SCH_SCREENS screens( aSch.Root() );
+
+    for( SCH_SCREEN* screen = screens.GetFirst(); screen; screen = screens.GetNext() )
+    {
+        for( SCH_ITEM* item : screen->Items().OfType( SCH_SYMBOL_T ) )
+        {
+            const SCH_SYMBOL* symbol = static_cast<const SCH_SYMBOL*>( item );
+            LIB_ID            footprint;
+
+            add( 0, symbol->GetLibId() );
+
+            if( footprint.Parse( symbol->GetField( FIELD_T::FOOTPRINT )->GetText(), true ) < 0 )
+                add( 1, footprint );
+        }
+    }
+
+    return named;
+}
+
+} // namespace
+
+
+std::string SHAREDCOPPER::SchErcLibraryNeeds( int aSch, const std::string& aSymbolRoot, const std::string& aFootprintRoot )
+{
+    SCHEMATIC* sch = GetSchematic( aSch );
+
+    if( !sch )
+        return R"({"ok":false,"error":"bad schematic handle"})";
+
+    json r = { { "ok", true } };
+
+    for( const NAMED_LIBRARIES& named : namedLibraries( *sch, aSymbolRoot, aFootprintRoot ) )
+    {
+        LIBRARIES libs( named.kind, &sch->Project(), named.officialRoot );
+        json      needs = json::array();
+
+        for( const auto& [nickname, items] : named.items )
+        {
+            json need = json::parse( LibNeed( libs, nickname ) );
+            need["items"] = json::array();
+
+            for( const wxString& item : items )
+                need["items"].push_back( utf8( item ) );
+
+            needs.push_back( std::move( need ) );
+        }
+
+        r[named.kind == LIB_KIND::SYMBOL ? "symbols" : "footprints"] = std::move( needs );
+    }
+
+    return r.dump();
+}
+
+
+std::string SHAREDCOPPER::SchErcRun( int aSch, const std::string& aOptsJson )
+{
+    const json opts = json::parse( aOptsJson, nullptr, false );
     SCHEMATIC* sch = GetSchematic( aSch );
 
     if( !sch )
@@ -295,10 +372,22 @@ std::string SHAREDCOPPER::SchErcRun( int aSch )
 
     clearMarkers( aSch, *sch );
 
-    // Running ERC requires libraries be loaded, so make sure they have been
+    // Running ERC requires libraries be loaded, so make sure they have been: those that the schematic's names mean here
+    std::optional<CHECK_LIBRARIES> libraries;
+
+    if( opts.is_object() && opts.contains( "symbolRoot" ) && opts.contains( "footprintRoot" ) )
+        libraries.emplace( &sch->Project(), namedLibraries( *sch, opts["symbolRoot"], opts["footprintRoot"] ) );
+
     SYMBOL_LIBRARY_ADAPTER* adapter = PROJECT_SCH::SymbolLibAdapter( &sch->Project() );
     adapter->AsyncLoad();
     adapter->BlockUntilLoaded();
+
+    if( std::optional<LIBRARY_MANAGER_ADAPTER*> footprints =
+                Pgm().GetLibraryManager().Adapter( LIBRARY_TABLE_TYPE::FOOTPRINT ) )
+    {
+        ( *footprints )->AsyncLoad();
+        ( *footprints )->BlockUntilLoaded();
+    }
 
     ERC_TESTER                          tester( sch );
     std::unique_ptr<DS_PROXY_VIEW_ITEM> drawingSheet( SchDrawingSheetProxy( sch ) );

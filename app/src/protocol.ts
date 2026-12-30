@@ -4151,6 +4151,7 @@ export interface Requests extends GerberRequests {
    * the markers now as a report, a server job's report shown, the markers removed, and a violation
    * excluded or included again (an op on the project's exclusion set).
    */
+  "sharedcopper.scherc.v1.Libraries": [Record<string, never>, { ok: boolean; symbols?: LibraryNeed[]; footprints?: LibraryNeed[] }];
   "sharedcopper.scherc.v1.Run": [Record<string, never>, SchErcReport];
   "sharedcopper.scherc.v1.Report": [Record<string, never>, SchErcReport];
   "sharedcopper.scherc.v1.Show": [{ report: { violations: ErcViolation[] } }, SchErcReport];

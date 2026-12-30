@@ -21,6 +21,8 @@ import { reveal } from "../phone-panes";
 export interface ErcPanelHost {
   /** Show a violation's marker: its sheet, centred and zoomed in on it. */
   goTo(v: ErcViolation): Promise<void>;
+  /** Bring the libraries that the schematic names into the core. */
+  libraries(): Promise<void>;
   onMessage(text: string): void;
 }
 
@@ -156,6 +158,7 @@ export class ErcPanel {
     this.status.textContent = "Running ERC…";
     this.runButton.disabled = true;
     try {
+      await this.ui.libraries();
       const r = await this.session.exclusive(() => this.core.request("sharedcopper.scherc.v1.Run", {}));
       if (!r.ok) throw new Error(r.error ?? "ERC failed");
       this.report = r;

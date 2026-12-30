@@ -854,7 +854,7 @@ std::string SHAREDCOPPER::RunSchEditScript( int aA, int aS, int aB, const std::s
             // ERC on this copy (eeschema's ERC_TESTER), or another copy's report shown here as a
             // server job's is: the markers on the sheets; nothing for the server
             stage = what;
-            json r = json::parse( what == "erc" ? SchErcRun( me ) : SchErcShow( me, SchErcReport( other ) ) );
+            json r = json::parse( what == "erc" ? SchErcRun( me, "{}" ) : SchErcShow( me, SchErcReport( other ) ) );
             json keys = json::array();
 
             for( const json& v : r.value( "violations", json::array() ) )

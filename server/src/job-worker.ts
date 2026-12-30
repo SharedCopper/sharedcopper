@@ -16,6 +16,7 @@ import {
   jobFailure,
   type BoardFiles,
   type DrcJob,
+  type ErcJob,
   type JobWorkerOptions,
   type PcbExportJob,
   type PcbExportOptions,
@@ -54,43 +55,68 @@ const getModels = () =>
     return mod.default(coreModuleArgs("kicad-web-models"));
   })());
 
-/** Where a DRC job's official footprints are, one folder a library. */
-const FPLIB_ROOT = "/fplib";
-/** The ones that are there ("library/footprint"): they stay for the next job. */
+/** Where a check's official libraries are, one folder a library. */
+const LIB_ROOT = { symbol: "/symlib", footprint: "/fplib" } as const;
+/** The items that were looked for there ("footprint/library/item"): they stay for the next job. */
 const placed = new Set<string>();
 
-/** Each DRC job's organization's libraries are in a folder of their own, which goes with the job: the next one may be of
+/** Each check's organization's libraries are in a folder of their own, which goes with the job: the next one may be of
  *  another organization. */
 let orgDirs = 0;
 
-/** The footprints that board @a h's footprints are compared with: the project's libraries beside it, its organization's
- *  in @a orgDir, and the ones it names of KiCad's official libraries (only those: a whole library is megabytes). */
-function drcLibraries(c: KiCadCore, h: number, sch: number, orgDir: string, job: Pick<DrcJob, "pcb" | "libraries" | "orgLibraries">) {
-  const put = (dir: string, files: Record<string, Uint8Array> = {}) => {
-    for (const [path, data] of Object.entries(files)) {
-      c.FS.mkdirTree(posix.dirname(`${dir}/${path}`));
-      c.FS.writeFile(`${dir}/${path}`, data);
-    }
-  };
-  put(c.boardProjectDir(h), job.libraries);
-  put(orgDir, job.orgLibraries);
-  const { fplibDir } = workerData as CoreOptions;
-  if (!fplibDir) return;
-  const named = new Map<string, Set<string>>();
-  for (const [, lib, name] of new TextDecoder().decode(job.pcb).matchAll(/\(footprint "((?:[^":\\]|\\.)+):((?:[^"\\]|\\.)+)"/g))
-    named.set(lib, (named.get(lib) ?? new Set()).add(name.replace(/\\(.)/g, "$1")));
-  const { libs = [] } = JSON.parse(c.drcLibraryNeeds(h, sch, FPLIB_ROOT)) as { libs?: { nickname: string; official?: string }[] };
-  for (const { nickname, official } of libs) {
-    const file = official && join(fplibDir, "libs", `${official}.json`);
-    const names = [...(named.get(nickname) ?? [])].filter((n) => !placed.has(`${official}/${n}`));
-    if (!file || !names.length || !existsSync(file)) continue;
-    const { footprints } = JSON.parse(readFileSync(file, "utf8")) as { footprints: Record<string, string> };
-    c.FS.mkdirTree(`${FPLIB_ROOT}/${official}.pretty`);
-    for (const n of names) {
-      if (footprints[n] !== undefined) c.FS.writeFile(`${FPLIB_ROOT}/${official}.pretty/${n}.kicad_mod`, footprints[n]);
-      placed.add(`${official}/${n}`);
-    }
+function putFiles(c: KiCadCore, dir: string, files: Record<string, Uint8Array> = {}) {
+  for (const [path, data] of Object.entries(files)) {
+    c.FS.mkdirTree(posix.dirname(`${dir}/${path}`));
+    c.FS.writeFile(`${dir}/${path}`, data);
   }
+}
+
+/** @a run with the libraries @a files of an organization in the core. */
+function withOrgLibraries<T>(c: KiCadCore, files: Record<string, Uint8Array> = {}, run: () => T): T {
+  const orgDir = `/orglibs-${++orgDirs}`;
+  c.setEnv("SHAREDCOPPER_ORG_LIBS", orgDir);
+  try {
+    putFiles(c, orgDir, files);
+    return run();
+  } finally {
+    const paths = Object.keys(files);
+    for (const path of paths) c.FS.unlink(`${orgDir}/${path}`);
+    const dirs = new Set(paths.flatMap((path) => path.split("/").map((_, i, all) => all.slice(0, i).join("/"))));
+    for (const dir of [...dirs].sort((a, b) => b.length - a.length)) c.FS.rmdir(dir ? `${orgDir}/${dir}` : orgDir);
+    c.setEnv("SHAREDCOPPER_ORG_LIBS", "");
+  }
+}
+
+/** The items @a names of KiCad's official library @a lib into the core, with the symbols that they are derived from (only
+ *  those: a whole library is megabytes). */
+function putOfficial(c: KiCadCore, kind: "symbol" | "footprint", lib: string, names: Iterable<string>) {
+  const { symlibDir, fplibDir } = workerData as CoreOptions;
+  const bundles = kind === "symbol" ? symlibDir : fplibDir;
+  const file = bundles && join(bundles, "libs", `${lib}.json`);
+  const key = (name: string) => `${kind}/${lib}/${name}`;
+  const todo = [...names].filter((n) => !placed.has(key(n)));
+  if (!file || !todo.length || !existsSync(file)) return;
+  const data = JSON.parse(readFileSync(file, "utf8")) as { symbols?: Record<string, string>; footprints?: Record<string, string> };
+  const items = (kind === "symbol" ? data.symbols : data.footprints) ?? {};
+  const dir = `${LIB_ROOT[kind]}/${lib}${kind === "symbol" ? ".kicad_symdir" : ".pretty"}`;
+  c.FS.mkdirTree(dir);
+  for (const n of todo) {
+    if (placed.has(key(n))) continue;
+    placed.add(key(n));
+    if (!Object.hasOwn(items, n)) continue;
+    c.FS.writeFile(`${dir}/${n}${kind === "symbol" ? ".kicad_sym" : ".kicad_mod"}`, items[n]);
+    const parent = kind === "symbol" && /\(extends "([^"]+)"/.exec(items[n]);
+    if (parent) todo.push(parent[1]);
+  }
+}
+
+/** The official footprints that board @a h's are compared with. */
+function drcLibraries(c: KiCadCore, h: number, sch: number, pcb: Uint8Array) {
+  const named = new Map<string, Set<string>>();
+  for (const [, lib, name] of new TextDecoder().decode(pcb).matchAll(/\(footprint "((?:[^":\\]|\\.)+):((?:[^"\\]|\\.)+)"/g))
+    named.set(lib, (named.get(lib) ?? new Set()).add(name.replace(/\\(.)/g, "$1")));
+  const { libs = [] } = JSON.parse(c.drcLibraryNeeds(h, sch, LIB_ROOT.footprint)) as { libs?: { nickname: string; official?: string }[] };
+  for (const { nickname, official } of libs) if (official) putOfficial(c, "footprint", official, named.get(nickname) ?? []);
 }
 
 /** pcbnew's DRC (core-harness/src/pcb_drc.h) on the board as the snapshot has it: what a page's Run DRC does. */
@@ -98,12 +124,13 @@ function drc(c: KiCadCore, job: DrcJob): DrcResult {
   const t = performance.now();
   const h = c.loadBoardNamed(job.pcb, job.pro, job.stem);
   const sch = job.schematic ? c.schLoad(job.schematic.files, job.schematic.root) : 0;
-  const orgDir = `/orglibs-${++orgDirs}`;
-  c.setEnv("SHAREDCOPPER_ORG_LIBS", orgDir);
   try {
-    drcLibraries(c, h, sch, orgDir, job);
+    putFiles(c, c.boardProjectDir(h), job.libraries);
     putSheets(c, h, job.sheets);
-    const report = JSON.parse(c.pcbDrcRun(h, sch, JSON.stringify({ parity: !!sch, libRoot: FPLIB_ROOT }))) as PcbDrcReport;
+    const report = withOrgLibraries(c, job.orgLibraries, () => {
+      drcLibraries(c, h, sch, job.pcb);
+      return JSON.parse(c.pcbDrcRun(h, sch, JSON.stringify({ parity: !!sch, libRoot: LIB_ROOT.footprint }))) as PcbDrcReport;
+    });
     if (!report.ok) throw new Error(report.error ?? "DRC failed");
     if (report.rulesError) throw new Error(report.rulesError);
     const markers = (list: DrcViolation[]) =>
@@ -123,11 +150,6 @@ function drc(c: KiCadCore, job: DrcJob): DrcResult {
   } finally {
     c.freeBoard(h);
     if (sch) c.schFree(sch);
-    const files = Object.keys(job.orgLibraries ?? {});
-    for (const path of files) c.FS.unlink(`${orgDir}/${path}`);
-    const dirs = new Set(files.flatMap((path) => path.split("/").map((_, i, all) => all.slice(0, i).join("/"))));
-    for (const dir of [...dirs].sort((a, b) => b.length - a.length)) c.FS.rmdir(dir ? `${orgDir}/${dir}` : orgDir);
-    c.setEnv("SHAREDCOPPER_ORG_LIBS", "");
   }
 }
 
@@ -143,10 +165,17 @@ function fill(c: KiCadCore, job: { pcb: Uint8Array; pro: Uint8Array | null; stem
 }
 
 /** eeschema's ERC (core-harness/src/sch_erc.h) on the schematic as the snapshot has it. */
-function erc(c: KiCadCore, job: { files: Record<string, Uint8Array>; root: string; seq: number }): ErcResult {
+function erc(c: KiCadCore, job: ErcJob): ErcResult {
   const h = c.schLoad(job.files, job.root);
   try {
-    const r = JSON.parse(c.schErcRun(h)) as Omit<ErcResult, "seq"> & { ok: boolean; error?: string };
+    const r = withOrgLibraries(c, job.orgLibraries, () => {
+      type Need = { official?: string; items: string[] };
+      const needs = JSON.parse(c.schErcLibraryNeeds(h, LIB_ROOT.symbol, LIB_ROOT.footprint)) as { symbols?: Need[]; footprints?: Need[] };
+      for (const { official, items } of needs.symbols ?? []) if (official) putOfficial(c, "symbol", official, items);
+      for (const { official, items } of needs.footprints ?? []) if (official) putOfficial(c, "footprint", official, items);
+      const report = c.schErcRun(h, JSON.stringify({ symbolRoot: LIB_ROOT.symbol, footprintRoot: LIB_ROOT.footprint }));
+      return JSON.parse(report) as Omit<ErcResult, "seq"> & { ok: boolean; error?: string };
+    });
     if (!r.ok) throw new Error(r.error ?? "ERC failed");
     return { seq: job.seq, errors: r.errors, warnings: r.warnings, excluded: r.excluded, violations: r.violations, ms: r.ms };
   } finally {

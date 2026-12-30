@@ -11,15 +11,9 @@
 #include <board.h>
 #include <footprint.h>
 #include <footprint_library_adapter.h>
-#include <libraries/library_manager.h>
-#include <pgm_base.h>
 #include <project_pcb.h>
-#include <string_utils.h>
 
 #include <nlohmann/json.hpp>
-#include <wx/ffile.h>
-#include <wx/filename.h>
-
 #include <set>
 
 using nlohmann::json;
@@ -52,59 +46,16 @@ std::set<wxString> nicknames( const BOARD& aBoard )
 
 SHAREDCOPPER::DRC_LIBRARIES::DRC_LIBRARIES( BOARD& aBoard, const PROJECT* aProject, const std::string& aOfficialRoot )
 {
-    LIBRARIES libs( LIB_KIND::FOOTPRINT, aProject, aOfficialRoot );
-    json      rows = json::array();
+    NAMED_LIBRARIES named{ LIB_KIND::FOOTPRINT, aOfficialRoot, {} };
 
     for( const wxString& nickname : nicknames( aBoard ) )
-    {
-        LIBRARY_ENTRY entry;
+        named.items[nickname];
 
-        if( !libs.Find( nickname, &entry ) )
-            continue;
-
-        const bool here = libs.Available( nickname );
-
-        // One that no table names, and that isn't an official one either: KiCad's "does not include"
-        if( !here && entry.stock )
-            continue;
-
-        rows.push_back( { { "nickname", utf8( UnescapeString( nickname ) ) },
-                          { "uri", here ? entry.path : utf8( entry.uri ) },
-                          { "type", "KiCad" },
-                          { "options", "" },
-                          { "descr", "" },
-                          { "enabled", !entry.disabled },
-                          { "visible", true } } );
-    }
-
-    static int s_next = 0;
-    wxFileName dir;
-    dir.AssignDir( wxFileName::GetTempDir() );
-    dir.AppendDir( wxString::Format( wxS( "drc-libs-%lu-%d" ), wxGetProcessId(), ++s_next ) );
-    dir.Mkdir( wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL );
-    m_dir = utf8( dir.GetPath() );
-
-    json table = json::parse( LibTableWrite( "footprint", rows.dump() ), nullptr, false );
-
-    if( table.is_object() && table.value( "ok", false ) )
-    {
-        wxFFile file( dir.GetPath() + wxS( "/fp-lib-table" ), wxS( "wb" ) );
-        file.Write( wxString::FromUTF8( table.value( "text", std::string() ) ), wxConvUTF8 );
-    }
-
-    Pgm().GetLibraryManager().LoadProjectTables( dir.GetPath(), { LIBRARY_TABLE_TYPE::FOOTPRINT } );
+    m_tables = std::make_unique<CHECK_LIBRARIES>( aProject, std::vector<NAMED_LIBRARIES>{ named } );
 
     FOOTPRINT_LIBRARY_ADAPTER* adapter = PROJECT_PCB::FootprintLibAdapter( aBoard.GetProject() );
     adapter->AsyncLoad();
     adapter->BlockUntilLoaded();
-}
-
-
-SHAREDCOPPER::DRC_LIBRARIES::~DRC_LIBRARIES()
-{
-    // The active project's own table again
-    Pgm().GetLibraryManager().LoadProjectTables( { LIBRARY_TABLE_TYPE::FOOTPRINT } );
-    wxFileName::Rmdir( wxString::FromUTF8( m_dir ), wxPATH_RMDIR_RECURSIVE );
 }
 
 

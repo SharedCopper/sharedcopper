@@ -10,7 +10,9 @@
 #include <common.h>
 #include <io/kicad/kicad_io_utils.h>
 #include <lib_id.h>
+#include <libraries/library_manager.h>
 #include <libraries/library_table.h>
+#include <pgm_base.h>
 #include <project.h>
 #include <richio.h>
 #include <string_utils.h>
@@ -50,6 +52,13 @@ json errorReply( const std::string& aMessage )
 
 
 const char* const BAD_KIND = "the kind is symbol, footprint or block";
+
+
+/// The JSON calls' name for it (ParseLibKind())
+const char* kindName( SHAREDCOPPER::LIB_KIND aKind )
+{
+    return aKind == SHAREDCOPPER::LIB_KIND::SYMBOL ? "symbol" : aKind == SHAREDCOPPER::LIB_KIND::FOOTPRINT ? "footprint" : "block";
+}
 
 
 wxString tableName( SHAREDCOPPER::LIB_KIND aKind )
@@ -222,6 +231,115 @@ std::string SHAREDCOPPER::LibNeed( const LIBRARIES& aLibs, const wxString& aNick
         j["official"] = entry.official;
 
     return j.dump();
+}
+
+
+namespace
+{
+
+/// The folder @a aTo as the official library folder @a aFrom with @a aItems alone, and the symbols they are derived from.
+void copyItems( SHAREDCOPPER::LIB_KIND aKind, const wxString& aFrom, const wxString& aTo, const std::set<wxString>& aItems )
+{
+    static const wxRegEx  extends( wxS( "\\(extends \"([^\"]+)\"" ) );
+    const wxString        ext = aKind == SHAREDCOPPER::LIB_KIND::SYMBOL ? wxS( ".kicad_sym" ) : wxS( ".kicad_mod" );
+    std::vector<wxString> todo( aItems.begin(), aItems.end() );
+    std::set<wxString>    seen = aItems;
+
+    wxFileName::Mkdir( aTo, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL );
+
+    for( size_t i = 0; i < todo.size(); ++i )
+    {
+        const wxString file = wxS( "/" ) + todo[i] + ext;
+        wxString       text;
+
+        // (A name is the design's: no way out of the folder. One that isn't there is the check's to report)
+        if( todo[i].Contains( wxS( "/" ) ) || !wxFileName::FileExists( aFrom + file )
+            || !wxFFile( aFrom + file, wxS( "rb" ) ).ReadAll( &text, wxConvUTF8 ) )
+        {
+            continue;
+        }
+
+        wxFFile( aTo + file, wxS( "wb" ) ).Write( text, wxConvUTF8 );
+
+        if( aKind == SHAREDCOPPER::LIB_KIND::SYMBOL && extends.Matches( text ) )
+        {
+            if( const wxString parent = extends.GetMatch( text, 1 ); seen.insert( parent ).second )
+                todo.push_back( parent );
+        }
+    }
+}
+
+} // namespace
+
+
+SHAREDCOPPER::CHECK_LIBRARIES::CHECK_LIBRARIES( const PROJECT* aProject, const std::vector<NAMED_LIBRARIES>& aNamed )
+{
+    static int s_next = 0;
+    wxFileName dir;
+    dir.AssignDir( wxFileName::GetTempDir() );
+    dir.AppendDir( wxString::Format( wxS( "check-libs-%lu-%d" ), wxGetProcessId(), ++s_next ) );
+    dir.Mkdir( wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL );
+    m_dir = utf8( dir.GetPath() );
+
+    for( const NAMED_LIBRARIES& named : aNamed )
+    {
+        LIBRARIES libs( named.kind, aProject, named.officialRoot );
+        json      rows = json::array();
+
+        for( const auto& [nickname, items] : named.items )
+        {
+            LIBRARY_ENTRY entry;
+
+            if( !libs.Find( nickname, &entry ) )
+                continue;
+
+            const bool here = libs.Available( nickname );
+
+            // One that no table names, and that isn't an official one either: KiCad's "does not include"
+            if( !here && entry.stock && !entry.disabled )
+                continue;
+
+            std::string uri = here ? entry.path : utf8( entry.uri );
+
+            if( here && !entry.official.empty() && !items.empty() && !entry.disabled )
+            {
+                const wxString part = dir.GetPath() + wxString::Format( wxS( "/%d-%zu" ), int( named.kind ), rows.size() );
+                copyItems( named.kind, wx( entry.path ), part, items );
+                uri = utf8( part );
+            }
+
+            rows.push_back( { { "nickname", utf8( UnescapeString( nickname ) ) },
+                              { "uri", uri },
+                              { "type", "KiCad" },
+                              { "options", "" },
+                              { "descr", "" },
+                              { "enabled", !entry.disabled },
+                              { "visible", true } } );
+        }
+
+        json table = json::parse( LibTableWrite( kindName( named.kind ), rows.dump() ), nullptr, false );
+
+        if( table.is_object() && table.value( "ok", false ) )
+        {
+            wxFFile file( dir.GetPath() + wxS( "/" ) + tableName( named.kind ), wxS( "wb" ) );
+            file.Write( wx( table.value( "text", std::string() ) ), wxConvUTF8 );
+        }
+
+        m_kinds.push_back( named.kind );
+    }
+
+    for( LIB_KIND kind : m_kinds )
+        Pgm().GetLibraryManager().LoadProjectTables( dir.GetPath(), { tableType( kind ) } );
+}
+
+
+SHAREDCOPPER::CHECK_LIBRARIES::~CHECK_LIBRARIES()
+{
+    // The active project's own tables again
+    for( LIB_KIND kind : m_kinds )
+        Pgm().GetLibraryManager().LoadProjectTables( { tableType( kind ) } );
+
+    wxFileName::Rmdir( wx( m_dir ), wxPATH_RMDIR_RECURSIVE );
 }
 
 

@@ -23,7 +23,7 @@ Nobody has to remember to run the checks. While people edit, the server keeps DR
 - [x] b. The page: the panels and the **DRC** and **ERC** buttons say that the result is automatic and whether it's up to date; markers change under the person's hands without disturbing a selection, an open menu, or a comment being typed
 - [x] c. A named version has its fabrication files: Gerbers, drill files, positions, and the BOM, made once and kept, offered in **History**
 - [x] d. The guide, a Gemini review, and the gate's steps (the gate itself is still to run)
-- [ ] e. ERC knows KiCad's libraries, on the server and in the page (see Findings)
+- [x] e. ERC knows KiCad's libraries, on the server and in the page (see Findings)
 
 ## Findings
 
@@ -31,9 +31,9 @@ Nobody has to remember to run the checks. While people edit, the server keeps DR
 - A server's DRC result already goes to every page and draws its markers there (`DrcPanel.showServer`), and the count is on the **DRC** button. So most of the page's work is to say where a result came from, and to leave alone what the person is doing.
 
 - The server's DRC ran without the schematic, so it left out what a page's own run finds (the parity tests). It now takes the project's schematic, and an edit of the schematic checks the board again.
-- ERC never had KiCad's libraries, neither on the server nor in the page: "The current configuration does not include the symbol library" for every part from one (189 warnings on `complex_hierarchy`). With the count on the button, that hides what matters. DRC got its libraries in `drc_libraries.cpp`; ERC needs the same for symbols and footprints.
+- ERC never had KiCad's libraries, neither on the server nor in the page: "The current configuration does not include the symbol library" for every part from one (189 warnings on `complex_hierarchy`). With the count on the button, that hides what matters. Now both take them from `CHECK_LIBRARIES` (`core-harness/src/lib_tables.h`): the named items of each official library alone, so a whole library isn't parsed. `SchErcLibraryNeeds()` tells the page and the job what to bring. The organization's libraries count too; a user's own only in their page.
 - `kicad-cli` names the placement file and the BOM alike (`<board>.csv`), so in one folder one replaces the other: they're `<board>-positions.csv` and `<board>-bom.csv`.
-- Local checks (2026-12-30): `checks.mjs` 13/13, `drc.mjs` 9/9, `board-setup.mjs` 25/25, `collab.mjs`, the server's `checks`, `jobs`, `mcp`, `accounts`, `repos`, and `routes` tests. Only on the build host: `drc-libraries-test.ts` (needs all the footprint libraries) and the rest of `history.mjs`.
+- Local checks (2026-12-30): `checks.mjs` 13/13, `drc.mjs` 9/9, `board-setup.mjs` 25/25, `collab.mjs`, the server's `checks`, `jobs`, `mcp`, `accounts`, `repos`, and `routes` tests. Only on the build host: `drc-libraries-test.ts` (needs all the footprint libraries; with step e it and `erc-libraries-test.ts` run in the `drc` step, on `kicad-web-core-mcad`, which this machine hasn't linked since) and the rest of `history.mjs`.
 
 ## Don't
 

@@ -68,11 +68,10 @@ export interface ExportJob {
   force: boolean;
 }
 
-/** ERC on a snapshot of a project's schematic: its files (the project's and the document's sheets). */
-export interface ErcJob {
-  files: Record<string, Uint8Array>;
-  root: string;
-  seq: number;
+/** ERC on a snapshot of a project's schematic. */
+export interface ErcJob extends SchematicFiles {
+  /** The library tables and libraries of the organization it is in, by path. */
+  orgLibraries?: Record<string, Uint8Array>;
 }
 
 /** kicad-cli's BOM ("bom"), legacy BOM XML ("bomXml"), plots ("plot": PDF, SVG, DXF, PS, PNG) and netlists ("netlist"). */

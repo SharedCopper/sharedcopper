@@ -11,6 +11,9 @@
 #ifndef SHAREDCOPPER_DRC_LIBRARIES_H
 #define SHAREDCOPPER_DRC_LIBRARIES_H
 
+#include "lib_tables.h"
+
+#include <memory>
 #include <string>
 
 class BOARD;
@@ -24,13 +27,9 @@ public:
     /// The libraries are loaded once it is made. @a aProject: whose tables count (nullptr: none).
     /// @a aOfficialRoot holds the official libraries that were fetched.
     DRC_LIBRARIES( BOARD& aBoard, const PROJECT* aProject, const std::string& aOfficialRoot );
-    ~DRC_LIBRARIES();
-
-    DRC_LIBRARIES( const DRC_LIBRARIES& ) = delete;
-    DRC_LIBRARIES& operator=( const DRC_LIBRARIES& ) = delete;
 
 private:
-    std::string m_dir; ///< the table's folder
+    std::unique_ptr<CHECK_LIBRARIES> m_tables;
 };
 
 /// What DRC needs fetched first: {"ok", "libs": [LibNeed()]} of the libraries the board's footprints name. @a aSch: the

@@ -270,6 +270,9 @@ export class ProjectStore {
   /** The jobs document @a doc (its schematic) runs, counted for its org (quotas.ts; main.ts sets it). Unset: the
    *  runner's, uncounted. */
   jobsFor: ((doc: string) => Jobs) | null = null;
+  /** The symbol and footprint library tables and libraries of the organization that document @a doc (a schematic) is in, by
+   *  path (main.ts). */
+  orgLibraries?: (doc: string) => Promise<Record<string, Uint8Array>>;
   private readonly db: MetaDb;
   private readonly blobs: BlobStore;
   private readonly host: DocHost;
@@ -584,6 +587,8 @@ export class ProjectStore {
       storage: fileDocStorage(d, { ext: ".json", baseFile: "base.json", names: new DbNameStore(this.db, doc), log }),
       checkpointEvery: this.checkpointEvery,
       checkpointReplayMs: this.checkpointReplayMs,
+      // (The project's own are among the model's files)
+      libraries: async () => ({ orgLibraries: await this.orgLibraries?.(doc) }),
       log,
     });
     this.log(`schematic of project ${id} (${meta.name}) opened at seq ${session.seq} in ${(performance.now() - t0).toFixed(0)} ms`);

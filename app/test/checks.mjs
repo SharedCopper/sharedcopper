@@ -247,11 +247,19 @@ try {
       return c.schematic === after.seq && c;
     }, 40000);
     await shot(alice, "k7");
+    // The page's own ERC, which brings the libraries it names itself, finds the same
+    const same = await ev(alice, async () => {
+      const { ercPanel, session } = window.sharedcopper.project;
+      const kinds = (list) => list.map((v) => `${v.code}: ${v.description}`).sort();
+      const server = kinds(session.erc.violations);
+      const page = kinds((await ercPanel.run()).violations);
+      return { page: page.length, server: server.length, only: [page.filter((k) => !server.includes(k)), server.filter((k) => !page.includes(k))], served: server.filter((k) => /library '(Device|Resistor_THT)'/.test(k)) };
+    });
     const button = await alice.page.locator('.edit-actions [data-action="erc"]').evaluate((b) => ({ badge: b.querySelector(".drc-badge")?.textContent, says: b.getAttribute("aria-description") }));
     step(
       "K7 the schematic's ERC",
-      { "its count on the button": button.badge === (after.shown > 99 ? "99+" : String(after.shown)) && button.says === `${after.shown} violations`, "checked when opened": first.of === first.seq && first.auto === true, "nothing shown until asked": first.source === null, "says it's automatic": /checked automatically/.test(shown?.status ?? ""), "after an edit": r.ok === true && !!after && after.source.auto === true, "the board against it": !!board && board.of === board.seq },
-      { first, shown, r: r.ok, after, board, button },
+      { "its count on the button": button.badge === (after.shown > 99 ? "99+" : String(after.shown)) && button.says === `${after.shown} violations`, "checked when opened": first.of === first.seq && first.auto === true, "nothing shown until asked": first.source === null, "says it's automatic": /checked automatically/.test(shown?.status ?? ""), "after an edit": r.ok === true && !!after && after.source.auto === true, "the board against it": !!board && board.of === board.seq, "the page's own run finds the same": same.page > 0 && !same.only[0].length && !same.only[1].length, "KiCad's libraries are known": !same.served.length },
+      { first, shown, r: r.ok, after, board, button, same },
     );
     await alice.page.click('#view-switch [data-mode="board"]');
   }

@@ -277,8 +277,8 @@ export class DocSession {
     /** ...and once the groups since the last one cost this long to replay (ms; default
      *  CHECKPOINT_REPLAY_MS; 0: by the number of groups only). */
     checkpointReplayMs?: number;
-    /** A board: the footprint library tables and libraries of its project and its organization now, by path (DRC compares
-     *  footprints with them). */
+    /** The library tables and libraries that DRC and ERC compare parts with, now, by path. A board: the footprint ones of
+     *  its project and its organization. A schematic: its organization's (its project's are among its model's files). */
     libraries?: () => Promise<Pick<DrcJob, "libraries" | "orgLibraries">>;
     /** A board: its project's drawing sheets (.kicad_wks) now, by path. */
     sheets?: () => Promise<Record<string, Uint8Array>>;
@@ -1004,10 +1004,13 @@ export class DocSession {
     if (!(model instanceof SchematicModel)) return Promise.reject(new Error("ERC is for schematics"));
     const auto = by === SERVER ? { auto: true as const } : {};
     return this.job(async () => {
-      const seq = this.seq;
+      let seq = this.seq;
       this.broadcast({ t: "job", jid, kind: "erc", status: "running", by, seq, ...auto });
       try {
-        const erc = { ...(await jobs.erc({ ...model.jobFiles(this.h), seq })), ...auto };
+        const { orgLibraries } = await this.libraries();
+        if (this.closed) throw new Error("the schematic was closed");
+        seq = this.seq;
+        const erc = { ...(await jobs.erc({ ...model.jobFiles(this.h), orgLibraries, seq })), ...auto };
         if (!this.lastErc || erc.seq >= this.lastErc.seq) this.lastErc = erc;
         this.broadcast({ t: "job", jid, kind: "erc", status: "done", by, seq, erc, ...auto });
         return erc;

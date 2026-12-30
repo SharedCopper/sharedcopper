@@ -31,8 +31,15 @@ namespace SHAREDCOPPER
 /// The collaborative item that is the project's ERC exclusion set.
 inline constexpr const char* ERC_EXCLUSIONS_KIID = "erc-exclusions";
 
-/// Run ERC (the ERC dialog's Run: the markers it placed before go first): the report.
-std::string SchErcRun( int aSch );
+/// What ERC needs fetched first: {"ok", "symbols": [need], "footprints": [need]}, a need for each library that the
+/// schematic's symbols and their footprints name: LibNeed() (lib_tables.h) with "items", the names looked up in it.
+/// @a aSymbolRoot and @a aFootprintRoot hold the official libraries.
+std::string SchErcLibraryNeeds( int aSch, const std::string& aSymbolRoot, const std::string& aFootprintRoot );
+
+/// Run ERC (the ERC dialog's Run: the markers it placed before go first) with {"symbolRoot"?, "footprintRoot"?} (where
+/// the official libraries are that SchErcLibraryNeeds() asked for; without them, KiCad's own configuration counts): the
+/// report.
+std::string SchErcRun( int aSch, const std::string& aOptsJson );
 
 /// The markers on the sheets now, as the report (after an exclusion changed or ops applied).
 std::string SchErcReport( int aSch );

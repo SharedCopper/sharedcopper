@@ -17,6 +17,7 @@ log "building the app and the server's dependencies"
 (cd "$ROOT/server" && bun install --frozen-lockfile >/dev/null)
 FONTS=$(bash "$ROOT/scripts/fonts.sh" | tail -1)
 FPLIB=$(bash "$ROOT/scripts/fplib/fetch.sh" | tail -1)
+SYMLIB=$(bash "$ROOT/scripts/symlib/fetch.sh" | tail -1)
 status=0
 for r in "${renderers[@]}"; do
   log "DRC test ($r)"
@@ -26,4 +27,6 @@ for r in "${renderers[@]}"; do
 done
 log "DRC job: a project's footprints against its libraries"
 in_image playwright node "$ROOT/server/test/drc-libraries-test.ts" "$CORE" "$FPLIB" "$DEMOS/pic_programmer" || status=1
+log "ERC job: a schematic's symbols and footprints against theirs"
+in_image playwright node "$ROOT/server/test/erc-libraries-test.ts" "$CORE" "$SYMLIB" "$FPLIB" "$DEMOS/complex_hierarchy" || status=1
 exit $status

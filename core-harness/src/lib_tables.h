@@ -24,6 +24,7 @@
 
 #include <functional>
 #include <map>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -139,6 +140,35 @@ bool SetLibraryCheck( LIB_KIND aKind, LIBRARY_CHECK aCheck );
 /// What a command needs from the page for a library it names, as JSON: {"nickname", "available": bool,
 /// "official"? (the served library it is), "error"? (why there is none)}
 std::string LibNeed( const LIBRARIES& aLibs, const wxString& aNickname );
+
+/// The libraries of one kind that a design names, for CHECK_LIBRARIES.
+struct NAMED_LIBRARIES
+{
+    LIB_KIND    kind;
+    std::string officialRoot; ///< as LIBRARIES takes it
+
+    /// By nickname (as a LIB_ID has it): the items a check looks up in it. Of an official library only those are
+    /// read, for some are large; none named: all of it.
+    std::map<wxString, std::set<wxString>> items;
+};
+
+/// The libraries that DRC and ERC compare a design with: while this exists, they are the project tables of KiCad's
+/// LIBRARY_MANAGER (which serves one project and one user), each nickname with the row it means here. The caller
+/// has the manager's adapters load them.
+class CHECK_LIBRARIES
+{
+public:
+    /// @a aProject: whose tables count (nullptr: none).
+    CHECK_LIBRARIES( const PROJECT* aProject, const std::vector<NAMED_LIBRARIES>& aNamed );
+    ~CHECK_LIBRARIES();
+
+    CHECK_LIBRARIES( const CHECK_LIBRARIES& ) = delete;
+    CHECK_LIBRARIES& operator=( const CHECK_LIBRARIES& ) = delete;
+
+private:
+    std::string           m_dir; ///< the tables' folder
+    std::vector<LIB_KIND> m_kinds;
+};
 
 /// The project of a schematic open in this core, or nullptr.
 PROJECT* LibProject( int aSch );
