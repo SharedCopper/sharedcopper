@@ -98,7 +98,7 @@ one would have helped (Cameron, same day). Using a bigger one stays parked (Came
 - **Monitoring side** (scrape, dashboard, alert rules, push notifications): the private ops repo, live since
   2026-12-29 8:49 PM PST (2026-12-30 04:49Z).
 
-**Calibration** (after the deploy; Cameron says yes before anything runs on the site's machine):
+**Calibration** (done 2026-12-30; a repeat needs Cameron's yes again, since it runs on the site's machine):
 
 1. Three or four open benchmark boards, one per net bucket, already public. Never a user's board, on either machine.
 2. Both machines run the same image and router builds, the same DSN files, `--threads`, and time limit: once with the
@@ -262,7 +262,8 @@ Tests: `scripts/project-sync/smoke.sh` with `STEPS=scripts/project-sync/swap` (t
 - [x] Scrape, dashboard, and alerts (Cameron, 2026-12-28: yes to the push). Live 2026-12-29 8:49 PM PST (04:49Z):
   Prometheus reads the metrics, all four alert rules evaluate and are quiet, the first heartbeat was accepted, and
   Grafana loaded the dashboard. No run has been counted yet
-- [ ] Calibration on both machines: everything it waited for is live; waiting on Cameron
+- [x] Calibration on both machines (Cameron, 2026-12-29: yes; run that night). Results and scripts:
+  `plans/private/autorouter/calibration/`
 - [x] Board rules (2026-12-28; `server/test/router-rules-test.ts`, the wasm core and the real router)
 - [x] Pin swaps (2026-12-28; `scripts/pin-swap-test.sh`, both routers)
 - [x] A router release that knows both, and its pin in ops (Cameron, 2026-12-28: yes): `build-5e2a921`
@@ -278,7 +279,7 @@ needed there). Telling that thread is Cameron's call.
 
 ## Open questions
 
-- The calibration on the site's machine. Recommended: both routers and the monitoring are live. Needs Cameron's yes.
+None. Using a bigger machine stays parked until an alert says the site needs one.
 
 ## A new SharedCopper Router version on the live site
 
