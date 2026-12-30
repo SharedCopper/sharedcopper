@@ -418,7 +418,7 @@ export class PropertiesInspector {
     for (const i of items) kinds.set(i.type, [...(kinds.get(i.type) ?? []), i]);
     const locked = items.filter((i) => i.locked);
     const pills: [string, ItemInfo[]][] = [
-      ...[...kinds].map(([type, of]): [string, ItemInfo[]] => [`${of.length} ${type}${of.length === 1 ? "" : "s"}`, of]),
+      ...[...kinds].map(([type, of]): [string, ItemInfo[]] => [`${of.length} ${type.toLowerCase()}${of.length === 1 ? "" : "s"}`, of]),
       ...(locked.length ? [[`${locked.length} locked`, locked] as [string, ItemInfo[]]] : []),
     ];
     const breakdown = $("multi-props-breakdown");

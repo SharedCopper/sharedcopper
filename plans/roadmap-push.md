@@ -407,7 +407,7 @@ Pin and gate swaps belong to the router's thread. Not started without a yes, bec
 
 - [x] Core (`properties_tools`), page, guide, a core test (`find-properties-smoke`: every property of every kind of item, and the expression each search makes, on whole boards), a browser test (`find-properties`), gate steps
 - [x] The Properties panel lists the choices again (see Findings); `item-properties` I15
-- [ ] Gemini review
+- [x] Gemini review. Nearly all of its 18 points taken. Not: "Couldn't reach …" (the rest of the app says "can't be reached")
 - [ ] The gate, merge
 
 ## P6: project lifecycle

@@ -36,7 +36,7 @@ const RECENTS = 10;
 const SUGGESTIONS = 8;
 
 const EXAMPLES: [string, string][] = [
-  ["Tracks thinner than 0.2 mm", "A.Type == 'Track' && A.Width < 0.2mm"],
+  ["Tracks narrower than 0.2 mm", "A.Type == 'Track' && A.Width < 0.2mm"],
   ["Capacitors on the back", "A.Type == 'Footprint' && A.Reference == 'C*' && A.Layer == 'B.Cu'"],
   ["Vias on GND", "A.Type == 'Via' && A.NetName == 'GND'"],
 ];
@@ -114,7 +114,7 @@ export class PropertySearch {
     this.el.append(
       this.likePane,
       this.expressionPane,
-      h("div", { className: "find-options" }, option("add", "Add to the selection"), option("zoom", "Zoom to the items found")),
+      h("div", { className: "find-options" }, option("add", "Add to selection"), option("zoom", "Zoom to matches")),
       h("div", { className: "dlg-actions" }, this.toExpression, this.go),
       this.status,
     );
@@ -288,7 +288,7 @@ export class PropertySearch {
     this.d.open("expression");
     this.expression = r.query ?? "";
     // (after the count, which has the status line for itself)
-    if (r.skipped?.length) this.status.textContent = `Left out, because an expression can't have it: ${r.skipped.join(", ")}`;
+    if (r.skipped?.length) this.status.textContent = `Not supported in expressions: ${r.skipped.join(", ")}`;
   }
 
   // ---- The expression

@@ -1831,7 +1831,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     selection: () => tool.selection,
     selectionName: () => {
       const [item, more] = tool.selectedItems;
-      return more ? `these ${tool.selectedItems.length}` : (item?.reference || `this ${item?.type.toLowerCase() ?? "item"}`);
+      return more ? `the ${tool.selectedItems.length} selected` : (item?.reference || `this ${item?.type.toLowerCase() ?? "item"}`);
     },
     fit: async ([x, y, w, h]) => {
       const r = page.stage.getBoundingClientRect();

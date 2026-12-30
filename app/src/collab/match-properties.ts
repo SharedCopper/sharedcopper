@@ -52,7 +52,7 @@ export class MatchProperties {
     const source = item.kiid;
     const info = await client.request("sharedcopper.edit.v1.MatchInfo", { kiid: source });
     if (!info.ok) return status(info.error ?? "Nothing can be copied from this item.");
-    const name = item.reference || item.type.toLowerCase();
+    const name = item.reference || `this ${item.type.toLowerCase()}`;
     const keys = () => info.properties.filter((p) => this.chosen[p.key] ?? p.default).map((p) => p.key);
 
     let from: Point | null = null;
@@ -139,16 +139,16 @@ export class MatchProperties {
 
 /** pcbnew's Match Properties Settings: what is copied from this kind of item. */
 class MatchDialog {
-  private readonly shell = new DialogShell("match-properties-dialog", "Properties to Copy", "Done", async () => true, "matchProperties");
+  private readonly shell = new DialogShell("match-properties-dialog", "Properties to Copy", "OK", async () => true, "matchProperties");
 
   /** What is on and off now, by property; null: cancelled. */
   async ask(kind: string, properties: MatchProperty[], on: Set<string>) {
     const switches = properties.map((p) => ({ key: p.key, el: new Switch(p.label, on.has(p.key)) }));
     const all = (value: boolean) => () => switches.forEach((s) => s.el.set(value));
     this.shell.body.replaceChildren(
-      h("p", { className: "dlg-note", text: `From ${kind.toLowerCase()} to every item you click that has the same property.` }),
+      h("p", { className: "dlg-note", text: `Copied from ${kind.toLowerCase()} to the items you click or drag over, if they have the same property.` }),
       h("div", { className: "match-properties" }, ...switches.map((s) => s.el.el)),
-      h("div", { className: "chips" }, h("button", { type: "button", onclick: all(true), text: "Choose All" }), h("button", { type: "button", onclick: all(false), text: "Clear All" })),
+      h("div", { className: "chips" }, h("button", { type: "button", onclick: all(true), text: "Select All" }), h("button", { type: "button", onclick: all(false), text: "Clear All" })),
     );
     this.shell.open();
     return (await this.shell.closed()) === "ok" ? Object.fromEntries(switches.map((s) => [s.key, s.el.get()])) : null;

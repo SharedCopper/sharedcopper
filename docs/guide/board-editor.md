@@ -236,7 +236,7 @@ Right-click an item and open **Select**:
   to go one step further.
 - **Items on the Same Schematic Sheet**: with one footprint selected, all footprints of its schematic sheet and the tracks
   between them.
-- **Items with the Same Properties…**: opens [Find](#by-properties) for what else is like the selected items.
+- **Items with the Same Properties…**: opens [Find](#by-properties) to find other items like the selected ones.
 
 ### Move
 
@@ -286,12 +286,12 @@ These commands are in the right-click menu when they fit what is selected. Each 
 
 #### Match properties
 
-To make items look like another one, right-click it and choose **Match Properties…**. Then click each item that should take
-its properties, or drag over several. Each click or drag is one undoable change. Press `Esc` when you're done.
+To copy an item's properties to others, right-click it and choose **Match Properties…**. Then click each item that should
+take them, or drag over several. Each click or drag is one undoable change. Press `Esc` when you're done.
 
-What is copied depends on the kind of item: a track gives its width and solder mask settings, a text its font, size, and
-layer. **Choose Properties…** turns each one on or off, and your browser remembers the choice. A property only goes to
-items that have it. For example, a track's width also becomes the line width of a graphic line.
+What is copied depends on the kind of item. By default, a track copies its width and solder mask settings, and a text its
+font, size, and layer. Click **Choose Properties…** to turn each property on or off; your browser remembers your choices
+for each kind of item. A property only goes to items that have it. For example, a track's width also becomes the line width of a graphic line.
 
 #### Modify shapes
 
@@ -931,7 +931,7 @@ Selecting an item populates the **Inspector** card (press `E` or double-click an
 appear at the top (reference, value, coordinates, rotation, side, track width, via diameter/drill, and lock toggle),
 followed by KiCad's collapsible **Properties** section.
 
-With several kinds of items selected, the inspector counts each kind. Click one, such as **2 Tracks**, to keep only those
+With several kinds of items selected, the **Inspector** counts each kind. Click a count, such as **2 tracks**, to keep only those
 selected, or its **×** to deselect them. The same works for locked items.
 
 With multiple items selected, **Properties** shows their shared properties, displays `Mixed` where values differ, and
@@ -1127,8 +1127,8 @@ checks are off, until you run DRC again.
 ## Find
 
 Press `Ctrl+F`, or open the `⋯` (**More actions**) menu in the toolbar and click **Find…**, to open the **Find**
-panel. It searches the board as KiCad's Find dialog does. Pressing `Ctrl+F` with one footprint or board text
-selected fills **Search for** with its reference or text.
+panel. Its three tabs are **Text**, **Properties**, and **Expression**. **Text** searches the board as KiCad's Find dialog
+does. Pressing `Ctrl+F` with one footprint or board text selected fills **Search for** with its reference or text.
 
 - **Find Next** and **Find Previous** step through the hits in KiCad's order: footprints, board text, zones, DRC
   markers, and nets. Press `Enter` in **Search for** for **Find Next**, or `F3` and `Shift+F3` on the board; when the
@@ -1143,27 +1143,26 @@ Find only selects items in your browser, so collaborators don't see your search.
 ### By properties
 
 **Properties** finds items like the ones you selected. Select a part, a track, or anything else, and the panel lists its
-properties. Next to each one, press **=** if other items must have the same value, or **≠** if they must have a different
-one. The button shows how many items match as you go, and selects them. For example, press **=** beside **Value** to select
-every part with the same value as this one.
+properties. Next to each one, click **=** if other items must have the same value, or **≠** if they must have a different
+one. The **Select** button shows how many items match as you go; click it to select them. For example, click **=** beside
+**Value** to find every part with the same value.
 
-- **Add to the selection** keeps what is already selected.
-- **Zoom to the items found** shows all of them.
-- **Edit as Expression** turns the search into an expression, to refine it. Some properties have no form in an expression;
-  the panel says which ones it left out.
+- **Add to selection** keeps what is already selected.
+- **Zoom to matches** fits all of the matching items in the view.
+- **Edit as Expression** turns the search into an expression, to refine it. Some properties aren't supported in
+  expressions; the panel lists the ones it leaves out.
 
 ### By expression
 
-**Expression** finds the items that a condition is true for, written as in KiCad's
-[custom design rules](#design-rule-check-drc). `A` is the item:
+**Expression** finds the items that match a condition, written as in KiCad's custom design rules. `A` is the item:
 
 | Expression | Finds |
 |---|---|
-| `A.Type == 'Track' && A.Width < 0.2mm` | Tracks thinner than 0.2 mm |
+| `A.Type == 'Track' && A.Width < 0.2mm` | Tracks narrower than 0.2 mm |
 | `A.Type == 'Footprint' && A.Reference == 'C*' && A.Layer == 'B.Cu'` | Capacitors on the back |
 | `A.Type == 'Via' && A.NetName == 'GND'` | Vias on GND |
 
-Names are suggested after `A.`. A part's own fields work too: `A.MPN` is its `MPN` field. Press `Enter` to select the items,
+Type `A.` to see the property names. A part's own fields work too: `A.MPN` is its `MPN` field. Press `Enter` to select the items,
 or `Shift+Enter` for a new line. Your browser remembers the last ten expressions.
 
 ## Net Inspector

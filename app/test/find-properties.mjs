@@ -8,7 +8,7 @@
 //   Q3  Edit as Expression: the same search as an expression, with the same count, and it finds the same items
 //   Q4  an expression typed: names are suggested after "A."; a mistake is told; thinner tracks are found; it is offered
 //       again when there is nothing typed
-//   Q5  Add to the selection keeps what was selected; Zoom to the items found shows them
+//   Q5  Add to selection keeps what was selected; Zoom to matches shows them
 //   K1  several kinds selected: a kind's button keeps only that kind, its × deselects it, and so for the locked ones
 //   M1  Match Properties: a track's width goes to the track clicked, as one group; Bob has it; the tool stays on;
 //       an undo takes it back
@@ -210,7 +210,7 @@ try {
     );
     await panel(alice).locator('[data-option="add"]').click();
     await panel(alice).locator('[data-option="zoom"]').click();
-    step("Q5 Add to the selection keeps it; Zoom to the items found shows them", { both: both.join() === kiids(like.slice(0, 2)), visible: visible !== false }, { both });
+    step("Q5 Add to selection keeps it; Zoom to matches shows them", { both: both.join() === kiids(like.slice(0, 2)), visible: visible !== false }, { both });
   }
 
   const tracks = await itemsOf(alice, "A.Type == 'Track' && A.Layer == 'B.Cu'");
@@ -223,11 +223,11 @@ try {
     await select(alice, mixed.map((i) => i.kiid));
     const pills = await alice.page.locator("#multi-props-breakdown").innerText();
     await alice.page.screenshot({ path: join(out, "k1.png") });
-    await pill("2 Tracks").getByRole("button", { name: "2 Tracks", exact: true }).click();
+    await pill("2 tracks").getByRole("button", { name: "2 tracks", exact: true }).click();
     await until(async () => (await selection(alice)).length === 2, 5000);
     const only = await selection(alice);
     await select(alice, mixed.map((i) => i.kiid));
-    await pill("2 Tracks").getByRole("button", { name: "Deselect 2 Tracks" }).click();
+    await pill("2 tracks").getByRole("button", { name: "Deselect 2 tracks" }).click();
     await until(async () => (await selection(alice)).length === 3, 5000);
     const without = await selection(alice);
     await pill("1 locked").getByRole("button", { name: "Deselect 1 locked" }).click();
@@ -323,7 +323,7 @@ try {
     await dialog.waitFor({ timeout: 5000 });
     await dialog.getByRole("button", { name: "Clear All" }).click();
     await alice.page.screenshot({ path: join(out, "m3.png") });
-    await dialog.getByRole("button", { name: "Done" }).click();
+    await dialog.getByRole("button", { name: "OK" }).click();
     await dialog.waitFor({ state: "hidden", timeout: 5000 });
     await until(async () => (await hint.innerText()).startsWith("Choose what"), 5000);
     const none = await hint.innerText();

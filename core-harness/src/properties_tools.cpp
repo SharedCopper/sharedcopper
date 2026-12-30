@@ -226,10 +226,10 @@ std::string compiled( const BOARD& aBoard, const wxString& aQuery, PCBEXPR_UCODE
             } );
 
     if( !compiler.Compile( expression, &code, &preflight ) || !error.IsEmpty() )
-        return error.IsEmpty() ? std::string( "This expression could not be read." ) : utf8( error );
+        return error.IsEmpty() ? std::string( "This isn't a valid expression." ) : utf8( error );
 
     if( code.ReferencesItemB() )
-        return "Only A can be used here: there is no second item to compare it with.";
+        return "Only A can be used here; there is no second item (B) to compare it with.";
 
     return "";
 }
@@ -334,7 +334,7 @@ std::string alike( BOARD& aBoard, const json& aIn, std::vector<BOARD_ITEM*>& aOu
                 json value;
 
                 if( !SHAREDCOPPER::ItemPropertyValue( *like[i], name, value ) || ( i && value != c.value ) )
-                    return utf8( name ) + " is not the same for everything selected.";
+                    return "The selected items have different " + utf8( name ) + " values.";
 
                 c.value = value;
             }
@@ -678,8 +678,8 @@ std::string SHAREDCOPPER::BoardMatchApply( int aBoard, const std::string& aJson 
     if( refused && targets.size() == 1 )
         result["message"] = utf8( why );
     else if( refused )
-        result["message"] = std::to_string( refused ) + " of " + std::to_string( targets.size() )
-                            + " items were left as they were. " + utf8( why );
+        result["message"] = "Copied to " + std::to_string( changed ) + " of " + std::to_string( targets.size() )
+                            + " items. " + utf8( why );
 
     return result.dump();
 }
