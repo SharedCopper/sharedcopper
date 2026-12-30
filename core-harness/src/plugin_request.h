@@ -1,0 +1,98 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * SharedCopper: a plugin's commands (plans/m18-plugins.md, "The design API"). A plugin sends what a KiCad plugin sends,
+ * an ApiRequest, and KiCad's own handlers (API_HANDLER_PCB, API_HANDLER_SCH) run it on the open document. What it changes
+ * comes back as ops, like any edit's.
+ *
+ * Which commands there are, and which of them write, is said here (PLUGIN_DOCUMENT::Commands()) and checked on the
+ * command that is about to run. The rest are answered as KiCad answers what it doesn't know.
+ *
+ * Between BeginCommit and EndCommit the document stays as it is for everybody else: what the plugin writes meanwhile is
+ * made on the document, answered, and taken back, all within one call, and kept as ops. EndCommit makes them again on the
+ * document as it is then, as one edit.
+ */
+
+#ifndef SHAREDCOPPER_PLUGIN_REQUEST_H
+#define SHAREDCOPPER_PLUGIN_REQUEST_H
+
+#include <map>
+#include <set>
+#include <string>
+#include <utility>
+
+#include <nlohmann/json.hpp>
+
+#include <api/api_handler.h>
+#include <api/common/types/base_types.pb.h>
+#include <core/typeinfo.h>
+
+namespace SHAREDCOPPER
+{
+enum class PLUGIN_COMMAND
+{
+    READ,         ///< of the document as a whole
+    READ_ITEMS,   ///< of the items it names only
+    WRITE,
+    SELECTION     ///< what is selected, which the page knows (PluginRequest() answers these)
+};
+
+/// A document that a plugin's commands run on.
+class PLUGIN_DOCUMENT
+{
+public:
+    virtual ~PLUGIN_DOCUMENT() = default;
+
+    /// The commands of this kind of document, by message type ("kiapi.board.commands.GetNets").
+    virtual const std::map<std::string, PLUGIN_COMMAND>& Commands() const = 0;
+
+    /// Is this the document that is meant? (KiCad's check; AS_UNHANDLED: another kind of document is)
+    virtual tl::expected<bool, ApiResponseStatus> Validate( const kiapi::common::types::DocumentSpecifier& aDocument ) = 0;
+    /// The one that a commit without a header is for (KiCad: the board)
+    virtual bool IsDefault() const = 0;
+
+    virtual API_RESULT Read( ApiRequest& aRequest ) = 0;
+    /// What it changed is in @a aOps (one op group); nothing is, when it fails.
+    virtual API_RESULT Write( ApiRequest& aRequest, nlohmann::json& aOps ) = 0;
+
+    /// As CollabApply() with its ops, and CollabRedo().
+    virtual nlohmann::json Apply( const nlohmann::json& aOps ) = 0;
+    virtual nlohmann::json Redo( const nlohmann::json& aOps );
+
+    virtual bool Has( const std::string& aKiid ) = 0;
+    /// The item and what is in it (a footprint's pads)
+    virtual void Inside( const std::string& aKiid, std::set<std::string>& aKiids ) = 0;
+    virtual KICAD_T TypeOf( const std::string& aKiid ) = 0;
+    /// The types that a request names (none: all)
+    virtual std::set<KICAD_T> Types( const google::protobuf::RepeatedField<int>& aTypes ) = 0;
+};
+
+template <typename... T>
+void AddPluginCommands( std::map<std::string, PLUGIN_COMMAND>& aAll, PLUGIN_COMMAND aKind )
+{
+    ( aAll.emplace( std::string( T().GetTypeName() ), aKind ), ... );
+}
+
+struct PLUGIN_REPLY
+{
+    std::string response;   ///< KiCad's ApiResponse, serialized
+    /// {"ops": what changed for good, "gone"?: how many items a commit changed that are gone, "filled"?: it filled zones,
+    /// "select"?: [KIIDs] to select now, "unhandled": it may be for the project's other document}
+    nlohmann::json result;
+};
+
+/// Run @a aRequest (an ApiRequest, serialized) on @a aDocument. @a aAsk: {"write": may it change the document?,
+/// "client": a name for the plugin that runs, "selection": [KIIDs]}. Its open commit is kept here, for that client and
+/// @a aKey (the document).
+PLUGIN_REPLY PluginRequest( PLUGIN_DOCUMENT& aDocument, const std::string& aKey, const std::string& aRequest,
+                            const nlohmann::json& aAsk );
+
+/// The plugin @a aClient is gone: so is what it had open.
+void PluginForget( const std::string& aClient );
+
+/// Of a board and a schematic. @a aAskJson: as above, and a schematic's "sheet" (the KIID path of the one on screen).
+PLUGIN_REPLY BoardPluginRequest( int aBoard, const std::string& aRequest, const std::string& aAskJson );
+PLUGIN_REPLY SchPluginRequest( int aSch, const std::string& aRequest, const std::string& aAskJson );
+} // namespace SHAREDCOPPER
+
+#endif

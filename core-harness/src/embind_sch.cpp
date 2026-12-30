@@ -15,6 +15,7 @@
  *   schNets(h) -> JSON            the nets and their pins: [{"name", "nodes": ["REF-PIN"]}]
  *   schStats(h) -> JSON           sheets, screens, symbols, nets, timings
  *   schFree(h)
+ *   schPluginRequest(h, request, askJson) -> {response: Uint8Array, result: JSON} (plugin_request.h)
  *
  * Schematic viewer (sch_viewer.h), eeschema's SCH_VIEW + SCH_PAINTER on the same two canvases. Its
  * handles are in the same space as the board viewer's: the viewer* calls above that move the camera
@@ -247,6 +248,12 @@ std::string schNetlist( int aHandle )
 }
 
 
+val schPluginRequest( int aHandle, const val& aRequest, const std::string& aAskJson )
+{
+    return PluginVal( SHAREDCOPPER::SchPluginRequest( aHandle, BytesOf( aRequest ), aAskJson ) );
+}
+
+
 void schFree( int aHandle )
 {
     SHAREDCOPPER::SchMoveCancel( aHandle );
@@ -341,6 +348,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_sch )
     emscripten::function( "schNets", &SHAREDCOPPER::SchNets );
     emscripten::function( "schStats", &SHAREDCOPPER::SchStats );
     emscripten::function( "schFree", &schFree );
+    emscripten::function( "schPluginRequest", &schPluginRequest );
     emscripten::function( "schSheets", &SHAREDCOPPER::SchSheets );
     emscripten::function( "schFindSymbols", &SHAREDCOPPER::SchFindSymbols );
     emscripten::function( "schNetSheets", &SHAREDCOPPER::SchNetSheets );

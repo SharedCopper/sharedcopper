@@ -11,6 +11,7 @@
 
 #include <wx/string.h>
 
+#include <api/api_handler_sch.h>
 #include <sch_edit_frame.h>
 #include <sch_sheet_path.h>
 #include <sim/simulator.h>
@@ -36,6 +37,12 @@ void InvokeSchEditSymbolLibTable( KIWAY* aKiway, wxWindow* aParent );
 void HIERARCHY_PANE::UpdateHierarchyTree( bool aClear )
 {
     headlessUnreachable( "HIERARCHY_PANE::UpdateHierarchyTree" );
+}
+
+
+void HIERARCHY_PANE::UpdateNetHighlight( const wxString& aNetName )
+{
+    headlessUnreachable( "HIERARCHY_PANE::UpdateNetHighlight" );
 }
 
 
@@ -66,4 +73,32 @@ int SCH_EDIT_FRAME::ModalAnnotate( const wxString& aMessage )
 std::shared_ptr<SPICE_SIMULATOR> SIMULATOR::CreateInstance( const std::string& )
 {
     return nullptr;
+}
+
+
+// eeschema/api/api_handler_sch.cpp (a plugin's commands, core-harness/src/plugin_sch.cpp) calls these with a frame.
+void SCH_EDIT_FRAME::SetCurrentVariant( const wxString& aVariantName )
+{
+    headlessUnreachable( "SCH_EDIT_FRAME::SetCurrentVariant" );
+}
+
+
+void SCH_EDIT_FRAME::SyncVariantUI()
+{
+    headlessUnreachable( "SCH_EDIT_FRAME::SyncVariantUI" );
+}
+
+
+// Its ERC task (api_handler_sch_tasks.cpp), which is not among plugin_sch.cpp's commands.
+HANDLER_RESULT<kiapi::common::tasks::StartTaskResponse>
+API_HANDLER_SCH::handleStartErcTask( const HANDLER_CONTEXT<kiapi::schematic::tasks::StartErcTask>& aCtx )
+{
+    headlessUnreachable( "API_HANDLER_SCH::handleStartErcTask" );
+}
+
+
+HANDLER_RESULT<kiapi::schematic::tasks::ErcTaskResult>
+API_HANDLER_SCH::handleGetErcTaskResult( const HANDLER_CONTEXT<kiapi::schematic::tasks::GetErcTaskResult>& aCtx )
+{
+    headlessUnreachable( "API_HANDLER_SCH::handleGetErcTaskResult" );
 }

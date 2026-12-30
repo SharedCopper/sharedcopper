@@ -207,6 +207,8 @@ add_library( core_harness_sch STATIC
     src/sch_links.cpp
     src/sch_decoupling.cpp
     src/sch_design_blocks.cpp
+    src/plugin_request.cpp
+    src/plugin_sch.cpp
     src/sch_drawing.cpp
     src/sch_points.cpp
     src/sch_shape_events.cpp
@@ -350,6 +352,7 @@ add_library( core_harness_common STATIC
     src/pcb_measure.cpp
     src/pcb_exports.cpp
     src/placement.cpp
+    src/plugin_board.cpp
     src/point_edit.cpp
     src/project_decoupling.cpp
     src/project_libs.cpp

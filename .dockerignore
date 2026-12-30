@@ -16,6 +16,7 @@ docs
 **/__pycache__
 *.pyc
 app/dist
+plugins/api/src/messages
 app/public/core
 app/public/fonts
 *.wasm

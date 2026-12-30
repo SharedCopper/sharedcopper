@@ -187,6 +187,7 @@ step history env HISTORY_GROUPS=1000 bash "$ROOT/scripts/history-test.sh" bench 
 step merge-copy bash "$S/merge-copy-test.sh" cairo
 step areas bash "$S/areas-test.sh" cairo
 step offline bash "$S/offline-test.sh" cairo
+step plugin-smoke bash "$S/plugins/smoke.sh"
 step plugins bash "$S/plugins-test.sh"
 step browsers bash "$S/browsers-test.sh"
 step design-blocks bash "$S/design-blocks-test.sh" cairo webgpu

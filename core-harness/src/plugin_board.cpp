@@ -1,0 +1,244 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * SharedCopper: a plugin's commands on a board (plugin_request.h), run by KiCad's API_HANDLER_PCB. It gets the board from
+ * a PCB_CONTEXT, as in kicad-cli, and works on a commit that captures ops.
+ */
+
+#include "plugin_request.h"
+
+#include "capture.h"
+#include "collab.h"
+#include "harness.h"
+#include "zones.h"
+
+#include <optional>
+
+#include <api/api_handler_pcb.h>
+#include <api/board/board_commands.pb.h>
+#include <api/common/commands/editor_commands.pb.h>
+#include <api/common/commands/project_commands.pb.h>
+#include <board.h>
+#include <board_commit.h>
+#include <footprint.h>
+#include <netlist_reader/board_netlist_updater.h>
+#include <pgm_base.h>
+#include <project.h>
+#include <settings/settings_manager.h>
+
+using nlohmann::json;
+using namespace SHAREDCOPPER;
+using namespace kiapi::common;
+using namespace kiapi::common::commands;
+using namespace kiapi::board::commands;
+
+namespace
+{
+/// The open board. What would save it, or load another in its place, isn't among a plugin's commands.
+class CONTEXT : public PCB_CONTEXT
+{
+public:
+    explicit CONTEXT( int aBoard ) : m_board( aBoard ) {}
+
+    BOARD* GetBoard() const override { return SHAREDCOPPER::GetBoard( m_board ); }
+
+    PROJECT& Prj() const override
+    {
+        PROJECT* project = GetBoard()->GetProject();
+        return project ? *project : Pgm().GetSettingsManager().Prj();
+    }
+
+    TOOL_MANAGER* GetToolManager() const override { return SHAREDCOPPER::GetToolManager( m_board ); }
+    KIWAY*        GetKiway() const override { return nullptr; }
+    bool          CanAcceptApiCommands() const override { return true; }
+    wxString      GetCurrentFileName() const override { return GetBoard()->GetFileName(); }
+
+    bool SaveBoard() override { return false; }
+    bool SaveBoardAs( const wxString& ) override { return false; }
+    bool SavePcbCopy( const wxString&, bool, bool ) override { return false; }
+    bool ReadNetlistFromFile( const wxString&, NETLIST&, REPORTER& ) override { return false; }
+    bool IsContentModified() const override { return false; }
+    void SetContentModified( bool ) override {}
+    void OnNetlistChanged( BOARD_NETLIST_UPDATER& ) override {}
+    bool RevertToSaved() override { return false; }
+
+    std::unique_ptr<BOARD_NETLIST_UPDATER> MakeNetlistUpdater() override { return nullptr; }
+
+private:
+    int m_board;
+};
+
+
+class HANDLER : public API_HANDLER_PCB
+{
+public:
+    explicit HANDLER( int aBoard ) : API_HANDLER_PCB( std::make_shared<CONTEXT>( aBoard ) ) {}
+
+    /// Handle it with @a aCommit in the place of a commit that the client has open: nothing is pushed.
+    API_RESULT HandleWith( ApiRequest& aRequest, BOARD_COMMIT& aCommit )
+    {
+        const std::string client = aRequest.header().client_name();
+        m_commits[client] = { KIID(), std::unique_ptr<COMMIT>( &aCommit ) };
+        m_activeClients.insert( client );
+
+        // (It is the caller's)
+        struct RELEASE
+        {
+            std::unique_ptr<COMMIT>& commit;
+            ~RELEASE() { std::ignore = commit.release(); }
+        } release{ m_commits[client].second };
+
+        return Handle( aRequest );
+    }
+
+    tl::expected<bool, ApiResponseStatus> Validate( const DocumentSpecifier& aDocument )
+    {
+        return validateDocumentInternal( aDocument );
+    }
+
+    std::set<KICAD_T> Types( const google::protobuf::RepeatedField<int>& aTypes )
+    {
+        std::set<KICAD_T> types;
+
+        for( KICAD_T type : parseRequestedItemTypes( aTypes ) )
+            types.insert( type );
+
+        return types;
+    }
+};
+
+
+class BOARD_DOCUMENT : public PLUGIN_DOCUMENT
+{
+public:
+    explicit BOARD_DOCUMENT( int aBoard ) : m_handle( aBoard ), m_board( GetBoard( aBoard ) ), m_handler( aBoard ) {}
+
+    const std::map<std::string, PLUGIN_COMMAND>& Commands() const override
+    {
+        static const std::map<std::string, PLUGIN_COMMAND> s_all = []
+        {
+            std::map<std::string, PLUGIN_COMMAND> all;
+
+            AddPluginCommands<GetOpenDocuments, GetItems, GetTitleBlockInfo, GetPageSettings, ExpandTextVariables,
+                              SaveDocumentToString, GetBoardBoundingBox, GetBoardStackup, GetBoardEnabledLayers,
+                              GetGraphicsDefaults, GetBoardDesignRules, GetCustomDesignRules, GetBoardOrigin,
+                              GetBoardLayerName, GetBoardLayerByName, GetNets, GetConnectedItems, GetItemsByNet,
+                              GetItemsByNetClass, GetNetClassForNets, GetVariants, GetCurrentVariant>(
+                    all, PLUGIN_COMMAND::READ );
+            AddPluginCommands<GetItemsById, HitTest, GetBoundingBox, GetPadShapeAsPolygon,
+                              CheckPadstackPresenceOnLayers>( all, PLUGIN_COMMAND::READ_ITEMS );
+            AddPluginCommands<CreateItems, UpdateItems, DeleteItems, FlipItems, RefillZones>( all, PLUGIN_COMMAND::WRITE );
+            AddPluginCommands<GetSelection, ClearSelection, AddToSelection, RemoveFromSelection>(
+                    all, PLUGIN_COMMAND::SELECTION );
+            return all;
+        }();
+
+        return s_all;
+    }
+
+    tl::expected<bool, ApiResponseStatus> Validate( const DocumentSpecifier& aDocument ) override
+    {
+        return m_handler.Validate( aDocument );
+    }
+
+    bool IsDefault() const override { return true; }
+
+    API_RESULT Read( ApiRequest& aRequest ) override { return m_handler.Handle( aRequest ); }
+
+    API_RESULT Write( ApiRequest& aRequest, json& aOps ) override
+    {
+        if( RefillZones refill; aRequest.message().UnpackTo( &refill ) )
+            return fill( refill, aOps );
+
+        std::optional<API_RESULT> result;
+
+        json r = PushEdit( m_handle,
+                           [&]( BOARD_COMMIT& aCommit )
+                           {
+                               result = m_handler.HandleWith( aRequest, aCommit );
+
+                               if( !*result && !aCommit.Empty() )
+                                   aCommit.Revert();
+                           },
+                           wxS( "Plugin" ) );
+        aOps = std::move( r["ops"] );
+        return std::move( *result );
+    }
+
+    json Apply( const json& aOps ) override { return json::parse( CollabApply( m_handle, aOps.dump(), true ) ); }
+    json Redo( const json& aOps ) override { return json::parse( CollabRedo( m_handle, aOps.dump() ) ); }
+
+    bool Has( const std::string& aKiid ) override { return item( aKiid ) != nullptr; }
+
+    void Inside( const std::string& aKiid, std::set<std::string>& aKiids ) override
+    {
+        if( BOARD_ITEM* top = item( aKiid ) )
+        {
+            top->RunOnChildren( [&]( BOARD_ITEM* aChild )
+                                {
+                                    aKiids.insert( aChild->m_Uuid.AsStdString() );
+                                },
+                                RECURSE_MODE::RECURSE );
+        }
+    }
+
+    KICAD_T TypeOf( const std::string& aKiid ) override
+    {
+        const BOARD_ITEM* one = item( aKiid );
+        return one ? one->Type() : TYPE_NOT_INIT;
+    }
+
+    std::set<KICAD_T> Types( const google::protobuf::RepeatedField<int>& aTypes ) override
+    {
+        return m_handler.Types( aTypes );
+    }
+
+private:
+    BOARD_ITEM* item( const std::string& aKiid ) const
+    {
+        return KIID::SniffTest( wxString::FromUTF8( aKiid ) ) ? m_board->ResolveItem( KIID( aKiid ), true ) : nullptr;
+    }
+
+    /// The fills that this program makes everywhere, not the tool of KiCad's window
+    API_RESULT fill( const RefillZones& aRefill, json& aOps )
+    {
+        if( auto valid = Validate( aRefill.board() ); !valid )
+            return tl::unexpected( valid.error() );
+
+        json zones = json::array();
+
+        for( const auto& id : aRefill.zones() )
+            zones.push_back( id.value() );
+
+        json r = json::parse( ZoneFill( m_handle, zones.dump(), false ) );
+
+        if( !r.value( "ok", false ) )
+        {
+            ApiResponseStatus e;
+            e.set_status( ApiStatusCode::AS_BAD_REQUEST );
+            e.set_error_message( r.value( "error", "the zones could not be filled" ) );
+            return tl::unexpected( e );
+        }
+
+        aOps = std::move( r["ops"] );
+        ApiResponse done;
+        done.mutable_status()->set_status( ApiStatusCode::AS_OK );
+        done.mutable_message()->PackFrom( google::protobuf::Empty() );
+        return done;
+    }
+
+    int     m_handle;
+    BOARD*  m_board;
+    HANDLER m_handler;
+};
+} // namespace
+
+
+PLUGIN_REPLY SHAREDCOPPER::BoardPluginRequest( int aBoard, const std::string& aRequest, const std::string& aAskJson )
+{
+    if( !GetBoard( aBoard ) || !GetToolManager( aBoard ) )
+        return { "", { { "error", "bad board handle" } } };
+
+    BOARD_DOCUMENT document( aBoard );
+    return PluginRequest( document, "board " + std::to_string( aBoard ), aRequest, json::parse( aAskJson ) );
+}

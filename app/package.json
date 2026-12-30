@@ -5,10 +5,11 @@
   "license": "AGPL-3.0-or-later",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "messages": "cd ../plugins && bun install --frozen-lockfile && bun run messages",
+    "dev": "bun run messages && vite",
+    "build": "bun run messages && tsc --noEmit && vite build",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "bun run messages && tsc --noEmit",
     "test": "bun test test/unit"
   },
   "devDependencies": {

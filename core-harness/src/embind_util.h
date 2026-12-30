@@ -10,6 +10,7 @@
 #define SHAREDCOPPER_EMBIND_UTIL_H
 
 #include "image_preview.h"
+#include "plugin_request.h"
 
 #include <emscripten/bind.h>
 #include <emscripten/val.h>
@@ -110,6 +111,23 @@ inline val ToUint8Array( const std::string& aData )
                                                    reinterpret_cast<const uint8_t*>( aData.data() ) ) );
     // Copy out of the wasm heap: the view dies with aData.
     return val::global( "Uint8Array" ).new_( view );
+}
+
+
+/// {response: Uint8Array, result: JSON} (plugin_request.h)
+inline val PluginVal( const SHAREDCOPPER::PLUGIN_REPLY& aReply )
+{
+    val r = val::object();
+    r.set( "response", ToUint8Array( aReply.response ) );
+    r.set( "result", aReply.result.dump() );
+    return r;
+}
+
+
+inline std::string BytesOf( const val& aBytes )
+{
+    const std::vector<uint8_t> data = emscripten::convertJSArrayToNumberVector<uint8_t>( aBytes );
+    return std::string( data.begin(), data.end() );
 }
 
 

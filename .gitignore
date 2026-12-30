@@ -16,6 +16,9 @@ __pycache__/
 /app/public/core/
 /app/public/fonts/
 
+# The plugins' messages, made from plugins/api/proto (`bun run messages` in plugins/)
+/plugins/api/src/messages/
+
 # Agent worktrees
 /.claude/worktrees/
 

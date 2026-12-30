@@ -52,6 +52,9 @@
  *   viewerHighlightNet(v, net); viewerHighlight(v) -> JSON; viewerConfigure(v, json)
  *   viewerShowDiff(v, beforeBoard, json) -> JSON (the history's visual diff, viewer.h; beforeBoard 0 clears)
  *
+ * Plugins (plugin_request.h): boardPluginRequest(h, request, askJson) -> {response: Uint8Array, result: JSON}, and a
+ *   schematic's schPluginRequest() (embind_sch.cpp); pluginForget(client)
+ *
  * Project files (project_file.h, design_rules.h):
  *   projectFileWithBoard(schematicProject, boardProject) -> the one .kicad_pro of both (project_file.h)
  *   projectFileDowngrade(projectFile, target) -> JSON (report + the .kicad_pro for that KiCad)
@@ -452,6 +455,12 @@ std::string fillZones( int aHandle ) { return SHAREDCOPPER::FillZones( aHandle )
 std::string stats( int aHandle ) { return SHAREDCOPPER::Stats( aHandle ); }
 std::string selfCheck() { return SHAREDCOPPER::SelfCheck(); }
 std::string version() { return SHAREDCOPPER::Version(); }
+
+
+val boardPluginRequest( int aHandle, const val& aRequest, const std::string& aAskJson )
+{
+    return PluginVal( SHAREDCOPPER::BoardPluginRequest( aHandle, BytesOf( aRequest ), aAskJson ) );
+}
 
 
 void freeBoard( int aHandle )
@@ -977,4 +986,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "selectionCommand", &SHAREDCOPPER::SelectionCommand );
     emscripten::function( "selectionEndAction", &SHAREDCOPPER::SelectionEndAction );
     emscripten::function( "selectionCandidates", &SHAREDCOPPER::SelectionCandidates );
+
+    emscripten::function( "boardPluginRequest", &boardPluginRequest );
+    emscripten::function( "pluginForget", &SHAREDCOPPER::PluginForget );
 }

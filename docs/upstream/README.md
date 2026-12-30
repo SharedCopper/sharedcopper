@@ -354,7 +354,7 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
   settings in; its model loaders stay out), 0036, 0075 (`KICAD_WEB_CORE` source sets and archives), 0147
   (the symbol editor's tools without their dialogs), 0004 (our wasm wx port detection), 0005 (fonts from our web layer), 0006, 0007 (drop
   EMF/WMF and database libraries from our core), 0168 (other tools' schematic importers in an object library that only
-  a program that imports links).
+  a program that imports links), 0196 (the board's and the schematic's API handlers in, for plugins).
 - **Our test tooling:** 0019 (zone-fill fingerprint trace for native vs. wasm comparisons).
 
 ## Other projects

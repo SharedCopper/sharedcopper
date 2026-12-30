@@ -136,6 +136,8 @@ COPY app/package.json app/bun.lock app/
 RUN cd app && bun install --frozen-lockfile
 COPY server/package.json server/bun.lock server/
 RUN cd server && bun install --frozen-lockfile
+COPY plugins/package.json plugins/bun.lock plugins/
+RUN cd plugins && bun install --frozen-lockfile
 COPY app app
 COPY plugins plugins
 COPY docs/guide docs/guide

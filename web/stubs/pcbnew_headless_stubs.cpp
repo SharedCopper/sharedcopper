@@ -9,7 +9,9 @@
 #include <cstdio>
 #include <cstdlib>
 
+#include <api/api_handler_pcb.h>
 #include <pcb_edit_frame.h>
+#include <widgets/appearance_controls.h>
 
 
 [[noreturn]] static void headlessUnreachable( const char* aWhat )
@@ -32,3 +34,63 @@ void PCB_EDIT_FRAME::ShowBoardSetupDialog( const wxString& aInitialPage, wxWindo
     headlessUnreachable( "PCB_EDIT_FRAME::ShowBoardSetupDialog" );
 }
 
+
+
+// pcbnew/api/api_handler_pcb.cpp (a plugin's commands, core-harness/src/plugin_board.cpp) calls these with a frame.
+void PCB_EDIT_FRAME::LoadDrawingSheet()
+{
+    headlessUnreachable( "PCB_EDIT_FRAME::LoadDrawingSheet" );
+}
+
+
+void PCB_EDIT_FRAME::SetCurrentVariant( const wxString& aVariantName )
+{
+    headlessUnreachable( "PCB_EDIT_FRAME::SetCurrentVariant" );
+}
+
+
+void PCB_EDIT_FRAME::UpdateVariantSelectionCtrl()
+{
+    headlessUnreachable( "PCB_EDIT_FRAME::UpdateVariantSelectionCtrl" );
+}
+
+
+void PCB_EDIT_FRAME::StartCrossProbeFlash( const std::vector<BOARD_ITEM*>& aItems )
+{
+    headlessUnreachable( "PCB_EDIT_FRAME::StartCrossProbeFlash" );
+}
+
+
+void PCB_EDIT_FRAME::HandleRemoteNetHighlight( const std::vector<wxString>& aNetNames )
+{
+    headlessUnreachable( "PCB_EDIT_FRAME::HandleRemoteNetHighlight" );
+}
+
+
+void APPEARANCE_CONTROLS::OnBoardChanged()
+{
+    headlessUnreachable( "APPEARANCE_CONTROLS::OnBoardChanged" );
+}
+
+
+// Its long tasks (api_handler_pcb_tasks.cpp, on KiCad's task scheduler), which no plugin can start here: they are not
+// among plugin_board.cpp's commands.
+HANDLER_RESULT<kiapi::common::tasks::StartTaskResponse>
+API_HANDLER_PCB::handleStartRefillZonesTask( const HANDLER_CONTEXT<kiapi::board::tasks::StartRefillZonesTask>& aCtx )
+{
+    headlessUnreachable( "API_HANDLER_PCB::handleStartRefillZonesTask" );
+}
+
+
+HANDLER_RESULT<kiapi::common::tasks::StartTaskResponse>
+API_HANDLER_PCB::handleStartDrcTask( const HANDLER_CONTEXT<kiapi::board::tasks::StartDrcTask>& aCtx )
+{
+    headlessUnreachable( "API_HANDLER_PCB::handleStartDrcTask" );
+}
+
+
+HANDLER_RESULT<kiapi::board::tasks::DrcTaskResult>
+API_HANDLER_PCB::handleGetDrcTaskResult( const HANDLER_CONTEXT<kiapi::board::tasks::GetDrcTaskResult>& aCtx )
+{
+    headlessUnreachable( "API_HANDLER_PCB::handleGetDrcTaskResult" );
+}

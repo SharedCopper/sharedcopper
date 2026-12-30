@@ -1,0 +1,4 @@
+# KiCad's API messages (api/proto, copied from the pinned KiCad by scripts/plugins/messages.sh)
+version: v2
+modules:
+  - path: api/proto

@@ -1,0 +1,44 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Wed, 30 Dec 2026 00:01:07 -0800
+Subject: [PATCH] pcbnew, eeschema: the documents' API handlers in the web core
+
+A program without a window can now give API_HANDLER_PCB and API_HANDLER_SCH an
+open board or schematic, through their context objects.
+
+Assisted-by: Claude Code
+---
+ eeschema/CMakeLists.txt | 2 +-
+ pcbnew/CMakeLists.txt   | 6 +++++-
+ 2 files changed, 6 insertions(+), 2 deletions(-)
+
+diff --git a/eeschema/CMakeLists.txt b/eeschema/CMakeLists.txt
+index f90e5ddbd9be3ba1fb9e80af061e443127696854..c5eda8cd6951273a1bf0e2b6da69b74b28c71282 100644
+--- a/eeschema/CMakeLists.txt
++++ b/eeschema/CMakeLists.txt
+@@ -699,7 +699,7 @@ if( KICAD_WEB_CORE )
+     list( FILTER EESCHEMA_SRCS EXCLUDE REGEX
+           "^(dialogs|widgets|sync_sheet_pin|diff_merge)/" )
+     list( FILTER EESCHEMA_SRCS EXCLUDE REGEX
+-          "^sch_io/database/|^sch_io/ole_emf|^api/api_handler" )
++          "^sch_io/database/|^sch_io/ole_emf|^api/api_handler_(sch_libraries|sch_tasks|symbol)" )
+     list( FILTER EESCHEMA_SRCS EXCLUDE REGEX
+           "^sim/(simulator_frame|sim_plot_tab|sim_tab|toolbars_simulator_frame|ngspice[.]cpp|spice_simulator[.]cpp)" )
+     list( REMOVE_ITEM EESCHEMA_SRCS
+diff --git a/pcbnew/CMakeLists.txt b/pcbnew/CMakeLists.txt
+index d13a36391421381e0ae3176ab4c531643530dd3e..b1feff37f1a5f7e851edb9b8c5a24803d49fe9f6 100644
+--- a/pcbnew/CMakeLists.txt
++++ b/pcbnew/CMakeLists.txt
+@@ -811,7 +811,11 @@ if( KICAD_WEB_CORE )
+ 
+     # Model-matrix math the ODB++ exporter shares with the 3D viewer (which is not built).
+     list( APPEND PCBNEW_SRCS ${CMAKE_SOURCE_DIR}/3d-viewer/3d_math.cpp )
+-    list( FILTER PCBNEW_SRCS EXCLUDE REGEX "^api/api_handler" )
++    # The board's API handler runs in the core, on an open board (a plugin's requests); the footprint editor's, the
++    # libraries', and the tasks (DRC and zone fills on the task scheduler) don't.
++    list( FILTER PCBNEW_SRCS EXCLUDE REGEX "^api/api_handler_(fp_libraries|footprint|pcb_tasks)" )
++    # (It reads a rule's text and comment with the rule editor's loader)
++    list( APPEND PCBNEW_SRCS drc/rule_editor/drc_re_rule_loader.cpp )
+     list( REMOVE_ITEM PCBNEW_SRCS
+           cross-probing.cpp files.cpp initpcb.cpp load_select_footprint.cpp
+           footprint_chooser_frame.cpp footprint_edit_frame.cpp footprint_viewer_frame.cpp
