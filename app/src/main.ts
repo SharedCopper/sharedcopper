@@ -986,6 +986,7 @@ async function showProject(info: ProjectInfo, user: string, board: BoardSide | n
     describe: (text) => ($("pick").textContent = text),
     onModelFiles: () => pane3d?.filesChanged(),
     projectSheets,
+    openSheet: params.get("sheet"),
     libraryEditor: { symbol: libraryPages("symbols", info.id), footprint: libraryPages("footprints", info.id) },
     onRenderer: (r) => {
       if (r.fallback) status("WebGPU unavailable, using software canvas");
@@ -994,6 +995,12 @@ async function showProject(info: ProjectInfo, user: string, board: BoardSide | n
       if (!board) loading?.finish(step);
     },
   });
+  // (Opened: a reload goes back to the sheet it left)
+  const at = new URL(location.href);
+  if (at.searchParams.has("sheet")) {
+    at.searchParams.delete("sheet");
+    history.replaceState(history.state, "", at);
+  }
   if (!board) loading?.finish("draw");
   if (themes.resolved.schematic !== appliedSchTheme) void syncViewerThemes();
   // (Board Setup's net classes and text variables are the schematic's too: its Apply updates both)

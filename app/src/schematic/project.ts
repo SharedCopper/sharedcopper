@@ -126,6 +126,8 @@ export async function openProject(opts: {
   onModelFiles?(): void;
   /** The project's drawing sheets (null: this page is outside a repo). */
   projectSheets(): ProjectSheets | null;
+  /** The sheet the page's link names (its path or its file), or null. */
+  openSheet: string | null;
   /** The library editor's pages. */
   libraryEditor: Record<LibraryKind, LibraryPages>;
   /** The schematic arrived from the server, then the core opened it. */
@@ -736,7 +738,12 @@ export async function openProject(opts: {
   );
 
   views.set(saved.mode ?? (board ? (matchMedia("(max-width: 900px)").matches ? "board" : "split") : "sch"), false, saved.beside);
-  if (saved.sheet && pane.sheet(saved.sheet)) await pane.showSheet(saved.sheet, { remember: false });
+  // A link to a sheet (?sheet=: its path, or its file for the first sheet that shows it) goes to it, else where this user was
+  const linked = opts.openSheet && (pane.sheet(opts.openSheet) ?? pane.sheets.find((s) => s.file === opts.openSheet));
+  if (linked) {
+    if (!views.shows("sch")) views.set("sch");
+    await pane.showSheet(linked.path);
+  } else if (saved.sheet && pane.sheet(saved.sheet)) await pane.showSheet(saved.sheet, { remember: false });
   const vp = pane.current ? viewports[pane.current.path] : undefined;
   if (vp) await pane.setViewport(vp);
   restored = true;

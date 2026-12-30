@@ -18,6 +18,7 @@
 //   P9  a net highlighted on the board: highlighted on the schematic
 //   P10 this user's view: Schematic only, another sheet, a zoom; after a reload all of it is back,
 //       and none of it is in the board's journal
+//   P10b a sheet's link in the list opens the project at that sheet; ?sheet= takes the sheet's file too
 //   P11 phone width (390 px): the view switch without Split, the Sheets panel, a sheet entered by tap, the toolbar's buttons named
 //   P12 download the project as a zip: every schematic file and the board as the server holds them
 //   P13 a board uploaded alone opens as before, with no schematic
@@ -470,6 +471,36 @@ try {
     await shot(page, "reloaded");
   }
   await ctx.close();
+
+  // P10b (after P10: it changes which sheet this user left)
+  {
+    ({ ctx, page } = await newPage());
+    await page.goto(`${base}/`);
+    await page.waitForSelector(".project", { timeout: 30000 });
+    await page.click(`details[data-project="${projectId}"] summary`);
+    const links = await page.evaluate((id) => [...document.querySelectorAll(`details[data-project="${id}"] li a`)].map((a) => a.getAttribute("href")), projectId);
+    // A sheet's link opens the project at that sheet, once: a reload comes back to where the page was
+    await page.click(`details[data-project="${projectId}"] li:nth-child(3) a`);
+    await projectReady(page);
+    const shown = () => page.evaluate(() => ({ sheet: window.sharedcopper.project.pane.current?.path, search: location.search, sch: document.querySelector('#view-switch [aria-checked="true"]').dataset.mode }));
+    await page.waitForFunction(() => window.sharedcopper.project.pane.current && !location.search.includes("sheet="), null, { timeout: 30000 });
+    const linked = await shown();
+    const want = new URLSearchParams(links[2].split("?")[1]).get("sheet");
+    await page.goto(`${base}${projectUrl}?sheet=ampli_ht.kicad_sch`);
+    await projectReady(page);
+    await page.waitForFunction(() => !location.search.includes("sheet="), null, { timeout: 30000 });
+    const byFile = await shown();
+    const second = new URLSearchParams(links[1].split("?")[1]).get("sheet");
+    step({
+      name: "P10b a sheet's link in the list opens the project at that sheet, by its path or its file",
+      ok: linked.sheet === want && want !== second && byFile.sheet === second && ["sch", "split"].includes(linked.sch),
+      linked,
+      want,
+      byFile,
+      second,
+    });
+    await ctx.close();
+  }
 
   // P11 phone width
   {
