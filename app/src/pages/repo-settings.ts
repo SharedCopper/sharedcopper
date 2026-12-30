@@ -82,6 +82,7 @@ export async function repoSettingsPage(main: HTMLElement, me: Me, repoPath: stri
         "div",
         { className: "page-head-actions" },
         copyAction(shareUrl, "Copy link", `Copy link to ${repo.name}`),
+        repo.projects.length ? h("a", { className: "btn small", href: `${repo.url}/-/files`, text: "Files" }) : null,
         h("a", { className: "btn primary small", href: repo.url, text: "Open repository" }),
       ),
     ),

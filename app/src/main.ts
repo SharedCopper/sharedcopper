@@ -1248,6 +1248,7 @@ function openDocMenu() {
       ],
       [
         ...(shareDialog ? [{ id: "share", label: "Share & access…" }] : []),
+        ...(repoInfo?.projects.length ? [{ id: "project-files", label: "Project Files" }] : []),
         ...(repoInfo ? [{ id: "repo-settings", label: "Repository settings" }] : []),
       ],
       [
@@ -1282,6 +1283,7 @@ function openDocMenu() {
       else if (id === "export-3d") void openExport3d();
       else if (id === "mcad") mcad?.openLink();
       else if (id === "share") void shareDialog?.open();
+      else if (id === "project-files" && repoInfo) location.href = `${repoInfo.url}/-/files`;
       else if (id === "repo-settings" && repoInfo) location.href = `${repoInfo.url}/-/settings`;
       else if (id === "copy" && repoInfo) location.href = `/new?copy=${encodeURIComponent(repoInfo.path)}`;
       else if (id === "project-file") projectFileDownload?.();

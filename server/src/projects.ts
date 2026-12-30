@@ -482,6 +482,17 @@ export class ProjectStore {
     return { ok: true, files: r.files, format: `${r.targetName} (${r.schVersion})` };
   }
 
+  /** Is @a pro the project file that a download gives now (schematicFiles()), in any of its formats? */
+  private isDownloadedPro(sch: DocSession, boardPro: Uint8Array | null, pro: Uint8Array) {
+    const text = (s: string) => s.replace(/\r\n/g, "\n").trim();
+    const sent = text(Buffer.from(pro).toString("utf8"));
+    return ["kicad10", "native", "kicad9"].some((format) => {
+      const r = this.schematicFiles(sch, format, true, boardPro);
+      const now = r.ok && Object.entries(r.files).find(([p]) => p.endsWith(".kicad_pro"))?.[1];
+      return !!now && text(now) === sent;
+    });
+  }
+
   /**
    * The project's files as they are now, by path: each as uploaded, the board replaced by @a board (the
    * live document's save) when given, and the schematic files (schematicFiles()) in place of the
@@ -843,7 +854,7 @@ export class ProjectStore {
       if (p) files.set(p, data);
       else warnings.push(`skipped ${JSON.stringify(raw)}: not a path inside the project`);
     }
-    const anchors = [...files.keys()].filter((p) => posix.basename(p) === `${meta.name}.kicad_pro` || posix.basename(p) === meta.root);
+    const anchors = input.exact ? [] : [...files.keys()].filter((p) => posix.basename(p) === `${meta.name}.kicad_pro` || posix.basename(p) === meta.root);
     const top = anchors.length ? posix.dirname(anchors.sort((a, b) => a.split("/").length - b.split("/").length)[0]) : ".";
     if (top !== "." && [...files.keys()].every((p) => p.startsWith(`${top}/`)))
       files = new Map([...files].map(([p, d]) => [p.slice(top.length + 1), d]));
@@ -851,7 +862,7 @@ export class ProjectStore {
     // somewhere else ("ESP-XB2.kicad_sym" is "lib/ESP-XB2.kicad_sym")
     files = new Map(
       [...files].map(([p, d]) => {
-        if (p.includes("/") || meta.files.some((f) => f.path === p) || (input.expect && p in input.expect)) return [p, d];
+        if (input.exact || p.includes("/") || meta.files.some((f) => f.path === p) || (input.expect && p in input.expect)) return [p, d];
         const same = meta.files.filter((f) => posix.basename(f.path) === p && f.kind !== "board" && f.kind !== "project");
         if (same.length !== 1) return [p, d];
         warnings.push(`${p} will update ${same[0].path} (the only file with that name in the project)`);
@@ -915,6 +926,11 @@ export class ProjectStore {
       if (forSchematic(kind)) projectFiles[p] = data;
     }
     for (const p of removals) fileChanges.push({ path: p, kind: stored.get(p)!.kind, action: "removed", bytes: 0, previousBytes: stored.get(p)!.bytes });
+    // A project file just as a download gives it is no change (KiCad fills in what the live one leaves out)
+    if (pro && this.isDownloadedPro(sch, board?.pro ?? null, pro)) {
+      fileChanges.push({ path: `${meta.name}.kicad_pro`, kind: "project", action: "unchanged", bytes: pro.length });
+      pro = null;
+    }
 
     // ---- The schematic: the live sheets and .kicad_pro with the imported ones in place
     const docs: ImportResult["documents"] = {};

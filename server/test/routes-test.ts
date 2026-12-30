@@ -99,7 +99,9 @@ const git: GitBridge = {
   async otherFiles() {
     return [];
   },
-  async changeOtherFiles() {},
+  async changeOtherFiles() {
+    return [];
+  },
   async copyOtherFiles() {},
   async renderFile() {
     return null;

@@ -728,9 +728,12 @@ Core board and project endpoints (see the feature sections below for exports, au
 - `GET /api/projects`, `POST /api/projects` (multipart: `zip`, or `files` with `paths`, a JSON list of each file's path
   in the folder; `title`, and `by`)
 - `GET /api/projects/<id>`, `GET /api/projects/<id>/files/<path>` (as uploaded)
+- `GET /api/projects/<id>/files` (every file of the repository as it is now: `{files: [{path, kind, bytes, special?}]}`,
+  `kind` being `project`, `schematic`, `board`, `library`, `settings`, `model`, or `other` for a file that isn't KiCad's)
 - `GET /api/projects/<id>/schematic[?seq=N]` (the schematic document's sheet files now, or rebuilt at an earlier seq:
   `{seq, files}`)
-- `GET /api/projects/<id>/download?format=kicad10|native[&force=1]`
+- `GET /api/projects/<id>/download?format=kicad10|native[&force=1][&path=<file>]` (a zip; with `path`, one sheet or the
+  `.kicad_pro` alone)
 - `GET /api/projects/<id>/thumbnail[?kind=iso-front|iso-back|pcb-top|pcb-bottom|schematic-part|schematic-sheet]`
   (the project's picture in the lists: the viewer's own kind, else the project's choice; a PNG, or the uploaded
   image; `ETag`, revalidated each time; `503` with `Retry-After` while it is being drawn the first time; `500` when it couldn't be drawn, tried again five
@@ -938,7 +941,7 @@ Files edited in desktop KiCad go into a live project as edits via `POST /api/pro
   out of the request stay as they are.
 - **`.kicad_pro`**: the project file is an item of both documents (`project-file`), so it changes as an op on both the
   schematic and the board. The board's design rules and net classes take effect immediately (DRC, the router, and
-  everyone's pages), recorded and restorable like any edit.
+  everyone's pages), recorded and restorable like any edit. One exactly as a download gives it now is `unchanged`.
 - **`.kicad_pcb`**: one op group on the board, as with sheets.
 - **Libraries, library tables, and settings** (`.kicad_sym`, `.pretty/*.kicad_mod`, `.kicad_blocks/`, `sym-lib-table`,
   `fp-lib-table`, `design-block-lib-table`, `.kicad_dru`, and similar): replace the project's files. Every version is kept (`blobs/<sha256>`), and the import log
@@ -961,6 +964,7 @@ path), plus:
 | `source` | What the files are, for the history: `Update files (ESP-XB2@9e93807)` |
 | `author` (or `by`) | Who, for the history |
 | `remove` | JSON list of library or settings paths to remove |
+| `exact` | `1`: the paths are where the files go, instead of being matched with the project's, and files that aren't KiCad's are taken too (`kind` `other`): they change in one git commit by the signed-in user, and `remove` may name them. Project Files sends this |
 | `expect` | JSON `{"<path>": "<sha256>" or null}`: files as they were when the changes were made (`null`: not there). If one is different now, nothing is imported, whatever `force` says: `409` with `changed`, the paths. Manage Symbol Libraries and Manage Footprint Libraries save a library table this way |
 
 Response (`200`; `409` and `422` carry the same body with `error`):

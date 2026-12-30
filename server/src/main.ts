@@ -135,11 +135,11 @@
 // Projects (projects.ts): GET /api/projects; POST /api/projects (multipart: zip, or files + paths (JSON
 // list of each file's path in a dropped folder); title?, by?, org; or JSON {name, title?, org?, folder?, template?}: a
 // new project, empty (new-project.ts) or from one of KiCad's templates (templates.ts)); GET /api/projects/<id> (info);
-// GET /api/projects/<id>/files/<path> (a file as uploaded or last imported);
+// GET /api/projects/<id>/files (what the repository has now); GET /api/projects/<id>/files/<path> (a file as uploaded or last imported);
 // POST /api/projects/<id>/files (B3a: import changed files; multipart: zip, or files (+ paths); base, source,
 // author, force, dryRun, remove; see docs/deploy.md); GET /api/projects/<id>/imports (the import log);
 // GET /api/projects/<id>/imports/blobs/<sha256> (a file version an import recorded);
-// GET /api/projects/<id>/download?format=kicad10|native[&force=1] (zip; the board as the live document);
+// GET /api/projects/<id>/download?format=kicad10|native[&force=1] (zip; the board as the live document; &path=: one sheet, or the project file);
 // DELETE /api/projects/<id> (with its board). A delete moves the files to <data>/trash (trash.ts) and
 // answers 200 {deleted: [{kind, id, name, title}], trash: "<folder>"}; open pages are told (`deleted`).
 // Repos (repo-http.ts): /<org>/<repo>[/<project path>] and /<org>/<repo>/-/board[/<project path>] (pages),
@@ -182,9 +182,10 @@ import { Routers, type AutorouteOptions, type Router } from "./router/router.ts"
 import { sharedCopperRouterFromEnv } from "./router/sharedcopper.ts";
 import { availableParallelism } from "node:os";
 import { gunzipSync, gzip } from "node:zlib";
-import { checkGit, DbGitCommitStore, FileGitBridge, GIT_BRANCH } from "./git.ts";
+import { checkGit, DbGitCommitStore, FileGitBridge, GIT_BRANCH, OtherFilesError } from "./git.ts";
 import { ProjectGitSource } from "./git-source.ts";
 import { Thumbnails } from "./thumbnails.ts";
+import type { ProjectFiles } from "../../app/src/account-types.ts";
 import { USER_VIEW_KEYS } from "../../app/src/viewstate-keys.ts";
 import { isPersonalKind, isThumbnailKind, THUMBNAIL_IMAGE_MAX_BYTES } from "../../app/src/thumbnail-kinds.ts";
 import { GitHubApp, MirrorConfigError, MirrorSecrets, MirrorService } from "./git-mirror.ts";
@@ -192,7 +193,7 @@ import { githubWebhook, readWebhookSecret } from "./github-webhook.ts";
 import { FileJournalStore, MemoryCheckpointStore, MemoryJournalStore, MemoryNameStore } from "./journal.ts";
 import { CHECKPOINT_REPLAY_MS, DocSession } from "./session.ts";
 import { unzipSync, zipSync } from "fflate";
-import { ImportError, type ImportInput } from "./import.ts";
+import { ImportError, type ImportInput, type ImportResult } from "./import.ts";
 import { decodeSheets } from "./model.ts";
 import { splitRules, withRules } from "./rules.ts";
 import { convertedDesign, importFailure, summaryOf } from "../../app/src/convert-formats.ts";
@@ -203,7 +204,7 @@ import { Templates } from "./templates.ts";
 import { libraryDocId, libraryOf, ownedLibraryDocId, parseLibraryDoc, parseOwnedLibraryDoc, type OwnerKind } from "./library-docs.ts";
 import { OwnedLibraries } from "./owned-libs.ts";
 import { OwnedLibraryDocs, type OwnedLibraryDocsOptions } from "./owned-library-docs.ts";
-import { cleanPath, isModelFile, isProjectPath, MAX_MODEL_BYTES, SCH_DOC_PREFIX, selectProject, type ProjectMeta } from "./projects.ts";
+import { cleanPath, isModelFile, isProjectPath, kindOf, MAX_MODEL_BYTES, SCH_DOC_PREFIX, selectProject, type ProjectMeta } from "./projects.ts";
 import { AccountsDb, agentIdentity, type Repo } from "./accounts-db.ts";
 import { Access, atLeast, cachePurgerFromEnv, publicReposPolicy, type AccessScope, type CachePurger, type Level, type Viewer } from "./access.ts";
 import { Auth, authSecret, oidcProviders, SetupCode, signInMethods, signupPolicy } from "./auth.ts";
@@ -1541,7 +1542,7 @@ function readFileChange(form: FormData) {
 /**
  * An import's request (B3a, POST /api/projects/<id>/files): multipart with the files (readFormFiles)
  * and `base` (JSON {"schematic": seq, "board": seq}), `source`, `author` (or `by`), `force`, `dryRun`
- * (also ?dryRun=1), `remove` (JSON list of paths), `expect` (JSON {path: SHA-256 or null}).
+ * (also ?dryRun=1), `remove` (JSON list of paths), `expect` (JSON {path: SHA-256 or null}), `exact` (changeFiles()).
  */
 async function readImport(req: IncomingMessage, query: URLSearchParams): Promise<ImportInput> {
   const form = await readForm(req);
@@ -1558,6 +1559,7 @@ async function readImport(req: IncomingMessage, query: URLSearchParams): Promise
   const { remove, expect } = readFileChange(form);
   return {
     files: await readFormFiles(form, true),
+    exact: flag("exact"),
     base: base as ImportInput["base"],
     source: text("source"),
     author: text("author") ?? text("by"),
@@ -1620,6 +1622,53 @@ async function projectNow(
   const rules = boardPro ? splitRules(core, boardPro).rules : null;
   const files = await projects!.filesNow(meta.id, board, sch.files, rules);
   return { ok: true, files, sheets: new Set(Object.keys(sch.files).filter((p) => p.endsWith(".kicad_sch"))), headers };
+}
+
+/** The files of @a meta's repository as they are now, the project's and any others (account-types.ts ProjectFiles). */
+async function listFiles(meta: ProjectMeta): Promise<ProjectFiles> {
+  await projects!.settleLibraries(meta.id);
+  const sch = await withDoc(host, `${SCH_DOC_PREFIX}${meta.id}`, (doc) => decodeSheets(doc.save().data));
+  if (!sch) throw bad(404, "no such project");
+  const files: ProjectFiles["files"] = [];
+  // (The sheets as they are now: a file that no sheet shows anymore isn't one. The board's size takes a save to know)
+  for (const [path, text] of Object.entries(sch)) files.push({ path, kind: path.endsWith(".kicad_pro") ? "project" : "schematic", bytes: Buffer.byteLength(text) });
+  for (const f of db!.projectFiles(meta.id)) if (f.kind !== "schematic" && f.kind !== "project") files.push({ path: f.path, kind: f.kind, bytes: f.kind === "board" ? null : f.bytes });
+  for (const f of gitBridge ? await gitBridge.otherFiles(meta.id) : []) files.push({ path: f.path, kind: "other", bytes: f.special ? null : f.bytes, ...(f.special ? { special: f.special } : {}) });
+  files.sort((a, b) => (a.path < b.path ? -1 : 1));
+  return { files };
+}
+
+/**
+ * Project Files' changes (POST /api/projects/<id>/files with `exact`): the files go where their paths say, KiCad's
+ * through the import, any others into the git repository as a commit. Both are checked before either changes.
+ */
+async function changeFiles(meta: ProjectMeta, input: ImportInput): Promise<ImportResult> {
+  const write = new Map<string, Uint8Array>();
+  const kicad = new Map<string, Uint8Array>();
+  for (const [raw, data] of input.files) {
+    const path = cleanPath(raw);
+    if (path) (kindOf(path) ? kicad : write).set(path, data);
+  }
+  const ours = new Set(db!.projectFiles(meta.id).map((f) => f.path));
+  const remove = (input.remove ?? []).filter((p) => !ours.has(p));
+  const others = write.size + remove.length > 0;
+  if (others && !gitBridge) throw new ImportError(400, "This server has no git repositories, so a project can only have KiCad's files.");
+  const project = { ...input, files: kicad, remove: (input.remove ?? []).filter((p) => ours.has(p)) };
+  const author = input.author ?? null;
+  if (others) await gitBridge!.changeOtherFiles(meta.id, { write, remove }, author, true);
+  const result: ImportResult =
+    kicad.size + project.remove.length || !others
+      ? await projects!.importFiles(meta.id, project)
+      : { dryRun: !!input.dryRun, import: null, source: null, author: author ?? "someone", documents: {}, files: [], versions: {}, warnings: [], conflicts: null };
+  if (others) {
+    const changed = await gitBridge!.changeOtherFiles(meta.id, { write, remove }, author, input.dryRun);
+    result.files.push(...changed.map((c) => ({ ...c, kind: "other" })));
+    if (!input.dryRun && changed.some((c) => c.action !== "unchanged")) {
+      quotas?.storageChanged(meta.repo);
+      mirrors?.soon(meta.id);
+    }
+  }
+  return result;
 }
 
 /**
@@ -1847,6 +1896,8 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
       return json(res, 200, { seq, files: decodeSheets(data) });
     });
 
+  if (what === "files" && parts.length === 4 && req.method === "GET") return json(res, 200, await listFiles(meta));
+
   if (what === "files" && parts.length === 4) {
     // Import changed files (B3a): POST them; a dry run says what would change
     if (req.method !== "POST") return json(res, 405, { error: "method not allowed (GET a file at /files/<path>)" });
@@ -1854,9 +1905,11 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
     // (Its org's storage quota: an import adds to it, so none while it's full; a dry run may still look)
     if (!input.dryRun) await checkRepoStorage(db!.projectRepo(id), uploadBytes(req));
     try {
+      if (input.exact) return json(res, 200, await changeFiles(meta, { ...input, author: viewer?.name ?? input.author }));
       return json(res, 200, await projects.importFiles(id, input));
     } catch (e) {
       if (e instanceof ImportError) return json(res, e.status, e.body);
+      if (e instanceof OtherFilesError) return json(res, e.status, { error: e.message });
       throw e;
     }
   }
@@ -1958,6 +2011,25 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
       ...(await dataHeaders(repo)),
     });
     return res.end(data);
+  }
+
+  if (what === "download" && query.has("path")) {
+    // A sheet or the project file alone, as in the zip (the board: its own download)
+    const path = query.get("path")!;
+    const format = query.get("format") ?? "kicad10";
+    const force = query.get("force") === "1";
+    let data: string | Uint8Array | undefined;
+    if (path === `${meta.name}.kicad_pro`) {
+      const r = await projectNow(meta, format, force);
+      if (!r.ok) return json(res, r.status, r.body);
+      data = r.files.get(path);
+    } else {
+      const sch = await withDoc(host, schDoc, (doc) => projects!.schematicFiles(doc, format, force, null));
+      if (sch && !sch.ok) return json(res, sch.status, sch.body);
+      data = path.endsWith(".kicad_sch") ? sch?.files[path] : undefined;
+    }
+    if (data === undefined) return json(res, 404, { error: "no such sheet in the project" });
+    return attachment(res, posix.basename(path), typeof data === "string" ? new TextEncoder().encode(data) : data, {});
   }
 
   if (what === "download") {

@@ -249,6 +249,30 @@ preview.
 For automated imports or Git-based workflows, see [Git and mirrors](git.md) and the HTTP API documentation in
 [Running SharedCopper as a service](../deploy.md#importing-files-into-a-project-b3a).
 
+## Project Files
+
+**Project Files** lists everything in a project's repository as it is now: the schematic sheets, the board, libraries, 3D
+models, and any other files, such as a README, firmware, or datasheets. Open it from the project's `⋯` (**More actions**)
+menu, or with **Files** in the repository's settings.
+
+- **Open a file** by clicking its name. Sheets, the board, libraries, and drawing sheets open in their editors. Files that
+  aren't KiCad's open in a new tab, as Git has them.
+- **Download** is at the right of each file. Sheets, the board, and the project file download in KiCad 10's format, with
+  everyone's latest edits.
+- **Add files** with **Choose files…** or **Choose a folder…**, or drop them anywhere on the page. They go into the folder
+  you're looking at. If they would replace a file or change the schematic or the board, SharedCopper shows the changes
+  first, and nothing happens until you click **Update files**. If you drop the project's own folder, its files update the
+  project instead of becoming a second copy in it.
+- **Delete** removes a library, a 3D model, a settings file, or a file that isn't KiCad's, or a folder of them. Parts
+  already placed from a library stay. A sheet's file goes when you delete the sheet in the schematic, and the board and
+  the project file go with the project.
+
+Adding and deleting files takes the **Editor** or **Owner** role. Files that aren't KiCad's change in a commit under your
+name.
+
+A symbol or footprint library you add here also needs a line in the project's library table before you can place parts from
+it: use [Manage Symbol Libraries… or Manage Footprint Libraries…](libraries.md), which can also upload the library for you.
+
 ## Deleting and the trash
 
 Deleting a board, project, or repository requires **Owner** access in its organization.

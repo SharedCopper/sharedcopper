@@ -721,3 +721,105 @@
     width: 100%;
   }
 }
+
+/* ---- Project Files (files.ts) */
+
+.files-crumbs {
+  min-width: 0;
+}
+
+.files-card {
+  position: relative;
+}
+
+.files-card h2 {
+  overflow-wrap: anywhere;
+}
+
+.files-card h2:focus,
+.files-review h2:focus {
+  outline: none;
+}
+
+.file-rows .file-row {
+  margin: 0 -8px;
+  padding: 7px 8px;
+}
+
+.file-rows .file-row:hover {
+  background: var(--panel-2);
+}
+
+/* Each row's own actions stay out of the way until it's pointed at or focused; a touch screen has neither */
+@media (hover: hover) {
+  .file-row:not(:hover, :focus-within) .file-actions > :not(.confirm) {
+    opacity: 0;
+  }
+}
+
+.files-hint {
+  margin: 0;
+}
+
+/* Over the list while files are dragged over the page */
+.files-drop {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 8px;
+  padding: 16px;
+  border: 2px dashed var(--accent);
+  border-radius: var(--radius-card);
+  background: color-mix(in srgb, var(--accent-soft) 94%, transparent);
+  color: var(--accent);
+  font-weight: 600;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.files-drop[hidden] {
+  display: none;
+}
+
+.files-drop .ic {
+  width: 26px;
+  height: 26px;
+}
+
+/* What a drop would change (collab/import-plan.ts), to confirm */
+.files-review {
+  display: grid;
+  gap: 10px;
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+
+.files-review > * {
+  margin: 0;
+}
+
+.update-doc {
+  display: grid;
+  gap: 3px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+  overflow-wrap: anywhere;
+}
+
+.update-doc .dlg-note {
+  margin: 0;
+  color: var(--muted);
+}
+
+.update-files {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.update-warning {
+  color: var(--accent);
+}

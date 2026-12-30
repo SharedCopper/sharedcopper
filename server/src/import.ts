@@ -59,6 +59,8 @@ export interface ImportInput {
   /** What the files are, for the history: "ESP-XB2@9e93807". */
   source?: string;
   author?: string;
+  /** The files' paths are where they go (Project Files), not to be matched with the project's. */
+  exact?: boolean;
   /** Replace what changed since `base` instead of refusing (409). */
   force?: boolean;
   dryRun?: boolean;

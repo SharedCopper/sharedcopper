@@ -11,6 +11,7 @@
 //                                           a directory; the root project's stem when others are in directories
 //                                           (the root project of a repo that has only it answers there too)
 //   /<org>/<repo>/-/board[/<project path>]  a project's board alone (the editor without the schematic)
+//   /<org>/<repo>/-/files[/<folder>]        every file of the repo as it is now, from the folder down
 //   /<org>/<repo>/-/symbols/<path>          a symbol library in its editor: its .kicad_sym file or .kicad_symdir
 //                                           folder, by its path in the repo; ?symbol=<name> opens at that symbol
 //   /<org>/<repo>/-/symbols?kicad=<name>    one of KiCad's own symbol libraries, to look at

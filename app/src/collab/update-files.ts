@@ -10,32 +10,9 @@
 // replaced settings (their cores read them when they opened); the URL's #after-import=<n> brings this dialog back on its last step after the reload,
 // with import n from the project's import log.
 
-import { inDesignBlock, isLibraryFile, isModelFile } from "../project-files";
+import { inDesignBlock } from "../project-files";
 import { DialogShell } from "./dialog-shell";
-
-/** A dry run's or an import's answer (server/src/import.ts ImportResult), the parts shown here. */
-interface DocImport {
-  doc: string;
-  seq: number;
-  version: number | null;
-  summary: string;
-  ops: number;
-  projectSettings: boolean;
-  named: { added: string[]; removed: string[]; modified: string[] };
-  exact: boolean;
-}
-
-type FileAction = "added" | "replaced" | "removed" | "unchanged";
-
-export interface ImportAnswer {
-  dryRun: boolean;
-  import: number | null;
-  documents: { schematic?: DocImport; board?: DocImport };
-  files: { path: string; kind: string; action: FileAction }[];
-  versions: { schematic?: number; board?: number };
-  warnings: string[];
-  error?: string;
-}
+import { planChanges, planNote, planReloads, planRows, readDrop, type Chosen, type ImportAnswer } from "./import-plan";
 
 /** A line of the project's import log (server/src/import.ts ImportRecord), the parts used here. */
 interface ImportRecord {
@@ -44,53 +21,10 @@ interface ImportRecord {
   versions: { schematic?: number; board?: number };
 }
 
-export interface Chosen {
-  file: File;
-  /** Its path in a dropped or chosen folder ("" for a file chosen alone). */
-  path: string;
-}
-
 /** The marker in the URL that brings the dialog back after the reload an import causes. */
 const AFTER_IMPORT = "#after-import=";
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-
-/** "U8, C33, C34, and 3 more". */
-function listRefs(refs: string[], max = 8) {
-  if (refs.length <= max) return refs.length < 3 ? refs.join(" and ") : `${refs.slice(0, -1).join(", ")}, and ${refs[refs.length - 1]}`;
-  return `${refs.slice(0, max).join(", ")}, and ${refs.length - max} more`;
-}
-
-/** The history's summary of an edit ("Edited 105 symbols, drew 96 wires, and 265 other edits") as
- *  what an import would do ("Edits 105 symbols, draws 96 wires, and makes 265 other edits"). */
-export function willDo(summary: string) {
-  const verbs: Record<string, string> = {
-    edited: "edits", drew: "draws", placed: "places", routed: "routes", deleted: "deletes", moved: "moves",
-    rotated: "rotates", added: "adds", filled: "fills", changed: "changes",
-  };
-  const s = summary
-    .replace(/\bchanged the project settings\b/i, "changed project settings")
-    .replace(/\b(\d+) other edits?\b/, (_, n: string) => `makes ${n} other edit${n === "1" ? "" : "s"}`)
-    .replace(/\b(edited|drew|placed|routed|deleted|moved|rotated|added|filled|changed)\b/gi, (w) => verbs[w.toLowerCase()] ?? w);
-  return s.charAt(0).toUpperCase() + s.slice(1);
-}
-
-const FILE_VERB: Record<FileAction, string> = { added: "Add", replaced: "Replace", removed: "Remove", unchanged: "Keep" };
-
-/** Every file under a dropped folder, with its path. */
-export async function readEntry(entry: FileSystemEntry, out: Chosen[]) {
-  if (entry.isFile) {
-    const file = await new Promise<File>((resolve, reject) => (entry as FileSystemFileEntry).file(resolve, reject));
-    out.push({ file, path: entry.fullPath.replace(/^\//, "") });
-  } else if (entry.isDirectory) {
-    const reader = (entry as FileSystemDirectoryEntry).createReader();
-    for (;;) {
-      const batch = await new Promise<FileSystemEntry[]>((resolve, reject) => reader.readEntries(resolve, reject));
-      if (!batch.length) break;
-      for (const e of batch) await readEntry(e, out);
-    }
-  }
-}
 
 /** What the page gives the dialog. */
 export interface UpdateFilesDeps {
@@ -176,13 +110,10 @@ export class UpdateFilesDialog {
     this.drop.addEventListener("drop", (e) => {
       e.preventDefault();
       this.drop.classList.remove("over");
-      const entries = [...(e.dataTransfer?.items ?? [])].map((i) => i.webkitGetAsEntry?.()).filter((x): x is FileSystemEntry => !!x);
-      if (entries.some((x) => x.isDirectory)) {
-        const out: Chosen[] = [];
-        void Promise.all(entries.map((x) => readEntry(x, out)))
-          .then(() => this.choose(out))
+      if (e.dataTransfer)
+        readDrop(e.dataTransfer)
+          .then((files) => files.length && this.choose(files))
           .catch((err) => (this.shell.error.textContent = `Couldn't read the folder: ${err}`));
-      } else if (e.dataTransfer?.files.length) this.choose([...e.dataTransfer.files].map((file) => ({ file, path: "" })));
     });
   }
 
@@ -280,7 +211,7 @@ export class UpdateFilesDialog {
       this.plan = this.last = plan;
       this.step = "preview";
       this.showPlan(plan);
-      this.shell.ok.disabled = !this.changes(plan);
+      this.shell.ok.disabled = !planChanges(plan);
       this.shell.ok.textContent = "Update Files";
     } catch (err) {
       this.step = "pick";
@@ -296,21 +227,6 @@ export class UpdateFilesDialog {
     }
   }
 
-  /** How many changes the plan makes in all. */
-  private changes(p: ImportAnswer) {
-    return (p.documents.schematic?.ops ?? 0) + (p.documents.board?.ops ?? 0) + p.files.filter((f) => f.action !== "unchanged").length;
-  }
-
-  /** Whether open pages reload for it: files their cores read as they opened, not libraries or 3D models. */
-  private reloads(p: ImportAnswer) {
-    return p.files.some((f) => f.action !== "unchanged" && !isLibraryFile(f.path) && !isModelFile(f.path));
-  }
-
-  /** The project file among the chosen files, if any (it is in both documents, shown as a file). */
-  private chosenPro() {
-    return this.chosen.find((c) => /\.kicad_pro$/i.test(c.file.name));
-  }
-
   private chose(ext: RegExp) {
     return this.chosen.some((c) => ext.test(c.file.name) && !inDesignBlock(c.path));
   }
@@ -323,51 +239,10 @@ export class UpdateFilesDialog {
   }
 
   private showPlan(p: ImportAnswer) {
-    const rows: HTMLElement[] = [];
-    // The documents the drop has files of: the sheets, the PCB (the project file is a file line)
-    const doc = (label: string, d: DocImport | undefined, shown: boolean) => {
-      if (!d || !shown) return;
-      const box = document.createElement("div");
-      box.className = "update-doc";
-      const h = document.createElement("strong");
-      h.textContent = label;
-      const what = document.createElement("span");
-      what.textContent = d.ops ? willDo(d.summary) : "No changes";
-      box.append(h, what);
-      const named = [
-        d.named.added.length ? `Adds ${listRefs(d.named.added)}` : "",
-        d.named.removed.length ? `Removes ${listRefs(d.named.removed)}` : "",
-        d.named.modified.length ? `Edits ${listRefs(d.named.modified)}` : "",
-      ].filter(Boolean);
-      for (const n of named) box.append(this.note(n));
-      rows.push(box);
-    };
-    doc("Schematic", p.documents.schematic, this.chose(/\.kicad_sch$/i));
-    doc("PCB", p.documents.board, this.chose(/\.kicad_pcb$/i));
-    const lines: string[] = p.files.filter((f) => f.action !== "unchanged").map((f) => `${FILE_VERB[f.action]} ${f.path}`);
-    const pro = this.chosenPro();
-    if (pro && (p.documents.schematic?.projectSettings || p.documents.board?.projectSettings))
-      lines.unshift(`Replace ${pro.file.name}${p.documents.board?.projectSettings ? " (the PCB's design rules and net classes with it)" : ""}`);
-    if (lines.length) {
-      const box = document.createElement("div");
-      box.className = "update-doc";
-      const h = document.createElement("strong");
-      h.textContent = "Libraries and settings";
-      box.append(h);
-      const ul = document.createElement("ul");
-      ul.className = "update-files";
-      for (const l of lines) {
-        const li = document.createElement("li");
-        li.textContent = l;
-        ul.append(li);
-      }
-      box.append(ul);
-      rows.push(box);
-    }
-    if (!this.changes(p)) rows.push(this.note("These files already match the project. Nothing to update."));
-    else if (this.reloads(p)) rows.push(this.note("Settings changes will reload this project for everyone who has it open.", "dlg-note update-warning"));
-    for (const w of p.warnings) rows.push(this.note(w, "dlg-note update-warning"));
-    this.preview.replaceChildren(...rows);
+    this.preview.replaceChildren(
+      ...planRows(p, this.chosen.map((c) => c.path || c.file.name), "Libraries and settings"),
+      ...(planChanges(p) ? [] : [planNote("These files already match the project. Nothing to update.")]),
+    );
   }
 
   private async submit(): Promise<boolean> {
@@ -380,7 +255,7 @@ export class UpdateFilesDialog {
     this.shell.ok.disabled = true;
     this.shell.ok.textContent = "Updating…";
     // An import that reloads this page: come back to the last step
-    const reloads = this.reloads(this.plan);
+    const reloads = planReloads(this.plan);
     if (reloads) history.replaceState(null, "", AFTER_IMPORT);
     try {
       const r = await this.post(false);

@@ -26,6 +26,18 @@ export interface SignInMethods {
   setup: boolean;
 }
 
+/** GET /api/projects/<id>/files: every file of the project's repository as it is now, by path. */
+export interface ProjectFiles {
+  files: {
+    path: string;
+    /** KiCad's files (server/src/projects.ts FileKind), or any other in the repository. */
+    kind: "project" | "schematic" | "board" | "library" | "settings" | "model" | "other";
+    /** null: not known without saving it (the board), or it has none of its own (a link). */
+    bytes: number | null;
+    special?: "link" | "submodule";
+  }[];
+}
+
 /** An org as the signed-in user sees it in their list. */
 export interface OrgSummary {
   id: string;

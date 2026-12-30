@@ -17,7 +17,7 @@ import { PageLibraries, pathOf, ROOT, sha256Hex, TABLE_FILE, type LibraryPages, 
 import type { FpIndex, LibraryKind, LibraryRowStatus, LibraryTableRow, SymIndex, TableKind } from "../protocol";
 import { Segmented, Switch } from "./controls";
 import { DialogShell } from "./dialog-shell";
-import { readEntry, type Chosen } from "./update-files";
+import { readDrop, type Chosen } from "./import-plan";
 
 /** In this order: a nickname means the library of the first table that has it. */
 const SIDES: Side[] = ["project", "org", "user"];
@@ -181,9 +181,7 @@ export class LibraryTablesDialog {
     this.shell.dialog.addEventListener("dragover", (e) => e.preventDefault());
     this.shell.dialog.addEventListener("drop", (e) => {
       e.preventDefault();
-      const out: Chosen[] = [];
-      const entries = [...(e.dataTransfer?.items ?? [])].map((i) => i.webkitGetAsEntry?.()).filter((x): x is FileSystemEntry => !!x);
-      this.busy = Promise.all(entries.map((x) => readEntry(x, out))).then(() => this.upload(out));
+      if (e.dataTransfer) this.busy = readDrop(e.dataTransfer).then((files) => this.upload(files.map((c) => ({ ...c, path: c.path || c.file.name }))));
     });
     // Someone else's change to the table, or this user's in another tab: shown if nothing is being edited here
     this.libraries.onChange(() => {

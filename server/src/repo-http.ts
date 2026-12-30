@@ -287,6 +287,13 @@ async function chrome(d: RepoHttp, req: IncomingMessage, res: ServerResponse, re
     if (!d.shell(req, res, "private", "account.html")) text(res, 404, "this server has no web app (APP_DIR)\n");
     return;
   }
+  if (what === "files") {
+    // Project Files: the page lists them (GET /api/projects/<id>/files), a folder that isn't there too
+    if (!readOnly(req)) return json(res, 405, { error: "method not allowed" });
+    if (!d.db.repoContent(repo.id).projects.length) return text(res, 404, "a board alone has no project files\n");
+    if (!d.shell(req, res, (await d.access.isPublic(repo)) ? "shell" : "private", "account.html")) text(res, 404, "this server has no web app (APP_DIR)\n");
+    return;
+  }
   // The library editors, at the library's path in the repo (?kicad= names an official one), and the library browsers, at
   // a project's directory
   if (what === "symbols" || what === "footprints") {

@@ -55,7 +55,7 @@
 // container; the mapping is a table in the project's Durable Object and repo.git packs in R2.
 
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { accessSync, constants, existsSync, mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
@@ -106,13 +106,17 @@ export interface GitBridge {
   renderFile(project: string, release: string | null, name: string): Promise<Uint8Array | null>;
   /** The files outside the KiCad project in the newest commit (none while there is no repository yet), by path. */
   otherFiles(project: string): Promise<OtherFile[]>;
-  /** Add, replace, and delete files outside the project, as a commit by @a author on the newest one. Live edits
-   *  wait for the next sync, as with a push of such files. Throws OtherFilesError for a path it can't have. */
-  changeOtherFiles(project: string, change: OtherFilesChange, author: string | null): Promise<void>;
+  /** Add, replace, and delete files outside the project, as a commit by @a author on the newest one, and what became of
+   *  each. Live edits wait for the next sync, as with a push of such files. Throws OtherFilesError for a path it can't
+   *  have. @a dryRun: only check and say. */
+  changeOtherFiles(project: string, change: OtherFilesChange, author: string | null, dryRun?: boolean): Promise<OtherFileChange[]>;
   /** Give project @a to the files outside the project that @a from has now, as one commit by @a author, named @a title. */
   copyOtherFiles(from: string, to: string, author: string | null, title: string): Promise<void>;
   close(): Promise<void>;
 }
+
+/** The id git gives a file's contents. */
+const blobId = (data: Uint8Array) => createHash("sha1").update(`blob ${data.length}\0`).update(data).digest("hex");
 
 /** A file of a repository that isn't the KiCad project's (B3d). */
 export interface OtherFile {
@@ -125,6 +129,13 @@ export interface OtherFile {
 export interface OtherFilesChange {
   write: Map<string, Uint8Array>;
   remove: string[];
+}
+
+/** What a change did to one of them. */
+export interface OtherFileChange {
+  path: string;
+  action: "added" | "replaced" | "removed" | "unchanged";
+  bytes: number;
 }
 
 /** Why files outside the project can't be changed as asked (a sentence for the person). */
@@ -796,7 +807,7 @@ export class FileGitBridge implements GitBridge {
     return files;
   }
 
-  changeOtherFiles(project: string, change: OtherFilesChange, author: string | null): Promise<void> {
+  changeOtherFiles(project: string, change: OtherFilesChange, author: string | null, dryRun = false): Promise<OtherFileChange[]> {
     return this.locked(project, async () => {
       const last = await this.sync(project, { live: false });
       const { repo, dir } = this.paths(project);
@@ -812,6 +823,7 @@ export class FileGitBridge implements GitBridge {
       const folders = new Set<string>();
       for (const p of [...left, ...change.write.keys()]) for (let at = p.lastIndexOf("/"); at > 0; at = p.lastIndexOf("/", at - 1)) folders.add(p.slice(0, at));
       const ops: FiOp[] = [...removed].map((path) => ({ path, delete: true as const }));
+      const done: OtherFileChange[] = [...removed].map((path) => ({ path, action: "removed", bytes: 0 }));
       for (const [path, data] of [...change.write].sort(([a], [b]) => (a < b ? -1 : 1))) {
         if (ours(path)) throw new OtherFilesError(`${path} belongs to the KiCad project`);
         if (path.split("/").some((s) => /^\.git$/i.test(s)) || HIDDEN.test(path)) throw new OtherFilesError(`${path} can't be added: git or SharedCopper keeps its own files there`);
@@ -820,10 +832,15 @@ export class FileGitBridge implements GitBridge {
           if (left.has(path.slice(0, at)) || change.write.has(path.slice(0, at))) throw new OtherFilesError(`${path} can't be added: ${path.slice(0, at)} is a file, not a folder`);
         // (A script stays executable)
         const old = have.get(path);
-        ops.push({ path, data, ...(old?.mode === "100755" ? { mode: old.mode } : {}) });
+        const action = !old ? "added" : old.blob !== blobId(data) ? "replaced" : "unchanged";
+        done.push({ path, action, bytes: data.length });
+        if (action !== "unchanged") ops.push({ path, data, ...(old?.mode === "100755" ? { mode: old.mode } : {}) });
       }
-      if (!ops.length) return;
-      await this.commitOn(project, repo, dir, last, otherFilesCommit(last.state, Date.now(), author, [...[...change.write.keys()].map((p) => [have.has(p) ? "Replaced" : "Added", p] as const), ...[...removed].map((p) => ["Deleted", p] as const)]), ops);
+      if (dryRun || !ops.length) return done;
+      const verbs = { added: "Added", replaced: "Replaced", removed: "Deleted" };
+      const changes = done.flatMap((c) => (c.action === "unchanged" ? [] : [[verbs[c.action], c.path] as const]));
+      await this.commitOn(project, repo, dir, last, otherFilesCommit(last.state, Date.now(), author, changes), ops);
+      return done;
     });
   }
 
