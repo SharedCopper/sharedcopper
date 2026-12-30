@@ -66,9 +66,9 @@ test("where each opens", () => {
 
 test("where each downloads from, and which can be deleted", () => {
   const from = (p: string) => downloadUrl(row(p).file, repo, project);
-  expect(from("amp.kicad_pcb")).toBe("/api/boards/b1/download?format=kicad10");
-  expect(from("sheets/out 2.kicad_sch")).toBe("/api/projects/p1/download?format=kicad10&path=sheets%2Fout%202.kicad_sch");
-  expect(from("3d/U1.step")).toBe("/api/projects/p1/files/3d/U1.step");
+  expect(from("amp.kicad_pcb")).toBe("/api/boards/b1/download?format=kicad10&save=1");
+  expect(from("sheets/out 2.kicad_sch")).toBe("/api/projects/p1/download?format=kicad10&save=1&path=sheets%2Fout%202.kicad_sch");
+  expect(from("3d/U1.step")).toBe("/api/projects/p1/files/3d/U1.step?save=1");
   expect(from("README.md")).toBe("/acme/amp/-/raw/master/README.md");
   expect(from("current")).toBeNull();
   expect(files.filter((f) => !deletable(f)).map((f) => f.path)).toEqual(["amp.kicad_pcb", "amp.kicad_pro", "amp.kicad_sch", "sheets/out 2.kicad_sch"]);

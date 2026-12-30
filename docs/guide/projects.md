@@ -253,7 +253,10 @@ changes back into a live SharedCopper project without replacing the repository:
 2. Click **Update Files…** to open the **Update Files** dialog.
 3. Drop your modified files or the whole project folder onto the drop area, or click **Choose Files…** or **Choose
    Folder…**.
-4. SharedCopper automatically runs a dry run (**Checking…**) and previews what will change:
+4. If the project changed since the version you downloaded, choose that version under **Made from**. It starts at your last
+   download in this browser; you can also choose a named version or **Current version**. SharedCopper compares your files
+   with that version, so edits made here since then stay.
+5. SharedCopper automatically runs a dry run (**Checking…**) and previews what will change:
    - **Schematic**: summarizes added, removed, and edited symbols and wires. All `.kicad_sch` changes apply as a
      single version in schematic history. Sheets omitted from the drop stay untouched; sheets removed from the
      hierarchy are removed, and new sheets are added.
@@ -262,7 +265,9 @@ changes back into a live SharedCopper project without replacing the repository:
    - **Libraries and settings**: lists added, replaced, or removed `.kicad_sym`, `.pretty/*.kicad_mod`, library
      tables, `.kicad_dru`, and `.kicad_pro` files. Older copies of replaced files are preserved on the server.
      Changes to `.kicad_pro` design rules and net classes apply immediately to the live board and schematic.
-5. Click **Update Files** to apply the import.
+6. If your files and someone here changed the same thing, it is listed as a conflict. Choose **Keep live** or **Use files**
+   for each one.
+7. Click **Update Files** to apply the import.
 
 Changed libraries reach everyone who has the project open right away. If settings changed, such as `.kicad_dru` rules or
 a drawing sheet, SharedCopper reloads their pages. To add or edit libraries in SharedCopper itself, see [Symbol and

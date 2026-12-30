@@ -2791,6 +2791,12 @@ body.showing-3d:not(.only-3d) .view3d-panel ~ .dock-section:not(.layers-section)
   width: min(520px, 94vw);
 }
 
+/* (.update-doc: on the Project Files page too) */
+.update-files-dialog .dlg-note,
+.update-doc .dlg-note {
+  margin: 0;
+}
+
 .update-drop {
   display: flex;
   flex-wrap: wrap;
@@ -2812,6 +2818,42 @@ body.showing-3d:not(.only-3d) .view3d-panel ~ .dock-section:not(.layers-section)
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.update-from {
+  display: grid;
+  gap: 4px;
+}
+
+.update-from[hidden] {
+  display: none;
+}
+
+.update-conflicts ul {
+  display: grid;
+  gap: 8px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.update-conflicts li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+}
+
+.update-conflicts li > span {
+  flex: 1 1 180px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.update-conflicts .segmented button {
+  flex: 0 0 auto;
+  padding: 3px 10px;
+  white-space: nowrap;
 }
 
 .update-preview {
@@ -2839,10 +2881,6 @@ body.showing-3d:not(.only-3d) .view3d-panel ~ .dock-section:not(.layers-section)
   background: var(--panel-elev);
   font-size: 12.5px;
   overflow-wrap: anywhere;
-}
-
-.update-doc .dlg-note {
-  margin: 0;
 }
 
 .update-files {

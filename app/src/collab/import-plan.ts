@@ -4,6 +4,7 @@
 // Files (pages/files.ts): the server's answer to POST /api/projects/<id>/files (a dry run, or the change itself) as lines
 // to read, and the files of a drop.
 
+import type { PlanConflict } from "./protocol";
 import { inDesignBlock, isLibraryFile, isModelFile } from "../project-files";
 
 /** One document's part of an answer (server/src/import.ts ImportResult), the parts shown. */
@@ -16,6 +17,15 @@ interface DocImport {
   projectSettings: boolean;
   named: { added: string[]; removed: string[]; modified: string[] };
   exact: boolean;
+  /** The versions made since the one the files are compared with: their changes stay. */
+  newer: { seq: number; author: string | null; at: number; summary: string }[];
+}
+
+/** A file that both the import and the project changed since the version they're compared with. */
+interface FileConflict {
+  path: string;
+  by: { import: number; author: string; at: number };
+  taken: boolean;
 }
 
 type FileAction = "added" | "replaced" | "removed" | "unchanged";
@@ -28,6 +38,8 @@ export interface ImportAnswer {
   files: { path: string; kind: string; action: FileAction }[];
   versions: { schematic?: number; board?: number };
   warnings: string[];
+  /** What both the files and the project changed since the version they're compared with. */
+  conflicts?: { schematic?: PlanConflict[]; board?: PlanConflict[]; files?: FileConflict[] } | null;
   error?: string;
 }
 
@@ -83,6 +95,14 @@ function willDo(summary: string) {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
+/** "Keeps newer edits: versions 13 to 15 by Bob and Alice". */
+function keepsText(newer: DocImport["newer"]) {
+  const seqs = newer.map((v) => v.seq);
+  const [from, to] = [Math.min(...seqs), Math.max(...seqs)];
+  const who = [...new Set(newer.map((v) => v.author ?? "someone"))];
+  return `Keeps newer edits: ${from === to ? `version ${from}` : `versions ${from} to ${to}`} by ${listRefs(who, 4)}`;
+}
+
 const FILE_VERB: Record<FileAction, string> = { added: "Add", replaced: "Replace", removed: "Remove", unchanged: "Keep" };
 
 /** How many changes the plan makes in all. */
@@ -129,6 +149,7 @@ export function planRows(p: ImportAnswer, paths: string[], filesTitle: string, b
     if (d.named.added.length) el.append(planNote(`Adds ${listRefs(d.named.added)}`));
     if (d.named.removed.length) el.append(planNote(`Removes ${listRefs(d.named.removed)}`));
     if (d.named.modified.length) el.append(planNote(`Edits ${listRefs(d.named.modified)}`));
+    if (d.newer.length) el.append(planNote(keepsText(d.newer)));
   };
   doc("Schematic", p.documents.schematic, /\.kicad_sch$/i);
   doc("PCB", p.documents.board, /\.kicad_pcb$/i);

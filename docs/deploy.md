@@ -749,7 +749,8 @@ Core board and project endpoints (see the feature sections below for exports, au
   them again with one's `id` as `choice`. `422 {error, converted, messages}` means KiCad could not import it. Up to two
   conversions run at once, 10 minutes each.
 - `GET /api/boards/<id>`, `GET /api/boards/<id>/compat?target=10.0`
-- `GET /api/boards/<id>/download?format=kicad10|native[&force=1][&seq=N]`
+- `GET /api/boards/<id>/download?format=kicad10|native[&force=1][&seq=N][&save=1]` (`save`: a browser keeps what the file
+  was made from in a cookie, for Update Files…; the same for the project's downloads below)
 - `GET /api/boards/<id>/project-file?format=kicad10|native|held[&force=1][&seq=N]` (the `.kicad_pro`)
 - `POST /api/boards/<id>/schematic` (an empty schematic for a board uploaded alone, which makes it a project: `201` with
   the project; `409` if it has one)
@@ -758,11 +759,14 @@ Core board and project endpoints (see the feature sections below for exports, au
 - `GET /api/projects/<id>`, `GET /api/projects/<id>/files/<path>` (as uploaded)
 - `GET /api/projects/<id>/files` (every file of the repository as it is now: `{files: [{path, kind, bytes, special?}]}`,
   `kind` being `project`, `schematic`, `board`, `library`, `settings`, `model`, or `other` for a file that isn't KiCad's)
+- `GET /api/projects/<id>/bases` (what changed files may have been made from, each a `base` for the import below: `{now,
+  names: [{doc, seq, name, state, at}], downloads: [{state, at}]}`, `state` being `{schematic, board, imports}` and
+  `downloads` this browser's own)
 - `POST /api/projects/<id>/board` (an empty board for a project without one: `201` with `{board, import}`; `409` if it has
   one. To add one with something on it, import its `<name>.kicad_pcb`)
 - `GET /api/projects/<id>/schematic[?seq=N]` (the schematic document's sheet files now, or rebuilt at an earlier seq:
   `{seq, files}`)
-- `GET /api/projects/<id>/download?format=kicad10|native[&force=1][&path=<file>]` (a zip; with `path`, one sheet or the
+- `GET /api/projects/<id>/download?format=kicad10|native[&force=1][&path=<file>][&save=1]` (a zip; with `path`, one sheet or the
   `.kicad_pro` alone)
 - `GET /api/projects/<id>/thumbnail[?kind=iso-front|iso-back|pcb-top|pcb-bottom|schematic-part|schematic-sheet]`
   (the project's picture in the lists: the viewer's own kind, else the project's choice; a PNG, or the uploaded

@@ -212,7 +212,7 @@ async function download(doc: string, format: string, status: (text: string) => v
     }
   }
   status("Preparing download…");
-  const res = await fetch(`${api}/download?format=${format}${force ? "&force=1" : ""}`);
+  const res = await fetch(`${api}/download?format=${format}&save=1${force ? "&force=1" : ""}`);
   if (!res.ok) {
     const body = (await res.json().catch(() => ({}))) as { error?: string };
     status(`Download failed: ${body.error ?? res.status}`);

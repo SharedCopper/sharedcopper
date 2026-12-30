@@ -554,8 +554,8 @@ function renderProjects(projects: ProjectRow[]) {
       const api = `/api/projects/${p.id}/download`;
       actions.append(
         downloads(name, [
-          { text: "Project zip, KiCad 10", href: `${api}?format=kicad10` },
-          { text: "Project zip, KiCad nightly", href: `${api}?format=native` },
+          { text: "Project zip, KiCad 10", href: `${api}?format=kicad10&save=1` },
+          { text: "Project zip, KiCad nightly", href: `${api}?format=native&save=1` },
         ]),
       );
       const head = h("div", { className: "project-head" }, h("h3", { className: "project-title" }, h("a", { href: p.url, text: name })), actions);

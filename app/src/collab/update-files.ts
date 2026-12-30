@@ -11,7 +11,11 @@
 // with import n from the project's import log.
 
 import { inDesignBlock } from "../project-files";
+import { Combo } from "./combo";
+import { Segmented } from "./controls";
 import { DialogShell } from "./dialog-shell";
+import { localTime } from "./history-panel";
+import { conflictText } from "./history-report";
 import { addsBoard, planChanges, planNote, planReloads, planRows, readDrop, type Chosen, type ImportAnswer } from "./import-plan";
 
 /** A line of the project's import log (server/src/import.ts ImportRecord), the parts used here. */
@@ -20,6 +24,24 @@ interface ImportRecord {
   files: { path: string; kind: string; action: string }[];
   versions: { schematic?: number; board?: number };
 }
+
+/** The versions a project's documents had at some time, and how many imports. */
+interface ProjectState {
+  schematic: number;
+  board: number | null;
+  imports: number;
+}
+
+/** GET /api/projects/<id>/bases: what the files may have been made from. */
+interface Bases {
+  now: ProjectState;
+  /** What this browser downloaded, the newest first. */
+  downloads: { state: ProjectState; at: number }[];
+  names: { doc: "schematic" | "board"; seq: number; name: string; state: ProjectState; at: number }[];
+}
+
+const CURRENT = "Current version";
+const sameState = (a: ProjectState, b: ProjectState) => a.schematic === b.schematic && a.board === b.board && a.imports === b.imports;
 
 /** The marker in the URL that brings the dialog back after the reload an import causes. */
 const AFTER_IMPORT = "#after-import=";
@@ -45,8 +67,12 @@ interface Outcome {
   /** The project had no board before. */
   newBoard: boolean;
   reloaded: boolean;
+  /** Items someone changed after the check, which stayed as they are. */
+  kept?: number;
 }
 
+/** What the files and the project both changed. */
+const conflictIds = ({ conflicts: c }: ImportAnswer) => [...(c?.schematic ?? []), ...(c?.board ?? [])].map((x) => x.kiid).concat((c?.files ?? []).map((f) => f.path));
 
 export class UpdateFilesDialog {
   private readonly shell: DialogShell;
@@ -55,10 +81,22 @@ export class UpdateFilesDialog {
   private readonly dropText: HTMLSpanElement;
   private readonly filesInput: HTMLInputElement;
   private readonly folderInput: HTMLInputElement;
+  /** Which version the files were made from: what changed in the project since stays. */
+  private readonly from: HTMLDivElement;
   private readonly preview: HTMLDivElement;
   private readonly next: HTMLDivElement;
+  /** The versions to choose from, by what the list calls them (not the current one). */
+  private bases = new Map<string, ProjectState>();
+  private combo: Combo | null = null;
+  /** The one chosen here (null: the newest download, or the current version). */
+  private chosenBase: string | null = null;
+  /** The version the plan compares the files with. */
+  private base: ProjectState | null = null;
+  /** The conflicts to take from the files. */
+  private take = new Set<string>();
   private chosen: Chosen[] = [];
   private step: "pick" | "checking" | "preview" | "applying" | "done" = "pick";
+  private checks = 0;
   /** The dry run the confirm stands for. */
   private plan: ImportAnswer | null = null;
   /** The last answer (tests). */
@@ -92,13 +130,16 @@ export class UpdateFilesDialog {
     this.folderInput = Object.assign(document.createElement("input"), { type: "file", multiple: true, hidden: true });
     this.folderInput.setAttribute("webkitdirectory", "");
 
+    this.from = document.createElement("div");
+    this.from.className = "update-from";
+    this.from.hidden = true;
     this.preview = document.createElement("div");
     this.preview.className = "update-preview";
     this.preview.setAttribute("aria-live", "polite");
     this.next = document.createElement("div");
     this.next.className = "dlg-confirm update-next";
     this.next.hidden = true;
-    this.shell.body.append(intro, this.drop, this.filesInput, this.folderInput, this.preview, this.next);
+    this.shell.body.append(intro, this.drop, this.filesInput, this.folderInput, this.from, this.preview, this.next);
 
     pickFiles.addEventListener("click", () => this.filesInput.click());
     pickFolder.addEventListener("click", () => this.folderInput.click());
@@ -168,6 +209,8 @@ export class UpdateFilesDialog {
     this.drop.hidden = this.shell.cancel.hidden = this.intro.hidden = false;
     this.dropText.textContent = "Drop KiCad files or your project folder here";
     this.preview.replaceChildren();
+    this.from.hidden = true;
+    this.chosenBase = null;
     this.next.hidden = true;
     this.next.replaceChildren();
     this.shell.ok.hidden = false;
@@ -185,6 +228,7 @@ export class UpdateFilesDialog {
     this.shell.ok.disabled = !list.length;
     this.shell.ok.textContent = "Check Files";
     this.step = "pick";
+    this.take.clear();
     // Check straight away: the summary is the next thing anyone wants
     if (list.length) void this.check();
   }
@@ -194,6 +238,9 @@ export class UpdateFilesDialog {
     for (const c of this.chosen) form.append("files", c.file, c.file.name);
     form.append("paths", JSON.stringify(this.chosen.map((c) => c.path || c.file.name)));
     form.append("author", this.deps.user());
+    const { schematic, board, imports } = this.base!;
+    form.append("base", JSON.stringify({ schematic, ...(board !== null ? { board } : {}), imports }));
+    if (this.take.size || !dryRun) form.append("take", JSON.stringify([...this.take]));
     if (dryRun) form.append("dryRun", "1");
     return form;
   }
@@ -206,21 +253,56 @@ export class UpdateFilesDialog {
     return body;
   }
 
+  /** What the files can be compared with, as the project is now; the choice shows when there is one. */
+  private async loadBases() {
+    const res = await fetch(`/api/projects/${encodeURIComponent(this.deps.project.id)}/bases`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const { now, downloads, names } = (await res.json()) as Bases;
+    const before = [...this.bases.keys()].join("\n");
+    this.bases = new Map();
+    // (Two downloads in one minute: the older one, which is never wrong: what both have changed alike is no conflict)
+    for (const d of downloads) if (!sameState(d.state, now)) this.bases.set(`Downloaded ${localTime(d.at)}`, d.state);
+    for (const n of names) if (!sameState(n.state, now)) this.bases.set(`${n.name} (${n.doc === "board" ? "PCB" : "schematic"} version ${n.seq})`, n.state);
+    // The newest download, unless the project is still as it was then
+    const newest = downloads.length && !sameState(downloads[0].state, now) ? [...this.bases.keys()][0] : CURRENT;
+    const label = this.chosenBase !== null && (this.chosenBase === CURRENT || this.bases.has(this.chosenBase)) ? this.chosenBase : newest;
+    this.base = this.bases.get(label) ?? now;
+    this.from.hidden = !this.bases.size;
+    if (!this.combo || before !== [...this.bases.keys()].join("\n")) {
+      this.combo = new Combo("Made from", [CURRENT, ...this.bases.keys()], label, () => {
+        const picked = this.combo!.get();
+        if (!picked || picked === this.chosenBase) return;
+        this.chosenBase = picked;
+        this.take.clear();
+        void this.check();
+      });
+      this.from.replaceChildren(this.combo.el, this.note("The version you changed in KiCad. Edits made here since then stay."));
+    } else if (this.combo.get() !== label) this.combo.input.value = label;
+  }
+
   /** The dry run: what would change, nothing changed. */
-  private async check() {
+  /** @a conflict: the one whose choice just changed (the plan stays on screen until the new one is there). */
+  private async check(conflict?: string) {
     if (!this.chosen.length) return;
     this.step = "checking";
+    this.shell.error.textContent = "";
     this.shell.ok.disabled = true;
     this.shell.ok.textContent = "Checking…";
-    this.preview.replaceChildren(this.note(`Checking ${plural(this.chosen.length, "file")}…`));
+    if (conflict === undefined) this.preview.replaceChildren(this.note(`Checking ${plural(this.chosen.length, "file")}…`));
+    const check = (this.checks += 1);
     try {
+      await this.loadBases();
       const plan = await this.post(true);
+      // (A newer check: that one shows)
+      if (this.checks !== check) return;
       this.plan = this.last = plan;
       this.step = "preview";
       this.showPlan(plan);
+      if (conflict !== undefined) this.preview.querySelector<HTMLElement>(`[data-conflict="${CSS.escape(conflict)}"] [aria-checked="true"]`)?.focus();
       this.shell.ok.disabled = !planChanges(plan);
       this.shell.ok.textContent = "Update Files";
     } catch (err) {
+      if (this.checks !== check) return;
       this.step = "pick";
       this.preview.replaceChildren();
       this.shell.ok.disabled = false;
@@ -250,8 +332,42 @@ export class UpdateFilesDialog {
     const renamed = this.chosen.find((c) => /\.kicad_pcb$/i.test(c.file.name) && c.path && c.path.split("/").at(-1) !== c.file.name);
     this.preview.replaceChildren(
       ...planRows(p, this.chosen.map((c) => c.path || c.file.name), "Libraries and settings", renamed?.file.name),
-      ...(planChanges(p) ? [] : [planNote("These files already match the project. Nothing to update.")]),
+      ...this.conflictRows(p),
+      ...(planChanges(p) ? [] : [planNote(p.conflicts ? "Nothing to update while each conflict keeps what's live." : "These files already match the project. Nothing to update.")]),
     );
+  }
+
+  /** What the files and the project both changed, each with its choice. */
+  private conflictRows(p: ImportAnswer): HTMLElement[] {
+    const { schematic = [], board = [], files = [] } = p.conflicts ?? {};
+    const all = [
+      ...[...schematic, ...board].map((c) => ({ id: c.kiid, label: c.label, said: conflictText(c, localTime, true), taken: c.taken })),
+      ...files.map((f) => ({ id: f.path, label: f.path, said: `Changed here by ${f.by.author}, ${localTime(f.by.at)}`, taken: f.taken })),
+    ];
+    if (!all.length) return [];
+    const box = document.createElement("div");
+    box.className = "update-doc update-conflicts";
+    const title = document.createElement("strong");
+    title.textContent = plural(all.length, "conflict");
+    const list = document.createElement("ul");
+    for (const c of all) {
+      const li = document.createElement("li");
+      const name = document.createElement("strong");
+      name.textContent = c.label;
+      const said = document.createElement("span");
+      said.textContent = c.said;
+      const pick = new Segmented<"live" | "files">(`${c.label}: keep live or use the files`, [["live", "Keep live"], ["files", "Use files"]], c.taken ? "files" : "live", (v) => {
+        if (v === "files") this.take.add(c.id);
+        else this.take.delete(c.id);
+        void this.check(c.id);
+      });
+      pick.el.classList.add("compact");
+      pick.el.dataset.conflict = c.id;
+      li.append(name, said, pick.el);
+      list.append(li);
+    }
+    box.append(title, planNote("Changed in your files and here."), list);
+    return [box];
   }
 
   private async submit(): Promise<boolean> {
@@ -260,6 +376,7 @@ export class UpdateFilesDialog {
       await this.check();
       return false;
     }
+    const asked = new Set(conflictIds(this.plan));
     this.step = "applying";
     this.shell.ok.disabled = true;
     this.shell.ok.textContent = "Updating…";
@@ -276,6 +393,7 @@ export class UpdateFilesDialog {
         board: this.chose(/\.kicad_pcb$/i),
         newBoard: addsBoard(r.files),
         reloaded: false,
+        kept: conflictIds(r).length - conflictIds(r).filter((id) => asked.has(id)).length,
       });
     } catch (err) {
       if (reloads) history.replaceState(null, "", location.pathname + location.search);
@@ -294,7 +412,7 @@ export class UpdateFilesDialog {
   /** The last step: what the import made, then (if it can matter) Update PCB from Schematic. */
   private done(o: Outcome) {
     this.step = "done";
-    this.drop.hidden = true;
+    this.drop.hidden = this.from.hidden = true;
     this.shell.ok.disabled = false;
     this.shell.ok.textContent = "Close";
     // (Nothing left to cancel, or to explain)
@@ -302,6 +420,7 @@ export class UpdateFilesDialog {
     const made = [o.versions.schematic !== undefined ? `schematic version ${o.versions.schematic}` : "", o.versions.board !== undefined ? `PCB version ${o.versions.board}` : ""].filter(Boolean);
     const what = o.newBoard ? "Files updated: the project has a board now." : made.length ? `Files updated: ${made.join(" and ")}.` : o.libraries ? "Files updated: libraries, 3D models, or settings replaced." : "Files updated.";
     this.preview.replaceChildren(this.note(o.reloaded && !o.newBoard ? `${what} The page reloaded for the new settings.` : what, "dlg-question"));
+    if (o.kept) this.preview.append(planNote(`${plural(o.kept, "item")} changed here while you checked the files, and stayed as ${o.kept === 1 ? "it is" : "they are"}. To use your files' version, update again.`, true));
     this.next.replaceChildren();
     this.next.hidden = true;
     const schematic = o.versions.schematic !== undefined;

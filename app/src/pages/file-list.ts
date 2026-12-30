@@ -100,10 +100,10 @@ export function folderEditor(path: string, repo: Pick<RepoInfo, "url">, dirPath:
 export function downloadUrl(file: ProjectFile, repo: Pick<RepoInfo, "url" | "defaultBranch">, project: RepoInfo["projects"][number]): string | null {
   if (file.special) return null;
   const api = `/api/projects/${encodeURIComponent(project.id)}`;
-  if (file.kind === "board") return project.board ? `/api/boards/${encodeURIComponent(project.board)}/download?format=kicad10` : null;
-  if (file.kind === "schematic" || file.kind === "project") return `${api}/download?format=kicad10&path=${encodeURIComponent(file.path)}`;
+  if (file.kind === "board") return project.board ? `/api/boards/${encodeURIComponent(project.board)}/download?format=kicad10&save=1` : null;
+  if (file.kind === "schematic" || file.kind === "project") return `${api}/download?format=kicad10&save=1&path=${encodeURIComponent(file.path)}`;
   if (file.kind === "other") return opens({ name: file.path, path: file.path, file }, repo, project)!.href;
-  return `${api}/files/${encodePath(file.path)}`;
+  return `${api}/files/${encodePath(file.path)}?save=1`;
 }
 
 /** Can it be deleted here? The project's documents and their settings go in the editors, or with the project. */

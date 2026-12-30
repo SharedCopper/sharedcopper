@@ -270,7 +270,7 @@ app/src/collab/share-dialog.ts -> sharing
 app/src/collab/share-people.ts -> sharing
 app/src/pages/join.ts -> sharing
 server/src/repo-share.ts -> sharing
-app/src/collab/update-files.ts -> other-half project project-files
+app/src/collab/update-files.ts -> merge-copy other-half project project-files
 app/src/libraries.ts -> design-blocks library-tables cvpcb project-sync sch-symbols sch-collab exchange layout library-loop org-libraries
 app/src/collab/net-color-dialog.ts -> net-colors
 app/src/collab/cleanup-dialog.ts -> cleanup-teardrops

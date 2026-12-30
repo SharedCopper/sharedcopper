@@ -17,11 +17,14 @@ Approved with B3 ([parity.md](parity.md), "merging instead of refusing"). It use
 ## Steps
 
 - [x] 1. The import: `base` older than live merges (`merge.ts`, `projects.ts importNow`), `take`, the answer's conflicts; project file by JSON; tests in `merge-files-test.ts` (24 checks; part of the gate step `merge-copy`).
-- [ ] 2. Git: a push made before live edits, and a diverged mirror whose commits change the project (`git.ts`, `git-source.ts`); tests in `git-test.ts`, `git-overlay-test.ts`, `mirror-test.ts`.
-- [ ] 3. Update Files…: "Made from", what newer edits are kept, and a choice per conflict; a browser test.
+- [x] 2. Git: a push made before live edits, and a diverged mirror whose commits change the project (`git.ts`, `git-source.ts`); `git-overlay-test.ts` 80/80 locally; still to run on the build host: the rest of `git-test.ts`, `git-overlay-test.ts`, `mirror-test.ts`.
+- [x] 3. Update Files…: "Made from", what newer edits are kept, and a choice per conflict; browser test C7 in `merge-copy.mjs`. What a browser downloaded is kept in a cookie the server sets with the download (exact, unlike a time the page could note); `GET /api/projects/<id>/bases` lists the choices.
 - [ ] 4. Guide (projects.md, git.md), `docs/deploy.md` (the API), copy review, gate.
 
 ## Findings
+
+- A mirror whose commits start from a commit that SharedCopper never had as its own (a merge made on the host, say) still goes to the dated branch: there's no version to compare with.
+- The plan is always checked against a named version, the live one included: an edit made between the check and "Update Files" merges instead of being undone.
 
 - KiCad fills in the project file's `schematic.top_level_sheets` from the name a board is loaded under, so two handles of one board under different names differ in their project settings. Every handle the import compares has the board's own name now.
 - A sheet taken out by one side while the other changed what is in it counted as no conflict (the sheet's own properties were the same), so the merge dropped those edits. Fixed in `planHistory()`: a sheet's files count as part of it.

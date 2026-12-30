@@ -181,7 +181,7 @@ export async function accountsRoute(d: AccountsHttp, req: IncomingMessage, res: 
 }
 
 /** The value of cookie @a name in @a req, or null. */
-function cookie(req: IncomingMessage, name: string): string | null {
+export function cookie(req: IncomingMessage, name: string): string | null {
   for (const c of (req.headers.cookie ?? "").split(";")) {
     const eq = c.indexOf("=");
     if (eq > 0 && c.slice(0, eq).trim() === name) {

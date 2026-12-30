@@ -7,6 +7,8 @@
 //   C3  sent again: no changes to merge; a change made in the copy since is the only one the next time
 //   C4  "Merge from Original…": the copy gets what the original had more, and the two are the same after it
 //   C5  a conflict taken: "Use copy"
+//   C7  Update Files…: a sheet downloaded, changed on disk, and brought back while Bob edited it: "Made from" starts at the
+//       download, Bob's newer edits stay, one value both set is a conflict with a choice; "Current version" undoes them
 //   C6  who can only view the original isn't offered to change it, and only a copy and its original merge
 // Usage: as library-editor.mjs
 import { join } from "node:path";
@@ -253,6 +255,77 @@ try {
       "C5 the copy's instead",
       { "a conflict": both?.sch.conflicts.length === 1 && /Use copy/.test(both.sch.said[0]) && both.sch.diff.length === 0, "taken": taken?.sch.diff.length === 1, "for everyone": !!end },
       { both: both?.sch, taken: taken?.sch },
+    );
+  }
+
+  if (runs("C7")) {
+    const alice = await open("Alice7", original);
+    const [A, B, , D] = refs;
+    const was = await symbols(alice, [A, B, D]);
+    const sheet = await ev(
+      alice,
+      async (kiid) => {
+        const { projects } = await (await fetch(`/api/repos${location.pathname}`)).json();
+        const api = `/api/projects/${projects[0].id}`;
+        for (const path of (await (await fetch(`${api}/files`)).json()).files.map((f) => f.path).filter((p) => p.endsWith(".kicad_sch"))) {
+          const text = await (await fetch(`${api}/download?format=native&save=1&path=${encodeURIComponent(path)}`)).text();
+          if (text.includes(`(uuid "${kiid}")`)) return { path, text };
+        }
+      },
+      was[A].kiid,
+    );
+    const onDisk = (text, kiid, value) => text.replace(new RegExp(`(\\(uuid "${kiid}"\\)[^]*?\\(property\\s+"Value" ")[^"]*`), `$1${value}`);
+    const buffer = Buffer.from(onDisk(onDisk(sheet.text, was[A].kiid, "A file"), was[D].kiid, "D file"));
+    await setValue(bob, was[B].kiid, "B live");
+    await setValue(bob, was[D].kiid, "D live");
+    await settled(bob);
+    await menu(alice, "Update Files");
+    await alice.page.locator(".update-files-dialog input[type=file]:not([webkitdirectory])").setInputFiles({ name: sheet.path.split("/").at(-1), mimeType: "application/octet-stream", buffer });
+    /** The dialog, once its check is done. */
+    const dialog = () =>
+      until(
+        () =>
+          ev(alice, () => {
+            const d = document.querySelector(".update-files-dialog");
+            const ok = d.querySelector('button[type="submit"]');
+            return ok.textContent === "Update Files" && { from: d.querySelector(".update-from input")?.value, text: d.querySelector(".update-preview").textContent.replaceAll("\u00a0", " "), ready: !ok.disabled };
+          }),
+        30000,
+      );
+    const first = await dialog();
+    await shot(alice, "c7");
+    const choose = async (name) => {
+      await alice.page.click(".update-from input");
+      await alice.page.click(`.update-from [role=option]:has-text("${name}")`);
+      await sleep(100);
+      return dialog();
+    };
+    const current = await choose("Current version");
+    const back = await choose("Downloaded");
+    await alice.page.click('.update-conflicts [data-value="files"]');
+    await sleep(100);
+    const taken = await dialog();
+    await alice.page.click('.update-conflicts [data-value="live"]');
+    await sleep(100);
+    await dialog();
+    await alice.page.click('.update-files-dialog button[type="submit"]');
+    const now = await until(async () => {
+      const s = await symbols(bob, [A, B, D]);
+      return s[A].value === "A file" && s;
+    }, 30000);
+    const list = (...r) => r.sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+    step(
+      "C7 files made from an older version",
+      {
+        "from the download": /^Downloaded /.test(first?.from ?? "") && first.ready,
+        "only what the files changed": new RegExp(`Edits ${A}(?!\\d| and|,)`).test(first?.text ?? "") && /Keeps newer edits: versions? .* by Bob/.test(first.text),
+        "one conflict": /1 conflict/.test(first?.text ?? "") && first.text.includes(`${D}Changed here in version`),
+        "the current version: Bob's undone": list(A, B, D).every((r) => current?.text.includes(r)) && !/conflict/.test(current.text),
+        "and back": back?.text === first?.text,
+        "the files' instead": new RegExp(`Edits .*${D}`).test(taken?.text ?? ""),
+        "updated": now?.[B].value === "B live" && now[D].value === "D live",
+      },
+      { first, current, taken, now },
     );
   }
 

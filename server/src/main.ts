@@ -188,6 +188,7 @@ import { sharedCopperRouterFromEnv } from "./router/sharedcopper.ts";
 import { availableParallelism } from "node:os";
 import { gunzipSync, gzip } from "node:zlib";
 import { checkGit, DbGitCommitStore, FileGitBridge, GIT_BRANCH, OtherFilesError } from "./git.ts";
+import { sameState, type GitState } from "./git-plan.ts";
 import { ProjectGitSource } from "./git-source.ts";
 import { Thumbnails } from "./thumbnails.ts";
 import { ContinuousChecks } from "./checks.ts";
@@ -217,7 +218,7 @@ import { AccountsDb, agentIdentity, type Repo } from "./accounts-db.ts";
 import type { CopiedFrom } from "./db/schema.ts";
 import { Access, atLeast, cachePurgerFromEnv, publicReposPolicy, type AccessScope, type CachePurger, type Level, type Viewer } from "./access.ts";
 import { Auth, authSecret, oidcProviders, SetupCode, signInMethods, signupPolicy } from "./auth.ts";
-import { accountsRoute } from "./accounts-http.ts";
+import { accountsRoute, cookie } from "./accounts-http.ts";
 import { FeedbackDb, feedbackRoute, FeedbackUpstream, peerReport, upstreamUrlFromEnv, type FeedbackHttp } from "./feedback.ts";
 import { supportRoute } from "./support.ts";
 import { bad, cacheHeaders, isolation, json, readBytes, readJson, sendFile, sendPage, types } from "./http.ts";
@@ -953,6 +954,29 @@ function hostAllowed(hostHeader: string | undefined) {
 
 
 
+/** The cookie of what this browser downloaded to change in KiCad: `<project>:<schematic>.<board>.<imports>.<time>`, the
+ *  newest first. Update Files… starts from it: what the files were made from. */
+const DOWNLOADS_COOKIE = "sc_downloads";
+const DOWNLOADS_KEPT = 12;
+
+function downloaded(req: IncomingMessage): { project: string; state: GitState; at: number }[] {
+  return (cookie(req, DOWNLOADS_COOKIE) ?? "").split("~").flatMap((entry) => {
+    const m = /^([\w-]+):(\d+)\.(\d*)\.(\d+)\.(\d+)$/.exec(entry);
+    return m ? [{ project: m[1], state: { schematic: Number(m[2]), board: m[3] ? Number(m[3]) : null, imports: Number(m[4]) }, at: Number(m[5]) }] : [];
+  });
+}
+
+/** The header that adds @a project as it is now to those, for a download that asks for it (`save=1`). To be called
+ *  before its files are read: an edit in between is then in the files too, not missing from them. */
+async function rememberDownload(req: IncomingMessage, query: URLSearchParams, project: string): Promise<Record<string, string>> {
+  if (query.get("save") !== "1" || !pastProjects) return {};
+  const state = await pastProjects.state(project);
+  const list = [{ project, state, at: Date.now() }, ...downloaded(req).filter((d) => d.project !== project || !sameState(d.state, state))].slice(0, DOWNLOADS_KEPT);
+  const value = list.map((d) => `${d.project}:${d.state.schematic}.${d.state.board ?? ""}.${d.state.imports}.${d.at}`).join("~");
+  const secure = process.env.PUBLIC_URL?.startsWith("https:") ? "; Secure" : "";
+  return { "Set-Cookie": `${DOWNLOADS_COOKIE}=${encodeURIComponent(value)}; Path=/api/; Max-Age=34560000; HttpOnly; SameSite=Lax${secure}` };
+}
+
 function attachment(res: ServerResponse, name: string, data: Uint8Array, headers: Record<string, string> = {}) {
   const ascii = name.replace(/[^A-Za-z0-9._ -]/g, "_");
   res.writeHead(200, {
@@ -1465,9 +1489,11 @@ async function boardApi(req: IncomingMessage, res: ServerResponse, id: string, d
   if (what === "download" || what === "save") {
     const at = query.get("seq");
     const format = what === "save" ? "native" : (query.get("format") ?? "kicad10");
+    const project = store?.has(id) && at === null ? store.meta(id).project : null;
+    const remember = project ? await rememberDownload(req, query, project) : {};
     const r = await boardFile(doc, format, query.get("force") === "1", at === null ? undefined : Number(at));
     if (!r.ok) return json(res, r.status, r.body);
-    return attachment(res, `${doc.name}.kicad_pcb`, r.data, r.headers);
+    return attachment(res, `${doc.name}.kicad_pcb`, r.data, { ...r.headers, ...remember });
   }
   return json(res, 404, { error: "unknown endpoint" });
 }
@@ -2042,6 +2068,17 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
       return json(res, 200, { seq, files: decodeSheets(data) });
     });
 
+  if (what === "bases" && parts.length === 4) {
+    // What files may have been made from (Update Files…): the project now, at its named versions, and as this browser
+    // downloaded it
+    if (req.method !== "GET") return json(res, 405, { error: "method not allowed" });
+    if (!pastProjects) return json(res, 404, { error: "this server keeps no project history" });
+    const bases = await pastProjects.bases(id);
+    const { now } = bases;
+    const past = (s: GitState) => s.schematic <= now.schematic && (s.board === null || (now.board !== null && s.board <= now.board)) && s.imports <= now.imports;
+    return json(res, 200, { ...bases, downloads: downloaded(req).flatMap(({ project, state, at }) => (project === id && past(state) ? [{ state, at }] : [])) });
+  }
+
   if (what === "files" && parts.length === 4 && req.method === "GET") return json(res, 200, await listFiles(meta));
 
   if (what === "files" && parts.length === 4) {
@@ -2162,8 +2199,11 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
   }
 
   if (what === "files") {
+    const remember = await rememberDownload(req, query, id);
     const data = await projects.file(id, parts.slice(4).join("/"));
     if (!data) return json(res, 404, { error: "no such file in the project" });
+    // (One to change in KiCad: this browser's own answer, which remembers what it was made from)
+    if (query.get("save") === "1") return attachment(res, posix.basename(path), data, remember);
     res.writeHead(200, {
       ...isolation,
       "Content-Type": "application/octet-stream",
@@ -2179,6 +2219,7 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
     const path = query.get("path")!;
     const format = query.get("format") ?? "kicad10";
     const force = query.get("force") === "1";
+    const remember = await rememberDownload(req, query, id);
     let data: string | Uint8Array | undefined;
     if (path === `${meta.name}.kicad_pro`) {
       const r = await projectNow(meta, format, force);
@@ -2190,15 +2231,16 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
       data = path.endsWith(".kicad_sch") ? sch?.files[path] : undefined;
     }
     if (data === undefined) return json(res, 404, { error: "no such sheet in the project" });
-    return attachment(res, posix.basename(path), typeof data === "string" ? new TextEncoder().encode(data) : data, {});
+    return attachment(res, posix.basename(path), typeof data === "string" ? new TextEncoder().encode(data) : data, remember);
   }
 
   if (what === "download") {
+    const remember = await rememberDownload(req, query, id);
     const r = await projectNow(meta, query.get("format") ?? "kicad10", query.get("force") === "1");
     if (!r.ok) return json(res, r.status, r.body);
     const mtime = new Date();
     const zip = zipSync(Object.fromEntries([...r.files].map(([path, data]) => [`${meta.name}/${path}`, [data, { mtime }]])), { level: 6 });
-    return attachment(res, `${meta.name}.zip`, zip, r.headers);
+    return attachment(res, `${meta.name}.zip`, zip, { ...r.headers, ...remember });
   }
 
   if (what === "export") {
