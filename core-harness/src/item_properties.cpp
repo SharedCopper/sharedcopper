@@ -177,18 +177,38 @@ const char* displayType( const PROPERTY_BASE& aProp )
 }
 
 
+/// What a property can be: a list of its own for this item, or the one all items share. (KiCad's grid has the first from
+/// GetChoices() and the second from its editor for enums, which reads Choices())
+wxPGChoices choicesOf( BOARD_ITEM& aItem, const PROPERTY_BASE& aProp )
+{
+    const wxPGChoices own = aProp.GetChoices( &aItem );
+    return own.GetCount() > 0 || !aProp.HasChoices() ? own : aProp.Choices();
+}
+
+
 /// The property's value on @a aItem as JSON, and its type's name; false when there is no telling
 bool valueOf( BOARD_ITEM& aItem, PROPERTY_BASE& aProp, json& aValue, std::string& aType, bool& aOptional )
 {
     const wxAny any = aItem.Get( &aProp );
     aOptional = false;
 
-    if( aProp.GetChoices( &aItem ).GetCount() > 0 )
+    if( const wxPGChoices choices = choicesOf( aItem, aProp ); choices.GetCount() > 0 )
     {
-        int v = 0;
+        int      v = 0;
+        wxString label;
 
-        if( !any.GetAs<int>( &v ) )
+        // (one with a name for its value has the name's place in the list)
+        if( aProp.TypeHash() == TYPE_HASH( wxString ) )
+        {
+            v = any.GetAs<wxString>( &label ) ? choices.Index( label ) : wxNOT_FOUND;
+
+            if( v != wxNOT_FOUND )
+                v = choices.GetValue( v );
+        }
+        else if( !any.GetAs<int>( &v ) )
+        {
             return false;
+        }
 
         aType = "enum";
         aValue = v;
@@ -356,10 +376,23 @@ wxAny anyOf( BOARD_ITEM& aItem, PROPERTY_BASE& aProp, const json& aValue )
 {
     wxAny any;
 
-    if( aProp.GetChoices( &aItem ).GetCount() > 0 )
+    if( const wxPGChoices choices = choicesOf( aItem, aProp ); choices.GetCount() > 0 )
     {
+        // (by its value, or by its name)
+        int index = wxNOT_FOUND;
+
         if( aValue.is_number_integer() )
-            any = aValue.get<int>();
+            index = choices.Index( aValue.get<int>() );
+        else if( aValue.is_string() )
+            index = choices.Index( wxString::FromUTF8( aValue.get<std::string>() ) );
+
+        if( index == wxNOT_FOUND )
+            return any;
+
+        if( aProp.TypeHash() == TYPE_HASH( wxString ) )
+            any = choices.GetLabel( index );
+        else
+            any = choices.GetValue( index );
 
         return any;
     }
@@ -444,7 +477,7 @@ bool common( const std::vector<BOARD_ITEM*>& aItems, const wxString& aName, json
         if( prop->IgnoreValue() )
             continue;
 
-        wxPGChoices these = prop->GetChoices( item );
+        const wxPGChoices these = choicesOf( *item, *prop );
 
         if( first )
             choices = these;

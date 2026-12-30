@@ -8,6 +8,7 @@
 //       Bob's core has; undo takes it off all three
 //   I3  three tracks: a Width typed is on all three for Bob
 //   I4  a pad: its Position X typed moves its footprint (as pcbnew does)
+//   I15 a track's Layer and Net are chosen from lists of the board's layers and nets; Bob's track has them; undo
 //   I5  phone width (390 px): the inspector with the properties fits
 //   M11 d2:
 //   I6  Add Field: a name typed in the Fields group's add row adds the field (a rename/remove menu on its row);
@@ -214,6 +215,37 @@ try {
       ...checked({ moved: after.x - before.x === 1270000 && after.y === before.y }),
       before: [before.x, before.y],
       after: [after.x, after.y],
+    });
+  }
+
+  // I15
+  {
+    const info = (p, kiid) => ev(p, (kiid) => window.sharedcopper.client.request("sharedcopper.edit.v1.ItemInfo", { kiid }).then((r) => r.info), kiid);
+    const track = await info(alice, (await list(alice, "PCB_TRACK"))[0].kiid);
+    await select(alice, [track.kiid]);
+    const others = row(alice, "Layer").locator('[role="radio"]');
+    const layers = await others.count();
+    const from = await row(alice, "Layer").locator('[aria-checked="true"]').textContent();
+    await row(alice, "Layer").locator('[aria-checked="false"]').first().click();
+    await settled([alice, bob]);
+    const { layer } = await info(bob, track.kiid);
+    const net = row(alice, "Net").locator("button");
+    const was = await net.textContent();
+    await net.click();
+    await alice.page.getByRole("menuitem", { name: "GND", exact: true }).click();
+    await settled([alice, bob]);
+    const { net: now } = await info(bob, track.kiid);
+    await ev(alice, () => window.sharedcopper.collab.session.undo());
+    await ev(alice, () => window.sharedcopper.collab.session.undo());
+    await settled([alice, bob]);
+    const back = await info(bob, track.kiid);
+    step({
+      name: "I15 a track's Layer and Net are chosen from the board's own",
+      ...checked({ layers: layers === 2, layer: layer !== track.layer, named: !/^\d+$/.test(was), net: now === "GND", undone: back.layer === track.layer && back.net === track.net }),
+      from,
+      layer,
+      was,
+      now,
     });
   }
 
