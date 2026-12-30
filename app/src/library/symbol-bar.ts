@@ -16,13 +16,12 @@ import { tapText } from "../fingers";
 const IMPORT: BarTool<SymbolTool | "importGraphics"> = {
   tool: "importGraphics",
   label: "Import Graphics…",
-  key: "Ctrl+Shift+F",
   icon: "importGraphics",
 };
 
 export const SYMBOL_TOOLS: (BarTool<SymbolTool> & { hints?: Hints })[] = [
-  { tool: "", label: "Select", key: "Esc", icon: "select" },
-  { tool: "pin", label: "Draw Pins", key: "P", icon: "pin", hints: ["Click where a new pin goes", "Click to place the pin (R rotates, X and Y mirror)"] },
+  { tool: "", label: "Select", icon: "select" },
+  { tool: "pin", label: "Draw Pins", icon: "pin", hints: ["Click where a new pin goes", "Click to place the pin (R rotates, X and Y mirror)"] },
   { tool: "text", label: "Draw Text", icon: "text", hints: ["Click to add text", "Click to place the text (R rotates)"] },
   { tool: "textBox", label: "Draw Text Boxes", icon: "textBox", hints: SHAPE_HINTS.textBox },
   { tool: "rectangle", label: "Draw Rectangles", icon: "rectangle", hints: SHAPE_HINTS.rectangle },
@@ -69,7 +68,7 @@ export class SymbolBar {
     tipHost: HTMLElement,
     importGraphics: () => void,
   ) {
-    this.bar = new ToolBar(bar, grouped(), tipHost, (tool) => (tool === "importGraphics" ? importGraphics() : void tools.setTool(tool)));
+    this.bar = new ToolBar(bar, "sym", grouped(), tipHost, (tool) => (tool === "importGraphics" ? importGraphics() : void tools.setTool(tool)));
 
     const action = (text: string, run: () => void) => h("button", { type: "button", text, onclick: run });
     this.arcMode = action("", () => this.openArcModes());
@@ -111,7 +110,7 @@ export class SymbolBar {
       above: true,
       label: "Arc mode",
       returnFocus: this.arcMode,
-      items: ARC_MODES.map((m) => ({ id: m.mode, label: m.label, checked: m.mode === this.tools.arcMode, accel: "" })),
+      items: ARC_MODES.map((m) => ({ id: m.mode, label: m.label, checked: m.mode === this.tools.arcMode })),
       onChoose: (id) => void this.tools.setArcMode(id as PcbArcMode),
     });
   }

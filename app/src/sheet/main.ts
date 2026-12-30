@@ -22,6 +22,8 @@ import { keepEdits } from "../collab/unsent";
 import { followViewOnly } from "../collab/view-only";
 import { startCore } from "../core-start";
 import { $, failed, join, people, showConnection, status } from "../doc-page";
+import { tooltipsOf } from "../keys/controls";
+import { keys } from "../keys/keys";
 import { LibraryHistory } from "../library/history";
 import { ToolBar } from "../collab/tool-bar";
 import { LoadingScreen } from "../loading";
@@ -30,10 +32,9 @@ import { ToolPointer } from "../pointers/pointer";
 import { sheetPointer } from "../pointers/when";
 import type { PageState, SheetDrawing, SheetDrawnItem, SheetDrawRequest, SheetEdit, SheetItemPatch, SheetPatches } from "../protocol";
 import { libraryProjects, parseDrawingSheetPage, type RepoInfo } from "../repo-urls";
-import { shownKey } from "../shortcut-key";
 import { ShortcutsOverlay, typing } from "../shortcuts-overlay";
 import { ThemeController } from "../theme";
-import { attachTooltip, tooltipsOf } from "../tooltip";
+import { attachTooltip } from "../tooltip";
 import { CANCEL, forSelection, TouchBar } from "../touch-bar";
 import { boxAround, CORNERS, describe, pointAt, type Box } from "./geometry";
 import { SheetList } from "./list";
@@ -432,8 +433,9 @@ async function open() {
   };
   const bar = new ToolBar<BarAction>(
     $("canvas-draw"),
+    "ds",
     [
-      [{ tool: "", label: "Select", key: "Esc", icon: "select" }],
+      [{ tool: "", label: "Select", icon: "select" }],
       [
         { tool: "line", label: "Draw Lines", icon: "line" },
         { tool: "rect", label: "Draw Rectangles", icon: "rectangle" },
@@ -441,7 +443,7 @@ async function open() {
       ],
       [
         { tool: "image", label: "Add Image…", icon: "image" },
-        { tool: "importGraphics", label: "Import Graphics…", key: "Ctrl+Shift+F", icon: "importGraphics" },
+        { tool: "importGraphics", label: "Import Graphics…", icon: "importGraphics" },
         { tool: "append", label: "Append Drawing Sheet…", icon: "sheet" },
       ],
     ],
@@ -504,7 +506,7 @@ async function open() {
       at: { x: r.left, y: r.bottom + 4 },
       label: "Grid",
       returnFocus: gridBtn,
-      items: GRIDS.map((g) => ({ id: String(g), label: `${g} mm`, accel: "", icon: tools.grid === g ? ("check" as const) : undefined })),
+      items: GRIDS.map((g) => ({ id: String(g), label: `${g} mm`, icon: tools.grid === g ? ("check" as const) : undefined })),
       onChoose: (id) => tools.setGrid(Number(id)),
     });
   });
@@ -516,12 +518,12 @@ async function open() {
     const items: MenuItem[] = [];
     // (What is covered by something else)
     if (under.length > 1)
-      items.push({ id: "under", label: "Select", submenu: under.map((i) => ({ id: `select:${i.kiid}`, label: [describe(i.state).what, describe(i.state).detail].filter(Boolean).join(" · "), accel: "" })) }, "separator");
-    if (some && write) items.push({ id: "move", label: "Move", key: "M" }, { id: "properties", label: "Properties", key: "E" }, "separator", { id: "cut", label: "Cut", key: shownKey("Ctrl+X"), accel: "", icon: "cut" });
-    if (some) items.push({ id: "copy", label: "Copy", key: shownKey("Ctrl+C"), accel: "", icon: "copy" });
-    if (write) items.push({ id: "paste", label: "Paste", key: shownKey("Ctrl+V"), accel: "", icon: "paste" });
-    if (some && write) items.push({ id: "duplicate", label: "Duplicate", key: shownKey("Ctrl+D"), accel: "", icon: "duplicate" }, "separator", { id: "delete", label: "Delete", key: "Del", accel: "", icon: "trash", danger: true });
-    if (!some) items.push({ id: "all", label: "Select All", key: shownKey("Ctrl+A"), accel: "" }, { id: "fit", label: "Zoom to Fit", key: "Home", accel: "", icon: "fit" });
+      items.push({ id: "under", label: "Select", submenu: under.map((i) => ({ id: `select:${i.kiid}`, label: [describe(i.state).what, describe(i.state).detail].filter(Boolean).join(" · ") })) }, "separator");
+    if (some && write) items.push({ id: "move", label: "Move", cmd: "ds.move" }, { id: "properties", label: "Properties", cmd: "ds.properties" }, "separator", { id: "cut", label: "Cut", cmd: "ds.cut", icon: "cut" });
+    if (some) items.push({ id: "copy", label: "Copy", cmd: "ds.copy", icon: "copy" });
+    if (write) items.push({ id: "paste", label: "Paste", cmd: "ds.paste", icon: "paste" });
+    if (some && write) items.push({ id: "duplicate", label: "Duplicate", cmd: "ds.duplicate", icon: "duplicate" }, "separator", { id: "delete", label: "Delete", cmd: "ds.delete", icon: "trash", danger: true });
+    if (!some) items.push({ id: "all", label: "Select All", cmd: "ds.selectAll" }, { id: "fit", label: "Zoom to Fit", cmd: "view.fit", icon: "fit" });
     menu.open({
       at: { x: e.clientX, y: e.clientY },
       label: "Drawing sheet",
@@ -550,29 +552,24 @@ async function open() {
   $("help-btn").addEventListener("click", openShortcuts);
   window.addEventListener("keydown", (e) => {
     if (document.querySelector("dialog[open]") || menu.isOpen || e.defaultPrevented) return;
-    const mod = e.ctrlKey || e.metaKey;
-    const k = e.key.toLowerCase();
     // (Undo is a field's while something typed there isn't an edit yet)
-    const unwinds = mod && !e.altKey && (k === "z" || k === "y") && panel.idle(e.target);
-    if (typing(e) && !unwinds) return;
+    const unwinds = keys.which(e, ["edit.undo", "edit.redo"]);
+    if (typing(e) && !(unwinds && panel.idle(e.target))) return;
     const does = (act: () => unknown) => {
       e.preventDefault();
       void act();
     };
-    if (mod && !e.altKey) {
-      if (k === "z") does(() => unwind(e.shiftKey ? "redo" : "undo"));
-      else if (k === "y") does(() => unwind("redo"));
-      else if (k === "f" && e.shiftKey) does(importGraphics);
-      else if (e.shiftKey) return;
-      else if (k === "a") does(() => tools.selectAll());
-      else if (k === "d") does(duplicate);
-      else if (k === "c" && tools.selection.length && !getSelection()?.toString()) does(copy);
-      else if (k === "x" && tools.selection.length) does(cut);
-      return;
-    }
-    if (e.key === "?") does(openShortcuts);
-    else if (e.key === "Home") does(() => view.fit());
-    else if (k === "e" && !e.altKey) does(focusPanel);
+    if (unwinds) does(() => unwind(unwinds === "edit.undo" ? "undo" : "redo"));
+    else if (keys.is(e, "ds.importGraphics")) does(importGraphics);
+    else if (keys.is(e, "ds.selectAll")) does(() => tools.selectAll());
+    else if (keys.is(e, "ds.duplicate")) does(duplicate);
+    else if (keys.is(e, "ds.copy")) {
+      if (tools.selection.length && !getSelection()?.toString()) does(copy);
+    } else if (keys.is(e, "ds.cut")) {
+      if (tools.selection.length) does(cut);
+    } else if (keys.is(e, "app.shortcuts")) does(openShortcuts);
+    else if (keys.is(e, "view.fit")) does(() => view.fit());
+    else if (keys.is(e, "ds.properties")) does(focusPanel);
     else if (tools.key(e)) e.preventDefault();
   });
   // (Ctrl+V: the browser's paste event carries what is on the clipboard, with no permission needed)

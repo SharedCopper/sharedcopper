@@ -6,6 +6,7 @@
 import { Switch } from "../collab/controls";
 import { ImportGraphicsDialog } from "../collab/import-dialog";
 import { PopupMenu } from "../collab/menu";
+import { keys } from "../keys/keys";
 import { h } from "../pages/ui";
 import type { EditResult, LibSymbolDisplay, LibSymbolRow } from "../protocol";
 import { attachTooltip } from "../tooltip";
@@ -162,7 +163,7 @@ function symbolTools(kind: SymbolKind, { client, editor, view, session, stage, t
   return {
     refresh: () => tools.refresh(),
     key: (e) => {
-      if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") {
+      if (keys.is(e, "sym.importGraphics")) {
         importGraphics();
         return true;
       }

@@ -33,6 +33,7 @@ type RouterCall =
   | "sharedcopper.router.v1.PlaceVia"
   | "sharedcopper.router.v1.FlipPosture"
   | "sharedcopper.router.v1.Configure";
+import { keys } from "../keys/keys";
 import type { ToolHandler } from "../view";
 import type { CollabSession } from "./session";
 
@@ -351,46 +352,45 @@ export class RouteTool implements ToolHandler {
 
   /** Keys while this tool is active; true if handled. */
   key(e: KeyboardEvent): boolean {
-    const k = e.key;
-    const mod = e.ctrlKey || e.metaKey;
-    if (k === "Escape") {
+    if (e.key === "Escape") {
       if (!this.routing && !this.inFlight) return false;
       void this.cancel();
-    } else if (k === "Backspace" && this.routing) {
+    } else if (this.routing && keys.is(e, "board.undoSegment")) {
       void this.undoSegment();
-    } else if (k === "End" && this.routing) {
+    } else if (this.routing && keys.is(e, "board.finishRoute")) {
       void this.finish();
-    } else if (k.toLowerCase() === "e" && mod && !e.altKey && !e.shiftKey && this.routing) {
+    } else if (this.routing && keys.is(e, "board.otherEnd")) {
       void this.continueFromEnd();
-    } else if (k.toLowerCase() === "f" && !mod && !e.altKey && !e.shiftKey && this.routing) {
+    } else if (this.routing && keys.is(e, "board.attemptFinish")) {
       void this.attemptFinish();
-    } else if ((k.toLowerCase() === "v" || e.code === "KeyV") && !mod && e.altKey && e.shiftKey) {
-      // (by e.code too: macOS's Option changes e.key)
+    } else if (keys.is(e, "board.blindVia")) {
       void this.placeVia(1);
-    } else if (k.toLowerCase() === "v" && mod) {
+    } else if (keys.is(e, "board.microvia")) {
       void this.placeVia(2);
-    } else if (k.toLowerCase() === "v" && !mod && !e.shiftKey) {
+    } else if (keys.is(e, "board.throughVia")) {
       void this.placeVia(0);
-    } else if (k === "/") {
+    } else if (keys.is(e, "board.posture")) {
       void this.flipPosture();
-    } else if (k === "+" || k === "=") {
-      void this.switchLayer(-2);
-    } else if (k === "-") {
-      void this.switchLayer(-3);
-    } else if (k === "PageUp") {
-      void this.switchLayer(0); // F.Cu
-    } else if (k === "PageDown") {
-      void this.switchLayer(2); // B.Cu
-    } else if (k.toLowerCase() === "w" && !mod && !e.altKey) {
-      void this.stepSize("trackWidth", !e.shiftKey);
-    } else if ((k === "'" || k === "\\") && !mod && !e.altKey) {
-      void this.stepSize("viaSize", k === "'");
-    } else if (k.toLowerCase() === "q" && !mod && !e.altKey && !e.shiftKey) {
+    } else if (keys.is(e, "board.widthNext") || keys.is(e, "board.widthPrevious")) {
+      void this.stepSize("trackWidth", keys.is(e, "board.widthNext"));
+    } else if (keys.is(e, "board.viaSizeNext") || keys.is(e, "board.viaSizePrevious")) {
+      void this.stepSize("viaSize", keys.is(e, "board.viaSizeNext"));
+    } else if (keys.is(e, "board.customSizes")) {
       this.customSizes();
-    } else {
+    } else if (!this.layerKey(e)) {
       return false;
     }
     e.preventDefault();
+    return true;
+  }
+
+  /** The keys that change the active layer, which the Select tool has too; true if it was one of them. */
+  layerKey(e: KeyboardEvent): boolean {
+    if (keys.is(e, "board.layerNext")) void this.switchLayer(-2);
+    else if (keys.is(e, "board.layerPrevious")) void this.switchLayer(-3);
+    else if (keys.is(e, "board.layerFront")) void this.switchLayer(0); // F.Cu
+    else if (keys.is(e, "board.layerBack")) void this.switchLayer(2); // B.Cu
+    else return false;
     return true;
   }
 

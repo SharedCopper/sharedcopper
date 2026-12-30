@@ -20,6 +20,8 @@ import { followViewOnly } from "../collab/view-only";
 import { savedRenderer, startCore } from "../core-start";
 import { $, failed, join, people, showConnection, status } from "../doc-page";
 import type { Follow } from "../collab/follow";
+import { tooltipsOf } from "../keys/controls";
+import { keys } from "../keys/keys";
 import { LoadingScreen } from "../loading";
 import { api, h } from "../pages/ui";
 import { libraryOrg, libraryPagesOf, PageLibraries, userLibrariesChanged, type LibraryAt } from "../libraries";
@@ -27,7 +29,6 @@ import { openedFrom } from "../placed";
 import { browserUrl, isBrowserPath, libraryProjects, parseLibraryPage, parseOwnedLibraryPage, type LibraryPageUrl, type RepoInfo } from "../repo-urls";
 import { ShortcutsOverlay, typing } from "../shortcuts-overlay";
 import { ThemeController } from "../theme";
-import { tooltipsOf } from "../tooltip";
 import { BoardView } from "../view";
 import { LibraryBrowser } from "./browse";
 import { DesignsPanel } from "./designs";
@@ -297,7 +298,7 @@ async function openLibrary<Row extends PartRow>(lib: LibraryPage<Row>, own: Retu
   const openShortcuts = () => (shortcuts ??= new ShortcutsOverlay()).open(lib.editor);
   $<HTMLButtonElement>("help-btn").addEventListener("click", openShortcuts);
   window.addEventListener("keydown", (e) => {
-    if (e.key !== "?" || typing(e) || document.querySelector("dialog[open]")) return;
+    if (!keys.is(e, "app.shortcuts") || typing(e) || document.querySelector("dialog[open]")) return;
     e.preventDefault();
     openShortcuts();
   });

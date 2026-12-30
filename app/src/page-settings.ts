@@ -431,7 +431,7 @@ export class PageSettingsDialog {
     const { paper } = this.state;
     const portrait = "portrait" in paper && paper.portrait;
     const now = (type: string) => (paper.type === type ? ("check" as const) : undefined);
-    const items: MenuItem[] = papers.map((p) => ({ id: p.type, label: paperName(p.type), key: this.sizeOf(p, portrait), accel: "", icon: now(p.type) }));
+    const items: MenuItem[] = papers.map((p) => ({ id: p.type, label: paperName(p.type), key: this.sizeOf(p, portrait), icon: now(p.type) }));
     this.openMenu(this.paperBtn, "Size", [...items, "separator", { id: "User", label: "Custom Size", icon: now("User") }], (type) => {
       if (type !== "User") {
         this.state.paper = { type, portrait };

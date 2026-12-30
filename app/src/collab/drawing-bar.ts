@@ -8,6 +8,7 @@
 // it is tuned (pcbnew's tuning status), with the spacing and amplitude steps and the settings.
 
 import { type IconName } from "../icons";
+import { commandIn } from "../keys/keys";
 import type { LayerInfo, PcbArcMode, PcbDrawResult, PcbDrawToolName, PcbTuningState } from "../protocol";
 import {
   drawableLayers,
@@ -27,7 +28,6 @@ import {
   PCB_VIA_TOOL,
   type PcbDrawingTool,
 } from "./drawing";
-import { shownKey } from "../shortcut-key";
 import { ARC_MODES } from "./arc-modes";
 import { PCB_BARCODE_TOOL } from "./barcode-dialog";
 import { PopupMenu, type MenuItem } from "./menu";
@@ -77,19 +77,18 @@ const LINE_TOOLS = new Set<PcbDrawToolName>(["line", "arc", "rectangle", "circle
 
 /** The Draw menu: the drawing tools, then the length tuning tools and Place Vias. */
 export function toolMenuItems(active: PcbDrawToolName): MenuItem[] {
-  const item = (t: { tool: string; label: string; key: string; icon: IconName }): MenuItem => ({
+  const item = (t: { tool: string; label: string; icon: IconName }): MenuItem => ({
     id: t.tool,
     label: t.label,
     checked: t.tool === active,
-    key: t.key ? shownKey(t.key) : undefined,
-    accel: "",
+    cmd: commandIn("board", t.tool),
     icon: t.icon,
   });
   return [
     ...PCB_DRAW_TOOLS.map(item),
     item(PCB_BARCODE_TOOL),
     // pcbnew's Import Graphics… (its dialog first: ui.ts opens it)
-    item({ tool: "importGraphics", label: "Import Graphics…", key: "Ctrl+Shift+F", icon: "importGraphics" }),
+    item({ tool: "importGraphics", label: "Import Graphics…", icon: "importGraphics" }),
     "separator",
     ...PCB_SHAPE_EDIT_TOOLS.map(item),
     "separator",
@@ -267,7 +266,7 @@ export class DrawingHint {
       at: { x: r.left, y: r.top },
       label: "Layer",
       returnFocus: this.layerBtn,
-      items: this.layers.map((l) => ({ id: String(l.id), label: l.name, checked: l.id === current, accel: "" })),
+      items: this.layers.map((l) => ({ id: String(l.id), label: l.name, checked: l.id === current })),
       onChoose: (id) => void this.drawing.setLayer(Number(id)),
     });
   }
@@ -279,7 +278,7 @@ export class DrawingHint {
       at: { x: r.left, y: r.top },
       label: "Arc mode",
       returnFocus: this.arcModeBtn,
-      items: ARC_MODES.map((m) => ({ id: m.mode, label: m.label, checked: m.mode === current, accel: "" })),
+      items: ARC_MODES.map((m) => ({ id: m.mode, label: m.label, checked: m.mode === current })),
       onChoose: (id) => void this.drawing.action("arcMode", id as PcbArcMode),
     });
   }

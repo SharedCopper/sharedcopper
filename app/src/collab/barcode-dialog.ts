@@ -16,7 +16,7 @@ import type { ToolSession } from "./session";
 export const BARCODE_CLASS = "BARCODE";
 
 /** Its entry in the editors' drawing tools. */
-export const PCB_BARCODE_TOOL = { tool: "barcode" as const, label: "Add Barcode", key: "", icon: "barcode" as const };
+export const PCB_BARCODE_TOOL = { tool: "barcode" as const, label: "Add Barcode", icon: "barcode" as const };
 
 const KINDS: [BarcodeKind, string][] = [
   ["qr", "QR Code"],

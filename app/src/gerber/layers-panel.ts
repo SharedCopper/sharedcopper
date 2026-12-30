@@ -5,8 +5,8 @@
 
 import { PopupMenu, type MenuItem } from "../collab/menu";
 import { iconSvg } from "../icons";
+import { shownChord } from "../keys/chord";
 import { h } from "../pages/ui";
-import { shownKey } from "../shortcut-key";
 import type { GerberDoc } from "./doc";
 import { fileName, layerTitle, sideOf } from "./names";
 import type { GerberLayer } from "./types";
@@ -184,18 +184,18 @@ export class LayersPanel {
     const i = doc.layers.indexOf(l);
     const several = doc.layers.length > 1;
     const items: MenuItem[] = [
-      { id: "only", label: "Show Only This Layer", accel: "", icon: "eye" },
+      { id: "only", label: "Show Only This Layer", icon: "eye" },
       "separator",
-      { id: "up", label: "Move Up", key: shownKey("Alt+↑"), accel: "", disabled: i === 0 },
-      { id: "down", label: "Move Down", key: shownKey("Alt+↓"), accel: "", disabled: i === doc.layers.length - 1 },
-      { id: "color", label: "Color…", accel: "", icon: "palette" },
-      { id: "position", label: "Position…", accel: "", icon: "position" },
-      ...(l.assumed ? [{ id: "drill", label: "Drill File Format…", accel: "" }] : []),
+      { id: "up", label: "Move Up", key: shownChord("Alt+Up"), disabled: i === 0 },
+      { id: "down", label: "Move Down", key: shownChord("Alt+Down"), disabled: i === doc.layers.length - 1 },
+      { id: "color", label: "Color…", icon: "palette" },
+      { id: "position", label: "Position…", icon: "position" },
+      ...(l.assumed ? [{ id: "drill", label: "Drill File Format…" }] : []),
       "separator",
-      { id: "picture", label: "Save as Image…", accel: "", icon: "image" },
-      { id: "compare", label: "Compare With…", accel: "", disabled: !several },
+      { id: "picture", label: "Save as Image…", icon: "image" },
+      { id: "compare", label: "Compare With…", disabled: !several },
       "separator",
-      { id: "close", label: "Close File", accel: "", icon: "close" },
+      { id: "close", label: "Close File", icon: "close" },
     ];
     const button = returnFocus.classList.contains("gv-more") ? returnFocus : null;
     const closed = () => button?.setAttribute("aria-expanded", "false");

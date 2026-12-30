@@ -6,6 +6,7 @@
 // on the grid and at other items' points as KiCad has it (core-harness/src/move_aim.h). Each drop is one commit.
 
 import type { CoreClient } from "../client";
+import { keys } from "../keys/keys";
 import { h } from "../pages/ui";
 import type { ItemInfo, ListedItem } from "../protocol";
 import { Combo } from "./combo";
@@ -16,6 +17,8 @@ import type { ToolSession } from "./session";
 import type { SelectMoveTool } from "./tools";
 
 export interface MoveCommandDeps {
+  /** Whose commands they are: the board editor's or the footprint editor's. */
+  editor: "board" | "fp";
   client: CoreClient;
   session: ToolSession;
   tool: SelectMoveTool;
@@ -50,11 +53,11 @@ export class MoveCommands {
     if (!free.length) return [];
     const footprints = free.filter((i) => i.class === "FOOTPRINT").length;
     return [
-      { id: "move", label: "Move", key: "M" },
-      { id: "moveWithReference", label: "Move with Reference…", accel: "" },
-      ...(free.length > 1 ? [{ id: "moveIndividually", label: "Move Individually", accel: "" } as const] : []),
-      ...(footprints > 1 ? [{ id: "packAndMove", label: "Pack and Move Footprints", key: "P" } as const] : []),
-      ...(unconnected ? [{ id: "grabUnconnected", label: "Grab Nearest Unconnected Footprints", key: "Shift+O", accel: "" } as const] : []),
+      { id: "move", label: "Move", cmd: `${this.d.editor}.move` },
+      { id: "moveWithReference", label: "Move with Reference…" },
+      ...(free.length > 1 ? [{ id: "moveIndividually", label: "Move Individually" } as const] : []),
+      ...(footprints > 1 ? [{ id: "packAndMove", label: "Pack and Move Footprints", cmd: "board.packAndMove" } as const] : []),
+      ...(unconnected ? [{ id: "grabUnconnected", label: "Grab Nearest Unconnected Footprints", cmd: "board.grabUnconnected" } as const] : []),
     ];
   }
 
@@ -90,7 +93,7 @@ export class MoveCommands {
       const { info } = await client.request("sharedcopper.edit.v1.ItemInfo", { kiid });
       if (!info) continue;
       hint.show(`Click to place ${info.reference || "the item"} (${i + 1} of ${items.length}).`, {
-        Skip: { key: "Tab", run: () => tool.skip() },
+        Skip: { key: keys.shown(this.d.editor === "board" ? "board.expand" : "fp.skip"), run: () => tool.skip() },
         Stop: { key: "Esc", run: () => tool.cancel() },
       });
       if ((await tool.follow([kiid], false, { origin: "item" })) === "cancelled") break;

@@ -3,20 +3,22 @@
 // An in-page popup menu (role="menu"), opened at a point of a host element: used for pcbnew's
 // selection clarification menu, the canvas right-click context menu (with submenus such as pcbnew's
 // Align/Distribute and Position), the toolbar's Placement menu, and the selection filter's "Only …"
-// menu. Keyboard: arrows, Home/End, Enter/Space, Esc, and each entry's accelerator key; ArrowRight
+// menu. Keyboard: arrows, Home/End, Enter/Space, Esc, and each entry's own key; ArrowRight
 // (or Enter) opens a submenu, ArrowLeft or Esc goes back to its parent. A menu can also hold a choice (one
 // of a few, as inline segments: ArrowLeft/ArrowRight change it, and it leaves the menu open). A press outside (which does
 // nothing else) or Tab closes the whole menu.
 
 import { iconSvg, type IconName } from "../icons";
+import type { CommandId } from "../keys/commands";
+import { keys } from "../keys/keys";
 
 export interface MenuEntry {
   id: string;
   label: string;
-  /** Accelerator key or shortcut hint shown at the right. */
+  /** The command it is: its key is shown at the right, and a key without modifiers chooses it. */
+  cmd?: CommandId;
+  /** For an entry that is no command: what is shown at the right. A single character chooses it. */
   key?: string;
-  /** Single-character accelerator key (if different from `key`, e.g. display "Ctrl+C" with no single-key accel). */
-  accel?: string;
   disabled?: boolean;
   danger?: boolean;
   /** The choice in use: a check mark at the right. */
@@ -157,12 +159,13 @@ export class PopupMenu {
         mark.innerHTML = iconSvg("check");
         b.append(mark);
       }
-      if (item.key) {
+      const shown = item.cmd ? keys.shown(item.cmd) : item.key;
+      if (shown) {
         const key = document.createElement("kbd");
-        key.textContent = item.key;
+        key.textContent = shown;
         key.setAttribute("aria-hidden", "true");
         b.append(key);
-        b.setAttribute("aria-keyshortcuts", item.key);
+        b.setAttribute("aria-keyshortcuts", item.cmd ? keys.aria(item.cmd) : shown);
       }
       if (item.submenu) {
         b.setAttribute("aria-haspopup", "menu");
@@ -456,8 +459,7 @@ export class PopupMenu {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const hit = (this.opts?.items ?? []).find((m): m is MenuEntry => {
       if (!isEntry(m) || m.disabled) return false;
-      const accel = m.accel ?? (m.key && m.key.length === 1 ? m.key : undefined);
-      return !!accel && accel.toLowerCase() === e.key.toLowerCase();
+      return m.cmd ? keys.is(e, m.cmd) : m.key?.length === 1 && m.key.toLowerCase() === e.key.toLowerCase();
     });
     if (hit) {
       e.preventDefault();

@@ -349,7 +349,7 @@ export class SheetPanel {
       "variable",
       () => {
         const comment = /^COMMENT(\d)$/;
-        const items = choices.vars.map((v) => ({ id: v, label: VARIABLES[v] ?? (comment.test(v) ? `Comment ${comment.exec(v)![1]}` : v), key: `\${${v}}`, accel: "" }));
+        const items = choices.vars.map((v) => ({ id: v, label: VARIABLES[v] ?? (comment.test(v) ? `Comment ${comment.exec(v)![1]}` : v), key: `\${${v}}` }));
         return [...items.filter((i) => !comment.test(i.id)), { id: "comments", label: "Comments", submenu: items.filter((i) => comment.test(i.id)) }];
       },
       (v) => {
@@ -363,7 +363,7 @@ export class SheetPanel {
     const font = this.menuButton(
       "Font",
       "font",
-      () => choices.fonts.map((f) => ({ id: f, label: f, accel: "", icon: this.common((i) => i.state.font || kicad) === f ? ("check" as const) : undefined })),
+      () => choices.fonts.map((f) => ({ id: f, label: f, icon: this.common((i) => i.state.font || kicad) === f ? ("check" as const) : undefined })),
       (f) => void this.commit(this.patches(f, () => ({ font: f === kicad ? "" : f }))),
     );
     this.fields.push(() => {

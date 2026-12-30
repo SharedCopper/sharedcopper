@@ -77,6 +77,3 @@ export class LineAngleSetting {
     return !!picked;
   }
 }
-
-/** KiCad's key for the next line mode. */
-export const isLineAngleKey = (e: KeyboardEvent) => e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && e.code === "Space";

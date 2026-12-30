@@ -16,6 +16,8 @@ import type { ChooseFootprint } from "../collab/footprint-chooser";
 import { groupingActions, runGrouping, type GroupingState, type GroupingTool } from "../collab/groups";
 import { PopupMenu } from "../collab/menu";
 import type { CollabSession } from "../collab/session";
+import type { CommandId } from "../keys/commands";
+import { commandOn } from "../keys/controls";
 import type { EditResult, SchAttribute, SchCommandName, SchLink, SchProperties, SchSelectionActions, SchSwapKind } from "../protocol";
 import { iconSvg, type IconName } from "../icons";
 import { attachTooltip } from "../tooltip";
@@ -55,8 +57,8 @@ export interface InspectorActions {
   allowPinSwaps(on: boolean): Promise<unknown>;
 }
 
-const SWAPS: [SchSwapKind, string, key?: string][] = [
-  ["swap", "Swap", "Alt+S"],
+const SWAPS: [SchSwapKind, string, cmd?: CommandId][] = [
+  ["swap", "Swap", "sch.swap"],
   ["swapPins", "Swap Pins"],
   ["swapPinLabels", "Swap Pin Labels"],
   ["swapUnitLabels", "Swap Unit Labels"],
@@ -86,7 +88,7 @@ export interface SelectionAction {
   id: string;
   label: string;
   icon: IconName;
-  key?: string;
+  cmd?: CommandId;
   run(): unknown;
 }
 
@@ -99,14 +101,14 @@ export function linkActions(a: SchSelectionActions, run: InspectorActions): Sele
     icon: link.page ? "sheet" : link.file ? "download" : "newTab",
     run: () => run.openLink(link),
   }));
-  if (a.datasheet) out.push({ id: "datasheet", label: "Open Datasheet", icon: "datasheet", key: "D", run: () => run.openDatasheet() });
+  if (a.datasheet) out.push({ id: "datasheet", label: "Open Datasheet", icon: "datasheet", cmd: "sch.datasheet", run: () => run.openDatasheet() });
   return out;
 }
 
 /** What the selection allows of eeschema's context menus, in the panel (as buttons) and in the menu. */
 export function selectionActions(a: SchSelectionActions, kiids: string[], run: InspectorActions): SelectionAction[] {
-  const out: SelectionAction[] = SWAPS.filter(([kind]) => a[kind]).map(([kind, label, key]) => ({ id: kind, label, icon: "swap", key, run: () => run.swap(kind) }));
-  if (a.table) out.push({ id: "tableProperties", label: "Table Properties…", icon: "sliders", key: "E", run: () => run.tableProperties(a.table) });
+  const out: SelectionAction[] = SWAPS.filter(([kind]) => a[kind]).map(([kind, label, cmd]) => ({ id: kind, label, icon: "swap", cmd, run: () => run.swap(kind) }));
+  if (a.table) out.push({ id: "tableProperties", label: "Table Properties…", icon: "sliders", cmd: "sch.properties", run: () => run.tableProperties(a.table) });
   if (a.image) out.push({ id: "imageOutlines", label: "Convert to Outlines…", icon: "outline", run: () => run.imageToOutlines(kiids[0]) });
   if (a.commands.includes("assignNetClass")) out.push({ id: "assignNetClass", label: "Assign Net Class…", icon: "tag", run: () => run.assignNetClass() });
   out.push(...linkActions(a, run));
@@ -117,7 +119,7 @@ export function selectionActions(a: SchSelectionActions, kiids: string[], run: I
     if (kiids.length === 1) out.push({ id: "compareSymbol", label: "Compare with Library…", icon: "compare", run: () => run.compareSymbol(kiids[0]) });
   }
   if (a.symbols === 1 && kiids.length === 1) out.push(...run.plugins().map((p) => ({ ...p, icon: "plugin" as const })));
-  for (const { id, label, key, icon } of groupingActions(run.grouping)) out.push({ id, label, key, icon: icon ?? "group", run: () => runGrouping(run.grouping, id) });
+  for (const { id, label, cmd, icon } of groupingActions(run.grouping, "sch")) out.push({ id, label, cmd, icon: icon ?? "group", run: () => runGrouping(run.grouping, id) });
   if (run.grouping.groups + run.grouping.loose > 0) out.push({ id: "saveDesignBlock", label: "Save as Design Block…", icon: "designBlock", run: () => run.saveDesignBlock() });
   return out;
 }
@@ -235,10 +237,10 @@ export class SchematicInspector {
     const run = this.run!;
     const buttons = document.createElement("div");
     buttons.className = "props-actions";
-    for (const { id, label, key, run: act } of selectionActions(a, this.selection, run)) {
+    for (const { id, label, cmd, run: act } of selectionActions(a, this.selection, run)) {
       const b = Object.assign(document.createElement("button"), { type: "button", textContent: label });
       b.dataset.action = id;
-      if (key) b.setAttribute("aria-keyshortcuts", key.replace("Ctrl", "Control").replace("Esc", "Escape"));
+      if (cmd) commandOn(b, cmd);
       b.addEventListener("click", () => void act());
       buttons.append(b);
     }

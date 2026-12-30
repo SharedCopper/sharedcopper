@@ -6,6 +6,7 @@
 // overlay, DRC, the History and MCAD panels, and keyboard shortcuts. Test hooks on window.sharedcopper.collab.
 
 import type { CoreClient } from "../client";
+import { shownChord } from "../keys/chord";
 import type {
   BoardTableKind,
   DesignBlockRef,
@@ -56,7 +57,7 @@ import { ReferenceImagePropertiesDialog } from "./image-dialog";
 import { ImportGraphicsDialog } from "./import-dialog";
 import { OutlinesDialog } from "./outlines-dialog";
 import { PlacementLinksDialog } from "./placement-links-dialog";
-import { drawableLayers, isShapeEditTool, LINE_ANGLE_TOOLS, PcbDrawingTool } from "./drawing";
+import { drawableLayers, isShapeEditTool, PcbDrawingTool } from "./drawing";
 import { LineAngleSetting } from "./line-angles";
 import { ConstraintTool, constraintMenu } from "./constraints";
 import { ConstraintsPanel } from "./constraints-panel";
@@ -68,7 +69,8 @@ import { escape as escapePointer, NO_COLOR } from "../setup/panel";
 import { TextPropertiesDialog } from "./text-dialog";
 import { ViaStitchPropertiesDialog } from "./via-stitch-dialog";
 import { PointEditor } from "./point-edit";
-import { shownKey } from "../shortcut-key";
+import type { CommandId } from "../keys/commands";
+import { keys } from "../keys/keys";
 import { DrawingHint, toolMenuItems } from "./drawing-bar";
 import { TuningSettingsDialog } from "./tuning-dialog";
 import { ChangeFootprintDialog } from "./exchange-dialog";
@@ -104,7 +106,7 @@ import { CollabSession } from "./session";
 import type { ModelsForm } from "../models3d/models-form";
 import { keepEdits } from "./unsent";
 import { followViewOnly } from "./view-only";
-import { LASSO_HINT, paintSelectionBox, SelectMoveTool, platformName } from "./tools";
+import { LASSO_HINT, paintSelectionBox, SelectMoveTool } from "./tools";
 import { PageLibraries, type LibraryPages } from "../libraries";
 import { offerPlaced, openedFrom } from "../placed";
 import { ToolPointer } from "../pointers/pointer";
@@ -273,27 +275,24 @@ const TOOL_HINTS: Record<"select" | "route" | "zone" | "draw" | "place" | "measu
   zone: "/ line angles · Ctrl off grid · Bksp delete last point · Double-click close · Esc cancel",
   draw: "/ line angles · Ctrl off grid, any angle (45° for rectangles, circles, ellipses) · Shift no snap to items · Bksp delete point · Ctrl++ / Ctrl+- width · Esc cancel",
   place: "Click to place · R rotate · F flip side · Esc cancel",
-  measure: `Click or drag · Shift 45°, no item snap · ${shownKey("Ctrl+").slice(0, -1)} off grid · ${shownKey("Ctrl+C")} copy · Esc clear / exit`,
-  constrain: `Click shapes or points · Shift no item snap · ${shownKey("Ctrl+").slice(0, -1)} off grid · Esc exit`,
+  measure: `Click or drag · Shift 45°, no item snap · ${shownChord("Ctrl")} off grid · ${keys.shown("board.measureCopy")} copy · Esc clear / exit`,
+  constrain: `Click shapes or points · Shift no item snap · ${shownChord("Ctrl")} off grid · Esc exit`,
 };
 
 /** The draw tools that change the shape under the pointer have none of the drawing keys. */
 const SHAPE_EDIT_HINTS = "Click shapes to edit · Esc done";
 
 /** pcbnew's Ctrl+Shift keys of its drawing tools. */
-const DRAW_KEYS: Record<string, PcbDrawToolName> = {
-  l: "line",
-  a: "arc",
-  c: "circle",
-  p: "polygon",
-  b: "bezier",
-  t: "text",
-  x: "via",
-  h: "orthogonalDimension",
-};
+const KEYED_TOOLS = ["line", "arc", "circle", "polygon", "bezier", "text", "via", "orthogonalDimension", "tuneSingle", "tuneDiffPair", "tuneSkew"] as const satisfies PcbDrawToolName[];
 
-/** The drawing keys browsers keep with Ctrl+Shift (Ctrl+Shift+T reopens a tab; Firefox's Ctrl+Shift+H is its history), also on Alt+Shift, by e.code. */
-const ALT_DRAW_KEYS: Record<string, PcbDrawToolName> = { KeyT: "text", KeyH: "orthogonalDimension" };
+/** The commands that go to the next or previous size: which size, and whether to the next. */
+const SIZE_STEPS = {
+  "board.widthNext": ["trackWidth", true],
+  "board.widthPrevious": ["trackWidth", false],
+  "board.viaSizeNext": ["viaSize", true],
+  "board.viaSizePrevious": ["viaSize", false],
+} as const satisfies Partial<Record<CommandId, readonly ["trackWidth" | "viaSize", boolean]>>;
+const SIZE_COMMANDS = Object.keys(SIZE_STEPS) as (keyof typeof SIZE_STEPS)[];
 
 export async function startCollab(page: CollabPage, params: URLSearchParams) {
   const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -1186,7 +1185,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   // ---- pcbnew's drawing tools (lines, arcs, rectangles, circles, polygons, curves): the toolbar's
   // Draw menu, their keys, and the hint card over the canvas while one runs
   // pcbnew's Measure tool (Ctrl+Shift+M): the ruler is this page's only
-  const measure = new MeasureTool(page.client, {
+  const measure = new MeasureTool(page.client, "board", {
     onState(s) {
       if (s.strings?.length) page.status(`Measure: ${s.strings.join(" · ")}`);
       else if (s.active) page.status(MEASURE_PROMPT);
@@ -1197,7 +1196,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     },
     onMessage: (text) => page.status(text),
   });
-  const drawing = new PcbDrawingTool(page.client, session, document.body, angles, {
+  const drawing = new PcbDrawingTool(page.client, "board", session, document.body, angles, {
     onState(s) {
       drawHint.sync(s);
       pointer?.refresh();
@@ -1481,7 +1480,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
           submenu: alignMenuItems(n),
         },
         { id: "position-menu", label: "Position", icon: "moveExact", disabled: n < 1, submenu: positionMenuItems() },
-        { id: "create-array", label: "Create Array…", key: "Ctrl+T", accel: "", icon: "array", disabled: n < 1 },
+        { id: "create-array", label: "Create Array…", cmd: "board.createArray", icon: "array", disabled: n < 1 },
         "separator",
         { id: "placement-links", label: "Placement Links…" },
       ],
@@ -1526,6 +1525,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     status: page.status,
   });
   const commands = new BoardCommands({
+    editor: "board",
     repeat: repeatLayout,
     client: page.client,
     session,
@@ -2123,17 +2123,16 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       }
       return;
     }
-    // pcbnew's Measure Tool (Ctrl+Shift+M; Alt+Shift+M too, by e.code, where the browser keeps Ctrl+Shift+M):
-    // it changes nothing, so watchers have it too
-    const ctrl = e.ctrlKey || e.metaKey;
-    if (e.shiftKey && ((ctrl && !e.altKey && e.key.toLowerCase() === "m") || (e.altKey && !ctrl && e.code === "KeyM"))) {
+    // pcbnew's Measure Tool (Alt+Shift+M too, where the browser keeps Ctrl+Shift+M): it changes nothing, so watchers
+    // have it too
+    if (keys.is(e, "board.measure")) {
       e.preventDefault();
       setTool("measure");
       return;
     }
     if (toolName === "measure" && measure.key(e)) return;
     // pcbnew's Cycle Layer Pair Presets (Shift+V, any tool): the current pair is this person's, so watchers have it
-    if (e.shiftKey && !ctrl && !e.altKey && e.code === "KeyV") {
+    if (keys.is(e, "board.cycleLayerPair")) {
       e.preventDefault();
       void layerPairs.cycle();
       return;
@@ -2148,53 +2147,44 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       }
       return;
     }
-    // Space: the local coordinates origin goes to the cursor (pcbnew's Reset Local Coordinates); Shift+Space
-    // is the next line angle for the tools that have them
-    if (e.key === " " && !e.ctrlKey && !e.metaKey && !e.altKey && !(e.shiftKey && (toolName === "zone" || (toolName === "draw" && LINE_ANGLE_TOOLS.has(drawing.tool))))) {
+    // The local coordinates origin goes to the cursor (pcbnew's Reset Local Coordinates)
+    if (keys.is(e, "board.localOrigin")) {
       e.preventDefault();
       const p = page.coords.last ?? tool.pointer;
       page.coords.setLocalOrigin(snapToGrid(p));
       page.status(`Local origin set (${(page.coords.localOrigin.x / 1e6).toFixed(4)}, ${(page.coords.localOrigin.y / 1e6).toFixed(4)} mm)`);
       return;
     }
-    const mod = e.ctrlKey || e.metaKey;
-    // pcbnew's Find (Ctrl+F: a lone selected footprint's reference or text's text to start from) and Find
-    // Next / Find Previous (F3 / Shift+F3)
-    if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") {
+    // pcbnew's Find (a lone selected footprint's reference or text's text to start from) and Find Next / Find Previous
+    if (keys.is(e, "board.find")) {
       e.preventDefault();
       const one = tool.selectedItems.length === 1 ? tool.selectedItems[0] : null;
       findPanel.show(one?.class === "FOOTPRINT" ? one.reference : one?.class === "PCB_TEXT" ? one.text : undefined);
       return;
     }
-    if (e.key === "F3" && !mod && !e.altKey) {
+    if (keys.is(e, "board.findNext") || keys.is(e, "board.findPrevious")) {
       e.preventDefault();
       if (!findPanel.shown || !findPanel.find) findPanel.show();
-      else void findPanel.next(!e.shiftKey);
+      else void findPanel.next(keys.is(e, "board.findNext"));
       return;
     }
-    // pcbnew's drawing tools' keys (Ctrl+Shift+L lines, A arcs, C circles, P polygons, B curves, T text, X vias):
-    // the pointer is the first point, as a hotkey's position is in pcbnew. Browsers keep Ctrl+Shift+T (reopen
-    // a closed tab), so Draw Text is Alt+Shift+T too (by e.code: macOS's Option changes e.key).
-    const drawKey =
-      mod && e.shiftKey && !e.altKey
-        ? DRAW_KEYS[e.key.toLowerCase()]
-        : e.altKey && e.shiftKey && !mod
-          ? ALT_DRAW_KEYS[e.code]
-          : undefined;
+    // pcbnew's drawing tools' keys: the pointer is the first point, as a hotkey's position is in pcbnew. (Browsers keep
+    // some of them, such as Ctrl+Shift+T, so those have Alt+Shift too.)
+    const drawKey = KEYED_TOOLS.find((t) => keys.is(e, `board.${t}`));
     if (drawKey) {
       e.preventDefault();
       startDrawing(drawKey, page.coords.last ?? tool.pointer);
       return;
     }
-    if (mod && e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") {
+    if (keys.is(e, "board.importGraphics")) {
       e.preventDefault();
       void importDialog.open();
       return;
     }
-    // Place Vias: ' / \ step the via size (BOARD_EDITOR_CONTROL's ViaSizeInc / Dec), and the via takes it
-    if (toolName === "draw" && drawing.state.tool === "via" && (e.key === "'" || e.key === "\\") && !mod && !e.altKey && !e.shiftKey) {
+    // Place Vias: the via size's steps (BOARD_EDITOR_CONTROL's ViaSizeInc / Dec), and the via takes it
+    if (toolName === "draw" && drawing.state.tool === "via" && (keys.is(e, "board.viaSizeNext") || keys.is(e, "board.viaSizePrevious"))) {
       e.preventDefault();
-      void stepSize("viaSize", e.key === "'").then(() => drawing.action("trackViaSizeChanged"));
+      void stepSize("viaSize", keys.is(e, "board.viaSizeNext")).then(() => drawing.action("trackViaSizeChanged"));
       return;
     }
     if (toolName === "draw" && drawing.key(e)) return;
@@ -2202,88 +2192,86 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     if (toolName === "zone" && zoneTool.key(e)) return;
     if (toolName === "place" && placeTool.key(e)) return;
     if (toolName === "constrain" && constraints.key(e)) return;
-    const k = e.key.toLowerCase();
-    if (toolName === "select" && groupingKey(tool, e)) return;
-    // pcbnew's Move Exactly (Shift+M; Ctrl+M as asked), Position Relative To (Shift+P), Create Array
-    // (Ctrl+T, which most browsers keep for a new tab: Alt+T too, by e.code as well: macOS's Option changes e.key)
-    if (toolName === "select" && k === "m" && ((e.shiftKey && !mod) || (mod && !e.shiftKey))) {
+    if (toolName === "select" && groupingKey(tool, e, "board")) return;
+    // pcbnew's Move Exactly, Position Relative To, and Create Array (most browsers keep its Ctrl+T for a new tab: Alt+T too)
+    if (toolName === "select" && keys.is(e, "board.moveExactly")) {
       e.preventDefault();
       void moveExact.open();
       return;
     }
-    if (toolName === "select" && k === "p" && e.shiftKey && !mod) {
+    if (toolName === "select" && keys.is(e, "board.positionRelative")) {
       e.preventDefault();
       void positionRelative.open();
       return;
     }
-    if (toolName === "select" && ((k === "t" && mod && !e.shiftKey) || ((k === "t" || e.code === "KeyT") && e.altKey && !mod && !e.shiftKey))) {
+    if (toolName === "select" && keys.is(e, "board.createArray")) {
       e.preventDefault();
       void createArray.open();
       return;
     }
-    // A move or drag from M / D in progress: R and F turn and flip it, Esc puts it back, a click drops it
+    // A move or drag from the keyboard in progress: it can be turned and flipped, Esc puts it back, a click drops it
     if (toolName === "select" && tool.keyboardDragging) {
       if (e.key === "Escape") {
         e.preventDefault();
         void tool.cancel();
-      } else if (e.key === "Tab" && !mod && stepHint.shown) {
+      } else if (keys.is(e, "board.expand") && stepHint.shown) {
         // (Move Individually: pcbnew's Skip)
         e.preventDefault();
         void tool.skip();
-      } else if (k === "r" && !mod) {
+      } else if (keys.is(e, "board.rotateCcw") || keys.is(e, "board.rotateCw")) {
         e.preventDefault();
-        void tool.rotateSelection((e.shiftKey ? -1 : 1) * rotationAngle());
-      } else if (k === "f" && !mod) {
+        void tool.rotateSelection((keys.is(e, "board.rotateCw") ? -1 : 1) * rotationAngle());
+      } else if (keys.is(e, "board.flip")) {
         e.preventDefault();
         void tool.flipSelection();
       }
       return;
     }
-    // pcbnew's Move (M) and Drag (D): the selection, or the item under the pointer, follows the pointer
-    if (toolName === "select" && (k === "m" || k === "d") && !mod && !e.shiftKey && !e.altKey) {
+    // pcbnew's Move and Drag: the selection, or the item under the pointer, follows the pointer
+    if (toolName === "select" && (keys.is(e, "board.move") || keys.is(e, "board.drag"))) {
       e.preventDefault();
-      const verb = k === "m" ? "move" : "drag";
-      void (k === "m" ? tool.moveFromKeyboard() : tool.dragFromKeyboard()).then((a) => {
+      const verb = keys.is(e, "board.move") ? "move" : "drag";
+      void (verb === "move" ? tool.moveFromKeyboard() : tool.dragFromKeyboard()).then((a) => {
         if (!a) page.status(`Nothing to ${verb} here`);
       });
       return;
     }
     // Tab (Altium's): the selection's connected tracks on its own layers, then across vias. Only with the
     // focus on the board (nothing focused), so Tab still moves between the page's controls
-    if (e.key === "Tab" && !mod && !e.shiftKey && !e.altKey && toolName === "select" && e.target === document.body && tool.selection.length) {
+    if (keys.is(e, "board.expand") && toolName === "select" && e.target === document.body && tool.selection.length) {
       e.preventDefault();
       void tool.expandConnection().then((grew) => {
         if (!grew) page.status("Nothing more is connected to the selection");
       });
       return;
     }
-    if (k === "a" && !mod && !e.shiftKey && toolName === "select") {
+    if (toolName === "select" && keys.is(e, "board.addFootprint")) {
       e.preventDefault();
       void openChooser();
       return;
     }
-    // pcbnew's Edit Library Footprint (Ctrl+Shift+E): the selected footprint in its library, in a new tab
-    if (k === "e" && mod && e.shiftKey && !e.altKey && toolName === "select") {
+    // pcbnew's Edit Library Footprint: the selected footprint in its library, in a new tab
+    if (toolName === "select" && keys.is(e, "board.openFootprint")) {
       e.preventDefault();
       if (inspector.libraryPage) inspector.libraryPage.click();
       else page.status(inspector.shownFootprint ? "This footprint's library isn't one of the libraries in use here" : "Select one footprint to open it in the Footprint Editor");
       return;
     }
-    // pcbnew's Draw Rule Area (Ctrl+Shift+K): the zone tool, drawing rule areas
-    if (k === "k" && mod && e.shiftKey && !e.altKey) {
+    // pcbnew's Draw Rule Area: the zone tool, drawing rule areas
+    if (keys.is(e, "board.ruleArea")) {
       e.preventDefault();
       setTool("zone");
       setZoneKind("rule");
       return;
     }
-    // pcbnew's Create Corner (Insert, F1 on macOS) on the selected zone, polygon or line
-    if ((e.key === "Insert" || (e.key === "F1" && platformName() === "mac")) && !mod && !e.shiftKey && !e.altKey && toolName === "select" && pointEditor.state.active) {
+    // pcbnew's Create Corner on the selected zone, polygon or line
+    if (toolName === "select" && pointEditor.state.active && keys.is(e, "board.addCorner")) {
       e.preventDefault();
       void editCorner("add", tool.pointer);
       return;
     }
-    // pcbnew's Add Zone Cutout (Shift+C) on the selected zone
-    if (k === "c" && e.shiftKey && !mod && !e.altKey && toolName === "select") {
+    // pcbnew's Add Zone Cutout on the selected zone
+    if (toolName === "select" && keys.is(e, "board.cutout")) {
       e.preventDefault();
       // (a zone selected a moment ago: its class is on its way from the core)
       void tool.settledSelection().then(() => {
@@ -2294,49 +2282,53 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       });
       return;
     }
-    // pcbnew's Route Selected (Shift+X), Route Selected From Other End (Shift+E) and Attempt Finish Selected
-    // (Shift+F): the selection's unrouted connections, one after another, in the route tool
-    if (toolName === "select" && e.shiftKey && !mod && !e.altKey && (k === "x" || k === "e" || k === "f")) {
+    // pcbnew's Route Selected, Route Selected From Other End, and Attempt Finish Selected: the selection's unrouted
+    // connections, one after another, in the route tool
+    const routeKey = toolName === "select" && keys.which(e, ["board.routeSelected", "board.routeSelectedOtherEnd", "board.finishSelected"]);
+    if (routeKey) {
       e.preventDefault();
-      routeSelection(k === "x" ? "route" : k === "e" ? "otherEnd" : "autoroute");
+      routeSelection(routeKey === "board.routeSelected" ? "route" : routeKey === "board.routeSelectedOtherEnd" ? "otherEnd" : "autoroute");
       return;
     }
-    // pcbnew's Select Connection (U) and Select All Unconnected Footprints (O)
-    if (toolName === "select" && !mod && !e.altKey && !e.shiftKey && (k === "u" || k === "o")) {
+    // pcbnew's Select Connection and Select All Unconnected Footprints
+    const selectKey = toolName === "select" && keys.which(e, ["board.selectConnection", "board.selectUnconnected"]);
+    if (selectKey) {
       e.preventDefault();
-      void commands.select(k === "u" ? "selectConnection" : "selectUnconnected");
+      void commands.select(selectKey === "board.selectConnection" ? "selectConnection" : "selectUnconnected");
       return;
     }
-    // pcbnew's Get and Move Footprint (T), Pack and Move Footprints (P), and Grab Nearest Unconnected Footprints (Shift+O)
-    if (toolName === "select" && !mod && !e.altKey && (e.shiftKey ? k === "o" : k === "t" || k === "p")) {
+    // pcbnew's Get and Move Footprint, Pack and Move Footprints, and Grab Nearest Unconnected Footprints
+    const moveKey = toolName === "select" && keys.which(e, ["board.getFootprint", "board.packAndMove", "board.grabUnconnected"]);
+    if (moveKey) {
       e.preventDefault();
-      void commands.moves.run(k === "t" ? "getFootprint" : k === "p" ? "packAndMove" : "grabUnconnected");
+      void commands.moves.run(moveKey === "board.getFootprint" ? "getFootprint" : moveKey === "board.packAndMove" ? "packAndMove" : "grabUnconnected");
       return;
     }
-    // pcbnew's Swap (Alt+S; by e.code: macOS's Option changes e.key)
-    if (toolName === "select" && e.altKey && !mod && !e.shiftKey && e.code === "KeyS") {
+    if (toolName === "select" && keys.is(e, "board.swap")) {
       e.preventDefault();
       void commands.command("swap");
       return;
     }
-    // pcbnew's Sketch Tracks (K)
-    if (k === "k" && !mod && !e.altKey && !e.shiftKey) {
+    // pcbnew's Sketch Tracks
+    if (keys.is(e, "board.trackOutlines")) {
       e.preventDefault();
-      void display.toggleTrackOutlines().then((on) => page.status(on ? "Tracks are drawn as outlines. Press K to fill them again" : "Tracks are filled"));
+      void display.toggleTrackOutlines().then((on) => page.status(on ? `Tracks are drawn as outlines. Press ${keys.shown("board.trackOutlines")} to fill them again` : "Tracks are filled"));
       return;
     }
-    // pcbnew's Switch Track Width to Next / Previous (W / Shift+W) and Increase / Decrease Via Size (' / \):
-    // selected tracks or vias change size (one commit); with none selected, the router's next size
-    if (toolName === "select" && !mod && !e.altKey && (k === "w" || ((e.key === "'" || e.key === "\\") && !e.shiftKey))) {
+    // pcbnew's Switch Track Width to Next / Previous and Increase / Decrease Via Size: selected tracks or vias change
+    // size (one commit); with none selected, the router's next size
+    const sizeKey = toolName === "select" && keys.which(e, SIZE_COMMANDS);
+    if (sizeKey) {
       e.preventDefault();
-      void stepSize(k === "w" ? "trackWidth" : "viaSize", k === "w" ? !e.shiftKey : e.key === "'");
+      const [size, next] = SIZE_STEPS[sizeKey];
+      void stepSize(size, next);
       return;
     }
-    if (k === "e" && !mod && !e.shiftKey && toolName === "select" && tool.constraint) {
+    if (keys.is(e, "board.properties") && toolName === "select" && tool.constraint) {
       // (EDIT_TOOL::Properties: a selected relation's value)
       e.preventDefault();
       void constraints.editValue(tool.constraint).then(() => tool.refresh());
-    } else if (k === "e" && !mod && !e.shiftKey && toolName === "select") {
+    } else if (keys.is(e, "board.properties") && toolName === "select") {
       e.preventDefault();
       // pcbnew: Properties on a pad opens its Pad Properties dialog, on a text, field, text box or table its
       // text dialog
@@ -2354,52 +2346,53 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
         else if (only?.class === "ZONE") void openZoneProperties(only.kiid);
         else inspector.focusPrimary();
       });
-    } else if (k === "l" && !mod && !e.shiftKey && toolName === "select") {
+    } else if (keys.is(e, "board.lock") && toolName === "select") {
       e.preventDefault();
       void tool.toggleLock();
-    } else if (k === "x" && !mod) {
+    } else if (keys.is(e, "board.route")) {
       setTool("route");
       void setRouteType("single");
-    } else if (k === "6" && !mod && !e.altKey) {
+    } else if (keys.is(e, "board.routePair")) {
       setTool("route");
       void setRouteType("diffPair");
-    } else if ((k === "7" || k === "8" || k === "9") && !mod && !e.altKey) {
-      // pcbnew's Tune Length of a Single Track (7), of a Differential Pair (8), Tune Skew (9)
-      startDrawing(k === "7" ? "tuneSingle" : k === "8" ? "tuneDiffPair" : "tuneSkew", page.coords.last ?? tool.pointer);
-    } else if (k === "z" && !mod && !e.shiftKey) {
+    } else if (keys.is(e, "board.zone")) {
       setTool("zone");
-    } else if (k === "b" && !e.shiftKey) {
+    } else if (keys.is(e, "board.fillZones") || keys.is(e, "board.unfillZones")) {
       e.preventDefault();
-      void fillAll(mod);
+      void fillAll(keys.is(e, "board.unfillZones"));
     } else if (e.key === "Escape" && toolName !== "select") {
       setTool("select");
-    } else if (toolName === "select" && (e.key === "+" || e.key === "=" || e.key === "-" || e.key === "PageUp" || e.key === "PageDown")) {
-      route.key(e);
-    } else if (toolName === "select" && k === "r" && !mod) {
+    } else if (toolName === "select" && route.layerKey(e)) {
       e.preventDefault();
-      void tool.rotateSelection((e.shiftKey ? -1 : 1) * rotationAngle());
-    } else if (toolName === "select" && k === "f" && !mod) {
+    } else if (toolName === "select" && (keys.is(e, "board.rotateCcw") || keys.is(e, "board.rotateCw"))) {
+      e.preventDefault();
+      void tool.rotateSelection((keys.is(e, "board.rotateCw") ? -1 : 1) * rotationAngle());
+    } else if (toolName === "select" && keys.is(e, "board.flip")) {
       e.preventDefault();
       void tool.flipSelection();
-    } else if (mod && k === "c") {
+    } else if (keys.is(e, "board.copy")) {
       e.preventDefault();
       void tool.copySelection();
-    } else if (mod && k === "d" && toolName === "select") {
+    } else if (keys.is(e, "board.duplicate") && toolName === "select") {
       e.preventDefault();
       void tool.duplicateSelection();
-    } else if (e.key === "`" && !mod && toolName === "select") {
+    } else if (keys.is(e, "board.highlightNet") && toolName === "select") {
       e.preventDefault();
       void tool.highlightNetAtPointer();
-    } else if (e.key === "Delete" || e.key === "Backspace") {
+    } else if (keys.is(e, "board.deleteFull")) {
       e.preventDefault();
-      // pcbnew's Delete Full Track (Shift+Delete), and Unroute Segment (Backspace on tracks: the next one is selected)
-      if (e.shiftKey) void tool.deleteFullTrack();
-      else if (e.key === "Backspace" && tool.selectedItems.length && tool.selectedItems.every((i) => i.class === "PCB_TRACK" || i.class === "PCB_ARC")) void commands.unroute("unrouteSegment");
-      else void tool.deleteAtPointer();
-    } else if (mod && k === "z") {
+      void tool.deleteFullTrack();
+    } else if (keys.is(e, "board.unrouteSegment") && tool.selectedItems.length && tool.selectedItems.every((i) => i.class === "PCB_TRACK" || i.class === "PCB_ARC")) {
+      // pcbnew's Unroute Segment, on tracks: the next one is selected
       e.preventDefault();
-      void (e.shiftKey ? session.redo() : session.undo());
-    } else if (mod && k === "y") {
+      void commands.unroute("unrouteSegment");
+    } else if (keys.is(e, "board.delete")) {
+      e.preventDefault();
+      void tool.deleteAtPointer();
+    } else if (keys.is(e, "edit.undo")) {
+      e.preventDefault();
+      void session.undo();
+    } else if (keys.is(e, "edit.redo")) {
       e.preventDefault();
       void session.redo();
     } else if (e.key === "Escape") {

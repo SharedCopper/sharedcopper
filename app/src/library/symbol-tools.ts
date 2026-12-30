@@ -13,10 +13,11 @@ import { PopupMenu, type MenuItem } from "../collab/menu";
 import { MoveQueue } from "../collab/route";
 import type { CollabSession } from "../collab/session";
 import { boxModsOf, clickModsOf, dragModsOf, LongClick, modsOf } from "../collab/tools";
+import type { CommandId } from "../keys/commands";
+import { keys } from "../keys/keys";
 import { ToolPointer } from "../pointers/pointer";
 import { symbolPointer } from "../pointers/when";
 import type { EditResult, PcbArcMode, SchSelectionChoice, SymArcEditMode, SymDrawKey, SymEditEvent, SymPin, SymShapeTool, SymToolEvent, SymToolReply } from "../protocol";
-import { shownKey } from "../shortcut-key";
 import type { ThemeController } from "../theme";
 import { CANCEL, forSelection, inHand, TouchBar } from "../touch-bar";
 import type { BoardView, DragMode, ToolHandler } from "../view";
@@ -683,13 +684,15 @@ export class SymbolTools implements ToolHandler {
 
   /** A key while no dialog or entry has the keyboard; true if taken. */
   key(e: KeyboardEvent): boolean {
-    const ctrl = (e.ctrlKey || e.metaKey) && !e.altKey;
-    const k = e.key.toLowerCase();
     if (e.key === "Escape") return this.escape();
     const at = { x: this.pointer.x, y: this.pointer.y };
-    const turn: SymEditEvent | null =
-      ctrl || e.altKey ? null : k === "r" ? { op: "rotate", clockwise: e.shiftKey } : k === "x" || k === "y" ? { op: "mirror", vertical: k === "y" } : null;
-    const undoes = ctrl && (k === "z" || k === "y");
+    const turns = keys.which(e, ["sym.rotateCcw", "sym.rotateCw", "sym.mirrorH", "sym.mirrorV"]);
+    const turn: SymEditEvent | null = !turns
+      ? null
+      : turns === "sym.mirrorH" || turns === "sym.mirrorV"
+        ? { op: "mirror", vertical: turns === "sym.mirrorV" }
+        : { op: "rotate", clockwise: turns === "sym.rotateCw" };
+    const undoes = keys.is(e, "edit.undo") || keys.is(e, "edit.redo");
     if (this.moving || this.placing) {
       // What follows the pointer turns, and goes on from there
       const began = this.moving?.began ?? Promise.resolve(true);
@@ -699,40 +702,32 @@ export class SymbolTools implements ToolHandler {
     }
     if (this.dragged) return undoes;
     if (isShape(this.tool)) {
-      const draw = this.shapeKey(e, ctrl);
+      const draw = this.shapeKey(e);
       if (draw) void this.drawKey(draw);
       // (The selection's keys do nothing while drawing)
       if (draw || this.drawing) return !!draw || undoes;
     }
-    if (ctrl && !e.shiftKey && (k === "c" || k === "x" || k === "d")) {
-      if (k === "c") this.copy();
-      else if (this.d.editable()) void (k === "x" ? this.copy(true) : this.duplicate());
+    const edits = keys.which(e, ["sym.copy", "sym.cut", "sym.duplicate"]);
+    if (edits) {
+      if (edits === "sym.copy") this.copy();
+      else if (this.d.editable()) void (edits === "sym.cut" ? this.copy(true) : this.duplicate());
       return true;
     }
-    if (!ctrl && !e.altKey && k === "n") {
-      void this.nextGrid(e.shiftKey ? -1 : 1);
+    if (keys.is(e, "sym.gridNext") || keys.is(e, "sym.gridPrevious")) {
+      void this.nextGrid(keys.is(e, "sym.gridNext") ? 1 : -1);
       return true;
     }
     if (!this.d.editable()) return false;
-    if (ctrl) {
-      if (e.code !== "Space" || !this.points?.arcEditMode) return false;
+    if (this.points?.arcEditMode && keys.is(e, "sym.arcEditMode")) {
       const modes: SymArcEditMode[] = ["center", "endpoints", "angle"];
       void this.setArcEditMode(modes[(modes.indexOf(this.points.arcEditMode) + 1) % modes.length]);
-      return true;
-    }
-    // By the key's code: Option+S types "ß" on a Mac
-    if (e.altKey) {
-      if (e.shiftKey || e.code !== "KeyS") return false;
-      void this.act({ op: "swap" });
-      return true;
-    }
-    if (turn) void this.act(turn);
-    else if (e.shiftKey) return false;
-    else if (k === "m") void ((this.selection.length || this.over) && this.beginMove(this.pointer, "key"));
-    else if (k === "e") void this.propertiesHere();
-    else if (k === "p") void this.setTool("pin", this.over);
-    else if (k === "insert") void this.act({ op: "repeat" });
-    else if (k === "delete") {
+    } else if (keys.is(e, "sym.swap")) void this.act({ op: "swap" });
+    else if (turn) void this.act(turn);
+    else if (keys.is(e, "sym.move")) void ((this.selection.length || this.over) && this.beginMove(this.pointer, "key"));
+    else if (keys.is(e, "sym.properties")) void this.propertiesHere();
+    else if (keys.is(e, "sym.pin")) void this.setTool("pin", this.over);
+    else if (keys.is(e, "sym.repeat")) void this.act({ op: "repeat" });
+    else if (keys.is(e, "sym.delete")) {
       // (The corner under the pointer goes first)
       if (this.points?.hovered && this.points.corners.remove) void this.edit({ op: "corner", what: "remove", ...at });
       else void this.act({ op: "delete" });
@@ -741,13 +736,14 @@ export class SymbolTools implements ToolHandler {
   }
 
   /** What a key does while a shape tool is in use. */
-  private shapeKey(e: KeyboardEvent, ctrl: boolean): SymDrawKey | null {
-    if (this.tool === "arc" && e.code === "Slash" && !ctrl && !e.shiftKey) return e.altKey ? "cycle" : this.drawing ? "posture" : null;
+  private shapeKey(e: KeyboardEvent): SymDrawKey | null {
+    if (this.tool === "arc" && keys.is(e, "sym.arcMode")) return "cycle";
     if (!this.drawing) return null;
+    if (this.tool === "arc" && keys.is(e, "sym.posture")) return "posture";
     // (KiCad's Ctrl+Z drops the shape under way, not what was drawn before)
-    if (ctrl && !e.shiftKey && e.key.toLowerCase() === "z") return "cancel";
-    if (e.key === "Backspace") return "back";
-    return e.key === "End" ? "finish" : null;
+    if (keys.is(e, "edit.undo")) return "cancel";
+    if (keys.is(e, "sym.undoPoint")) return "back";
+    return keys.is(e, "sym.finish") ? "finish" : null;
   }
 
   /** E: the selected item's properties, or those of the item under the pointer. */
@@ -834,9 +830,9 @@ export class SymbolTools implements ToolHandler {
     const some = this.selection.length > 0;
     const items: MenuItem[] = [];
     const runs = new Map<string, () => unknown>();
-    const add = (label: string, key: string, run: () => unknown, danger = false) => {
+    const add = (label: string, cmd: CommandId | "", run: () => unknown, danger = false) => {
       runs.set(label, run);
-      items.push({ id: label, label, key: key && shownKey(key), accel: "", danger });
+      items.push({ id: label, label, cmd: cmd || undefined, danger });
     };
     const line = () => {
       if (items.length && items.at(-1) !== "separator") items.push("separator");
@@ -848,24 +844,24 @@ export class SymbolTools implements ToolHandler {
       line();
     }
     if (some && editable) {
-      add("Move", "M", () => this.beginMove(this.pointer, "key"));
-      add("Rotate Counterclockwise", "R", () => this.act({ op: "rotate", clockwise: false }));
-      add("Rotate Clockwise", "Shift+R", () => this.act({ op: "rotate", clockwise: true }));
-      add("Mirror Horizontally", "X", () => this.act({ op: "mirror", vertical: false }));
-      add("Mirror Vertically", "Y", () => this.act({ op: "mirror", vertical: true }));
+      add("Move", "sym.move", () => this.beginMove(this.pointer, "key"));
+      add("Rotate Counterclockwise", "sym.rotateCcw", () => this.act({ op: "rotate", clockwise: false }));
+      add("Rotate Clockwise", "sym.rotateCw", () => this.act({ op: "rotate", clockwise: true }));
+      add("Mirror Horizontally", "sym.mirrorH", () => this.act({ op: "mirror", vertical: false }));
+      add("Mirror Vertically", "sym.mirrorV", () => this.act({ op: "mirror", vertical: true }));
       line();
       for (const [label, run] of await this.d.actions()) add(label, "", run);
       line();
     }
     if (some) {
-      if (editable) add("Cut", "Ctrl+X", () => this.copy(true));
-      add("Copy", "Ctrl+C", () => this.copy());
+      if (editable) add("Cut", "sym.cut", () => this.copy(true));
+      add("Copy", "sym.copy", () => this.copy());
     }
     if (this.d.ownEditable()) {
-      add("Paste", "Ctrl+V", () => this.paste());
-      if (some) add("Duplicate", "Ctrl+D", () => this.duplicate());
+      add("Paste", "sym.paste", () => this.paste());
+      if (some) add("Duplicate", "sym.duplicate", () => this.duplicate());
     }
-    if (some && editable) add("Delete", "Delete", () => this.act({ op: "delete" }), true);
+    if (some && editable) add("Delete", "sym.delete", () => this.act({ op: "delete" }), true);
     if (items.length) this.menu.open({ at: css, label: "Edit", items, onChoose: (id) => void runs.get(id)!() });
   }
 

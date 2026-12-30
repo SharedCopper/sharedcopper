@@ -12,13 +12,13 @@ import { boardFabFiles } from "../collab/fab-outputs";
 import { PopupMenu } from "../collab/menu";
 import { savedRenderer, startCore } from "../core-start";
 import { iconSvg } from "../icons";
+import { tooltipsOf } from "../keys/controls";
+import { keys } from "../keys/keys";
 import { LoadingScreen } from "../loading";
 import { h } from "../pages/ui";
 import { ToolPointer } from "../pointers/pointer";
-import { shownKey } from "../shortcut-key";
 import { ShortcutsOverlay, typing } from "../shortcuts-overlay";
 import { ThemeController } from "../theme";
-import { tooltipsOf } from "../tooltip";
 import { BoardView } from "../view";
 import { GerberDialogs } from "./dialogs";
 import { DisplayPanel } from "./display-panel";
@@ -320,13 +320,13 @@ $("more").addEventListener("click", () => {
     label: "More actions",
     returnFocus: b,
     items: [
-      { id: "reload", label: board ? "Reload From Board" : "Reload Files", key: shownKey("Ctrl+Shift+R"), accel: "", icon: "refresh", disabled: !board && !doc.reloadable },
-      { id: "sort", label: "Sort Layers by Board Order", accel: "", icon: "layers" },
-      { id: "compare", label: "Compare Two Layers…", accel: "", disabled: doc.layers.length < 2 },
+      { id: "reload", label: board ? "Reload From Board" : "Reload Files", cmd: "gbr.reload", icon: "refresh", disabled: !board && !doc.reloadable },
+      { id: "sort", label: "Sort Layers by Board Order", icon: "layers" },
+      { id: "compare", label: "Compare Two Layers…", disabled: doc.layers.length < 2 },
       "separator",
-      { id: "board", label: "Make a Board…", accel: "" },
+      { id: "board", label: "Make a Board…" },
       "separator",
-      { id: "close", label: "Close All Files", accel: "", icon: "close" },
+      { id: "close", label: "Close All Files", icon: "close" },
     ],
     onChoose: (id) => {
       closed();
@@ -368,25 +368,23 @@ function step(by: 1 | -1) {
 
 window.addEventListener("keydown", (e) => {
   if (typing(e) || document.querySelector("dialog[open]") || menu.isOpen) return;
-  const ctrl = e.ctrlKey || e.metaKey;
-  const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
   const does = (fn: () => void) => {
     e.preventDefault();
     fn();
   };
-  if (key === "?" && !ctrl) return does(openShortcuts);
-  if (ctrl && !e.shiftKey && !e.altKey && key === "o") return does(choose);
+  if (keys.is(e, "app.shortcuts")) return does(openShortcuts);
+  if (keys.is(e, "gbr.open")) return does(choose);
   if (!doc.layers.length || !started) return;
-  if (ctrl && e.shiftKey && key === "m") return does(() => useTool("measure"));
-  if (ctrl && e.shiftKey && key === "r" && (board || doc.reloadable)) return does(reload);
-  if (ctrl && !e.shiftKey && key === "c" && measuring() && measure.measured) return does(() => void navigator.clipboard.writeText(inspector.rulerText).then(() => status("Measurement copied"), failed));
-  if (ctrl && !e.shiftKey && key === "f") return does(() => (panes.show("inspect"), inspector.find("nets")));
-  if (ctrl || e.altKey) return;
-  if (key === "Escape") return does(() => void escape().catch(failed));
-  if (key === "Home") return does(() => view.fit());
-  if (key === "f") return does(flip);
-  if (key === "PageDown") return does(() => step(1));
-  if (key === "PageUp") return does(() => step(-1));
+  if (keys.is(e, "gbr.measure")) return does(() => useTool("measure"));
+  if (keys.is(e, "gbr.reload")) return board || doc.reloadable ? does(reload) : undefined;
+  if (measuring() && measure.measured && keys.is(e, "gbr.measureCopy"))
+    return does(() => void navigator.clipboard.writeText(inspector.rulerText).then(() => status("Measurement copied"), failed));
+  if (keys.is(e, "gbr.find")) return does(() => (panes.show("inspect"), inspector.find("nets")));
+  if (e.key === "Escape") return does(() => void escape().catch(failed));
+  if (keys.is(e, "gbr.fit")) return does(() => view.fit());
+  if (keys.is(e, "gbr.flip")) return does(flip);
+  if (keys.is(e, "gbr.layerNext")) return does(() => step(1));
+  if (keys.is(e, "gbr.layerPrevious")) return does(() => step(-1));
 });
 
 if (board) void queued(openBoard).catch((e) => (console.error(e), stop(`Couldn't open the board's fabrication files: ${(e as Error).message}`)));

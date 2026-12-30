@@ -23,7 +23,7 @@ export interface PickLine {
 }
 
 /** A hint's button: what it does, and the key that does the same. */
-export type HintAction = (() => unknown) | { key: string; run: () => unknown };
+export type HintAction = (() => unknown) | { key?: string; run: () => unknown };
 
 /** The note over the canvas while a command waits for a click: what to click, and the keys as buttons. */
 export class StepHint {

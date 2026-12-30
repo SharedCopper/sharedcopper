@@ -5,6 +5,7 @@
 // (wks_document.h) makes the edit when it ends, or draws an item whose shape changes.
 
 import { boxModsOf, clickModsOf, modsOf, paintSelectionBox } from "../collab/tools";
+import { keys } from "../keys/keys";
 import type { SheetCorner, SheetDrawing, SheetDrawnItem, SheetItemPatch, SheetItemState, SheetPatches } from "../protocol";
 import { boxAround, boxed, boxOf, cornersFor, ends, hit, inside, movedBy, placeOf, pointAt, round, snapped, type Box, type Point } from "./geometry";
 import type { SheetDrag, SheetInput, SheetView } from "./view";
@@ -658,15 +659,14 @@ export class SheetTools implements SheetInput {
     const plain = !e.ctrlKey && !e.metaKey && !e.altKey;
     const arrow = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
     if (e.key === "Escape") this.escape();
-    else if (!plain) return false;
-    else if (arrow && this.selection.length && !this.busy && this.d.editable()) {
+    else if (plain && arrow && this.selection.length && !this.busy && this.d.editable()) {
       const by = this.grid * (e.shiftKey ? 10 : 1);
       void this.nudge(arrow[0] * by, arrow[1] * by);
-    } else if (e.key === "Delete" || e.key === "Backspace") void this.remove();
-    else if (e.key.toLowerCase() === "m" && !e.shiftKey) this.move();
-    else if (e.key.toLowerCase() === "r") void this.rotate(e.shiftKey ? -90 : 90);
-    else if (e.key.toLowerCase() === "n") {
-      const at = Math.max(0, GRIDS.indexOf(this.grid)) + (e.shiftKey ? -1 : 1);
+    } else if (keys.is(e, "ds.delete")) void this.remove();
+    else if (keys.is(e, "ds.move")) this.move();
+    else if (keys.is(e, "ds.rotateCcw") || keys.is(e, "ds.rotateCw")) void this.rotate(keys.is(e, "ds.rotateCw") ? -90 : 90);
+    else if (keys.is(e, "ds.gridNext") || keys.is(e, "ds.gridPrevious")) {
+      const at = Math.max(0, GRIDS.indexOf(this.grid)) + (keys.is(e, "ds.gridNext") ? 1 : -1);
       this.setGrid(GRIDS[(at + GRIDS.length) % GRIDS.length]);
     } else return false;
     return true;

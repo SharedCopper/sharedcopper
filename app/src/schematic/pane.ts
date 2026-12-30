@@ -11,6 +11,7 @@
 
 import type { CoreClient } from "../client";
 import type { CollabSession } from "../collab/session";
+import { keys } from "../keys/keys";
 import type { CanvasColors, CanvasTheme, Renderer, SchDrawResult, SchHit, SchSelectionResult, SheetInfo, SymbolPlace } from "../protocol";
 import { BoardView, type RendererInfo, type ToolHandler, type Viewport } from "../view";
 import { ToolPointer } from "../pointers/pointer";
@@ -508,12 +509,12 @@ export class SchematicPane {
 
   /** The keys that change nothing: from sheet to sheet, the whole sheet, and Escape for what is highlighted. */
   lookKey(e: KeyboardEvent): boolean {
-    if (e.key === "Backspace" && e.altKey) void this.leaveSheet();
-    else if (e.key === "PageUp" && !e.ctrlKey) void this.stepSheet(-1);
-    else if (e.key === "PageDown" && !e.ctrlKey) void this.stepSheet(1);
-    else if (e.key === "ArrowLeft" && e.altKey) void this.back();
-    else if (e.key === "ArrowRight" && e.altKey) void this.forward();
-    else if (e.key === "Home") this.fit();
+    if (keys.is(e, "sch.leaveSheet")) void this.leaveSheet();
+    else if (keys.is(e, "sch.previousSheet")) void this.stepSheet(-1);
+    else if (keys.is(e, "sch.nextSheet")) void this.stepSheet(1);
+    else if (keys.is(e, "sch.back")) void this.back();
+    else if (keys.is(e, "sch.forward")) void this.forward();
+    else if (keys.is(e, "view.fit")) this.fit();
     else if (e.key === "Escape" && (this.net || this.selected.length)) {
       void this.select([]);
       void this.highlightNet("");

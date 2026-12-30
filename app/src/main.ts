@@ -9,6 +9,8 @@
 // (First: the feedback dialog's recent errors start here)
 import "./feedback/errors";
 import { CoreClient } from "./client";
+import { tooltipsOf } from "./keys/controls";
+import { keys } from "./keys/keys";
 import type { FrameEvent, FrameGpuEvent, HitItem, ItemInfo, LayerInfo, Renderer, TableKind } from "./protocol";
 import { toolPointersOffered } from "./pointers/pointer";
 import { ThemeController, type CanvasThemeMode } from "./theme";
@@ -17,7 +19,6 @@ import { BoardView, type RendererInfo, type ViewCallbacks } from "./view";
 import { CursorReadout } from "./coords";
 import { RENDERER_KEY, savedRenderer, startCore } from "./core-start";
 import { installTestHooks } from "./testing";
-import { shownKey } from "./shortcut-key";
 import { PopupMenu, type MenuItem } from "./collab/menu";
 import { showConnection } from "./collab/connection";
 import { DocumentDeletedError } from "./collab/session";
@@ -63,7 +64,7 @@ import { Areas } from "./collab/areas";
 import { Follow } from "./collab/follow";
 import { loadMe } from "./pages/menu";
 import { fitToolbar } from "./toolbar-fit";
-import { attachTooltip, tooltipsOf } from "./tooltip";
+import { attachTooltip } from "./tooltip";
 import { isShowing, QUICK_PRESETS, shownWith, type LayerPreset } from "./layer-presets";
 import { LoadingScreen, projectParts } from "./loading";
 import { Views, type ViewMode } from "./views";
@@ -749,10 +750,10 @@ async function openBoard(name: string, pcb: ArrayBuffer, pro?: ArrayBuffer) {
             items.push({ id: "net", label: `Highlight Net “${item.netName || item.net}”` });
           }
           if (v.highlightedNet) {
-            items.push({ id: "clear", label: "Clear Net Highlight", key: "Esc", accel: "" });
+            items.push({ id: "clear", label: "Clear Net Highlight", cmd: "fixed.esc" });
           }
           if (items.length) items.push("separator");
-          items.push({ id: "fit", label: "Zoom to Fit", key: "Home", accel: "" });
+          items.push({ id: "fit", label: "Zoom to Fit", cmd: "view.fit" });
           viewerMenu.open({
             at: css,
             label: "Board view",
@@ -927,7 +928,7 @@ window.addEventListener(
   "keydown",
   (e) => {
     if (typing(e) || document.querySelector("dialog[open]")) return;
-    if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === "Digit3" && views.has("3d")) {
+    if (views.has("3d") && keys.is(e, views.active === "3d" ? "3d.back" : views.active === "sch" ? "sch.show3d" : "board.show3d")) {
       // KiCad's key for its 3D viewer; pressed again, back to what was shown before
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -938,13 +939,13 @@ window.addEventListener(
       }
       return;
     }
-    if (views.active !== "3d" || e.key === "?") return;
+    if (views.active !== "3d" || keys.is(e, "app.shortcuts")) return;
     const at = e.target as HTMLElement | null;
     // (A menu's keys, a plugin's panel's, and those that move within a control the page's switch still has the focus of)
     if (at?.closest?.(".popup-menu, .plugin-panel") || (e.key.startsWith("Arrow") && at?.closest?.("[role=radiogroup]"))) return;
     if (pane3d?.key(e)) e.preventDefault();
     // The canvas's own tools stay out of it; what is about the selection or the page goes through
-    else if (e.ctrlKey || e.metaKey || e.altKey || ["Escape", "Delete", "Tab", "Enter", " ", "e"].includes(e.key)) return;
+    else if (e.ctrlKey || e.metaKey || e.altKey || ["Escape", "Delete", "Tab", "Enter", " "].includes(e.key) || keys.is(e, "board.properties")) return;
     e.stopImmediatePropagation();
   },
   true,
@@ -954,9 +955,9 @@ window.addEventListener(
 let collabMode = false;
 window.addEventListener("keydown", (e) => {
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement) return;
-  if (e.key === "Home" && views.active === "board") view?.fit();
-  // Space: the local coordinates origin goes to the cursor (the live session handles its own, on the grid)
-  if (e.key === " " && !collabMode && view && coords.last) {
+  if (views.active === "board" && keys.is(e, "view.fit")) view?.fit();
+  // The local coordinates origin goes to the cursor (the live session handles its own, on the grid)
+  if (keys.is(e, "board.localOrigin") && !collabMode && view && coords.last) {
     e.preventDefault();
     coords.setLocalOrigin(coords.last);
   }
@@ -973,7 +974,7 @@ $("help-btn").addEventListener("click", openShortcuts);
 window.addEventListener(
   "keydown",
   (e) => {
-    if (e.key !== "?" || e.ctrlKey || e.metaKey || e.altKey || typing(e) || document.querySelector("dialog[open]")) return;
+    if (!keys.is(e, "app.shortcuts") || typing(e) || document.querySelector("dialog[open]")) return;
     // Before the editors' tools see it (capture): ? isn't one of KiCad's hotkeys
     e.preventDefault();
     e.stopPropagation();
@@ -1464,7 +1465,7 @@ function openDocMenu() {
         ...(pageSettings ? [{ id: "page-settings", label: "Page Settings…" }] : []),
       ],
       [
-        ...(boardFind ? [{ id: "find", label: "Find…", key: "Ctrl+F", accel: "" }] : []),
+        ...(boardFind ? [{ id: "find", label: "Find…", cmd: "board.find" as const }] : []),
         ...(netInspector ? [{ id: "net-inspector", label: "Net Inspector" }] : []),
         ...(zoneManager ? [{ id: "zone-manager", label: "Zone Manager" }] : []),
         ...(constraintsPanel ? [{ id: "constraints", label: "Geometric Constraints" }] : []),
@@ -1475,7 +1476,7 @@ function openDocMenu() {
               { id: "inspect-constraints", label: "Constraints Resolution" },
             ]
           : []),
-        ...(startMeasure ? [{ id: "measure", label: "Measure Tool", key: shownKey("Ctrl+Shift+M"), accel: "" }] : []),
+        ...(startMeasure ? [{ id: "measure", label: "Measure Tool", cmd: "board.measure" as const }] : []),
       ],
       [
         ...(trackVia ? [{ id: "track-via", label: "Edit Track & Via Properties…" }] : []),

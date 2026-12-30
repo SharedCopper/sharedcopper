@@ -15,6 +15,8 @@
 
 import type { CoreClient } from "../client";
 import { TextClipboard } from "../clipboard";
+import type { CommandId } from "../keys/commands";
+import { keys } from "../keys/keys";
 import type {
   EditResult,
   DesignBlockPlacement,
@@ -39,7 +41,7 @@ import { groupingKey, type GroupingState, type GroupingTool } from "../collab/gr
 import type { CollabSession } from "../collab/session";
 import { PopupMenu, type MenuItem } from "../collab/menu";
 import { MoveQueue } from "../collab/route";
-import { boxModsOf, clickModsOf, dragModsOf, extendOutline, LongClick, modsOf, platformName } from "../collab/tools";
+import { boxModsOf, clickModsOf, dragModsOf, extendOutline, LongClick, modsOf } from "../collab/tools";
 import { saveBlob } from "../save-blob";
 import type { BoardView, DragMode, ToolHandler } from "../view";
 import { SchematicDrawing } from "./drawing";
@@ -81,21 +83,8 @@ export interface SchematicPicker {
   cancel(): void;
 }
 
-/** eeschema's tool hotkeys (immediate: the tool starts where the pointer is). */
-const DRAW_KEYS: Record<string, SchDrawToolName> = {
-  w: "wire",
-  b: "bus",
-  i: "lines",
-  z: "busEntry",
-  q: "noConnect",
-  j: "junction",
-  l: "label",
-  h: "hierLabel",
-  t: "text",
-  a: "symbol",
-  p: "power",
-  s: "sheet",
-};
+/** The tools whose commands start them where the pointer is, as eeschema's immediate actions. */
+const KEYED_TOOLS = ["wire", "bus", "lines", "busEntry", "noConnect", "junction", "label", "globalLabel", "hierLabel", "text", "symbol", "power", "sheet"] as const satisfies SchDrawToolName[];
 
 /** The commands that change nothing: someone who only watches has them too. */
 export const READING_COMMANDS: ReadonlySet<string> = new Set<SchCommandName>([
@@ -113,7 +102,6 @@ export const READING_COMMANDS: ReadonlySet<string> = new Set<SchCommandName>([
 const OFF_SHEET: Point = { x: -1e9, y: -1e9 };
 
 /** Repeat Last Item's key: KiCad's on this platform. */
-export const REPEAT_KEY = platformName() === "mac" ? "F1" : "Insert";
 
 /** What Paste Special makes of the designators. */
 export const PASTE_CHOICES: [PasteAnnotations, string][] = [
@@ -123,7 +111,32 @@ export const PASTE_CHOICES: [PasteAnnotations, string][] = [
 ];
 
 /** eeschema's keys to a symbol's fields. */
-const FIELD_KEYS: Record<string, string> = { u: "Reference", v: "Value", f: "Footprint" };
+const FIELD_KEYS = { "sch.editReference": "Reference", "sch.editValue": "Value", "sch.editFootprint": "Footprint" } as const;
+
+/** The commands on the selection, or on what is under the pointer. */
+const EDIT_KEYS = [
+  "sch.copy",
+  "sch.cut",
+  "sch.duplicate",
+  "sch.copyText",
+  "sch.selectAll",
+  "sch.unselectAll",
+  "sch.selectConnection",
+  "sch.repeat",
+  "sch.move",
+  "sch.drag",
+  "sch.rotateCcw",
+  "sch.rotateCw",
+  "sch.mirrorH",
+  "sch.mirrorV",
+  "sch.autoplace",
+  "sch.properties",
+  "sch.datasheet",
+  "sch.editReference",
+  "sch.editValue",
+  "sch.editFootprint",
+  "sch.delete",
+] as const satisfies CommandId[];
 
 export class SchematicTools implements ToolHandler, GroupingTool, GroupingState {
   /** eeschema's selection: KIIDs, sorted. */
@@ -671,11 +684,9 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
 
   /** A key while the schematic is the active canvas; true if taken. */
   key(e: KeyboardEvent): boolean {
-    const ctrl = (e.ctrlKey || e.metaKey) && !e.altKey;
-    const k = e.key.toLowerCase();
     if (this.dragged) {
       if (e.key === "Escape") void this.cancelPoint();
-      return e.key === "Escape" || (ctrl && (k === "z" || k === "y"));
+      return e.key === "Escape" || keys.is(e, "edit.undo") || keys.is(e, "edit.redo");
     }
     if (this.moving && e.key === "Escape") {
       void this.cancelMove();
@@ -685,22 +696,22 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
       this.picker.cancel();
       return true;
     }
-    // eeschema's move loop passes R, X and Y to the edit tool: the moving items turn, the move goes on
-    if (this.moving && !ctrl && !e.altKey && (k === "r" || k === "x" || k === "y")) {
+    // What eeschema's move loop passes to the edit tool: the moving items turn, the move goes on
+    const turn = this.moving && keys.which(e, ["sch.rotateCcw", "sch.rotateCw", "sch.mirrorH", "sch.mirrorV"]);
+    if (turn) {
       const at = this.pointer;
-      void this.moving.began.then(async (ok) => {
+      void this.moving!.began.then(async (ok) => {
         if (!ok) return;
         const r =
-          k === "r"
-            ? await this.core.request("sharedcopper.schedit.v1.Rotate", { clockwise: e.shiftKey, x: at.x, y: at.y })
-            : await this.core.request("sharedcopper.schedit.v1.Mirror", { vertical: k === "y", x: at.x, y: at.y });
+          turn === "sch.rotateCcw" || turn === "sch.rotateCw"
+            ? await this.core.request("sharedcopper.schedit.v1.Rotate", { clockwise: turn === "sch.rotateCw", x: at.x, y: at.y })
+            : await this.core.request("sharedcopper.schedit.v1.Mirror", { vertical: turn === "sch.mirrorV", x: at.x, y: at.y });
         this.publish(r);
       });
       return true;
     }
-    // Alt+S: eeschema's Swap (during a move the moving items swap and the move goes on). By the key's
-    // code: Option+S types "ß" on a Mac
-    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.code === "KeyS") {
+    // eeschema's Swap (during a move the moving items swap and the move goes on)
+    if (keys.is(e, "sch.swap")) {
       if (this.moving) {
         const at = this.pointer;
         void this.moving.began.then(async (ok) => {
@@ -710,10 +721,10 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
       return true;
     }
     if (!this.moving && this.drawing.key(e)) return true;
-    if (!this.moving && !this.drawing.active && groupingKey(this, e)) return true;
+    if (!this.moving && !this.drawing.active && groupingKey(this, e, "sch")) return true;
     // The drawing tools' keys: the tool starts where the pointer is (a wire's first point, a label's
     // dialog, a flag placed), as eeschema's immediate actions; the key again while drawing clicks
-    const tool = ctrl && !e.shiftKey && k === "l" ? "globalLabel" : !ctrl && !e.altKey && !e.shiftKey ? DRAW_KEYS[k] : undefined;
+    const tool = KEYED_TOOLS.find((of) => keys.is(e, `sch.${of}`));
     if (tool && !this.moving) {
       const s = this.drawing.state;
       if (s.tool === tool && (s.drawing || s.placing)) void this.drawing.click(this.pointer, false);
@@ -722,76 +733,60 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
       else void this.drawing.startAt(tool, this.pointer);
       return true;
     }
-    if (ctrl && k === "z" && !e.shiftKey) {
-      void this.session.undo();
-      return true;
-    }
-    // eeschema's Copy, Cut and Duplicate (Paste comes as the browser's paste event: pasteEvent())
-    if (ctrl && !e.shiftKey && !this.moving && (k === "c" || k === "x" || k === "d")) {
-      if (k === "d") void this.duplicate();
-      else void this.copy(k === "x");
-      return true;
-    }
-    // eeschema's Copy as Text, Select All, Unselect All, and Select/Expand Connection
-    if (ctrl && !this.moving && ((e.shiftKey && k === "c") || k === "a" || (!e.shiftKey && e.code === "Digit4"))) {
-      if (k === "c") void this.copyAsText();
-      else void this.command(k !== "a" ? "selectConnection" : e.shiftKey ? "unselectAll" : "selectAll");
-      return true;
-    }
-    if (ctrl && (k === "y" || (k === "z" && e.shiftKey))) {
-      void this.session.redo();
-      return true;
-    }
+    const does = (act: () => unknown) => (void act(), true);
+    if (keys.is(e, "edit.undo")) return does(() => this.session.undo());
+    if (keys.is(e, "edit.redo")) return does(() => this.session.redo());
     // KiCad's Ctrl+Space: what an arc keeps as its points are dragged
-    if (ctrl && e.code === "Space" && this.points?.arcEditMode) {
+    if (this.points?.arcEditMode && keys.is(e, "sch.arcEditMode")) {
       const modes: SymArcEditMode[] = ["center", "endpoints", "angle"];
       void this.setArcEditMode(modes[(modes.indexOf(this.points.arcEditMode) + 1) % modes.length]);
       return true;
     }
-    if (ctrl || e.altKey || this.moving) return false;
-    if (e.key === REPEAT_KEY && !e.shiftKey) {
-      void this.repeat();
-      return true;
-    }
+    if (this.moving) return false;
     const at = this.pointer;
-    switch (k) {
-      case "m":
-      case "g":
-        this.moveKey(k === "g" ? "drag" : "move", at);
-        return true;
-      case "r":
-        void this.rotate(e.shiftKey);
-        return true;
-      case "x":
-      case "y":
-        // eeschema: X mirrors horizontally, Y vertically
-        void this.mirror(k === "y");
-        return true;
-      case "o":
-        if (e.shiftKey) return false;
-        void this.command("autoplaceFields");
-        return true;
-      case "e":
-        if (e.shiftKey) return false;
-        this.events.onProperties?.();
-        return true;
-      case "d":
-        if (e.shiftKey) return false;
-        this.events.onDatasheet?.();
-        return true;
-      case "u":
-      case "v":
-      case "f":
-        if (e.shiftKey) return false;
-        void this.editField(FIELD_KEYS[k], at);
-        return true;
-      case "delete":
+    const id = keys.which(e, EDIT_KEYS);
+    switch (id) {
+      // (Paste comes as the browser's paste event: pasteEvent())
+      case "sch.copy":
+      case "sch.cut":
+        return does(() => this.copy(id === "sch.cut"));
+      case "sch.duplicate":
+        return does(() => this.duplicate());
+      case "sch.copyText":
+        return does(() => this.copyAsText());
+      case "sch.selectAll":
+        return does(() => this.command("selectAll"));
+      case "sch.unselectAll":
+        return does(() => this.command("unselectAll"));
+      case "sch.selectConnection":
+        return does(() => this.command("selectConnection"));
+      case "sch.repeat":
+        return does(() => this.repeat());
+      case "sch.move":
+      case "sch.drag":
+        return does(() => this.moveKey(id === "sch.drag" ? "drag" : "move", at));
+      case "sch.rotateCcw":
+      case "sch.rotateCw":
+        return does(() => this.rotate(id === "sch.rotateCw"));
+      case "sch.mirrorH":
+      case "sch.mirrorV":
+        return does(() => this.mirror(id === "sch.mirrorV"));
+      case "sch.autoplace":
+        return does(() => this.command("autoplaceFields"));
+      case "sch.properties":
+        return does(() => this.events.onProperties?.());
+      case "sch.datasheet":
+        return does(() => this.events.onDatasheet?.());
+      case "sch.editReference":
+      case "sch.editValue":
+      case "sch.editFootprint":
+        return does(() => this.editField(FIELD_KEYS[id], at));
+      case "sch.delete":
         // (The corner under the pointer goes first)
-        if (this.points?.hovered && this.points.corners.remove) void this.corner("remove", at);
-        else void this.remove();
-        return true;
+        return does(() => (this.points?.hovered && this.points.corners.remove ? this.corner("remove", at) : this.remove()));
+      default:
+        return false;
     }
-    return false;
   }
 
   // ---- Edits of the selection, or of what is under the pointer

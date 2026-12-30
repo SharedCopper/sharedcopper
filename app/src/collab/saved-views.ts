@@ -100,14 +100,14 @@ export class SavedViews {
   /** @a names in a submenu that deletes one. */
   private deleting(label: string, names: string[]): MenuItem[] {
     if (!names.length || this.d.readOnly()) return [];
-    return [{ id: "delete", label, icon: "trash", danger: true, submenu: names.map((name) => ({ id: `delete:${name}`, label: name, accel: "", danger: true })) }];
+    return [{ id: "delete", label, icon: "trash", danger: true, submenu: names.map((name) => ({ id: `delete:${name}`, label: name, danger: true })) }];
   }
 
   async openPresets() {
     await this.load("presets");
     // (one of the project's may have the layers of a built-in one, and objects besides)
     const checked = this.presets.find(this.showing) ?? this.builtins.find(this.showing);
-    const entry = (p: LayerPreset): MenuItem => ({ id: `show:${p.name}`, label: p.name, accel: "", checked: p === checked });
+    const entry = (p: LayerPreset): MenuItem => ({ id: `show:${p.name}`, label: p.name, checked: p === checked });
     const own = this.presets.map(entry);
     this.open(
       this.d.presetsButton,
@@ -115,7 +115,7 @@ export class SavedViews {
       [
         ...this.builtins.map(entry),
         ...(own.length ? (["separator", ...own] as MenuItem[]) : []),
-        ...(this.d.readOnly() ? [] : (["separator", { id: "save", label: "Save Preset…", accel: "", icon: "plus" }] as MenuItem[])),
+        ...(this.d.readOnly() ? [] : (["separator", { id: "save", label: "Save Preset…", icon: "plus" }] as MenuItem[])),
         ...this.deleting("Delete Preset", this.presets.map((p) => p.name)),
       ],
       async (id) => {
@@ -159,13 +159,13 @@ export class SavedViews {
       this.d.viewportsButton,
       "Viewports",
       [
-        ...names.map((name): MenuItem => ({ id: `show:${name}`, label: name, accel: "" })),
+        ...names.map((name): MenuItem => ({ id: `show:${name}`, label: name })),
         ...(names.length && !this.d.readOnly() ? (["separator"] as MenuItem[]) : []),
         ...(this.d.readOnly()
           ? names.length
             ? []
-            : ([{ id: "none", label: "No saved viewports", accel: "", disabled: true }] as MenuItem[])
-          : ([{ id: "save", label: "Save Viewport…", accel: "", icon: "plus" }] as MenuItem[])),
+            : ([{ id: "none", label: "No saved viewports", disabled: true }] as MenuItem[])
+          : ([{ id: "save", label: "Save Viewport…", icon: "plus" }] as MenuItem[])),
         ...this.deleting("Delete Viewport", names),
       ],
       async (id) => {

@@ -4,8 +4,8 @@
 // (item-panel.ts).
 
 import { DialogShell } from "../collab/dialog-shell";
+import { shownChord } from "../keys/chord";
 import { h } from "../pages/ui";
-import { shownKey } from "../shortcut-key";
 
 /** What was entered (it has at least one character you can see), or null when it's cancelled. */
 export async function askText(title: string): Promise<string | null> {
@@ -16,7 +16,7 @@ export async function askText(title: string): Promise<string | null> {
   });
   shell.body.append(
     h("label", { className: "field" }, h("span", { text: "Text" }), input),
-    h("p", { className: "dlg-note", id: "symbol-text-note", text: `Press Enter for a new line, or ${shownKey("Ctrl+Enter")} to finish.` }),
+    h("p", { className: "dlg-note", id: "symbol-text-note", text: `Press Enter for a new line, or ${shownChord("Ctrl+Enter")} to finish.` }),
   );
   input.addEventListener("keydown", (e) => {
     if (e.key !== "Enter" || !(e.ctrlKey || e.metaKey)) return;

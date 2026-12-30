@@ -29,11 +29,12 @@ import { LASSO_HINT, paintSelectionBox, platformName, SelectMoveTool } from "../
 import { ZoneDrawTool } from "../collab/zone";
 import { ZonePropertiesDialog } from "../collab/zone-dialog";
 import { type IconName } from "../icons";
+import type { CommandId } from "../keys/commands";
+import { commandIn, keys } from "../keys/keys";
 import { h } from "../pages/ui";
 import { ToolPointer } from "../pointers/pointer";
 import { boardPointer } from "../pointers/when";
 import type { DimensionDialog, EditResult, ImportedGraphics, ItemInfo, PasteMode, PcbDrawToolName, PcbTuneToolName, TextDialog, ZoneSettings } from "../protocol";
-import { shownKey } from "../shortcut-key";
 import type { ThemeController } from "../theme";
 import { CANCEL, forSelection, inHand, TouchBar } from "../touch-bar";
 import type { BoardView } from "../view";
@@ -55,18 +56,16 @@ export type FootprintTool = Exclude<PcbDrawToolName, "via" | "viaStitch" | PcbTu
 /** The one in use: adding a barcode is one click and a dialog, not a tool that stays. */
 type ToolInUse = Exclude<FootprintTool, "barcode">;
 
-const tools = (of: { tool: string; label: string; key: string; icon: IconName }[]) => of as BarTool<FootprintTool>[];
+const tools = (of: { tool: string; label: string; icon: IconName }[]) => of as BarTool<FootprintTool>[];
 
 const RULE_AREA: BarTool<FootprintTool> = {
   tool: "ruleArea",
   label: "Draw Rule Areas",
-  key: "Ctrl+Shift+K",
   icon: "ruleArea",
 };
 const IMPORT: BarTool<FootprintTool> = {
   tool: "importGraphics",
   label: "Import Graphics…",
-  key: "Ctrl+Shift+F",
   icon: "importGraphics",
 };
 const CURVES: string[] = ["bezier", "ellipse", "ellipseArc"];
@@ -81,31 +80,17 @@ type BarToolName = FootprintTool | "lasso";
 
 const TOOLS: (BarTool<BarToolName> | ToolFlyout<BarToolName>)[][] = [
   [
-    { tool: "", label: "Select", key: "Esc", icon: "select" },
-    { tool: "lasso", label: "Lasso Select", key: "", icon: "lasso" },
+    { tool: "", label: "Select", icon: "select" },
+    { tool: "lasso", label: "Lasso Select", icon: "lasso" },
   ],
   [...tools(PCB_PAD_TOOLS), RULE_AREA],
   [...GRAPHICS, { label: "Modify Shapes", of: tools(PCB_SHAPE_EDIT_TOOLS) }, { label: "Draw Dimensions", of: tools(PCB_DIMENSION_TOOLS) }, IMPORT],
   tools([PCB_ANCHOR_TOOL]),
-  [{ tool: "measure", label: "Measure Tool", key: "Ctrl+Shift+M", icon: "measure" }],
+  [{ tool: "measure", label: "Measure Tool", icon: "measure" }],
 ];
 
-/** The tools' keys, with Ctrl+Shift; browsers keep some of those, which Alt+Shift has too (by e.code: macOS's Option
- *  changes e.key). */
-const KEYS: Record<string, FootprintTool> = {
-  l: "line",
-  a: "arc",
-  c: "circle",
-  p: "polygon",
-  b: "bezier",
-  t: "text",
-  h: "orthogonalDimension",
-  k: "ruleArea",
-  f: "importGraphics",
-  n: "anchor",
-  m: "measure",
-};
-const ALT_KEYS: Record<string, FootprintTool> = { KeyT: "text", KeyH: "orthogonalDimension", KeyN: "anchor" };
+/** The tools whose commands start them, and may as well while another is in use. */
+const KEYED_TOOLS = ["line", "arc", "circle", "polygon", "bezier", "text", "orthogonalDimension", "ruleArea", "importGraphics", "anchor", "measure"] as const satisfies FootprintTool[];
 
 /** One of the drawing tool's. */
 const isDrawn = (tool: ToolInUse): tool is Exclude<ToolInUse, "" | "ruleArea" | "renumber" | "measure"> =>
@@ -228,7 +213,7 @@ export class FootprintTools {
     // (The drawing tool's own calls go through whether or not they are edits: it isn't in use where nothing can be edited)
     this.angles = new LineAngleSetting(client);
     this.angleChoice = this.angles.control();
-    this.drawing = new PcbDrawingTool(client, { ...edits, beginDrag: (fn) => session!.beginDrag(fn) }, d.canvas, this.angles, {
+    this.drawing = new PcbDrawingTool(client, "fp", { ...edits, beginDrag: (fn) => session!.beginDrag(fn) }, d.canvas, this.angles, {
       onState: (s) => {
         hint.sync(s);
         this.toolPointer?.refresh();
@@ -243,7 +228,7 @@ export class FootprintTools {
         dialog.kind === "dimension" ? this.dimensionDialog.ask(dialog as DimensionDialog, submit) : this.textDialog.ask(dialog as TextDialog, submit),
     });
     const hint = new DrawingHint(this.drawing, stage, () => view.layers);
-    this.measure = new MeasureTool(client, { onEnd: () => this.tool === "measure" && this.use(""), onMessage: status });
+    this.measure = new MeasureTool(client, "fp", { onEnd: () => this.tool === "measure" && this.use(""), onMessage: status });
     this.renumber = new RenumberPads({
       client,
       view,
@@ -286,6 +271,7 @@ export class FootprintTools {
     const copperLayers = () => view.layers.filter((l) => l.kind === "copper");
     const activeLayer = () => this.drawing.state.layer ?? SILKSCREEN;
     this.commands = new BoardCommands({
+      editor: "fp",
       client,
       session: edits,
       tool: this.select,
@@ -318,7 +304,7 @@ export class FootprintTools {
     const pads = { ...dialogs, footprintEditor: true };
     this.padDialog = new PadDialog(pads);
     this.pads = new PadActions(pads);
-    this.bar = new ToolBar(d.bar, TOOLS, stage, (t) => {
+    this.bar = new ToolBar(d.bar, "fp", TOOLS, stage, (t) => {
       if (!t || t === "lasso") this.select.lasso = !!t;
       void this.setTool(t === "lasso" ? "" : t).then(() => this.sync());
     });
@@ -587,7 +573,7 @@ export class FootprintTools {
     this.menu.open({
       at,
       label: "Rule Area",
-      items: [...Object.keys(actions).map((id) => ({ id, label: id, accel: "" })), "separator", ...this.angles.menuItems()],
+      items: [...Object.keys(actions).map((id) => ({ id, label: id })), "separator", ...this.angles.menuItems()],
       onChoose: (id) => void (this.angles.choose(id) || actions[id]?.()),
     });
   }
@@ -665,26 +651,24 @@ export class FootprintTools {
 
   /** A key while no dialog or entry has the keyboard; true if taken. */
   key(e: KeyboardEvent): boolean {
-    const mod = e.ctrlKey || e.metaKey;
-    const plain = !mod && !e.altKey;
-    const k = e.key.toLowerCase();
+    const deletes = keys.is(e, "fp.delete");
     if (this.menu.isOpen || this.select.menu.isOpen || this.drawing.menu.isOpen) return false;
     if (this.picker.picking) {
       if (e.key === "Escape") this.picker.cancel();
       // (The selection's keys do nothing meanwhile)
-      return ["escape", "delete", "backspace"].includes(k);
+      return e.key === "Escape" || deletes;
     }
-    const starts = !e.shiftKey ? undefined : mod && !e.altKey ? KEYS[k] : e.altKey && !mod ? ALT_KEYS[e.code] : undefined;
+    const starts = KEYED_TOOLS.find((t) => keys.is(e, `fp.${t}`));
     if (starts) {
       void this.setTool(starts, this.place());
       return true;
     }
-    if (mod && !e.shiftKey && !e.altKey && k === "e") {
+    if (keys.is(e, "fp.padEdit")) {
       void this.toggleEditPad();
       return true;
     }
-    if (plain && k === "n") {
-      void this.nextGrid(e.shiftKey ? -1 : 1);
+    if (keys.is(e, "fp.gridNext") || keys.is(e, "fp.gridPrevious")) {
+      void this.nextGrid(keys.is(e, "fp.gridNext") ? 1 : -1);
       return true;
     }
     if (this.tool) {
@@ -692,7 +676,7 @@ export class FootprintTools {
       if (it.key(e)) return true;
       if (e.key === "Escape") void this.setTool("");
       // (The selection's keys do nothing meanwhile)
-      return ["escape", "delete", "backspace"].includes(k);
+      return e.key === "Escape" || deletes;
     }
 
     const { select } = this;
@@ -702,49 +686,40 @@ export class FootprintTools {
       else void select.cancel();
       return true;
     }
-    const undoes = mod && (k === "z" || k === "y");
     const editable = this.d.editable();
     const some = select.selection.length > 0 || this.over;
-    if (plain && k === "r") {
-      if (editable && some) void select.rotateSelection(e.shiftKey ? -90 : 90);
+    const turn = keys.which(e, ["fp.rotateCcw", "fp.rotateCw", "fp.flip"]);
+    if (turn) {
+      if (editable && some) void (turn === "fp.flip" ? select.flipSelection() : select.rotateSelection(turn === "fp.rotateCw" ? -90 : 90));
       return true;
     }
-    if (plain && k === "f" && !e.shiftKey) {
-      if (editable && some) void select.flipSelection();
-      return true;
-    }
-    if (e.altKey && !mod && !e.shiftKey && e.code === "KeyS") {
+    if (keys.is(e, "fp.swap")) {
       if (editable) void this.commands.command("swap");
       return true;
     }
-    // (No undo of a move under way: Esc)
     if (select.keyboardDragging) {
       const skips = e.key === "Tab" && this.steps.shown;
       if (skips) void select.skip();
-      return skips || undoes;
+      // (No undo of a move under way: Esc)
+      return skips || keys.is(e, "edit.undo") || keys.is(e, "edit.redo");
     }
-    if (mod && !e.altKey) {
-      if (k === "c" && !e.shiftKey) {
-        // (With nothing to copy on the canvas, the footprint itself)
-        if (!some) return false;
-        void select.copySelection();
-        return true;
-      }
-      if (!editable || !some) return false;
-      if (k === "x" && !e.shiftKey) void select.cutSelection();
-      else if (k === "d") void this.duplicate(e.shiftKey ? "increment" : "duplicate");
-      else if (k === "g") groupingKey(select, e);
-      else return false;
+    if (keys.is(e, "fp.copy")) {
+      // (With nothing to copy on the canvas, the footprint itself)
+      if (!some) return false;
+      void select.copySelection();
       return true;
     }
-    if (!plain || e.shiftKey) return false;
-    if (k === "e") {
+    if (keys.is(e, "fp.properties")) {
       void this.propertiesHere();
       return true;
     }
     if (!editable || !some) return false;
-    if (k === "m") void select.moveFromKeyboard();
-    else if (k === "delete" || k === "backspace") void select.deleteAtPointer();
+    if (groupingKey(select, e, "fp")) return true;
+    if (keys.is(e, "fp.cut")) void select.cutSelection();
+    else if (keys.is(e, "fp.duplicate")) void this.duplicate("duplicate");
+    else if (keys.is(e, "fp.duplicateIncrement")) void this.duplicate("increment");
+    else if (keys.is(e, "fp.move")) void select.moveFromKeyboard();
+    else if (deletes) void select.deleteAtPointer();
     else return false;
     return true;
   }
@@ -788,9 +763,9 @@ export class FootprintTools {
     const commands = some && editable ? await this.commands.menus() : null;
     const items: MenuItem[] = [];
     const runs = new Map<string, () => unknown>();
-    const add = (label: string, key: string, run: () => unknown, o: { danger?: boolean; submenu?: MenuItem[] } = {}) => {
+    const add = (label: string, cmd: CommandId | "" | undefined, run: () => unknown, o: { danger?: boolean; submenu?: MenuItem[] } = {}) => {
       runs.set(label, run);
-      items.push({ id: label, label, key: key && shownKey(key), accel: "", ...o });
+      items.push({ id: label, label, cmd: cmd || undefined, ...o });
     };
     const line = () => {
       if (items.length && items.at(-1) !== "separator") items.push("separator");
@@ -801,39 +776,39 @@ export class FootprintTools {
     }
     if (some && editable) {
       items.push(...commands!.move);
-      add("Rotate Counterclockwise", "R", () => select.rotateSelection(90));
-      add("Rotate Clockwise", "Shift+R", () => select.rotateSelection(-90));
-      add("Change Side / Flip", "F", () => select.flipSelection());
+      add("Rotate Counterclockwise", "fp.rotateCcw", () => select.rotateSelection(90));
+      add("Rotate Clockwise", "fp.rotateCw", () => select.rotateSelection(-90));
+      add("Change Side / Flip", "fp.flip", () => select.flipSelection());
       items.push(...commands!.transform);
       line();
       const own = this.dialog?.[0];
-      for (const [label, run] of this.actions()) add(label, label === own ? "E" : label.startsWith("Edit Pad") ? "Ctrl+E" : "", run);
+      for (const [label, run] of this.actions()) add(label, label === own ? "fp.properties" : label.startsWith("Edit Pad") ? "fp.padEdit" : "", run);
       line();
-      items.push(...groupingMenu(select, true), ...commands!.shape);
+      items.push(...groupingMenu(select, "fp"), ...commands!.shape);
       line();
-      add("Cut", "Ctrl+X", () => select.cutSelection());
+      add("Cut", "fp.cut", () => select.cutSelection());
     }
     if (some) {
-      add("Copy", "Ctrl+C", () => select.copySelection());
+      add("Copy", "fp.copy", () => select.copySelection());
       items.push(...(commands?.copy ?? [COPY_WITH_REFERENCE]));
     }
     if (editable) {
-      add("Paste", "Ctrl+V", () => this.pasteFromMenu(world));
+      add("Paste", "fp.paste", () => this.pasteFromMenu(world));
       if (some) {
-        add("Duplicate", "Ctrl+D", () => this.duplicate("duplicate"));
-        if (this.padIds.length) add("Duplicate and Increment", "Ctrl+Shift+D", () => this.duplicate("increment"));
-        add("Delete", "Delete", () => select.deleteSelection(), { danger: true });
+        add("Duplicate", "fp.duplicate", () => this.duplicate("duplicate"));
+        if (this.padIds.length) add("Duplicate and Increment", "fp.duplicateIncrement", () => this.duplicate("increment"));
+        add("Delete", "fp.delete", () => select.deleteSelection(), { danger: true });
       }
       if (!some) {
         line();
         for (const t of PCB_PAD_TOOLS.slice(0, 1)) add(t.label, "", () => this.setTool(t.tool));
         const place = (label: string, of: BarTool<FootprintTool>[]) => {
           for (const t of of) runs.set(t.label, () => this.setTool(t.tool));
-          items.push({ id: label, label, accel: "", submenu: of.map((t) => ({ id: t.label, label: t.label, key: t.key ? shownKey(t.key) : undefined, accel: "" })) });
+          items.push({ id: label, label, submenu: of.map((t) => ({ id: t.label, label: t.label, cmd: commandIn("fp", t.tool) })) });
         };
         place("Draw", [...tools(PCB_DRAW_TOOLS), ...tools([PCB_BARCODE_TOOL, PCB_POINT_TOOL]), RULE_AREA, IMPORT]);
         place("Draw Dimensions", tools(PCB_DIMENSION_TOOLS));
-        add(PCB_ANCHOR_TOOL.label, PCB_ANCHOR_TOOL.key, () => this.setTool("anchor"));
+        add(PCB_ANCHOR_TOOL.label, "fp.anchor", () => this.setTool("anchor"));
         line();
         add("Pad Table…", "", () => this.d.padTable());
         add("Renumber Pads…", "", () => this.setTool("renumber"));
@@ -841,7 +816,7 @@ export class FootprintTools {
     }
     if (this.editedPad && editable) {
       line();
-      add("Finish Pad Edit", "Ctrl+E", () => this.editPad());
+      add("Finish Pad Edit", "fp.padEdit", () => this.editPad());
     }
     if (items.length) this.menu.open({ at: css, label: "Edit", items, onChoose: (id) => void (runGrouping(select, id) || (runs.get(id) ?? (() => this.commands.run(id, world)))()) });
   }

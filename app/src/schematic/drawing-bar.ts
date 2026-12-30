@@ -14,9 +14,9 @@ import { LASSO_HINT } from "../collab/tools";
 import { ToolBar, type BarTool } from "../collab/tool-bar";
 import { badgeClass } from "../collab/auto-check";
 import { iconSvg, type IconName } from "../icons";
+import { commandTip } from "../keys/controls";
+import { commandIn } from "../keys/keys";
 import type { PcbArcMode, SchDrawResult, SchDrawToolName, SchMoveKind } from "../protocol";
-import { shownKey } from "../shortcut-key";
-import { attachTooltip } from "../tooltip";
 import { DRAW_TOOLS, isChain, isShape, type SchematicDrawing } from "./drawing";
 import type { SchematicTools } from "./tools";
 import { tapText } from "../fingers";
@@ -141,45 +141,43 @@ export class EditBar {
     this.el.className = "edit-actions";
     this.el.setAttribute("role", "group");
     this.el.setAttribute("aria-label", "Edit");
-    const mac = /Mac|iPhone|iPad/.test(navigator.platform);
-    const items: [keyof EditActions, string, string][] = [
-      ["cut", "Cut", "Ctrl+X"],
-      ["copy", "Copy", "Ctrl+C"],
-      ["paste", "Paste", "Ctrl+V"],
-      ["duplicate", "Duplicate", "Ctrl+D"],
-      ["designBlock", "Place Design Block", ""],
-      ["importGraphics", "Import Graphics", "Ctrl+Shift+F"],
-      ["annotate", "Annotate Schematic", ""],
-      ["syncPins", "Sync Sheet Pins", ""],
-      ["erc", "Electrical Rules Checker", ""],
-      ["updatePcb", "Update PCB from Schematic", "F8"],
-      ["updateSch", "Update Schematic from PCB", ""],
-      ["assignFootprints", "Assign Footprints", ""],
-      ["fieldsTable", "Symbol Fields Table", ""],
-      ["decoupling", "Placement Links", ""],
-      ["changeSymbols", "Update Symbols from Library", ""],
-      ["variants", "Design Variants", ""],
-      ["setup", "Schematic Setup", ""],
-      ["pageSettings", "Page Settings", ""],
-      ["find", "Find and Replace", "Ctrl+F"],
-      ["netNav", "Net Navigator", ""],
-      ["view", "View", ""],
-      ["plot", "Plot", ""],
-      ["netlist", "Export Netlist", ""],
+    const items: [keyof EditActions, string][] = [
+      ["cut", "Cut"],
+      ["copy", "Copy"],
+      ["paste", "Paste"],
+      ["duplicate", "Duplicate"],
+      ["designBlock", "Place Design Block"],
+      ["importGraphics", "Import Graphics"],
+      ["annotate", "Annotate Schematic"],
+      ["syncPins", "Sync Sheet Pins"],
+      ["erc", "Electrical Rules Checker"],
+      ["updatePcb", "Update PCB from Schematic"],
+      ["updateSch", "Update Schematic from PCB"],
+      ["assignFootprints", "Assign Footprints"],
+      ["fieldsTable", "Symbol Fields Table"],
+      ["decoupling", "Placement Links"],
+      ["changeSymbols", "Update Symbols from Library"],
+      ["variants", "Design Variants"],
+      ["setup", "Schematic Setup"],
+      ["pageSettings", "Page Settings"],
+      ["find", "Find and Replace"],
+      ["netNav", "Net Navigator"],
+      ["view", "View"],
+      ["plot", "Plot"],
+      ["netlist", "Export Netlist"],
     ];
-    for (const [id, label, key] of items) {
+    for (const [id, label] of items) {
       const b = document.createElement("button");
       b.type = "button";
       b.className = "icon-btn draw-btn";
       b.dataset.action = id;
       b.classList.toggle("group-start", EDIT_GROUPS.has(id));
       b.setAttribute("aria-label", label);
-      if (key) b.setAttribute("aria-keyshortcuts", key.replace("Ctrl", mac ? "Meta" : "Control"));
       b.innerHTML = iconSvg(EDIT_ICONS[id]);
       // A paste from here starts where the pointer last was on the canvas and follows it from there
       b.addEventListener("click", () => actions[id](b));
       if (id === "view") b.setAttribute("aria-haspopup", "menu");
-      attachTooltip(b, key ? `${label} (${shownKey(key)})` : label, tipHost);
+      commandTip(b, label, commandIn("sch", id), tipHost);
       this.el.append(b);
     }
     bar.append(this.el);
@@ -224,7 +222,7 @@ export class DrawingBar {
     bar.setAttribute("role", "toolbar");
     bar.setAttribute("aria-label", "Draw");
     const drawing = (this.drawing = tools.drawing);
-    this.bar = new ToolBar<BarToolName>(bar, GROUPS, tipHost, (tool) => {
+    this.bar = new ToolBar<BarToolName>(bar, "sch", GROUPS, tipHost, (tool) => {
       if (!tool || tool === "lasso") tools.lasso = !!tool;
       void drawing.setTool(tool === "lasso" ? "" : tool);
     });
@@ -240,8 +238,8 @@ export class DrawingBar {
       b.addEventListener("click", run);
       return b;
     };
-    this.finish = action("Finish", () => void this.drawing.key(new KeyboardEvent("keydown", { key: "End" })));
-    this.undoSegment = action("Undo Segment", () => void this.drawing.key(new KeyboardEvent("keydown", { key: "Backspace" })));
+    this.finish = action("Finish", () => void this.drawing.finish());
+    this.undoSegment = action("Undo Segment", () => void this.drawing.undoSegment());
     this.cancel = action("Cancel", () => {
       if (tools.moving) return void tools.cancelMove();
       if (drawing.state.tool) return void drawing.cancel();
@@ -251,7 +249,7 @@ export class DrawingBar {
     this.arcMode = action("", () => this.openArcModes());
     this.arcMode.setAttribute("aria-haspopup", "menu");
     this.arcMode.className = "props-menu-btn";
-    this.direction = action("Switch Direction", () => void this.drawing.key(new KeyboardEvent("keydown", { key: "/" })));
+    this.direction = action("Switch Direction", () => void this.drawing.switchPosture());
     this.lineMode = new Segmented<"free" | "90" | "45">(
       "Line mode",
       [
@@ -322,7 +320,7 @@ export class DrawingBar {
       above: true,
       label: "Arc mode",
       returnFocus: this.arcMode,
-      items: ARC_MODES.map((m) => ({ id: m.mode, label: m.label, checked: m.mode === now, accel: "" })),
+      items: ARC_MODES.map((m) => ({ id: m.mode, label: m.label, checked: m.mode === now })),
       onChoose: (id) => void this.drawing.setArcMode(id as PcbArcMode),
     });
   }

@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { shownKey } from "./shortcut-key";
-
 let tipIds = 0;
 /** A finger that stays this long on a button wants its name. */
 const HOLD_MS = 450;
@@ -88,12 +86,4 @@ export function attachTooltip(button: HTMLElement, text: string, host: HTMLEleme
     }
   });
   return tip;
-}
-
-/** Tooltips for what in @a bar has a data-tip (and data-key: its shortcut). */
-export function tooltipsOf(bar: HTMLElement) {
-  for (const el of bar.querySelectorAll<HTMLElement>("[data-tip]")) {
-    const { tip, key } = el.dataset;
-    attachTooltip(el, key ? `${tip} (${shownKey(key)})` : tip!, document.body);
-  }
 }

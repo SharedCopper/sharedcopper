@@ -4,15 +4,15 @@
 // can share a button, which has the last one used on it and opens a menu of them.
 
 import { iconSvg, type IconName } from "../icons";
+import { commandTip } from "../keys/controls";
+import { commandIn, type CommandPrefix } from "../keys/keys";
 import { h } from "../pages/ui";
 import { attachTooltip } from "../tooltip";
-import { shownKey } from "../shortcut-key";
 import { PopupMenu } from "./menu";
 
 export interface BarTool<T extends string> {
   tool: T;
   label: string;
-  key?: string;
   icon: IconName;
 }
 
@@ -22,17 +22,16 @@ export interface ToolFlyout<T extends string> {
   of: BarTool<T>[];
 }
 
-const ariaKey = (key: string) => key.replace("Esc", "Escape").replace("Ctrl", "Control");
-
 export class ToolBar<T extends string> {
   private readonly buttons = new Map<HTMLButtonElement, BarTool<T>[]>();
   private readonly menu = new PopupMenu(document.body);
   private tool: T | null = null;
   private readonly groups: { el: HTMLElement; tools: T[] }[] = [];
 
-  /** @a groups of tools, a line between two. */
+  /** @a groups of tools, a line between two; @a editor has their commands. */
   constructor(
     bar: HTMLElement,
+    private readonly editor: CommandPrefix,
     groups: (BarTool<T> | ToolFlyout<T>)[][],
     tipHost: HTMLElement,
     pick: (tool: T) => void,
@@ -51,8 +50,7 @@ export class ToolBar<T extends string> {
           b.dataset.tool = t.tool;
           b.innerHTML = iconSvg(t.icon);
           b.addEventListener("click", () => pick(t.tool));
-          if (t.key) b.setAttribute("aria-keyshortcuts", ariaKey(t.key));
-          attachTooltip(b, t.key ? `${t.label} (${shownKey(t.key)})` : t.label, tipHost);
+          commandTip(b, t.label, commandIn(editor, t.tool), tipHost);
         }
         this.buttons.set(b, "of" in t ? t.of : [t]);
         el.append(b);
@@ -79,7 +77,7 @@ export class ToolBar<T extends string> {
       at: { x: r.left, y: r.bottom + 4 },
       label,
       returnFocus: b,
-      items: of.map((t) => ({ id: t.tool, label: t.label, key: t.key ? shownKey(t.key) : undefined, accel: "", icon: t.icon, checked: t.tool === this.tool })),
+      items: of.map((t) => ({ id: t.tool, label: t.label, cmd: commandIn(this.editor, t.tool), icon: t.icon, checked: t.tool === this.tool })),
       onChoose: (id) => pick(id as T),
     });
   }

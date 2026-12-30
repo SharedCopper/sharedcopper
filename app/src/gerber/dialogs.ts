@@ -66,19 +66,19 @@ class Choice<T extends string> {
 
 /** The board layers a file can go on, in groups. */
 function boardLayers(inner: number): MenuItem[] {
-  const entry = (id: string) => ({ id, label: boardLayerTitle(id), key: id, accel: "" });
+  const entry = (id: string) => ({ id, label: boardLayerTitle(id), key: id });
   const sides = (what: string[]) => what.flatMap((w) => [entry(`F.${w}`), entry(`B.${w}`)]);
   return [
-    { id: "", label: "Leave Out", accel: "" },
-    { id: "holes", label: "Holes", accel: "" },
+    { id: "", label: "Leave Out" },
+    { id: "holes", label: "Holes" },
     entry("Edge.Cuts"),
     "separator",
     entry("F.Cu"),
-    { id: "inner", label: "Inner Copper", accel: "", submenu: Array.from({ length: inner }, (_, i) => entry(`In${i + 1}.Cu`)) },
+    { id: "inner", label: "Inner Copper", submenu: Array.from({ length: inner }, (_, i) => entry(`In${i + 1}.Cu`)) },
     entry("B.Cu"),
     "separator",
-    { id: "tech", label: "Mask, Paste, and Silkscreen", accel: "", submenu: sides(["Mask", "Paste", "SilkS", "Adhes"]) },
-    { id: "more", label: "Drawings and Other", accel: "", submenu: [...sides(["CrtYd", "Fab"]), entry("Dwgs.User"), entry("Cmts.User"), entry("Eco1.User"), entry("Eco2.User"), entry("Margin"), ...Array.from({ length: 9 }, (_, i) => entry(`User.${i + 1}`))] },
+    { id: "tech", label: "Mask, Paste, and Silkscreen", submenu: sides(["Mask", "Paste", "SilkS", "Adhes"]) },
+    { id: "more", label: "Drawings and Other", submenu: [...sides(["CrtYd", "Fab"]), entry("Dwgs.User"), entry("Cmts.User"), entry("Eco1.User"), entry("Eco2.User"), entry("Margin"), ...Array.from({ length: 9 }, (_, i) => entry(`User.${i + 1}`))] },
   ];
 }
 
@@ -251,7 +251,7 @@ export class GerberDialogs {
           const title = layerTitle(o);
           return title === fileName(o.name) ? title : `${title} (${fileName(o.name)})`;
         };
-        const items = () => layers.map((o) => ({ id: String(o.id), label: text(String(o.id)), accel: "" }));
+        const items = () => layers.map((o) => ({ id: String(o.id), label: text(String(o.id)) }));
         before = new Choice(dialog, "Before", String(from.id), text, items);
         after = new Choice(dialog, "After", String(to.id), text, items);
         body.append(note("Shows what was added and what was removed. To compare two versions of a board, open both sets of files."), labelled("Before", before.el), labelled("After", after.el), align.el);

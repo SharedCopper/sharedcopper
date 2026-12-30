@@ -80,7 +80,7 @@ export function selectedLayer(items: ItemInfo[], layers: Layer[]) {
   return on.size === 1 ? (layers.find((l) => on.has(l.name))?.id ?? null) : null;
 }
 
-const entry = (name: string, label: string, more: Partial<MenuEntry> = {}): MenuEntry => ({ id: PREFIX + name, label, accel: "", ...more });
+const entry = (name: string, label: string, more: Partial<MenuEntry> = {}): MenuEntry => ({ id: PREFIX + name, label, ...more });
 
 /** The menu entries that fit the selection, by where a menu has them. */
 export interface CommandMenus {
@@ -146,7 +146,7 @@ export class BoardCommands {
       copy: this.d.tool.selection.length ? [COPY_WITH_REFERENCE, ...some([entry("copyAsText", "Copy as Text", { icon: "text" }), entry("matchProperties", "Match Properties…", { icon: "matchProperties" })])] : [],
       transform: [
         ...mirror,
-        ...some([entry("swap", "Swap Positions", { key: "Alt+S", icon: "swap" })]),
+        ...some([entry("swap", "Swap Positions", { cmd: `${this.d.editor}.swap`, icon: "swap" })]),
         ...some([entry("increment", "Increase Number", { icon: "plus" }), entry("decrement", "Decrease Number", { icon: "minus" })]),
       ],
       shape: [
@@ -183,11 +183,11 @@ export class BoardCommands {
         ...menu("select", "Select", "select", [
           ...some(
             [
-              entry("selectConnection", "Connection", { key: "U" }),
+              entry("selectConnection", "Connection", { cmd: "board.selectConnection" }),
               entry("selectNet", "All Tracks in Net"),
               entry("selectNetChain", "All Tracks in Net Chain"),
             ],
-            [entry("selectUnconnected", "Unconnected Footprints", { key: "O" }), entry("selectSameSheet", "Items on the Same Schematic Sheet")],
+            [entry("selectUnconnected", "Unconnected Footprints", { cmd: "board.selectUnconnected" }), entry("selectSameSheet", "Items on the Same Schematic Sheet")],
           ),
           ...(repeat?.select ?? []),
           ...(this.d.findSimilar ? [entry("selectSimilar", "Items with the Same Properties…", { icon: "equal" })] : []),
@@ -197,24 +197,24 @@ export class BoardCommands {
           "Routing",
           "route",
           some(
-            [entry("routeSelected", "Route Selected", { key: "Shift+X" }), entry("routeOtherEnd", "Route Selected From Other End", { key: "Shift+E" })],
+            [entry("routeSelected", "Route Selected", { cmd: "board.routeSelected" }), entry("routeOtherEnd", "Route Selected From Other End", { cmd: "board.routeSelectedOtherEnd" })],
             [
               entry("breakTrack", "Break Track"),
               entry("filletTracks", "Fillet Tracks…"),
               ...(layers.length > 1 ? [entry("trackLayer", "Move to Layer", { submenu: layers })] : []),
             ],
-            [entry("unrouteSegment", "Unroute Segment", { key: "Backspace" }), entry("unrouteSelected", "Unroute Selected")],
+            [entry("unrouteSegment", "Unroute Segment", { cmd: "board.unrouteSegment" }), entry("unrouteSelected", "Unroute Selected")],
           ),
         ),
       ],
-      remove: some([entry("deleteFull", "Delete Full Track", { key: "Shift+Del", icon: "trash", danger: true })]),
+      remove: some([entry("deleteFull", "Delete Full Track", { cmd: "board.deleteFull", icon: "trash", danger: true })]),
     };
   }
 
   /** The copper layers a selected track can go to; the one they are all on is checked. */
   private trackLayers(): MenuItem[] {
     const on = new Set(this.d.tool.selectedItems.filter((i) => i.class === "PCB_TRACK" || i.class === "PCB_ARC").map((i) => i.layer));
-    return this.d.copperLayers().map((l) => ({ id: `${PREFIX}${LAYER}${l.id}`, label: l.name, accel: "", checked: on.size === 1 && on.has(l.name) }));
+    return this.d.copperLayers().map((l) => ({ id: `${PREFIX}${LAYER}${l.id}`, label: l.name, checked: on.size === 1 && on.has(l.name) }));
   }
 
   /** Run a menu entry's command, with the pointer at @a at. False: the entry isn't one of these. */

@@ -40,6 +40,8 @@
 
 import type { CoreClient } from "../client";
 import { type IconName } from "../icons";
+import type { CommandId } from "../keys/commands";
+import { keys } from "../keys/keys";
 import type {
   DimensionControls,
   DimensionDialog,
@@ -62,91 +64,96 @@ import type {
 import type { ToolHandler } from "../view";
 import { ARC_MODES } from "./arc-modes";
 import { base64Of, pickImageFile } from "./image-file";
-import { isLineAngleKey, type LineAngleSetting } from "./line-angles";
+import type { LineAngleSetting } from "./line-angles";
 import { PopupMenu, type MenuItem } from "./menu";
 import { modsOf, MoveQueue } from "./route";
 import type { ToolSession } from "./session";
 
 type Point = { x: number; y: number };
 
-/** pcbnew's names for the tools and their keys (pcb_actions.cpp). */
-export const PCB_DRAW_TOOLS: { tool: Exclude<PcbDrawToolName, "">; label: string; key: string; icon: IconName }[] = [
-  { tool: "line", label: "Draw Lines", key: "Ctrl+Shift+L", icon: "line" },
-  { tool: "arc", label: "Draw Arcs", key: "Ctrl+Shift+A", icon: "arc" },
-  { tool: "rectangle", label: "Draw Rectangles", key: "", icon: "rectangle" },
-  { tool: "circle", label: "Draw Circles", key: "Ctrl+Shift+C", icon: "circle" },
-  { tool: "polygon", label: "Draw Polygons", key: "Ctrl+Shift+P", icon: "polygon" },
-  { tool: "bezier", label: "Draw Bezier Curve", key: "Ctrl+Shift+B", icon: "bezier" },
-  { tool: "ellipse", label: "Draw Ellipse", key: "", icon: "ellipse" },
-  { tool: "ellipseArc", label: "Draw Elliptical Arcs", key: "", icon: "ellipseArc" },
-  { tool: "text", label: "Draw Text", key: "Ctrl+Shift+T", icon: "text" },
-  { tool: "textBox", label: "Draw Text Boxes", key: "", icon: "textBox" },
-  { tool: "table", label: "Draw Tables", key: "", icon: "table" },
-  { tool: "image", label: "Place Reference Images", key: "", icon: "image" },
+/** pcbnew's names for the tools (pcb_actions.cpp). */
+export const PCB_DRAW_TOOLS: { tool: Exclude<PcbDrawToolName, "">; label: string; icon: IconName }[] = [
+  { tool: "line", label: "Draw Lines", icon: "line" },
+  { tool: "arc", label: "Draw Arcs", icon: "arc" },
+  { tool: "rectangle", label: "Draw Rectangles", icon: "rectangle" },
+  { tool: "circle", label: "Draw Circles", icon: "circle" },
+  { tool: "polygon", label: "Draw Polygons", icon: "polygon" },
+  { tool: "bezier", label: "Draw Bezier Curve", icon: "bezier" },
+  { tool: "ellipse", label: "Draw Ellipse", icon: "ellipse" },
+  { tool: "ellipseArc", label: "Draw Elliptical Arcs", icon: "ellipseArc" },
+  { tool: "text", label: "Draw Text", icon: "text" },
+  { tool: "textBox", label: "Draw Text Boxes", icon: "textBox" },
+  { tool: "table", label: "Draw Tables", icon: "table" },
+  { tool: "image", label: "Place Reference Images", icon: "image" },
 ];
 
-/** pcbnew's dimension tools and their keys (pcb_actions.cpp), in its Draw menu's order. */
-export const PCB_DIMENSION_TOOLS: { tool: PcbDimensionToolName; label: string; key: string; icon: IconName }[] = [
-  { tool: "alignedDimension", label: "Draw Aligned Dimensions", key: "", icon: "alignedDimension" },
-  { tool: "orthogonalDimension", label: "Draw Orthogonal Dimensions", key: "Ctrl+Shift+H", icon: "orthogonalDimension" },
-  { tool: "centerDimension", label: "Draw Center Dimensions", key: "", icon: "centerDimension" },
-  { tool: "radialDimension", label: "Draw Radial Dimensions", key: "", icon: "radialDimension" },
-  { tool: "leader", label: "Draw Leaders", key: "", icon: "leader" },
+/** pcbnew's dimension tools (pcb_actions.cpp), in its Draw menu's order. */
+export const PCB_DIMENSION_TOOLS: { tool: PcbDimensionToolName; label: string; icon: IconName }[] = [
+  { tool: "alignedDimension", label: "Draw Aligned Dimensions", icon: "alignedDimension" },
+  { tool: "orthogonalDimension", label: "Draw Orthogonal Dimensions", icon: "orthogonalDimension" },
+  { tool: "centerDimension", label: "Draw Center Dimensions", icon: "centerDimension" },
+  { tool: "radialDimension", label: "Draw Radial Dimensions", icon: "radialDimension" },
+  { tool: "leader", label: "Draw Leaders", icon: "leader" },
 ];
 
 export const isDimensionTool = (tool: PcbDrawToolName): tool is PcbDimensionToolName => PCB_DIMENSION_TOOLS.some((t) => t.tool === tool);
 
-/** pcbnew's length tuning tools and their keys (pcb_actions.cpp). */
-export const PCB_TUNE_TOOLS: { tool: PcbTuneToolName; label: string; key: string; icon: IconName }[] = [
-  { tool: "tuneSingle", label: "Tune Length of a Single Track", key: "7", icon: "tuneSingle" },
-  { tool: "tuneDiffPair", label: "Tune Length of a Differential Pair", key: "8", icon: "tuneDiffPair" },
-  { tool: "tuneSkew", label: "Tune Skew of a Differential Pair", key: "9", icon: "tuneSkew" },
+/** What the length tuning tools' keys do while a pattern is placed. */
+const TUNE_ACTIONS: Partial<Record<CommandId, PcbDrawAction>> = {
+  "board.spacingUp": "spacingIncrease",
+  "board.spacingDown": "spacingDecrease",
+  "board.amplitudeUp": "amplIncrease",
+  "board.amplitudeDown": "amplDecrease",
+};
+
+/** pcbnew's length tuning tools (pcb_actions.cpp). */
+export const PCB_TUNE_TOOLS: { tool: PcbTuneToolName; label: string; icon: IconName }[] = [
+  { tool: "tuneSingle", label: "Tune Length of a Single Track", icon: "tuneSingle" },
+  { tool: "tuneDiffPair", label: "Tune Length of a Differential Pair", icon: "tuneDiffPair" },
+  { tool: "tuneSkew", label: "Tune Skew of a Differential Pair", icon: "tuneSkew" },
 ];
 
 export const isTuneTool = (tool: PcbDrawToolName): tool is PcbTuneToolName => tool.startsWith("tune");
 
-/** pcbnew's Place Vias (pcb_actions.cpp's drawVia). */
 /** pcbnew's Draw Via Stitch area: an outline (as a polygon's), then its Via Stitching Properties dialog. */
 export const PCB_VIA_STITCH_TOOL = {
   tool: "viaStitch" as const,
   label: "Draw Via Stitch Area",
-  key: "",
   icon: "viaStitch" as const,
 };
 
+/** pcbnew's Place Vias (pcb_actions.cpp's drawVia). */
 export const PCB_VIA_TOOL = {
   tool: "via" as const,
   label: "Place Vias",
-  key: "Ctrl+Shift+X",
   icon: "via" as const,
 };
 
 /** The footprint editor's pad tools, in the order of KiCad's toolbar. */
-export const PCB_PAD_TOOLS: { tool: PcbPadToolName; label: string; key: string; icon: IconName }[] = [
-  { tool: "pad", label: "Add Pad", key: "", icon: "pad" },
-  { tool: "padTht", label: "Add Through-Hole Pad", key: "", icon: "padTht" },
-  { tool: "padSmd", label: "Add SMD Pad", key: "", icon: "padSmd" },
-  { tool: "padNpth", label: "Add NPTH Pad", key: "", icon: "padNpth" },
-  { tool: "padPaste", label: "Add Paste Aperture Pad", key: "", icon: "padPaste" },
+export const PCB_PAD_TOOLS: { tool: PcbPadToolName; label: string; icon: IconName }[] = [
+  { tool: "pad", label: "Add Pad", icon: "pad" },
+  { tool: "padTht", label: "Add Through-Hole Pad", icon: "padTht" },
+  { tool: "padSmd", label: "Add SMD Pad", icon: "padSmd" },
+  { tool: "padNpth", label: "Add NPTH Pad", icon: "padNpth" },
+  { tool: "padPaste", label: "Add Paste Aperture Pad", icon: "padPaste" },
 ];
 
 /** The tools whose sides are lines: they are drawn at the angles of line-angles.ts. */
 export const LINE_ANGLE_TOOLS: ReadonlySet<PcbDrawToolName> = new Set(["line", "polygon"]);
 
 /** pcbnew's Trim Shape and Extend Line or Arc: they change the shape under the pointer, one click after another. */
-export const PCB_SHAPE_EDIT_TOOLS: { tool: "trim" | "extend"; label: string; key: string; icon: IconName }[] = [
-  { tool: "trim", label: "Trim Shape", key: "", icon: "trim" },
-  { tool: "extend", label: "Extend Line or Arc", key: "", icon: "extend" },
+export const PCB_SHAPE_EDIT_TOOLS: { tool: "trim" | "extend"; label: string; icon: IconName }[] = [
+  { tool: "trim", label: "Trim Shape", icon: "trim" },
+  { tool: "extend", label: "Extend Line or Arc", icon: "extend" },
 ];
 
 export const isShapeEditTool = (tool: PcbDrawToolName) => PCB_SHAPE_EDIT_TOOLS.some((t) => t.tool === tool);
 
 /** KiCad's Place Point, and the footprint editor's Place the Footprint Anchor. */
-export const PCB_POINT_TOOL = { tool: "point" as const, label: "Place Point", key: "", icon: "point" as const };
+export const PCB_POINT_TOOL = { tool: "point" as const, label: "Place Point", icon: "point" as const };
 export const PCB_ANCHOR_TOOL = {
   tool: "anchor" as const,
   label: "Place the Footprint Anchor",
-  key: "Ctrl+Shift+N",
   icon: "anchor" as const,
 };
 
@@ -193,6 +200,8 @@ export class PcbDrawingTool implements ToolHandler {
 
   constructor(
     private readonly core: CoreClient,
+    /** Whose keys it has: the board editor's or the footprint editor's. */
+    private readonly editor: "board" | "fp",
     private readonly session: ToolSession,
     host: HTMLElement,
     readonly angles: LineAngleSetting,
@@ -305,18 +314,18 @@ export class PcbDrawingTool implements ToolHandler {
   }
 
   contextMenu(_world: Point, css: Point) {
-    const s = this.state;
-    const items: MenuItem[] = [{ id: "cancel", label: "Cancel", key: "Esc" }, "separator"];
+    const { state: s, editor } = this;
+    const items: MenuItem[] = [{ id: "cancel", label: "Cancel", cmd: "fixed.esc" }, "separator"];
     if (isTuneTool(s.tool)) {
       // DRAWING_TOOL's tuning menu: the spacing and amplitude steps, the settings
       const placing = !!s.tuning?.placing;
       items.push(
-        { id: "spacingIncrease", label: "Increase Spacing", key: "1", disabled: !placing },
-        { id: "spacingDecrease", label: "Decrease Spacing", key: "2", disabled: !placing },
-        { id: "amplIncrease", label: "Increase Amplitude", key: "3", disabled: !placing },
-        { id: "amplDecrease", label: "Decrease Amplitude", key: "4", disabled: !placing },
+        { id: "spacingIncrease", label: "Increase Spacing", cmd: "board.spacingUp", disabled: !placing },
+        { id: "spacingDecrease", label: "Decrease Spacing", cmd: "board.spacingDown", disabled: !placing },
+        { id: "amplIncrease", label: "Increase Amplitude", cmd: "board.amplitudeUp", disabled: !placing },
+        { id: "amplDecrease", label: "Decrease Amplitude", cmd: "board.amplitudeDown", disabled: !placing },
         "separator",
-        { id: "settings", label: "Length Tuning Settings…", key: "Ctrl+L" },
+        { id: "settings", label: "Length Tuning Settings…", cmd: "board.tuningSettings" },
       );
       this.menu.open({
         at: css,
@@ -340,9 +349,9 @@ export class PcbDrawingTool implements ToolHandler {
     }
     if (isPadTool(s.tool)) {
       items.push(
-        { id: "rotateCcw", label: "Rotate Counterclockwise", key: "R" },
-        { id: "rotateCw", label: "Rotate Clockwise", key: "Shift+R" },
-        { id: "flip", label: "Change Side / Flip", key: "F" },
+        { id: "rotateCcw", label: "Rotate Counterclockwise", cmd: `${editor}.rotateCcw` },
+        { id: "rotateCw", label: "Rotate Clockwise", cmd: `${editor}.rotateCw` },
+        { id: "flip", label: "Change Side / Flip", cmd: `${editor}.flip` },
       );
       this.menu.open({ at: css, label: "Add Pad", items, onChoose: (id) => void this.action(id as PcbDrawAction) });
       return;
@@ -355,13 +364,13 @@ export class PcbDrawingTool implements ToolHandler {
     }
     if (LINE_ANGLE_TOOLS.has(s.tool)) items.push(...this.angles.menuItems(), "separator");
     if (s.tool === "polygon") items.push({ id: "closeOutline", label: "Close Outline", disabled: !s.inProgress });
-    items.push({ id: "deleteLastPoint", label: "Delete Last Point", key: "Backspace", disabled: !s.inProgress });
-    if (s.tool === "arc" || s.tool === "ellipseArc" || s.tool === "bezier") items.push({ id: "finish", label: "Finish", key: "End", disabled: !s.inProgress });
+    items.push({ id: "deleteLastPoint", label: "Delete Last Point", cmd: `${editor}.drawUndo`, disabled: !s.inProgress });
+    if (s.tool === "arc" || s.tool === "ellipseArc" || s.tool === "bezier") items.push({ id: "finish", label: "Finish", cmd: `${editor}.drawFinish`, disabled: !s.inProgress });
     if (s.tool === "arc") {
-      items.push({ id: "arcPosture", label: "Switch Arc Posture", key: "/" });
+      items.push({ id: "arcPosture", label: "Switch Arc Posture", cmd: `${editor}.arcPosture` });
       items.push("separator");
       for (const m of ARC_MODES) items.push({ id: `arc:${m.mode}`, label: `Draw Arc: ${m.label}`, checked: s.arcMode === m.mode });
-      items.push({ id: "cycleArcMode", label: "Cycle Arc Drawing Mode", key: "Alt+/" });
+      items.push({ id: "cycleArcMode", label: "Cycle Arc Drawing Mode", cmd: `${editor}.arcMode` });
     }
     this.menu.open({
       at: css,
@@ -378,46 +387,31 @@ export class PcbDrawingTool implements ToolHandler {
   /** pcbnew's keys while a drawing tool runs; true if the key was the tool's. */
   key(e: KeyboardEvent): boolean {
     if (!this.active) return false;
-    const mod = e.ctrlKey || e.metaKey;
-    let action: PcbDrawAction | null = null;
-    if (isTuneTool(this.state.tool)) {
-      if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "l") {
-        e.preventDefault();
-        this.events.onTuningSettings?.();
-        return true;
-      }
-      const steps: Record<string, PcbDrawAction> = { "1": "spacingIncrease", "2": "spacingDecrease", "3": "amplIncrease", "4": "amplDecrease" };
-      if (e.key === "Escape") action = "cancel";
-      else if (!mod && !e.altKey && steps[e.key]) action = steps[e.key];
-      if (!action) return false;
+    const { editor } = this;
+    if (isTuneTool(this.state.tool) && keys.is(e, "board.tuningSettings")) {
       e.preventDefault();
-      void this.action(action);
+      this.events.onTuningSettings?.();
       return true;
     }
-    if (isPadTool(this.state.tool)) {
-      const k = e.key.toLowerCase();
-      if (e.key === "Escape") action = "cancel";
-      else if (mod || e.altKey) return false;
-      else if (k === "r") action = e.shiftKey ? "rotateCw" : "rotateCcw";
-      else if (k === "f" && !e.shiftKey) action = "flip";
-      if (!action) return false;
-      e.preventDefault();
-      void this.action(action);
-      return true;
-    }
-    if (LINE_ANGLE_TOOLS.has(this.state.tool) && (isLineAngleKey(e) || (e.key === "/" && !mod && !e.altKey))) {
+    if (LINE_ANGLE_TOOLS.has(this.state.tool) && keys.is(e, `${editor}.lineAngle`)) {
       e.preventDefault();
       void this.angles.next();
       return true;
     }
-    if (e.key === "Escape") action = "cancel";
-    else if (e.key === "End") action = "finish";
-    else if (e.key === "Backspace" || e.key === "Delete") action = "deleteLastPoint";
-    // (Alt+/ by e.code too: macOS's Option changes e.key)
-    else if ((e.key === "/" || e.code === "Slash") && e.altKey) action = "cycleArcMode";
-    else if (e.key === "/" && !mod) action = "arcPosture";
-    else if (mod && (e.key === "+" || e.key === "=")) action = "incWidth";
-    else if (mod && e.key === "-") action = "decWidth";
+    const actions: Partial<Record<CommandId, PcbDrawAction>> = isTuneTool(this.state.tool)
+      ? TUNE_ACTIONS
+      : isPadTool(this.state.tool)
+        ? { [`${editor}.rotateCcw`]: "rotateCcw", [`${editor}.rotateCw`]: "rotateCw", [`${editor}.flip`]: "flip" }
+        : {
+            [`${editor}.drawFinish`]: "finish",
+            [`${editor}.drawUndo`]: "deleteLastPoint",
+            [`${editor}.arcMode`]: "cycleArcMode",
+            [`${editor}.arcPosture`]: "arcPosture",
+            [`${editor}.lineWidthUp`]: "incWidth",
+            [`${editor}.lineWidthDown`]: "decWidth",
+          };
+    const id = keys.which(e, Object.keys(actions) as CommandId[]);
+    const action = e.key === "Escape" ? "cancel" : id && actions[id];
     if (!action) return false;
     e.preventDefault();
     void this.action(action);

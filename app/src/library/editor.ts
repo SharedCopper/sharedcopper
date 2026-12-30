@@ -13,6 +13,7 @@ import { DialogShell } from "../collab/dialog-shell";
 import { breakable } from "../collab/part-list";
 import type { PresenceState } from "../collab/protocol";
 import type { CollabSession } from "../collab/session";
+import { keys } from "../keys/keys";
 import { h } from "../pages/ui";
 import type { EditResult, Surface } from "../protocol";
 import { typing } from "../shortcuts-overlay";
@@ -479,18 +480,17 @@ export class LibraryEditor<Row extends PartRow> {
 
   private key(e: KeyboardEvent) {
     if (typing(e) || document.querySelector("dialog[open]")) return;
-    const mod = e.ctrlKey || e.metaKey;
-    const k = e.key.toLowerCase();
-    if (mod && !e.altKey && !e.shiftKey && k === "c" && this.inList && this.current) {
+    const copies = keys.is(e, this.d.kind.noun === "symbol" ? "sym.copy" : "fp.copy");
+    if (copies && this.inList && this.current) {
       e.preventDefault();
       return void this.copyPart(this.current);
     }
     if (this.d.toolKey(e)) return e.preventDefault();
     // (No tool took it: there is nothing on the canvas to copy but the part itself, unless text of the page is selected)
-    if (mod && !e.altKey && !e.shiftKey && k === "c" && this.current && !getSelection()?.toString()) void this.copyPart(this.current);
-    else if (mod && !e.altKey && k === "z") void (e.shiftKey ? this.redo() : this.undo());
-    else if (mod && !e.altKey && !e.shiftKey && k === "y") void this.redo();
-    else if (e.key === "Home" && !mod) this.d.view.fit();
+    if (copies && this.current && !getSelection()?.toString()) void this.copyPart(this.current);
+    else if (keys.is(e, "edit.undo")) void this.undo();
+    else if (keys.is(e, "edit.redo")) void this.redo();
+    else if (keys.is(e, "view.fit")) this.d.view.fit();
     else return;
     e.preventDefault();
   }

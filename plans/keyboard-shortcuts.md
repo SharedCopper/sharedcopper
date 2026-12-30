@@ -1,6 +1,6 @@
 # Keys for the side bars' controls
 
-Status (2026-12-30): **not started.** On the list in [roadmap-push.md](roadmap-push.md), whose thread builds it. It replaces "customizable shortcuts" in item 9d4 there.
+Status (2026-12-30): **in progress**, steps a and b are done. On the list in [roadmap-push.md](roadmap-push.md), whose thread builds it. It replaces "customizable shortcuts" in item 9d4 there.
 
 ## Goal
 
@@ -68,10 +68,17 @@ Each command has an id, a name, the editor and the state it works in (Select too
 - Reset one, or all. A command can have no key.
 - Saved with the account, and in the browser when signed out. Only changes from the defaults are saved, so new defaults still arrive.
 
+## How it is built
+
+- `app/src/keys/commands.ts` is the list: `id: [keys, what it does, when it applies]`, by editor and heading, the same rows as the guide's page. `keys.ts` has the keys as this person has them, and `chord.ts` turns a key press into text ("Ctrl+Shift+L").
+- The key handlers stay where they are and ask `keys.is(event, "board.route")` instead of looking at the event. So the order of the checks, which decides what a key means in a state, is unchanged, and the list only says which commands could meet (`when`), for the clash check.
+- A tool's command has the tool's name (`board.via`, `fp.via`), so tool tables, menus, and tooltips find their keys without a table of their own.
+- A control says which command it does (`data-cmd`); its tooltip and `aria-keyshortcuts` follow when the key changes (`controls.ts`).
+
 ## Steps
 
-- [ ] a. The command list, and the board editor's keys read from it, with no change in what any key does (the existing browser tests are the proof)
-- [ ] b. The same for the schematic, symbol, footprint, and drawing sheet editors, the Gerber viewer, and the 3D view
+- [x] a. The command list, and the board editor's keys read from it, with no change in what any key does (the existing browser tests are the proof)
+- [x] b. The same for the schematic, symbol, footprint, and drawing sheet editors, the Gerber viewer, and the 3D view
 - [ ] c. The key on the control, in every side bar; the old ways of showing keys go
 - [ ] d. The highlight, and the label when the control can't be seen
 - [ ] e. Commands and default keys for every side bar control

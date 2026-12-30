@@ -58,7 +58,7 @@ export const constraintLabel = (type: ConstraintTypeName) => CONSTRAINT_TYPES.fi
  * the picked ones; without (the Draw menu: pcbnew's Place menu), all of them.
  */
 export function constraintMenu(s: ConstraintResult, context: boolean): MenuItem {
-  const entry = (t: (typeof CONSTRAINT_TYPES)[number]): MenuItem => ({ id: `constraint:${t.type}`, label: t.label, accel: "" });
+  const entry = (t: (typeof CONSTRAINT_TYPES)[number]): MenuItem => ({ id: `constraint:${t.type}`, label: t.label });
   const shapes = CONSTRAINT_TYPES.filter((t) => !t.points && (!context || s.fits?.includes(t.type))).map(entry);
   const items: MenuItem[] = [...shapes, ...(shapes.length ? ["separator" as const] : []), ...CONSTRAINT_TYPES.filter((t) => t.points).map(entry), "separator"];
   if (s.constrained || !context) items.push({ id: "constraint-remove", label: "Remove Geometric Constraints" });

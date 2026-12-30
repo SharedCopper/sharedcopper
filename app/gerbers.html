@@ -40,29 +40,29 @@
       </div>
       <div class="toolbar-right">
         <div class="tool-group with-files" role="group" aria-label="Tools">
-          <button id="tool-select" type="button" aria-pressed="true" data-tip="Select items, drag to pan" data-key="Esc" aria-keyshortcuts="Escape">
+          <button id="tool-select" type="button" aria-pressed="true" data-tip="Select items, drag to pan" data-cmd="fixed.esc">
             <svg data-icon="select"></svg>
             <span>Select</span>
           </button>
-          <button id="tool-measure" type="button" aria-pressed="false" data-tip="Measure distances" data-key="Ctrl+Shift+M" aria-keyshortcuts="Control+Shift+M">
+          <button id="tool-measure" type="button" aria-pressed="false" data-tip="Measure distances" data-cmd="gbr.measure">
             <svg data-icon="measure"></svg>
             <span>Measure</span>
           </button>
         </div>
-        <button id="flip" type="button" class="icon-btn with-files" aria-pressed="false" data-tip="Look from the back" data-key="F" aria-label="Look from the back" aria-keyshortcuts="F">
+        <button id="flip" type="button" class="icon-btn with-files" aria-pressed="false" data-tip="Look from the back" data-cmd="gbr.flip" aria-label="Look from the back">
           <svg data-icon="flip"></svg>
         </button>
-        <button id="fit" type="button" class="icon-btn with-files" data-tip="Zoom to fit" data-key="Home" aria-label="Zoom to fit" aria-keyshortcuts="Home">
+        <button id="fit" type="button" class="icon-btn with-files" data-tip="Zoom to fit" data-cmd="gbr.fit" aria-label="Zoom to fit">
           <svg data-icon="fit"></svg>
         </button>
-        <button id="open" type="button" class="with-files" data-tip="Open Gerber and drill files, or a zip" data-key="Ctrl+O" aria-keyshortcuts="Control+O">
+        <button id="open" type="button" class="with-files" data-tip="Open Gerber and drill files, or a zip" data-cmd="gbr.open">
           <svg data-icon="folder"></svg>
           <span>Open…</span>
         </button>
         <button id="more" type="button" class="icon-btn with-files" aria-haspopup="menu" aria-expanded="false" data-tip="More actions" aria-label="More actions">
           <svg data-icon="more"></svg>
         </button>
-        <button id="help-btn" type="button" class="icon-btn" aria-haspopup="dialog" aria-keyshortcuts="?" data-tip="Keyboard shortcuts and help" data-key="?" aria-label="Keyboard shortcuts and help">
+        <button id="help-btn" type="button" class="icon-btn" aria-haspopup="dialog" data-tip="Keyboard shortcuts and help" data-cmd="app.shortcuts" aria-label="Keyboard shortcuts and help">
           <svg data-icon="help"></svg>
         </button>
       </div>

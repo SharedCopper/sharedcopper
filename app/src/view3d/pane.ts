@@ -8,8 +8,8 @@ import type { CoreClient } from "../client";
 import { Segmented, Switch } from "../collab/controls";
 import { PopupMenu } from "../collab/menu";
 import { icon, type IconName } from "../icons";
+import { keys } from "../keys/keys";
 import { attachTooltip } from "../tooltip";
-import type { StandardView } from "./camera";
 import { ViewCube } from "./cube";
 import { sentence, type ModelPlace } from "./model-source";
 import { Models, RETRY_MS } from "./models";
@@ -63,7 +63,11 @@ const SETTLE_MS = 350;
 const PAN = 0.1;
 const SPIN = Math.PI / 18;
 
-const VIEW_KEYS: Record<string, [plain: StandardView, shifted: StandardView]> = { z: ["top", "bottom"], x: ["right", "left"], y: ["front", "back"] };
+/** What the view's commands show, by their names in the list. */
+const LOOKS = ["home", "top", "bottom", "front", "rear", "right", "left"] as const;
+const PARTS = ["tht", "smd", "other", "notInPos", "dnp"] as const;
+/** Which way the arrow keys pan. */
+const PANS: Partial<Record<string, readonly [x: number, y: number]>> = { ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 
 export class Pane3D {
   private view: Board3D | null = null;
@@ -397,24 +401,18 @@ export class Pane3D {
   /** A key pressed while the view is the active canvas: true when it was for it. */
   key(e: KeyboardEvent): boolean {
     const v = this.view;
-    if (!v || e.ctrlKey || e.metaKey || e.altKey) return false;
-    const k = e.key.toLowerCase();
-    const views = VIEW_KEYS[k];
-    if (views) v.look(views[e.shiftKey ? 1 : 0]);
-    else if (k === "home") v.look("home");
-    else if (k === "f") v.flip();
-    else if (k === "r") v.spin(e.shiftKey ? SPIN : -SPIN);
-    else if (k === "arrowleft") v.shift(PAN, 0);
-    else if (k === "arrowright") v.shift(-PAN, 0);
-    else if (k === "arrowup") v.shift(0, -PAN);
-    else if (k === "arrowdown") v.shift(0, PAN);
-    else if (k === "+" || k === "=") v.shift(0, 0, 1.25);
-    else if (k === "-") v.shift(0, 0, 0.8);
-    else if (k === "t") this.toggle("tht");
-    else if (k === "s") this.toggle("smd");
-    else if (k === "v") this.toggle("other");
-    else if (k === "p") this.toggle("notInPos");
-    else if (k === "d") this.toggle("dnp");
+    if (!v) return false;
+    const look = LOOKS.find((at) => keys.is(e, `3d.${at}`));
+    const part = PARTS.find((kind) => keys.is(e, `3d.${kind}`));
+    const pan = !e.ctrlKey && !e.metaKey && !e.altKey && PANS[e.key];
+    if (look) v.look(look === "rear" ? "back" : look);
+    else if (part) this.toggle(part);
+    else if (pan) v.shift(pan[0] * PAN, pan[1] * PAN);
+    else if (keys.is(e, "3d.flip")) v.flip();
+    else if (keys.is(e, "3d.spinCw")) v.spin(-SPIN);
+    else if (keys.is(e, "3d.spinCcw")) v.spin(SPIN);
+    else if (keys.is(e, "3d.zoomIn")) v.shift(0, 0, 1.25);
+    else if (keys.is(e, "3d.zoomOut")) v.shift(0, 0, 0.8);
     else return false;
     return true;
   }

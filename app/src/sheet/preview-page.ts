@@ -81,7 +81,7 @@ export function openPageDialog(choices: SheetChoices, page: PageState, onChange:
       label: "Paper",
       returnFocus: paper,
       items: [
-        ...choices.papers.map((p) => ({ id: p.type, label: paperName(p.type), key: `${+(portrait ? p.height : p.width).toFixed(1)} × ${+(portrait ? p.width : p.height).toFixed(1)} mm`, accel: "", icon: state.paper.type === p.type ? ("check" as const) : undefined })),
+        ...choices.papers.map((p) => ({ id: p.type, label: paperName(p.type), key: `${+(portrait ? p.height : p.width).toFixed(1)} × ${+(portrait ? p.width : p.height).toFixed(1)} mm`, icon: state.paper.type === p.type ? ("check" as const) : undefined })),
         "separator",
         { id: "User", label: "Custom Size", icon: state.paper.type === "User" ? "check" : undefined },
       ],

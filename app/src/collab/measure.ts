@@ -7,6 +7,7 @@
 // KiCad's; the core draws the ruler in the board's view. Nothing here changes the board, and nobody else sees it.
 
 import type { CoreClient } from "../client";
+import { keys } from "../keys/keys";
 import type { MeasureResult } from "../protocol";
 import type { Point } from "../coords";
 import type { ToolHandler } from "../view";
@@ -29,6 +30,8 @@ export class MeasureTool implements ToolHandler {
 
   constructor(
     private readonly core: CoreClient,
+    /** Whose keys it has: the board editor's or the footprint editor's. */
+    private readonly editor: "board" | "fp",
     private readonly events: MeasureEvents = {},
   ) {
     this.motions = new MoveQueue(async (p) => {
@@ -107,7 +110,7 @@ export class MeasureTool implements ToolHandler {
       void this.cancel();
       return true;
     }
-    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "c" && this.state.originSet) {
+    if (this.state.originSet && keys.is(e, `${this.editor}.measureCopy`)) {
       e.preventDefault();
       void this.copy();
       return true;

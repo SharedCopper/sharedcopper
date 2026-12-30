@@ -4,6 +4,7 @@
 // and the note that says a group is entered. The edits are the core's (core-harness/src/groups.cpp, sch_groups.cpp).
 
 import type { EnteredGroup, GroupAction } from "../protocol";
+import { keys } from "../keys/keys";
 import type { MenuEntry, MenuItem } from "./menu";
 import type { SelectMoveTool } from "./tools";
 
@@ -26,25 +27,25 @@ export interface GroupingTool {
 }
 
 /** What can be done with the selection (KiCad's GROUP_CONTEXT_MENU, with entering and leaving). */
-export function groupingActions({ groups, loose, grouped, group }: GroupingState): MenuEntry[] {
+export function groupingActions({ groups, loose, grouped, group }: GroupingState, editor: "board" | "sch" | "fp"): MenuEntry[] {
   const items: MenuEntry[] = [];
-  if (groups + loose > 1) items.push({ id: "group:group", label: "Group", key: "Ctrl+G", accel: "", icon: "group" });
-  if (groups) items.push({ id: "group:ungroup", label: "Ungroup", key: "Ctrl+Shift+G", accel: "", icon: "ungroup" });
+  if (groups + loose > 1) items.push({ id: "group:group", label: "Group", cmd: `${editor}.group`, icon: "group" });
+  if (groups) items.push({ id: "group:ungroup", label: "Ungroup", cmd: `${editor}.ungroup`, icon: "ungroup" });
   if (groups === 1 && loose) items.push({ id: "group:add", label: "Add to Group", icon: "plus" });
   if (grouped) items.push({ id: "group:remove", label: "Remove from Group", icon: "minus" });
   if (groups === 1 && !loose) items.push({ id: "group:enter", label: "Enter Group", icon: "edit" });
-  if (group) items.push({ id: "group:leave", label: "Leave Group", key: "Esc", accel: "", icon: "close" });
+  if (group) items.push({ id: "group:leave", label: "Leave Group", cmd: "fixed.esc", icon: "close" });
   return items;
 }
 
 /**
  * The Grouping submenu for the selection, or nothing. On a board, what belongs to a footprint can't be grouped;
- * @a inFootprint: in the footprint editor, it can.
+ * in the footprint editor, it can.
  */
-export function groupingMenu(tool: SelectMoveTool, inFootprint = false): MenuItem[] {
+export function groupingMenu(tool: SelectMoveTool, editor: "board" | "fp"): MenuItem[] {
   const groups = tool.selectedItems.filter((i) => i.class === "PCB_GROUP").length;
-  const loose = tool.selectedItems.filter((i) => i.class !== "PCB_GROUP" && (inFootprint || !i.parent)).length;
-  const items = groupingActions({ groups, loose, grouped: tool.grouped, group: tool.group });
+  const loose = tool.selectedItems.filter((i) => i.class !== "PCB_GROUP" && (editor === "fp" || !i.parent)).length;
+  const items = groupingActions({ groups, loose, grouped: tool.grouped, group: tool.group }, editor);
   return items.length ? [{ id: "grouping", label: "Grouping", icon: "group", submenu: items }] : [];
 }
 
@@ -68,10 +69,11 @@ export function runGrouping(tool: GroupingTool, id: string): boolean {
 }
 
 /** Ctrl+G and Ctrl+Shift+G: group the selection, or take the selected groups apart. */
-export function groupingKey(tool: GroupingTool, e: KeyboardEvent): boolean {
-  if (e.key.toLowerCase() !== "g" || !(e.ctrlKey || e.metaKey) || e.altKey) return false;
+export function groupingKey(tool: GroupingTool, e: KeyboardEvent, editor: "board" | "sch" | "fp"): boolean {
+  const group = keys.is(e, `${editor}.group`);
+  if (!group && !keys.is(e, `${editor}.ungroup`)) return false;
   e.preventDefault(); // (the browser's Find Next)
-  void tool.editGroup(e.shiftKey ? "ungroup" : "group");
+  void tool.editGroup(group ? "group" : "ungroup");
   return true;
 }
 

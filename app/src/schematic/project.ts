@@ -20,6 +20,7 @@ import { CollabSession } from "../collab/session";
 import { keepEdits } from "../collab/unsent";
 import { followViewOnly } from "../collab/view-only";
 import { colorFor } from "../collab/identity";
+import { keys } from "../keys/keys";
 import type { SymbolComparison, CanvasColors, CanvasTheme, DesignBlockRef, ItemInfo, LibraryKind, LibraryNeed, Renderer, SchAnnotateOptions, SchLink, SheetInfo, TableKind } from "../protocol";
 import type { BoardView, RendererInfo } from "../view";
 import type { ThemeController } from "../theme";
@@ -844,40 +845,37 @@ export async function openProject(opts: {
         return;
       }
       // Ctrl+V: the browser's paste event follows (with the clipboard's text); the board's keys stay out
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "v") {
+      if (keys.is(e, "sch.paste") || keys.is(e, "sch.pasteSpecial")) {
         e.stopImmediatePropagation();
         return;
       }
-      // Ctrl+F: Find and Replace; F3 / Shift+F3: find the next match (eeschema's keys)
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "f") {
+      if (keys.is(e, "sch.find")) {
         e.preventDefault();
         e.stopImmediatePropagation();
         findPanel.show();
         return;
       }
-      if (e.key === "F3" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (keys.is(e, "sch.findNext")) {
         e.preventDefault();
         e.stopImmediatePropagation();
         if (findPanel.find) void findPanel.next();
         else findPanel.show();
         return;
       }
-      // Ctrl+Shift+F: Import Graphics (eeschema's key)
-      if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") {
+      if (keys.is(e, "sch.importGraphics")) {
         e.preventDefault();
         e.stopImmediatePropagation();
         void importDialog.open();
         return;
       }
-      // Ctrl+Shift+E: Edit Library Symbol (eeschema's key)
-      if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "e") {
+      // (eeschema's Edit Library Symbol)
+      if (keys.is(e, "sch.openSymbol")) {
         e.preventDefault();
         e.stopImmediatePropagation();
         inspector?.openInLibrary();
         return;
       }
-      // F8: Update PCB from Schematic (eeschema's and pcbnew's key)
-      if (e.key === "F8" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (keys.is(e, "sch.updatePcb")) {
         e.preventDefault();
         e.stopImmediatePropagation();
         void updatePcb.show();

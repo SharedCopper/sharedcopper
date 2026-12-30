@@ -32,6 +32,7 @@ This reference lists the keyboard shortcuts supported in SharedCopper. On macOS,
 | `Ctrl+Shift+B` | Draw Bézier curves starting at pointer |
 | `Ctrl+Shift+T` or `Alt+Shift+T` | Draw text at pointer |
 | `Ctrl+Shift+H` or `Alt+Shift+H` | Draw orthogonal dimensions starting at pointer |
+| `Ctrl+Shift+X` | Place vias |
 | `Ctrl+Shift+F` | Import Graphics |
 | `Ctrl+Shift+M` or `Alt+Shift+M` | Measure Tool |
 | `7` | Tune the length of a single track |
@@ -79,8 +80,11 @@ This reference lists the keyboard shortcuts supported in SharedCopper. On macOS,
 | `Alt+Shift+V` | Place blind or buried via while routing; with the Route tool idle, switch the layer pair |
 | `Shift+V` | Cycle Layer Pair Presets: switch your layer pair to the next enabled preset (any tool) |
 | `/` | Flip track posture while routing |
-| `W` | Next track width (Route tool) |
-| `Shift+W` | Previous track width (Route tool) |
+| `W` | Next track width: of the selected tracks, or the router's |
+| `Shift+W` | Previous track width: of the selected tracks, or the router's |
+| `'` | Next via size: of the selected vias, or the router's |
+| `\` | Previous via size: of the selected vias, or the router's |
+| `Q` | Custom Track and Via Size (Route tool) |
 | `+` or `=` | Switch to next copper layer |
 | `-` | Switch to previous copper layer |
 | `PageUp` | Switch active copper layer to F.Cu |
@@ -112,8 +116,10 @@ This reference lists the keyboard shortcuts supported in SharedCopper. On macOS,
 
 | Keys | Action |
 |---|---|
-| `1` / `2` | Increase / decrease the meanders' spacing while placing a pattern |
-| `3` / `4` | Increase / decrease the meanders' amplitude while placing a pattern |
+| `1` | Increase the meanders' spacing while placing a pattern |
+| `2` | Decrease the meanders' spacing while placing a pattern |
+| `3` | Increase the meanders' amplitude while placing a pattern |
+| `4` | Decrease the meanders' amplitude while placing a pattern |
 | `Ctrl+L` | Length Tuning Settings (the target length or skew) |
 | `Esc` | Cancel the pattern, then the tool |
 
@@ -146,6 +152,9 @@ This reference lists the keyboard shortcuts supported in SharedCopper. On macOS,
 | `K` | Draw tracks as outlines, or fill them again |
 | `` ` `` | Highlight net under pointer |
 | `Space` | Set local coordinate origin at pointer |
+| `Ctrl+F` | Find footprints, text, and nets |
+| `F3` | Find next match |
+| `Shift+F3` | Find previous match |
 
 ### Menus and selection
 
@@ -164,13 +173,18 @@ This reference lists the keyboard shortcuts supported in SharedCopper. On macOS,
 |---|---|
 | `Alt+3` | Go back to the previous view |
 | `Home` | Default view, with the whole board |
-| `Z` or `Shift+Z` | Look from the top or the bottom |
-| `Y` or `Shift+Y` | Look from the front or the back |
-| `X` or `Shift+X` | Look from the right or the left |
+| `Z` | Look from the top |
+| `Shift+Z` | Look from the bottom |
+| `Y` | Look from the front |
+| `Shift+Y` | Look from the back |
+| `X` | Look from the right |
+| `Shift+X` | Look from the left |
 | `F` | Turn the board over |
-| `R` or `Shift+R` | Rotate the board 10° clockwise or counterclockwise |
+| `R` | Rotate the board 10° clockwise |
+| `Shift+R` | Rotate the board 10° counterclockwise |
 | `←` or `→` or `↑` or `↓` | Pan |
-| `+` or `-` | Zoom in or out |
+| `+` or `=` | Zoom in |
+| `-` | Zoom out |
 | `T` | Show or hide through-hole parts |
 | `S` | Show or hide surface-mount parts |
 | `V` | Show or hide other parts |
@@ -351,6 +365,7 @@ Pressing the active tool's key again while drawing or placing clicks at the poin
 | `Ctrl+Shift+G` | Ungroup the selected groups |
 | `Enter` | Finish Renumber Pads |
 | `Ctrl+Shift+M` | Measure Tool |
+| `Ctrl+C` | Copy the figures while measuring |
 | `N` | Switch to the next grid |
 | `Shift+N` | Switch to the previous grid |
 
@@ -371,8 +386,9 @@ Pressing the active tool's key again while drawing or placing clicks at the poin
 | `/` or `Shift+Space` | Go to the next line angle for lines, polygons, and rule areas: 45°, 90°, or any |
 | `/` | Switch arc direction |
 | `Alt+/` | Cycle arc drawing mode |
-| `Ctrl++` or `Ctrl+-` | Increase / decrease line width |
-| `Backspace` | Take back the last point |
+| `Ctrl++` or `Ctrl+=` | Increase line width |
+| `Ctrl+-` | Decrease line width |
+| `Backspace` or `Delete` | Take back the last point |
 | `End` | Finish the arc, the Bézier curve, or the rule area |
 
 ### Footprint list
@@ -382,7 +398,6 @@ Pressing the active tool's key again while drawing or placing clicks at the poin
 | `↑` or `↓` | Show the previous or next footprint |
 | `PageUp` or `PageDown` | Move 10 footprints |
 | `Home` or `End` | Show the first or last footprint |
-| `Ctrl+C` | Copy the footprint |
 | `Ctrl+V` | Paste a footprint into the library |
 
 ## Drawing sheet editor
@@ -415,7 +430,8 @@ Pressing the active tool's key again while drawing or placing clicks at the poin
 | `Home` | Zoom to fit |
 | `Shift+Wheel` | Pan horizontally |
 | `F` | Look from the back, or from the front again |
-| `PageDown` or `PageUp` | Make the next or previous layer the active one |
+| `PageDown` | Make the next layer the active one |
+| `PageUp` | Make the previous layer the active one |
 | `↑` or `↓` | Go to the layer above or below (with a layer's name focused) |
 | `Alt+↑` or `Alt+↓` | Move a layer up or down (with the layer's name focused) |
 | `Alt+Click` | On a layer's eye: show only that layer |

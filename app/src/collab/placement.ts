@@ -67,9 +67,9 @@ export function alignMenuItems(selected: number): MenuItem[] {
 /** pcbnew's Position submenu (EDIT_TOOL's makePositioningToolsMenu), the entries implemented here. */
 export function positionMenuItems(): MenuItem[] {
   return [
-    { id: "move-exact", label: "Move Exactly…", key: "Shift+M", accel: "", icon: "moveExact" },
-    { id: "position-relative", label: "Position Relative To…", key: "Shift+P", accel: "", icon: "positionRelative" },
-    { id: "set-offset", label: "Set Offset Between Points…", accel: "", icon: "measure" },
+    { id: "move-exact", label: "Move Exactly…", cmd: "board.moveExactly", icon: "moveExact" },
+    { id: "position-relative", label: "Position Relative To…", cmd: "board.positionRelative", icon: "positionRelative" },
+    { id: "set-offset", label: "Set Offset Between Points…", icon: "measure" },
   ];
 }
 

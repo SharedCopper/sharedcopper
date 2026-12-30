@@ -15,9 +15,10 @@
 // edited by pcbnew's point editor (point-edit.ts).
 
 import type { CoreClient } from "../client";
+import { keys } from "../keys/keys";
 import type { EditResult, Pt, ZoneDrawState, ZoneSettings } from "../protocol";
 import type { BoardView, ToolHandler } from "../view";
-import { isLineAngleKey, type LineAngleSetting } from "./line-angles";
+import type { LineAngleSetting } from "./line-angles";
 import { modsOf, MoveQueue } from "./route";
 import type { ToolSession } from "./session";
 
@@ -157,11 +158,11 @@ export class ZoneDrawTool implements ToolHandler {
     if (e.key === "Escape") {
       if (!this.drawing) return false;
       void this.cancel();
-    } else if (e.key === "Backspace" && this.drawing) {
+    } else if (this.drawing && keys.is(e, "board.zoneUndo")) {
       void this.undoCorner();
-    } else if (e.key === "End" && this.drawing) {
+    } else if (this.drawing && keys.is(e, "board.zoneFinish")) {
       void this.finish();
-    } else if (e.key === "/" || isLineAngleKey(e)) {
+    } else if (keys.is(e, "board.zoneAngle")) {
       void this.angles.next();
     } else {
       return false;

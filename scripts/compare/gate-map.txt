@@ -154,6 +154,9 @@ core-harness/src/model_load.* -> view3d-smoke view3d
 core-harness/test/export-3d-smoke.mjs -> view3d-smoke
 core-harness/test/fp-models-smoke.mjs -> view3d-smoke
 app/src/zip.ts -> view3d
+# (every editor's keys come from here)
+app/src/keys/** -> board-commands selection layout track-via pcb-drawing measure sch-collab library-editor footprint-editor drawing-sheet gerbers view3d app touch
+app/test/unit/** -> app
 core-harness/src/courtyard_conflicts.* -> board-moves-smoke board-moves collab-smoke router-smoke
 core-harness/src/pcb_measure.cpp -> measure footprint-editor
 core-harness/src/via_stitch.cpp -> via-stitch

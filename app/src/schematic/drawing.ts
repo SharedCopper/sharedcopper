@@ -24,6 +24,8 @@ import { Segmented } from "../collab/controls";
 import { base64Of, pickImageFile } from "../collab/image-file";
 import { MoveQueue } from "../collab/route";
 import { TextPropertiesDialog } from "../collab/text-dialog";
+import type { CommandId } from "../keys/commands";
+import { keys } from "../keys/keys";
 import { askText } from "../library/text-dialog";
 import type {
   DesignBlockPlacement,
@@ -51,34 +53,34 @@ export interface DrawingEvents {
 }
 
 /** eeschema's names for the tools, their keys and the label each placement makes. */
-export const DRAW_TOOLS: { tool: SchDrawToolName; label: string; key: string }[] = [
-  { tool: "", label: "Select", key: "Esc" },
-  { tool: "wire", label: "Wire", key: "W" },
-  { tool: "bus", label: "Bus", key: "B" },
-  { tool: "busEntry", label: "Bus Entry", key: "Z" },
-  { tool: "noConnect", label: "No Connect", key: "Q" },
-  { tool: "junction", label: "Junction", key: "J" },
-  { tool: "label", label: "Label", key: "L" },
-  { tool: "classLabel", label: "Net Class Directive", key: "" },
-  { tool: "ruleArea", label: "Rule Area", key: "" },
-  { tool: "globalLabel", label: "Global Label", key: "Ctrl+L" },
-  { tool: "hierLabel", label: "Hierarchical Label", key: "H" },
-  { tool: "text", label: "Text", key: "T" },
-  { tool: "textBox", label: "Text Box", key: "" },
-  { tool: "table", label: "Table", key: "" },
-  { tool: "lines", label: "Lines", key: "I" },
-  { tool: "rectangle", label: "Rectangle", key: "" },
-  { tool: "circle", label: "Circle", key: "" },
-  { tool: "ellipse", label: "Ellipse", key: "" },
-  { tool: "arc", label: "Arc", key: "" },
-  { tool: "ellipseArc", label: "Elliptical Arc", key: "" },
-  { tool: "bezier", label: "Bézier Curve", key: "" },
-  { tool: "polygon", label: "Polygon", key: "" },
-  { tool: "image", label: "Image", key: "" },
-  { tool: "symbol", label: "Symbol", key: "A" },
-  { tool: "power", label: "Power Symbol", key: "P" },
-  { tool: "sheet", label: "Hierarchical Sheet", key: "S" },
-  { tool: "sheetPin", label: "Sheet Pin", key: "" },
+export const DRAW_TOOLS: { tool: SchDrawToolName; label: string }[] = [
+  { tool: "", label: "Select" },
+  { tool: "wire", label: "Wire" },
+  { tool: "bus", label: "Bus" },
+  { tool: "busEntry", label: "Bus Entry" },
+  { tool: "noConnect", label: "No Connect" },
+  { tool: "junction", label: "Junction" },
+  { tool: "label", label: "Label" },
+  { tool: "classLabel", label: "Net Class Directive" },
+  { tool: "ruleArea", label: "Rule Area" },
+  { tool: "globalLabel", label: "Global Label" },
+  { tool: "hierLabel", label: "Hierarchical Label" },
+  { tool: "text", label: "Text" },
+  { tool: "textBox", label: "Text Box" },
+  { tool: "table", label: "Table" },
+  { tool: "lines", label: "Lines" },
+  { tool: "rectangle", label: "Rectangle" },
+  { tool: "circle", label: "Circle" },
+  { tool: "ellipse", label: "Ellipse" },
+  { tool: "arc", label: "Arc" },
+  { tool: "ellipseArc", label: "Elliptical Arc" },
+  { tool: "bezier", label: "Bézier Curve" },
+  { tool: "polygon", label: "Polygon" },
+  { tool: "image", label: "Image" },
+  { tool: "symbol", label: "Symbol" },
+  { tool: "power", label: "Power Symbol" },
+  { tool: "sheet", label: "Hierarchical Sheet" },
+  { tool: "sheetPin", label: "Sheet Pin" },
 ];
 
 /** Tools whose first click (or key) brings an item to place: a dialog or the chooser first. */
@@ -99,6 +101,14 @@ export function blockSheet(name: string, defaults: SchSheetDefaults): SchSheetDe
   for (let n = 2; taken.has(file.toLowerCase()); n++) file = `${name}_${n}.kicad_sch`;
   return { ...defaults, name, file };
 }
+
+/** The keys that turn what is placed: whether they rotate it, and which way (counterclockwise, or mirrored vertically). */
+const TURNS: readonly (readonly [id: CommandId, rotate: boolean, ccwOrVertical: boolean])[] = [
+  ["sch.rotateCcw", true, true],
+  ["sch.rotateCw", true, false],
+  ["sch.mirrorH", false, false],
+  ["sch.mirrorV", false, true],
+];
 
 export class SchematicDrawing {
   state: SchDrawResult = { ok: true, tool: "", drawing: false, step: 0, placing: false, lineMode: "90" };
@@ -248,50 +258,48 @@ export class SchematicDrawing {
   /** A key while a drawing tool is active; true if taken. */
   key(e: KeyboardEvent): boolean {
     const s = this.state;
-    const k = e.key.toLowerCase();
-    if (e.key === " " && e.shiftKey) {
+    if (keys.is(e, "sch.lineMode")) {
       const next = s.lineMode === "free" ? "90" : s.lineMode === "90" ? "45" : "free";
       void this.setLineMode(next);
       return true;
     }
     if (!this.active) return false;
-    const ctrl = e.ctrlKey || e.metaKey;
     if (e.key === "Escape") {
       void this.cancel();
       return true;
     }
-    if (e.key === "End" && s.drawing) {
-      const finish = () => this.core.request("sharedcopper.schdraw.v1.Finish", {});
-      void this.serial(async () => (isShape(s.tool) ? this.shape(finish) : this.after(await finish())));
-      return true;
-    }
-    if ((e.key === "Backspace" || e.key === "Delete") && s.drawing) {
-      void this.serial(async () => this.publish(await this.core.request("sharedcopper.schdraw.v1.UndoSegment", {})));
-      return true;
-    }
-    // (KiCad's Alt+/ is the next arc mode)
-    if (s.tool === "arc" && e.code === "Slash" && e.altKey && !ctrl && !e.shiftKey) {
+    if (s.drawing && keys.is(e, "sch.finish")) void this.finish();
+    else if (s.drawing && keys.is(e, "sch.undoSegment")) void this.undoSegment();
+    else if (s.tool === "arc" && keys.is(e, "sch.arcMode")) {
       const i = ARC_MODES.findIndex((m) => m.mode === s.arcMode);
       void this.setArcMode(ARC_MODES[(i + 1) % ARC_MODES.length].mode);
-      return true;
-    }
-    if (e.key === "/" && s.drawing) {
-      void this.serial(async () => this.publish(await this.core.request("sharedcopper.schdraw.v1.Posture", {})));
-      return true;
-    }
+    } else if (s.drawing && keys.is(e, "sch.posture")) void this.switchPosture();
     // (KiCad's Ctrl+Z drops the shape under way, not what was drawn before)
-    if (ctrl && !e.shiftKey && k === "z" && s.drawing && isShape(s.tool)) {
-      void this.cancel();
-      return true;
-    }
-    if (!ctrl && !e.altKey && (k === "r" || k === "x" || k === "y") && (s.placing || s.tool === "busEntry" || (s.unfolding && k === "r"))) {
-      // R counter-clockwise, Shift+R clockwise; Y mirrors vertically, X horizontally
-      const rotate = k === "r";
-      const ccwOrVertical = rotate ? !e.shiftKey : k === "y";
+    else if (s.drawing && isShape(s.tool) && keys.is(e, "edit.undo")) void this.cancel();
+    else {
+      const turns = s.placing || s.tool === "busEntry" ? TURNS : s.unfolding ? TURNS.slice(0, 2) : [];
+      const turn = turns.find(([id]) => keys.is(e, id));
+      if (!turn) return false;
+      const [, rotate, ccwOrVertical] = turn;
       void this.serial(async () => this.publish(await this.core.request("sharedcopper.schdraw.v1.Transform", { rotate, ccwOrVertical })));
-      return true;
     }
-    return false;
+    return true;
+  }
+
+  /** What is drawn ends where it is. */
+  finish() {
+    const finish = () => this.core.request("sharedcopper.schdraw.v1.Finish", {});
+    return this.serial(async () => (isShape(this.state.tool) ? this.shape(finish) : this.after(await finish())));
+  }
+
+  /** Take back the last segment, or the last step of a shape. */
+  undoSegment() {
+    return this.serial(async () => this.publish(await this.core.request("sharedcopper.schdraw.v1.UndoSegment", {})));
+  }
+
+  /** The corner the other way, or the arc the other way around. */
+  switchPosture() {
+    return this.serial(async () => this.publish(await this.core.request("sharedcopper.schdraw.v1.Posture", {})));
   }
 
   /** Esc: drop what is in progress, else end the tool. */

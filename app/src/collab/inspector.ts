@@ -6,10 +6,11 @@
 // form), pads, footprint fields, board text, graphics, dimensions, and multi-item selections.
 
 import type { CoreClient } from "../client";
+import { tooltipsOf } from "../keys/controls";
 import type { DecouplingLink, FootprintDetails, ItemInfo } from "../protocol";
 import { icon } from "../icons";
 import { h } from "../pages/ui";
-import { attachTooltip, tooltipsOf } from "../tooltip";
+import { attachTooltip } from "../tooltip";
 import { DECOUPLES_FIELD, NEAR_FIELD } from "./placement-links-dialog";
 import { onRotationAngle, rotationAngle } from "./rotation";
 import type { CollabSession } from "./session";

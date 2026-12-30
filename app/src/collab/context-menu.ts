@@ -18,7 +18,7 @@ import { rotationAngle } from "./rotation";
 import { groupingMenu, runGrouping } from "./groups";
 import { alignMenuItems, type PlacementActions, positionMenuItems } from "./placement";
 import type { RouteTool } from "./route";
-import { platformName, type SelectMoveTool } from "./tools";
+import type { SelectMoveTool } from "./tools";
 import type { ZoneDrawTool } from "./zone";
 
 type Point = { x: number; y: number };
@@ -237,7 +237,7 @@ export class BoardContextMenu {
     const isTop = !item.parent;
     const canEdit = item.class !== "PAD";
     const items: MenuItem[] = [
-      { id: "props", label: "Properties…", key: "E", icon: "sliders" },
+      { id: "props", label: "Properties…", cmd: "board.properties", icon: "sliders" },
     ];
 
     if (item.class === REFERENCE_IMAGE_CLASS) items.push({ id: "image-outlines", label: "Convert to Outlines…", icon: "polygon", disabled: item.locked });
@@ -246,7 +246,7 @@ export class BoardContextMenu {
 
     // pcbnew's point editor entries: what it can do to the corner or edge under the pointer
     const corners = isZone || item.class === "PCB_SHAPE" ? await tool.pointEditor?.probe(world) : null;
-    if (corners?.add) items.push("separator", { id: "corner:add", label: "Create Corner", key: platformName() === "mac" ? "F1" : "Ins", accel: "", icon: "outline" });
+    if (corners?.add) items.push("separator", { id: "corner:add", label: "Create Corner", cmd: "board.addCorner", icon: "outline" });
     if (corners?.remove) items.push({ id: "corner:remove", label: "Remove Corner", icon: "outline" });
     if (corners?.chamfer) items.push({ id: "corner:chamfer", label: "Chamfer Corner", icon: "outline" });
 
@@ -279,9 +279,9 @@ export class BoardContextMenu {
       items.push(
         "separator",
         ...commands.move,
-        { id: "rot-ccw", label: `Rotate ${rotationAngle()}° CCW`, key: "R", icon: "rotateCcw", disabled: item.locked },
-        { id: "rot-cw", label: `Rotate ${rotationAngle()}° CW`, key: "Shift+R", accel: "", icon: "rotateCw", disabled: item.locked },
-        { id: "flip", label: "Flip to Other Side", key: "F", icon: "flip", disabled: item.locked },
+        { id: "rot-ccw", label: `Rotate ${rotationAngle()}° CCW`, cmd: "board.rotateCcw", icon: "rotateCcw", disabled: item.locked },
+        { id: "rot-cw", label: `Rotate ${rotationAngle()}° CW`, cmd: "board.rotateCw", icon: "rotateCw", disabled: item.locked },
+        { id: "flip", label: "Flip to Other Side", cmd: "board.flip", icon: "flip", disabled: item.locked },
         ...commands.transform,
       );
     }
@@ -289,8 +289,8 @@ export class BoardContextMenu {
     items.push(
       "separator",
       { id: "position-menu", label: "Position", icon: "moveExact", submenu: positionMenuItems() },
-      { id: "create-array", label: "Create Array…", key: "Ctrl+T", accel: "", icon: "array" },
-      ...groupingMenu(tool),
+      { id: "create-array", label: "Create Array…", cmd: "board.createArray", icon: "array" },
+      ...groupingMenu(tool, "board"),
       ...(isTop ? blockItems([item]) : []),
       ...commands.layout,
       ...commands.shape,
@@ -299,7 +299,7 @@ export class BoardContextMenu {
       items.push({
         id: "lock",
         label: item.locked ? "Unlock" : "Lock",
-        key: "L",
+        cmd: "board.lock",
         icon: item.locked ? "unlock" : "lock",
       });
     }
@@ -311,7 +311,7 @@ export class BoardContextMenu {
         { id: "update-fp", label: "Update from Library", icon: "refresh", disabled: item.locked },
         { id: "compare-fp", label: "Compare with Library…", icon: "compare" },
         { id: "fp-models", label: "3D Models…", icon: "model" },
-        { id: "open-lib-fp", label: "Open in Footprint Editor", key: "Ctrl+Shift+E", accel: "", icon: "edit", disabled: !this.deps.libraryPage() },
+        { id: "open-lib-fp", label: "Open in Footprint Editor", cmd: "board.openFootprint", icon: "edit", disabled: !this.deps.libraryPage() },
         { id: "courtyard-outline", label: "Copy Courtyard to Edge.Cuts", icon: "outline" },
       );
     }
@@ -324,13 +324,13 @@ export class BoardContextMenu {
         {
           id: "highlight-net",
           label: `Highlight Net “${item.net}”`,
-          key: "`",
+          cmd: "board.highlightNet",
           icon: "net",
         },
         { id: hidden ? "show-net" : "hide-net", label: `${hidden ? "Show" : "Hide"} Net in Ratsnest`, icon: "net" },
       );
     } else if (view.highlightedNet) {
-      items.push("separator", { id: "clear-highlight", label: "Clear Net Highlight", key: "Esc", accel: "", icon: "net" });
+      items.push("separator", { id: "clear-highlight", label: "Clear Net Highlight", cmd: "fixed.esc", icon: "net" });
     }
 
     if (isZone) {
@@ -346,11 +346,11 @@ export class BoardContextMenu {
           submenu: [
             { id: "zone-fill", label: "Fill Selected Zone", disabled: !filled },
             { id: "zone-unfill", label: "Unfill Selected Zone", disabled: !filled },
-            { id: "fill-zones", label: "Fill All Zones", key: "B" },
-            { id: "unfill-zones", label: "Unfill All Zones", key: "Ctrl+B", accel: "" },
+            { id: "fill-zones", label: "Fill All Zones", cmd: "board.fillZones" },
+            { id: "unfill-zones", label: "Unfill All Zones", cmd: "board.unfillZones" },
             "separator",
             { id: "zone-duplicate", label: "Duplicate Zone onto Layer…" },
-            { id: "zone-cutout", label: "Add a Zone Cutout", key: "Shift+C", accel: "" },
+            { id: "zone-cutout", label: "Add a Zone Cutout", cmd: "board.cutout" },
             { id: "zone-similar", label: "Add a Similar Zone" },
             "separator",
             { id: "zone-manager", label: "Zone Manager" },
@@ -378,11 +378,11 @@ export class BoardContextMenu {
       "separator",
       constraintMenu(this.deps.constraints.state, true),
       "separator",
-      { id: "duplicate", label: "Duplicate", key: "Ctrl+D", accel: "", icon: "duplicate" },
-      { id: "copy", label: "Copy", key: "Ctrl+C", accel: "", icon: "copy" },
+      { id: "duplicate", label: "Duplicate", cmd: "board.duplicate", icon: "duplicate" },
+      { id: "copy", label: "Copy", cmd: "board.copy", icon: "copy" },
       ...commands.copy,
-      { id: "paste", label: "Paste Here", key: "Ctrl+V", accel: "", icon: "paste" },
-      { id: "delete", label: "Delete", key: "Del", accel: "", danger: true, icon: "trash", disabled: item.locked },
+      { id: "paste", label: "Paste Here", cmd: "board.paste", icon: "paste" },
+      { id: "delete", label: "Delete", cmd: "board.delete", danger: true, icon: "trash", disabled: item.locked },
       ...commands.remove,
     );
 
@@ -411,16 +411,16 @@ export class BoardContextMenu {
     const anyLocked = top.some((i) => i.locked);
     const items: MenuItem[] = [
       ...commands.move,
-      { id: "rot-ccw", label: `Rotate ${rotationAngle()}° CCW`, key: "R", icon: "rotateCcw" },
-      { id: "rot-cw", label: `Rotate ${rotationAngle()}° CW`, key: "Shift+R", accel: "", icon: "rotateCw" },
-      { id: "flip", label: "Flip to Other Side", key: "F", icon: "flip" },
+      { id: "rot-ccw", label: `Rotate ${rotationAngle()}° CCW`, cmd: "board.rotateCcw", icon: "rotateCcw" },
+      { id: "rot-cw", label: `Rotate ${rotationAngle()}° CW`, cmd: "board.rotateCw", icon: "rotateCw" },
+      { id: "flip", label: "Flip to Other Side", cmd: "board.flip", icon: "flip" },
       ...commands.transform,
     ];
     if (top.length) {
       items.push({
         id: "lock",
         label: anyLocked ? "Unlock Selection" : "Lock Selection",
-        key: "L",
+        cmd: "board.lock",
         icon: anyLocked ? "unlock" : "lock",
       });
     }
@@ -430,8 +430,8 @@ export class BoardContextMenu {
       "separator",
       { id: "align-menu", label: "Align/Distribute", icon: "alignLeft", submenu: alignMenuItems(selected.length) },
       { id: "position-menu", label: "Position", icon: "moveExact", submenu: positionMenuItems() },
-      { id: "create-array", label: "Create Array…", key: "Ctrl+T", accel: "", icon: "array" },
-      ...groupingMenu(this.deps.tool),
+      { id: "create-array", label: "Create Array…", cmd: "board.createArray", icon: "array" },
+      ...groupingMenu(this.deps.tool, "board"),
       ...blockItems(top),
       ...commands.layout,
       ...commands.shape,
@@ -475,14 +475,14 @@ export class BoardContextMenu {
       "separator",
       constraintMenu(this.deps.constraints.state, true),
       "separator",
-      { id: "duplicate", label: "Duplicate", key: "Ctrl+D", accel: "", icon: "duplicate" },
-      { id: "copy", label: "Copy", key: "Ctrl+C", accel: "", icon: "copy" },
+      { id: "duplicate", label: "Duplicate", cmd: "board.duplicate", icon: "duplicate" },
+      { id: "copy", label: "Copy", cmd: "board.copy", icon: "copy" },
       ...commands.copy,
-      { id: "delete", label: "Delete Selection", key: "Del", accel: "", danger: true, icon: "trash" },
+      { id: "delete", label: "Delete Selection", cmd: "board.delete", danger: true, icon: "trash" },
       ...commands.remove,
       ...historyItems(this.deps.tool, selected),
       "separator",
-      { id: "clear-sel", label: "Clear Selection", key: "Esc", accel: "", icon: "close" },
+      { id: "clear-sel", label: "Clear Selection", cmd: "fixed.esc", icon: "close" },
     );
     if (hasMore) {
       items.push({ id: "clarify", label: "Select Other…", icon: "clarify" });
@@ -499,23 +499,23 @@ export class BoardContextMenu {
 
   private openBoardMenu(world: Point, css: Point, hasSelection: boolean) {
     const items: MenuItem[] = [
-      { id: "paste", label: "Paste Here", key: "Ctrl+V", accel: "", icon: "paste" },
+      { id: "paste", label: "Paste Here", cmd: "board.paste", icon: "paste" },
       "separator",
-      { id: "add-fp", label: "Add Footprint…", key: "A", icon: "footprint" },
-      { id: "cmd:getFootprint", label: "Get and Move Footprint…", key: "T", icon: "position" },
-      { id: "tool-route", label: "Route Track", key: "X", icon: "route" },
-      { id: "tool-zone", label: "Draw Filled Zone", key: "Z", icon: "zone" },
+      { id: "add-fp", label: "Add Footprint…", cmd: "board.addFootprint", icon: "footprint" },
+      { id: "cmd:getFootprint", label: "Get and Move Footprint…", cmd: "board.getFootprint", icon: "position" },
+      { id: "tool-route", label: "Route Track", cmd: "board.route", icon: "route" },
+      { id: "tool-zone", label: "Draw Filled Zone", cmd: "board.zone", icon: "zone" },
       "separator",
-      { id: "fill-zones", label: "Fill All Zones", key: "B", icon: "zone" },
-      { id: "unfill-zones", label: "Unfill All Zones", key: "Ctrl+B", accel: "", icon: "zone" },
+      { id: "fill-zones", label: "Fill All Zones", cmd: "board.fillZones", icon: "zone" },
+      { id: "unfill-zones", label: "Unfill All Zones", cmd: "board.unfillZones", icon: "zone" },
     ];
     if (this.deps.view.highlightedNet) {
-      items.push({ id: "clear-highlight", label: "Clear Net Highlight", key: "Esc", accel: "", icon: "net" });
+      items.push({ id: "clear-highlight", label: "Clear Net Highlight", cmd: "fixed.esc", icon: "net" });
     }
     items.push("separator", constraintMenu(this.deps.constraints.state, true));
-    items.push("separator", { id: "fit", label: "Zoom to Fit", key: "Home", accel: "", icon: "fit" });
+    items.push("separator", { id: "fit", label: "Zoom to Fit", cmd: "view.fit", icon: "fit" });
     if (hasSelection) {
-      items.push({ id: "clear-sel", label: "Clear Selection", key: "Esc", accel: "", icon: "close" });
+      items.push({ id: "clear-sel", label: "Clear Selection", cmd: "fixed.esc", icon: "close" });
     }
     // A box that selected nothing (everything there was deleted, say) can still be restored
     items.push(...historyItems(this.deps.tool, this.deps.tool.selectedItems));
@@ -542,7 +542,7 @@ export class BoardContextMenu {
     const items: MenuItem[] = [
       { id: "sizes:connected", label: "Use Starting Track Width", ...check(info.useConnectedWidth) },
       { id: "sizes:netclass", label: "Use Net Class Values", ...check(netclass) },
-      { id: "sizes:custom", label: "Use Custom Values…", key: "Q", ...check(info.useCustom) },
+      { id: "sizes:custom", label: "Use Custom Values…", cmd: "board.customSizes", ...check(info.useCustom) },
     ];
     const widths = info.trackWidths.slice(1);
     if (widths.length) items.push("separator");
@@ -579,28 +579,28 @@ export class BoardContextMenu {
     const sizes = this.sizesSubmenu();
     const items: MenuItem[] = active
       ? [
-          { id: "finish", label: "Finish Route", key: "End", accel: "", icon: "check" },
-          { id: "undo-seg", label: "Undo Last Segment", key: "Bksp", accel: "", icon: "undo" },
-          { id: "other-end", label: "Route From Other End", key: "Ctrl+E", accel: "", icon: "route" },
-          { id: "attempt-finish", label: "Attempt Finish", key: "F", icon: "check" },
+          { id: "finish", label: "Finish Route", cmd: "board.finishRoute", icon: "check" },
+          { id: "undo-seg", label: "Undo Last Segment", cmd: "board.undoSegment", icon: "undo" },
+          { id: "other-end", label: "Route From Other End", cmd: "board.otherEnd", icon: "route" },
+          { id: "attempt-finish", label: "Attempt Finish", cmd: "board.attemptFinish", icon: "check" },
           ...(route.state?.routeSelected ? [{ id: "skip", label: "Cancel Current Item", icon: "close" as const }] : []),
           "separator",
-          { id: "via", label: "Place Through Via", key: "V", icon: "via" },
-          { id: "posture", label: "Flip Track Posture", key: "/", icon: "swap" },
-          { id: "next-layer", label: "Switch Layer", key: "+", icon: "layers" },
+          { id: "via", label: "Place Through Via", cmd: "board.throughVia", icon: "via" },
+          { id: "posture", label: "Flip Track Posture", cmd: "board.posture", icon: "swap" },
+          { id: "next-layer", label: "Switch Layer", cmd: "board.layerNext", icon: "layers" },
           { id: "layer-pair", label: "Set Layer Pair…", icon: "layers" },
           ...(sizes ? [sizes] : []),
           "separator",
-          { id: "cancel", label: "Cancel Route", key: "Esc", accel: "", danger: true, icon: "close" },
+          { id: "cancel", label: "Cancel Route", cmd: "fixed.esc", danger: true, icon: "close" },
         ]
       : [
           { id: "start", label: "Start Track Here", icon: "route" },
-          { id: "next-layer", label: "Switch Active Layer", key: "+", icon: "layers" },
+          { id: "next-layer", label: "Switch Active Layer", cmd: "board.layerNext", icon: "layers" },
           { id: "layer-pair", label: "Set Layer Pair…", icon: "layers" },
           ...(sizes ? [sizes] : []),
           "separator",
-          { id: "select-tool", label: "Return to Select Tool", key: "Esc", accel: "", icon: "close" },
-          { id: "fit", label: "Zoom to Fit", key: "Home", accel: "", icon: "fit" },
+          { id: "select-tool", label: "Return to Select Tool", cmd: "fixed.esc", icon: "close" },
+          { id: "fit", label: "Zoom to Fit", cmd: "view.fit", icon: "fit" },
         ];
 
     this.menu.open({
@@ -632,19 +632,19 @@ export class BoardContextMenu {
     const drawing = zoneTool.drawing;
     const items: MenuItem[] = drawing
       ? [
-          { id: "finish", label: zoneTool.cutoutOf ? "Close Cutout" : "Close & Fill Zone", key: "End", accel: "", icon: "check" },
-          { id: "undo-corner", label: "Delete Last Point", key: "Bksp", accel: "", icon: "undo" },
+          { id: "finish", label: zoneTool.cutoutOf ? "Close Cutout" : "Close & Fill Zone", cmd: "board.zoneFinish", icon: "check" },
+          { id: "undo-corner", label: "Delete Last Point", cmd: "board.zoneUndo", icon: "undo" },
           "separator",
           ...zoneTool.angles.menuItems(),
           "separator",
-          { id: "cancel", label: zoneTool.cutoutOf ? "Cancel Cutout" : "Cancel Zone", key: "Esc", accel: "", danger: true, icon: "close" },
+          { id: "cancel", label: zoneTool.cutoutOf ? "Cancel Cutout" : "Cancel Zone", cmd: "fixed.esc", danger: true, icon: "close" },
         ]
       : [
-          { id: "fill-zones", label: "Fill All Zones", key: "B", icon: "zone" },
-          { id: "unfill-zones", label: "Unfill All Zones", key: "Ctrl+B", accel: "", icon: "zone" },
+          { id: "fill-zones", label: "Fill All Zones", cmd: "board.fillZones", icon: "zone" },
+          { id: "unfill-zones", label: "Unfill All Zones", cmd: "board.unfillZones", icon: "zone" },
           "separator",
-          { id: "select-tool", label: "Return to Select Tool", key: "Esc", accel: "", icon: "close" },
-          { id: "fit", label: "Zoom to Fit", key: "Home", accel: "", icon: "fit" },
+          { id: "select-tool", label: "Return to Select Tool", cmd: "fixed.esc", icon: "close" },
+          { id: "fit", label: "Zoom to Fit", cmd: "view.fit", icon: "fit" },
         ];
 
     this.menu.open({
@@ -674,11 +674,11 @@ export class BoardContextMenu {
       label: "Footprint placement",
       header: `Place ${p.name}`,
       items: [
-        { id: "rot-ccw", label: `Rotate ${rotationAngle()}° CCW`, key: "R", icon: "rotateCcw" },
-        { id: "rot-cw", label: `Rotate ${rotationAngle()}° CW`, key: "Shift+R", accel: "", icon: "rotateCw" },
-        { id: "flip", label: p.back ? "Move to Front (F.Cu)" : "Move to Back (B.Cu)", key: "F", icon: "flip" },
+        { id: "rot-ccw", label: `Rotate ${rotationAngle()}° CCW`, cmd: "board.rotateCcw", icon: "rotateCcw" },
+        { id: "rot-cw", label: `Rotate ${rotationAngle()}° CW`, cmd: "board.rotateCw", icon: "rotateCw" },
+        { id: "flip", label: p.back ? "Move to Front (F.Cu)" : "Move to Back (B.Cu)", cmd: "board.flip", icon: "flip" },
         "separator",
-        { id: "cancel", label: "Cancel Placement", key: "Esc", accel: "", danger: true, icon: "close" },
+        { id: "cancel", label: "Cancel Placement", cmd: "fixed.esc", danger: true, icon: "close" },
       ],
       onChoose: (id) => {
         if (!placeTool.pending) return;
