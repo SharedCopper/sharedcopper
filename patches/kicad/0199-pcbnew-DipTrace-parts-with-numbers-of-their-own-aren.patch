@@ -1,0 +1,162 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Wed, 30 Dec 2026 10:19:00 -0800
+Subject: [PATCH] pcbnew: DipTrace parts with numbers of their own aren't lost
+
+A part's record starts with three numbers that are -1 or 0 for most parts,
+and the import looked for those only. It passed over parts with other
+numbers there, and over those that list the corners of an outline of their
+own before their flags: J501 of z80_board.dip, U4 of re-arm_pub.dip, and J3,
+J4, SW2, and SW3 of logic_probe.dip.
+
+Assisted-by: Claude Code
+---
+ .../pcb_io/diptrace/diptrace_pcb_parser.cpp   | 46 ++++++++++++++++++-
+ pcbnew/pcb_io/diptrace/diptrace_pcb_parser.h  |  4 ++
+ .../diptrace/test_diptrace_benchmarks.cpp     | 33 ++++++++++++-
+ 3 files changed, 81 insertions(+), 2 deletions(-)
+
+diff --git a/pcbnew/pcb_io/diptrace/diptrace_pcb_parser.cpp b/pcbnew/pcb_io/diptrace/diptrace_pcb_parser.cpp
+index 618a53b878c3065900ae0ad03a7ae78778418d53..25b9caa90a16b2becab48cb4a565b9c2a3689c67 100644
+--- a/pcbnew/pcb_io/diptrace/diptrace_pcb_parser.cpp
++++ b/pcbnew/pcb_io/diptrace/diptrace_pcb_parser.cpp
+@@ -902,6 +902,35 @@ bool PCB_PARSER::TryReadStringAt( const uint8_t* aData, size_t aDataSize,
+ }
+ 
+ 
++bool PCB_PARSER::IsNumberedBoundary( const uint8_t* aData, size_t aDataSize, size_t aPos, int aVersion )
++{
++    static constexpr size_t HEADER_LEN = BOUNDARY_CORE_LEN + 1;
++
++    if( aPos + HEADER_LEN > aDataSize || std::memcmp( aData + aPos + 9, BOUNDARY_STD + 9, 4 ) != 0
++        || aData[aPos + 13] > 1 )
++    {
++        return false;
++    }
++
++    for( size_t i = 0; i < 9; i += 3 )
++    {
++        int value = ( ( aData[aPos + i] << 16 ) | ( aData[aPos + i + 1] << 8 ) | aData[aPos + i + 2] ) - INT3_BIAS;
++
++        if( value < -1 || value > 10000 )
++            return false;
++    }
++
++    wxString path;
++    size_t   end = 0;
++
++    if( !TryReadStringAt( aData, aDataSize, aPos + HEADER_LEN, aVersion, path, end ) )
++        return false;
++
++    path.MakeLower();
++    return path.EndsWith( wxT( ".eli" ) ) || path.EndsWith( wxT( ".lib" ) );
++}
++
++
+ std::vector<size_t> PCB_PARSER::FindAllBoundaries( const uint8_t* aData, size_t aDataSize,
+                                                     const uint8_t* aPattern, size_t aPatternLen,
+                                                     size_t aStart, size_t aEnd )
+@@ -1554,7 +1583,8 @@ PCB_PARSER::FieldWalkComponentBoundaries( size_t aUpperBound )
+     {
+         return aPos + BOUNDARY_CORE_LEN <= fileSize
+                && ( std::memcmp( data + aPos, BOUNDARY_STD, BOUNDARY_CORE_LEN ) == 0
+-                    || std::memcmp( data + aPos, BOUNDARY_ALT, BOUNDARY_CORE_LEN ) == 0 );
++                    || std::memcmp( data + aPos, BOUNDARY_ALT, BOUNDARY_CORE_LEN ) == 0
++                    || IsNumberedBoundary( data, fileSize, aPos, m_version ) );
+     };
+ 
+     auto stringOkAt = [&]( size_t aPos ) -> bool
+@@ -1723,6 +1753,13 @@ void PCB_PARSER::FindAndParseComponents()
+ 
+     std::vector<size_t> allBoundaries( stdOffsets );
+     allBoundaries.insert( allBoundaries.end(), pureAlt.begin(), pureAlt.end() );
++
++    for( size_t off = searchStart; off + BOUNDARY_CORE_LEN < m_componentUpperBound; off++ )
++    {
++        if( IsNumberedBoundary( m_reader.GetData(), m_reader.GetFileSize(), off, m_version ) )
++            allBoundaries.push_back( off );
++    }
++
+     std::sort( allBoundaries.begin(), allBoundaries.end() );
+ 
+     allBoundaries.erase( std::unique( allBoundaries.begin(), allBoundaries.end() ),
+@@ -2066,6 +2103,13 @@ bool PCB_PARSER::ParseSingleComponent( size_t aBoundaryOffset, size_t aUpperBoun
+         int fieldB = m_reader.ReadInt3();
+         aComp.fieldA = fieldA;
+ 
++        // The corners of an outline that the part has of its own, which few have
++        for( int i = 0; i < fieldB && fieldB <= 1000; i++ )
++        {
++            m_reader.ReadInt4();
++            m_reader.ReadInt4();
++        }
++
+         aComp.flags.resize( 4 );
+ 
+         for( int i = 0; i < 4; i++ )
+diff --git a/pcbnew/pcb_io/diptrace/diptrace_pcb_parser.h b/pcbnew/pcb_io/diptrace/diptrace_pcb_parser.h
+index 0033b2d5ae1244c952cabf3d6f0dbcc6926962c6..390d7dd8ce30caa290eff62f0aff5924091dc174 100644
+--- a/pcbnew/pcb_io/diptrace/diptrace_pcb_parser.h
++++ b/pcbnew/pcb_io/diptrace/diptrace_pcb_parser.h
+@@ -439,6 +439,10 @@ private:
+                                  size_t aPos, int aVersion,
+                                  wxString& aOut, size_t& aNewPos );
+ 
++    /// Does a placed part's record start here, with numbers of its own where most have -1 or 0?  Those
++    /// numbers aren't enough to go by, so the part's library path has to follow.
++    static bool IsNumberedBoundary( const uint8_t* aData, size_t aDataSize, size_t aPos, int aVersion );
++
+     /// Find all occurrences of a byte pattern within data[start:end].
+     static std::vector<size_t> FindAllBoundaries( const uint8_t* aData, size_t aDataSize,
+                                                   const uint8_t* aPattern, size_t aPatternLen,
+diff --git a/qa/tests/pcbnew/pcb_io/diptrace/test_diptrace_benchmarks.cpp b/qa/tests/pcbnew/pcb_io/diptrace/test_diptrace_benchmarks.cpp
+index cdc65ae859051a94e7aaebe49c2bd8ac09221ce3..ce3e457f3ed99c73eb8b538dbfc325809cc09909 100644
+--- a/qa/tests/pcbnew/pcb_io/diptrace/test_diptrace_benchmarks.cpp
++++ b/qa/tests/pcbnew/pcb_io/diptrace/test_diptrace_benchmarks.cpp
+@@ -1042,7 +1042,7 @@ BOOST_AUTO_TEST_CASE( CrossVersionPadConsistency )
+     };
+ 
+     std::vector<TestCase> cases = {
+-        { "project4.dip", 30, 27 },   { "z80_board.dip", 200, 104 },   { "logic_probe.dip", 100, 113 },
++        { "project4.dip", 30, 27 },   { "z80_board.dip", 200, 105 },   { "logic_probe.dip", 100, 117 },
+         { "keyboard.dip", 200, 123 }, { "156bus_narrow.dip", 20, 17 },
+     };
+ 
+@@ -1062,6 +1062,37 @@ BOOST_AUTO_TEST_CASE( CrossVersionPadConsistency )
+ }
+ 
+ 
++/**
++ * The records of some parts have numbers where those of most have -1 or 0, or list the corners of an
++ * outline of the part's own.  Such parts are on the board too, with their nets.
++ */
++BOOST_AUTO_TEST_CASE( NumberedPartsAreImported )
++{
++    const std::vector<std::tuple<std::string, wxString, size_t, wxString>> cases = {
++        { "z80_board.dip", wxT( "J501" ), 3, wxT( "V_IN" ) },  { "logic_probe.dip", wxT( "J3" ), 1, wxT( "Net 17" ) },
++        { "logic_probe.dip", wxT( "J4" ), 1, wxT( "Net 16" ) }, { "logic_probe.dip", wxT( "SW2" ), 4, wxT( "~RESET" ) },
++        { "logic_probe.dip", wxT( "SW3" ), 4, wxT( "~SW_IN" ) }, { "re-arm_pub.dip", wxT( "U4" ), 4, wxT( "+5V" ) },
++    };
++
++    for( const auto& [file, ref, padCount, firstNet] : cases )
++    {
++        BOOST_TEST_CONTEXT( file << " " << ref.ToStdString() )
++        {
++            auto board = LoadBoard( file );
++            BOOST_REQUIRE( board );
++
++            const FOOTPRINT* footprint = board->FindFootprintByReference( ref );
++            BOOST_REQUIRE( footprint );
++            BOOST_CHECK_EQUAL( footprint->Pads().size(), padCount );
++
++            const PAD* pad = footprint->FindPadByNumber( wxT( "1" ) );
++            BOOST_REQUIRE( pad );
++            BOOST_CHECK_EQUAL( pad->GetNetname(), firstNet );
++        }
++    }
++}
++
++
+ /**
+  * Verify that track segments are imported with expected counts.
+  * The Z80 board is a heavily routed 2-layer design and should have

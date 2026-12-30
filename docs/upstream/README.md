@@ -39,6 +39,14 @@ Bugs a desktop user can hit, fixable on their own with no web code.
 - **0197** `kicad-cli` says only "Failed to load schematic" for a file with a syntax error, without the file, the line, or
   the reason; and a subsheet that can't be read becomes an empty sheet without a word, so an ERC, a netlist, or a plot
   is of part of the design. `EESCHEMA_HELPERS::LoadSchematic()` reports both.
+- **0198** A DipTrace schematic loses most of its connections: pins that DipTrace joins by the net's name alone stay
+  apart, pins point the wrong way, so that they miss their wires, and the reading stops at the first gap in the net
+  numbers, which a deleted net leaves. Files in format 31, from before UTF-16 names, come in without pins or wires at
+  all. The patch connects every pin as the file's net records have it, puts each part on its own sheet, and centers a
+  drawing without a page on one that it fits. (With the nets of the four QA files.)
+- **0199** A DipTrace board loses parts: those whose records have numbers where most have -1 or 0, such as `J501` of the
+  QA file `z80_board.dip`, and those with an outline of their own, such as `J3` of `logic_probe.dip`. (With a check in
+  `test_diptrace_benchmarks.cpp`.)
 - **0139** Picking the points of a Coincident, Midpoint, or other point constraint shows no marker on the point the
   click would take unless a badge is showing: `CONSTRAINT_BADGE_ITEM::ViewDraw()` returns early without badges, and
   badges show only on hover by default.

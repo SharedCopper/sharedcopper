@@ -179,6 +179,7 @@ A shared organization has library tables and libraries of its own, for every pro
 - [x] b. The home page and the server: files, folders, and zips; which board; the report of what didn't come along
 - [x] c. Older KiCad projects (`import_kicad.cpp`, `UpgradeSchematic()`)
 - [x] The guide, tests (against `kicad-cli import`), a step in the gate, and a Gemini review
+- [x] d. DipTrace, checked against the files' own lists of nets (patches 0198 and 0199). KiCad's schematic reader kept 36 of 99 nets of `z80_board` whole and 6 of 113 of `re-arm_pub`; now all are. Its board reader dropped six parts on three of KiCad's eight sample boards. `import-nets.mjs` compares the nets in the conversion suite, and `z80_board`'s schematic and board agree now, but for four small differences that are in the source files. Schematics in the older format 31 (`pppp.dch`) came in without pins and wires; they are whole now too.
 - [ ] The gate, merge
 
 ## M16: utilities

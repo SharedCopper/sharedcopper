@@ -33,6 +33,7 @@ Filling every zone once, in the browser's core (2026-12-30): 0.6 to 1.3 s on boa
 - [x] The server: the fill after a run of edits, its place in history, checks that wait
 - [x] The browser test (`app/test/remote-fill.mjs`, 9 steps)
 - [x] The guide and the protocol's description
+- [x] Found by the other tests afterwards: a fill the server made shows in history with the edit it follows; reverting an edit doesn't trip over later fills; undoing and redoing an edit that added a zone keeps the server's fill. A test counts edits with `editsSince()` (`app/test/edits-since.mjs`), since a fill is a version of its own.
 - [ ] The gate on the build host: `remote-fill`, `layout`, `collab`, `drc`, `checks`, `history`, `merge-copy`, `offline`
 
 ## Known limits

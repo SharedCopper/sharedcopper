@@ -37,13 +37,17 @@ CORE=$BUILD/wasm/kicad/extra/core-harness/kicad-web-core.mjs
 for f in "$ORACLE" "$NATIVE" "$WASM" "$MODULE" "$CORE"; do [ -e "$f" ] || die "missing $f"; done
 
 # name | options | files or folders under qa/data (a folder's files keep their places in it), one per ";"
+# | the nets that its schematic must have, as {net: [pins]}, where that's known (core-harness/test/import-nets.mjs)
+# | "differs" where the source's own schematic and board aren't quite the same design
 projects=(
   'altium|{}|pcbnew/plugins/altium/eDP_adapter_dvt1_source'
   'altium-folder|{}|eeschema/plugins/altium/issue22943'
   'eagle|{}|eeschema/io/eagle/eagle-import-testfile.sch;eeschema/io/eagle/eagle-import-testfile.brd'
   'eagle-spaces|{}|pcbnew/plugins/eagle/Adafruit-AHT20-PCB'
-  # (its designators aren't complete, so this only opens; z80_board there loses connections: ISSUES.md)
-  'diptrace|{}|eeschema/plugins/diptrace/re-arm_pub.dch;pcbnew/plugins/diptrace/re-arm_pub.dip'
+  # (the designators of the first aren't complete, so its board isn't checked against its schematic)
+  'diptrace|{}|eeschema/plugins/diptrace/re-arm_pub.dch;pcbnew/plugins/diptrace/re-arm_pub.dip|eeschema/plugins/diptrace/re-arm_pub.nets.json'
+  'diptrace-old|{}|eeschema/plugins/diptrace/pppp.dch|eeschema/plugins/diptrace/pppp.nets.json'
+  'diptrace-sheets|{}|eeschema/plugins/diptrace/z80_board.dch;pcbnew/plugins/diptrace/z80_board.dip|eeschema/plugins/diptrace/z80_board.nets.json|differs'
   'easyedapro|{"choice":"0"}|pcbnew/plugins/easyedapro/ProProject_Yuzuki Chameleon_2023-09-02.epro'
   'easyedapro-v3|{"choice":"0"}|pcbnew/plugins/easyedapro/ProProject_LS2K0300Core_2025-11-14.epro2'
   'geda|{}|eeschema/io/geda/hierarchy_test.sch;eeschema/io/geda/hierarchy_sub.sch'
@@ -202,7 +206,7 @@ done
 
 printf 'project\tnative\twasm\tmodule\tnative=wasm=module\topens\tsheets\tsymbols\n' >"$C/projects.tsv"
 for project in "${projects[@]}"; do
-  IFS='|' read -r label options paths <<<"$project"
+  IFS='|' read -r label options paths nets differs <<<"$project"
   d=$C/projects/$label
   mkdir -p "$d/in" "$d/native" "$d/wasm" "$d/module"
   log "convert the $label project"
@@ -238,8 +242,11 @@ for project in "${projects[@]}"; do
   stem=$(basename "$(find "$d/module" -maxdepth 1 -name '*.kicad_pro')" .kicad_pro)
   # (a board alone has no schematic to check it against)
   [ ! -e "$d/module/$stem.kicad_sch" ] ||
-    in_image emsdk node "$ROOT/core-harness/test/import-check.mjs" "$CORE" "$d/module" "$stem" \
+    in_image emsdk node "$ROOT/core-harness/test/import-check.mjs" "$CORE" "$d/module" "$stem" $differs \
       >"$d/check.json" 2>"$d/check.log" || opens=NO
+  [ -z "$nets" ] ||
+    in_image emsdk node "$ROOT/core-harness/test/import-nets.mjs" "$CORE" "$d/module" "$stem" \
+      "$BUILD/src/kicad/qa/data/$nets" >"$d/nets.log" 2>&1 || opens=NETS
   counts=$(python3 -I -c '
 import json, sys
 try:

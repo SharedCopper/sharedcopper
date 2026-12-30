@@ -1,0 +1,2121 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Wed, 30 Dec 2026 10:19:00 -0800
+Subject: [PATCH] eeschema: a DipTrace schematic keeps its connections
+
+DipTrace lists the pins of every net, and most of the schematic follows from
+that list, but the import went by the drawing:
+
+- Pins joined by the net's name alone, which DipTrace keeps as wires on no
+  sheet, stayed apart. Each separate piece of a net now gets a label.
+- The way a pin points was a guess from its place. The file says it. Parts of
+  one name whose pins differ get symbols of their own.
+- The reading of the nets stopped at the first gap in their numbers, which a
+  deleted net leaves: every net after it was lost.
+- A part was put on another sheet when a wire there ended where its pin is.
+- The model and datasheet lines of a part were misread, and it had no pins.
+- Files from before the switch to UTF-16 strings (format 34) had no pins and no
+  wires: from format 24 or so on they are laid out as later ones are.
+- Wires that stop just short of their pin go on to it, and wires of one net
+  that cross at a corner of both get their junction.
+
+The symbols of ports are power symbols with a "#" reference, so that they
+aren't parts of the board. A drawing without a page record, or larger than
+its page, gets a page that it fits.
+
+Assisted-by: Claude Code
+---
+ .../sch_io/diptrace/diptrace_sch_parser.cpp   | 1069 +++++++++++++----
+ .../sch_io/diptrace/diptrace_sch_parser.h     |   81 ++
+ qa/data/eeschema/plugins/diptrace/README.md   |    2 +
+ .../plugins/diptrace/power_supply.nets.json   |   14 +
+ .../eeschema/plugins/diptrace/pppp.nets.json  |    7 +
+ .../plugins/diptrace/re-arm_pub.nets.json     |  115 ++
+ .../plugins/diptrace/z80_board.nets.json      |  101 ++
+ .../diptrace/test_diptrace_sch_import.cpp     |  110 +-
+ 8 files changed, 1283 insertions(+), 216 deletions(-)
+ create mode 100644 qa/data/eeschema/plugins/diptrace/power_supply.nets.json
+ create mode 100644 qa/data/eeschema/plugins/diptrace/pppp.nets.json
+ create mode 100644 qa/data/eeschema/plugins/diptrace/re-arm_pub.nets.json
+ create mode 100644 qa/data/eeschema/plugins/diptrace/z80_board.nets.json
+
+diff --git a/eeschema/sch_io/diptrace/diptrace_sch_parser.cpp b/eeschema/sch_io/diptrace/diptrace_sch_parser.cpp
+index f40579f944496409407e822e848f6a8139c19f23..7214e38d557204c4b5fc0a94790ebde9de8d893d 100644
+--- a/eeschema/sch_io/diptrace/diptrace_sch_parser.cpp
++++ b/eeschema/sch_io/diptrace/diptrace_sch_parser.cpp
+@@ -27,6 +27,7 @@
+ #include <deque>
+ #include <limits>
+ #include <memory>
++#include <numeric>
+ #include <optional>
+ #include <set>
+ 
+@@ -34,6 +35,7 @@
+ #include <wx/log.h>
+ 
+ #include <base_units.h>
++#include <geometry/seg.h>
+ #include <lib_id.h>
+ #include <lib_symbol.h>
+ #include <page_info.h>
+@@ -189,13 +191,78 @@ void SCH_PARSER::findPageGeometry()
+ 
+ VECTOR2I SCH_PARSER::applyPageOffset( const VECTOR2I& aPos ) const
+ {
+-    if( !m_page.found )
+-        return aPos;
+-
+     return aPos + m_pageOffset;
+ }
+ 
+ 
++void SCH_PARSER::fitPage()
++{
++    BOX2I drawing;
++    bool  any = false;
++
++    auto add = [&]( const VECTOR2I& aPoint )
++    {
++        if( any )
++            drawing.Merge( aPoint );
++        else
++            drawing = BOX2I( aPoint, VECTOR2I( 0, 0 ) );
++
++        any = true;
++    };
++
++    for( const DCH_COMPONENT& comp : m_components )
++    {
++        VECTOR2I center( toKiCadCoordX( comp.bboxX1 ), toKiCadCoordY( comp.bboxY1 ) );
++        VECTOR2I half( toKiCadSize( comp.bboxX2 ) / 2, toKiCadSize( comp.bboxY2 ) / 2 );
++        add( center - half );
++        add( center + half );
++    }
++
++    for( const DCH_WIRE& wire : m_wires )
++    {
++        for( const VECTOR2I& pt : wire.points )
++            add( pt );
++    }
++
++    if( !any )
++        return;
++
++    // The page of the file, where what was found is that: the drawing is on it
++    if( m_page.found )
++    {
++        BOX2I page( VECTOR2I( 0, 0 ),
++                    VECTOR2I( schIUScale.mmToIU( m_page.widthMM ), schIUScale.mmToIU( m_page.heightMM ) ) );
++        BOX2I placed( drawing );
++        placed.Move( m_pageOffset );
++
++        if( page.Contains( placed ) )
++            return;
++
++        m_page.found = false;
++    }
++
++    // With room for the frame and what's written beside the parts
++    const int margin = schIUScale.mmToIU( 20 );
++    VECTOR2I  size;
++
++    for( PAGE_SIZE_TYPE type : { PAGE_SIZE_TYPE::A4, PAGE_SIZE_TYPE::A3, PAGE_SIZE_TYPE::A2, PAGE_SIZE_TYPE::A1,
++                                 PAGE_SIZE_TYPE::A0 } )
++    {
++        PAGE_INFO page( type );
++        size = VECTOR2I( schIUScale.mmToIU( page.GetWidthMM() ), schIUScale.mmToIU( page.GetHeightMM() ) );
++        m_page.fallback = type;
++
++        if( drawing.GetWidth() + 2 * margin <= size.x && drawing.GetHeight() + 2 * margin <= size.y )
++            break;
++    }
++
++    // What was on the 50 mil grid stays on it
++    const int grid = schIUScale.MilsToIU( 50 );
++    VECTOR2I  offset = size / 2 - drawing.Centre();
++    m_pageOffset = VECTOR2I( KiROUND( double( offset.x ) / grid ) * grid, KiROUND( double( offset.y ) / grid ) * grid );
++}
++
++
+ wxString SCH_PARSER::getLibName() const
+ {
+     wxString libName = m_schematic->Project().GetProjectName();
+@@ -270,6 +337,8 @@ void SCH_PARSER::Parse()
+         parseWireSection();
+         parseSheetShapes();
+         findPageGeometry();
++
++        fitPage();
+     }
+     catch( const IO_ERROR& )
+     {
+@@ -888,7 +957,53 @@ void SCH_PARSER::parseOneComponent( size_t aCompEnd, bool aUseCompEnd )
+     int      numPins = 0;
+     bool     simpleModernTail = false;
+ 
+-    if( m_version < V31_CUTOVER )
++    // What nearly every part has here: the lines of its SPICE model (as many as tailB says, and
++    // the first is in tailStrA already), that model's template, the datasheet's link, two flags
++    // and the pin count. A part without a model has only an empty template, in tailStrA.
++    auto readDatasheetAndPins = [&]() -> bool
++    {
++        const uint8_t* data = m_reader.GetData();
++        size_t         start = m_reader.GetOffset();
++
++        try
++        {
++            for( int i = 0; i < tailB && i < 1000; i++ )
++                m_reader.ReadString();
++
++            wxString link = m_reader.ReadString();
++            size_t   at = m_reader.GetOffset();
++
++            if( at + 6 <= componentCeiling && data[at] <= 1 && data[at + 1] <= 1 && data[at + 5] <= 1 )
++            {
++                m_reader.Skip( 2 );
++                int count = m_reader.ReadInt3();
++
++                if( count >= 0 && count <= 500 )
++                {
++                    extraTail = link;
++                    numPins = count;
++                    pinHdrByte = m_reader.ReadByte();
++                    return true;
++                }
++            }
++        }
++        catch( const IO_ERROR& )
++        {
++            // (Not strings, so not this)
++        }
++
++        m_reader.SetOffset( start );
++        return false;
++    };
++
++    // (Files from just before the cutover have it too, with their strings as they are)
++    m_fullPinHeaders = m_version >= V31_CUTOVER || ( m_version >= 24 && readDatasheetAndPins() );
++
++    if( m_version < V31_CUTOVER && m_fullPinHeaders )
++    {
++        comp.datasheet = extraTail;
++    }
++    else if( m_version < V31_CUTOVER )
+     {
+         // The legacy pre-pin metadata tuple precedes the pin count, but its layout
+         // shifted across early format revisions. v22 packs two single meta bytes then
+@@ -1019,7 +1134,8 @@ void SCH_PARSER::parseOneComponent( size_t aCompEnd, bool aUseCompEnd )
+         bool usedTaillessFallback = false;
+         bool canonicalPinSeparatorFallback = false;
+         bool readCanonicalPins =
+-                readModernExtraAndPins( extraTail, numPins, pinHdrByte, canonicalPinSeparatorFallback );
++                readDatasheetAndPins()
++                || readModernExtraAndPins( extraTail, numPins, pinHdrByte, canonicalPinSeparatorFallback );
+         usedPinSeparatorFallback = canonicalPinSeparatorFallback;
+ 
+         if( !readCanonicalPins || ( numPins < 0 || numPins > 500 ) )
+@@ -1458,7 +1574,7 @@ void SCH_PARSER::parsePin( int aPinIndex, DCH_COMPONENT& aComp )
+             pin.headerC = m_reader.ReadInt3();
+             pin.typeCode = m_reader.ReadInt3();
+         }
+-        else if( m_version < V31_CUTOVER )
++        else if( !m_fullPinHeaders )
+         {
+             // Legacy v1/v2 schematic files use a shorter first-pin preamble.
+             // Reading 4 int3 fields here misaligns all subsequent pin fields.
+@@ -1471,8 +1587,16 @@ void SCH_PARSER::parsePin( int aPinIndex, DCH_COMPONENT& aComp )
+             pin.headerB = m_reader.ReadInt3();
+             pin.headerC = m_reader.ReadInt3();
+             pin.typeCode = m_reader.ReadInt3();
++            pin.direction = pin.headerB;
+         }
+     }
++    else if( !aComp.pins.empty() )
++    {
++        pin.direction = aComp.pins.back().nextDirection;
++    }
++
++    if( pin.direction < 0 || pin.direction > 3 )
++        pin.direction = -1;
+ 
+     pin.x = m_reader.ReadInt4();
+     pin.y = m_reader.ReadInt4();
+@@ -1520,10 +1644,15 @@ void SCH_PARSER::parsePin( int aPinIndex, DCH_COMPONENT& aComp )
+     pin.stubDy = m_reader.ReadInt4();
+ 
+     pin.tailByte = m_reader.ReadByte();
++
++    // The next pin's header, or what follows the last pin
+     m_reader.ReadInt3();
++    int nextDirection = m_reader.ReadInt3();
+     m_reader.ReadInt3();
+     m_reader.ReadInt3();
+-    m_reader.ReadInt3();
++
++    if( m_fullPinHeaders )
++        pin.nextDirection = nextDirection;
+ 
+     aComp.pins.push_back( pin );
+ }
+@@ -2493,6 +2622,33 @@ wxString SCH_PARSER::componentSymbolName( const DCH_COMPONENT& aComp ) const
+ }
+ 
+ 
++wxString SCH_PARSER::componentSymbolName( const DCH_COMPONENT& aComp, int aUnit )
++{
++    wxString         base = componentSymbolName( aComp );
++    std::vector<int> looks;
++
++    for( const DCH_PIN& pin : aComp.pins )
++    {
++        VECTOR2I at = pinConnection( aComp, pin );
++        looks.insert( looks.end(), { at.x, at.y, pin.length, pinOrientation( aComp, pin ) } );
++    }
++
++    // A multi-part component's symbol has its reference for a name, and each unit has its own place
++    // in it.
++    if( aComp.isMultiPart )
++        return base;
++
++    for( int i = 1;; i++ )
++    {
++        wxString name = i > 1 ? wxString::Format( wxT( "%s_%d" ), base, i ) : base;
++        auto [it, added] = m_symbolLooks.try_emplace( { name, aUnit }, looks );
++
++        if( added || it->second == looks )
++            return name;
++    }
++}
++
++
+ static bool libSymbolHasUnit( const LIB_SYMBOL* aLibSymbol, int aUnit )
+ {
+     for( const SCH_ITEM& drawItem : aLibSymbol->GetDrawItems() )
+@@ -2561,12 +2717,104 @@ static std::vector<DCH_SHAPE> standardThtLedShapes()
+ }
+ 
+ 
++int SCH_PARSER::pinOrientation( const DCH_COMPONENT& aComp, const DCH_PIN& aPin )
++{
++    // The offset only tells a pin on the body's edge from the others: a power port's pin is at the
++    // center, and an asymmetric body has pins that are farther up than sideways. Where the file says
++    // which way the pin points, that's how it is.
++    switch( aPin.direction )
++    {
++    case 0: return 0; // points left -> PIN_RIGHT, body to the right
++    case 1: return 3; // points up -> PIN_DOWN
++    case 2: return 2; // points right -> PIN_LEFT
++    case 3: return 1; // points down -> PIN_UP
++    default: break;
++    }
++
++    // The header bbox third and fourth values are the body width and height; halving them gives the
++    // edge distances the pin offset is measured against.
++    return pinOrientationFromOffset( toKiCadCoordX( aPin.x ), toKiCadCoordY( aPin.y ),
++                                     toKiCadSize( aComp.bboxX2 ) / 2, toKiCadSize( aComp.bboxY2 ) / 2 );
++}
++
++
++bool SCH_PARSER::isPort( const DCH_COMPONENT& aComp )
++{
++    return aComp.refdes.StartsWith( wxT( "NetPort" ) );
++}
++
++
++VECTOR2I SCH_PARSER::placement( const DCH_COMPONENT& aComp )
++{
++    VECTOR2I           center( toKiCadCoordX( aComp.bboxX1 ), toKiCadCoordY( aComp.bboxY1 ) );
++    std::map<int, int> offX, offY;
++
++    for( const DCH_PIN& pin : aComp.pins )
++    {
++        int x = aComp.bboxX1 + pin.x;
++        int y = aComp.bboxY1 + pin.y;
++
++        switch( pinOrientation( aComp, pin ) )
++        {
++        case 0: x -= std::abs( pin.length ); break;
++        case 1: y += std::abs( pin.length ); break;
++        case 2: x += std::abs( pin.length ); break;
++        case 3: y -= std::abs( pin.length ); break;
++        }
++
++        VECTOR2I miss = VECTOR2I( toKiCadCoordX( x ), toKiCadCoordY( y ) ) - center - pinConnection( aComp, pin );
++        offX[miss.x]++;
++        offY[miss.y]++;
++    }
++
++    auto most = []( const std::map<int, int>& aCounts )
++    {
++        auto it = std::max_element( aCounts.begin(), aCounts.end(),
++                                    []( const auto& a, const auto& b ) { return a.second < b.second; } );
++        return it == aCounts.end() ? 0 : it->first;
++    };
++
++    return center + VECTOR2I( most( offX ), most( offY ) );
++}
++
++
++VECTOR2I SCH_PARSER::pinConnection( const DCH_COMPONENT& aComp, const DCH_PIN& aPin )
++{
++    // The stored coordinate is the pin's body-edge anchor relative to the symbol center; the pin
++    // extends outward from there by its length to the connection point where wires attach.
++    VECTOR2I connection( toKiCadCoordX( aPin.x ), toKiCadCoordY( aPin.y ) );
++    int      len = toKiCadSize( aPin.length );
++
++    switch( pinOrientation( aComp, aPin ) )
++    {
++    case 0: connection.x -= len; break; // PIN_RIGHT: body right, connection left of anchor
++    case 2: connection.x += len; break; // PIN_LEFT: body left, connection right of anchor
++    case 1: connection.y += len; break; // PIN_UP: body up (Y-), connection below anchor
++    case 3: connection.y -= len; break; // PIN_DOWN: body down (Y+), connection above anchor
++    }
++
++    return connection;
++}
++
++
++std::vector<VECTOR2I> SCH_PARSER::pinConnections( const DCH_COMPONENT& aComp ) const
++{
++    VECTOR2I              center = applyPageOffset( placement( aComp ) );
++    std::vector<VECTOR2I> points;
++
++    for( const DCH_PIN& pin : aComp.pins )
++        points.push_back( center + pinConnection( aComp, pin ) );
++
++    return points;
++}
++
++
+ void SCH_PARSER::populateLibSymbolUnit( LIB_SYMBOL* aLibSymbol, const DCH_COMPONENT& aComp, int aUnit )
+ {
+     if( !aLibSymbol || libSymbolHasUnit( aLibSymbol, aUnit ) )
+         return;
+ 
+-    bool isPower = aComp.refdes.StartsWith( wxT( "NetPort" ) );
++    bool isPower = isPort( aComp );
+ 
+     for( const DCH_PIN& dchPin : aComp.pins )
+     {
+@@ -2575,31 +2823,12 @@ void SCH_PARSER::populateLibSymbolUnit( LIB_SYMBOL* aLibSymbol, const DCH_COMPON
+         pin->SetName( dchPin.name.IsEmpty() ? wxString( wxT( "~" ) ) : dchPin.name );
+         pin->SetNumber( dchPin.number.IsEmpty() ? wxString( wxT( "1" ) ) : dchPin.number );
+ 
+-        // The stored coordinate is the pin's body-edge anchor relative to the symbol center; the
+-        // pin extends outward from there by its length to the connection point where wires attach.
+-        VECTOR2I anchor( toKiCadCoordX( dchPin.x ), toKiCadCoordY( dchPin.y ) );
+-        int      len = toKiCadSize( dchPin.length );
++        int orient = pinOrientation( aComp, dchPin );
+ 
+-        // The header bbox third and fourth values are the body width and height; halving them gives
+-        // the edge distances the pin offset is measured against.
+-        int halfW = toKiCadSize( aComp.bboxX2 ) / 2;
+-        int halfH = toKiCadSize( aComp.bboxY2 ) / 2;
+-        int orient = pinOrientationFromOffset( anchor.x, anchor.y, halfW, halfH );
+-
+-        // Move the anchor outward by the length to the KiCad connection point (m_position). The
+-        // orientation then puts the body root back at the anchor.
+-        VECTOR2I connection = anchor;
+-
+-        switch( orient )
+-        {
+-        case 0: connection.x -= len; break; // PIN_RIGHT: body right, connection left of anchor
+-        case 2: connection.x += len; break; // PIN_LEFT: body left, connection right of anchor
+-        case 1: connection.y += len; break; // PIN_UP: body up (Y-), connection below anchor
+-        case 3: connection.y -= len; break; // PIN_DOWN: body down (Y+), connection above anchor
+-        }
+-
+-        pin->SetPosition( connection );
+-        pin->SetLength( len );
++        // KiCad's position is the connection point; the orientation puts the body root back at the
++        // stored anchor.
++        pin->SetPosition( pinConnection( aComp, dchPin ) );
++        pin->SetLength( toKiCadSize( dchPin.length ) );
+ 
+         switch( orient )
+         {
+@@ -2748,7 +2977,7 @@ void SCH_PARSER::populateLibSymbolUnit( LIB_SYMBOL* aLibSymbol, const DCH_COMPON
+ 
+ LIB_SYMBOL* SCH_PARSER::getOrCreateLibSymbol( const DCH_COMPONENT& aComp, int aUnit )
+ {
+-    wxString symName = componentSymbolName( aComp );
++    wxString symName = componentSymbolName( aComp, aUnit );
+ 
+     auto it = m_libSymbols.find( symName );
+ 
+@@ -2769,10 +2998,13 @@ LIB_SYMBOL* SCH_PARSER::getOrCreateLibSymbol( const DCH_COMPONENT& aComp, int aU
+     if( !aComp.patternName.IsEmpty() )
+         libSymbol->GetFootprintField().SetText( aComp.patternName );
+ 
+-    bool isPower = aComp.refdes.StartsWith( wxT( "NetPort" ) );
++    bool isPower = isPort( aComp );
+ 
+     if( isPower )
++    {
+         libSymbol->SetGlobalPower();
++        libSymbol->SetShowPinNumbers( false );
++    }
+ 
+     // DipTrace stores pin name visibility as a per-pin flag (the second flag byte after the pin
+     // name and number). It is uniform across a component's pins in practice, so drive the symbol's
+@@ -2812,14 +3044,15 @@ void SCH_PARSER::buildWirePointSheets()
+         // object2 at the last); record them with the sheet for exact part-id recovery.
+         if( wire.points.size() >= 2 )
+         {
+-            if( wire.object1 >= 0 )
++            // (Another number than -1 for the bus: that end is at a wire or a bus, not at a part)
++            if( wire.object1 >= 0 && wire.bus1 == -1 )
+             {
+                 VECTOR2I a = applyPageOffset( wire.points.front() );
+                 m_pointPartSheets[{ a.x, a.y }].emplace_back( wire.object1, sheetIdx );
+                 partSheetVotes[wire.object1][sheetIdx]++;
+             }
+ 
+-            if( wire.object2 >= 0 )
++            if( wire.object2 >= 0 && wire.bus2 == -1 )
+             {
+                 VECTOR2I b = applyPageOffset( wire.points.back() );
+                 m_pointPartSheets[{ b.x, b.y }].emplace_back( wire.object2, sheetIdx );
+@@ -3023,6 +3256,26 @@ int SCH_PARSER::sheetForComponentPins( const std::vector<VECTOR2I>& aConnectionP
+ }
+ 
+ 
++int SCH_PARSER::sheetForPart( const DCH_COMPONENT& aComp )
++{
++    auto offsetIt = m_offsetToPartId.find( aComp.fileOffset );
++
++    if( offsetIt == m_offsetToPartId.end() || m_partIdSheet.empty() )
++        return sheetForComponentPins( pinConnections( aComp ) );
++
++    for( int d = 0; d <= 12; d++ )
++    {
++        for( int candidate : { offsetIt->second - d, offsetIt->second + d } )
++        {
++            if( auto sheetIt = m_partIdSheet.find( candidate ); sheetIt != m_partIdSheet.end() )
++                return sheetIt->second;
++        }
++    }
++
++    return sheetForComponentPins( pinConnections( aComp ) );
++}
++
++
+ int SCH_PARSER::sheetForPositions( const std::vector<VECTOR2I>& aPositions, int aFallback ) const
+ {
+     std::map<int, int> votes;
+@@ -3108,13 +3361,13 @@ void SCH_PARSER::createSymbolInstance( const DCH_COMPONENT& aComp, SCH_SCREEN* a
+     if( !libSym )
+         return;
+ 
+-    wxString symName = componentSymbolName( aComp );
++    wxString symName = componentSymbolName( aComp, unit );
+ 
+     LIB_ID libId( getLibName(), symName );
+ 
+     // The header bbox is [centerX, centerY, width, height]; the first pair is the placement point.
+     // Offset by the page half-size so the origin-centered DipTrace placement lands on the page.
+-    VECTOR2I pos = applyPageOffset( VECTOR2I( toKiCadCoordX( aComp.bboxX1 ), toKiCadCoordY( aComp.bboxY1 ) ) );
++    VECTOR2I pos = applyPageOffset( placement( aComp ) );
+ 
+     SCH_SYMBOL* symbol = new SCH_SYMBOL( *libSym, libId, &m_schematic->CurrentSheet(), unit, 0, pos );
+ 
+@@ -3126,6 +3379,16 @@ void SCH_PARSER::createSymbolInstance( const DCH_COMPONENT& aComp, SCH_SCREEN* a
+     {
+         SCH_FIELD* refField = symbol->GetField( FIELD_T::REFERENCE );
+ 
++        // KiCad takes a symbol for a part of the board unless its reference starts with "#", and
++        // doesn't show such a reference.
++        if( isPort( aComp ) )
++        {
++            refdes = wxT( "#" ) + refdes;
++
++            if( refField )
++                refField->SetVisible( false );
++        }
++
+         if( refField )
+             refField->SetText( refdes );
+ 
+@@ -3146,7 +3409,7 @@ void SCH_PARSER::createSymbolInstance( const DCH_COMPONENT& aComp, SCH_SCREEN* a
+     if( !aComp.patternName.IsEmpty() )
+         symbol->SetFootprintFieldText( aComp.patternName );
+ 
+-    if( aComp.refdes.StartsWith( wxT( "NetPort" ) ) && !aComp.compName.IsEmpty() )
++    if( isPort( aComp ) && !aComp.compName.IsEmpty() )
+     {
+         SCH_FIELD* valField = symbol->GetField( FIELD_T::VALUE );
+ 
+@@ -3157,7 +3420,7 @@ void SCH_PARSER::createSymbolInstance( const DCH_COMPONENT& aComp, SCH_SCREEN* a
+     // Import the remaining part data DipTrace stores per placement. These are metadata DipTrace
+     // keeps hidden ("Common"), so they are added invisibly and surface in the symbol properties
+     // rather than cluttering the canvas. Net-port pseudo-symbols carry none of this.
+-    if( !aComp.refdes.StartsWith( wxT( "NetPort" ) ) )
++    if( !isPort( aComp ) )
+     {
+         if( !aComp.datasheet.IsEmpty() )
+         {
+@@ -3264,7 +3527,12 @@ void SCH_PARSER::createSymbolInstance( const DCH_COMPONENT& aComp, SCH_SCREEN* a
+         VECTOR2I refOffset;
+         VECTOR2I valueOffset;
+ 
+-        if( bodyBox.GetHeight() > bodyBox.GetWidth() )
++        // Beside the body only where no pin is there
++        bool beside = bodyBox.GetHeight() > bodyBox.GetWidth()
++                      && std::none_of( aComp.pins.begin(), aComp.pins.end(),
++                                       [&]( const DCH_PIN& pin ) { return pinOrientation( aComp, pin ) % 2 == 0; } );
++
++        if( beside )
+         {
+             refOffset = VECTOR2I( bodyBox.GetLeft() - margin, 0 );
+             valueOffset = VECTOR2I( bodyBox.GetRight() + margin, 0 );
+@@ -3275,11 +3543,15 @@ void SCH_PARSER::createSymbolInstance( const DCH_COMPONENT& aComp, SCH_SCREEN* a
+             valueOffset = VECTOR2I( 0, bodyBox.GetBottom() + margin );
+         }
+ 
++        // A supply's name goes where its wire doesn't
++        if( isPort( aComp ) && !aComp.pins.empty() && pinOrientation( aComp, aComp.pins.front() ) == 1 )
++            std::swap( refOffset, valueOffset );
++
+         if( SCH_FIELD* refField = symbol->GetField( FIELD_T::REFERENCE ) )
+         {
+             refField->SetPosition( pos + refOffset );
+ 
+-            if( bodyBox.GetHeight() > bodyBox.GetWidth() )
++            if( beside )
+                 refField->SetHorizJustify( GR_TEXT_H_ALIGN_RIGHT );
+         }
+ 
+@@ -3287,7 +3559,7 @@ void SCH_PARSER::createSymbolInstance( const DCH_COMPONENT& aComp, SCH_SCREEN* a
+         {
+             valField->SetPosition( pos + valueOffset );
+ 
+-            if( bodyBox.GetHeight() > bodyBox.GetWidth() )
++            if( beside )
+                 valField->SetHorizJustify( GR_TEXT_H_ALIGN_LEFT );
+         }
+     }
+@@ -3313,68 +3585,15 @@ void SCH_PARSER::createSymbolInstance( const DCH_COMPONENT& aComp, SCH_SCREEN* a
+ 
+     // DipTrace .dch stores no decodable per-component sheet field (verified across the whole record
+     // against the .dchxml truth), so the sheet is recovered from the wire connectivity, which is the
+-    // source DipTrace itself relies on. Every wire endpoint carries its part id and sheet, so once the
+-    // full wire walk runs nearly every part is covered. The header bbox is [centerX, centerY, width,
+-    // height]; each pin's connection point (where a wire ends) is the pin coordinate offset from that
+-    // center, extended outward by the pin length along its dominant axis. Matching those connection
+-    // points against the decoded wire geometry yields the owning sheet without needing the component
+-    // rotation (which is not parsed). Falls back to the supplied screen when no pin coincides with a
+-    // wire.
+-    // Match connection points against the wire geometry, which is offset the same way, so use the
+-    // offset center here too.
+-    VECTOR2I center = applyPageOffset( VECTOR2I( toKiCadCoordX( aComp.bboxX1 ), toKiCadCoordY( aComp.bboxY1 ) ) );
+-    std::vector<VECTOR2I> connectionPoints;
+-
+-    for( const DCH_PIN& dchPin : aComp.pins )
+-    {
+-        VECTOR2I off( toKiCadCoordX( dchPin.x ), toKiCadCoordY( dchPin.y ) );
+-        int      len = toKiCadSize( dchPin.length );
+-        VECTOR2I dir( 0, 0 );
+-
+-        if( std::abs( off.x ) >= std::abs( off.y ) )
+-            dir.x = ( off.x >= 0 ) ? 1 : -1;
+-        else
+-            dir.y = ( off.y >= 0 ) ? 1 : -1;
+-
+-        connectionPoints.emplace_back( center.x + off.x + dir.x * len, center.y + off.y + dir.y * len );
+-    }
+-
+-    // Primary: match the pin connection points against the wire geometry (precise per-sheet). When
+-    // the heuristic parser mis-read the pins so nothing matches, fall back to the component's file
+-    // position, which gives its DipTrace part id, and the wire connectivity gives that part's sheet
+-    // exactly regardless of the bad pin data.
+-    int votedSheet = sheetForComponentPins( connectionPoints );
+-
+-    if( votedSheet < 0 )
+-    {
+-        auto offsetIt = m_offsetToPartId.find( aComp.fileOffset );
+-
+-        if( offsetIt != m_offsetToPartId.end() )
+-        {
+-            int partId = offsetIt->second;
+-
+-            // The part itself may have no wire (e.g. an unconnected unit of a multi-unit part), so
+-            // search the nearest part ids too: components on a sheet have consecutive part ids, so a
+-            // neighbour's sheet is the right one.
+-            for( int d = 0; d <= 12 && votedSheet < 0; d++ )
+-            {
+-                for( int candidate : { partId - d, partId + d } )
+-                {
+-                    auto sheetIt = m_partIdSheet.find( candidate );
+-
+-                    if( sheetIt != m_partIdSheet.end() )
+-                    {
+-                        votedSheet = sheetIt->second;
+-                        break;
+-                    }
+-                }
+-            }
+-        }
+-    }
++    // source DipTrace itself relies on.
++    int votedSheet = sheetForPart( aComp );
+ 
+     SCH_SCREEN* screen = ( votedSheet >= 0 ) ? getOrCreateSheet( votedSheet ) : aFallbackScreen;
+ 
+     screen->Append( symbol );
++
++    if( auto it = m_offsetToPartId.find( aComp.fileOffset ); it != m_offsetToPartId.end() )
++        m_placedParts[it->second] = { screen, &aComp, symbol, nullptr };
+ }
+ 
+ 
+@@ -3397,71 +3616,27 @@ void SCH_PARSER::createNetPortLabels()
+         // consumer can tell which nets carry an explicit, labelled port object.
+         m_netPortNames.insert( comp.compName );
+ 
+-        VECTOR2I pos = applyPageOffset( VECTOR2I( toKiCadCoordX( comp.bboxX1 ), toKiCadCoordY( comp.bboxY1 ) ) );
++        VECTOR2I pos = applyPageOffset( placement( comp ) );
+ 
+-        // Resolve the port's sheet from its single pin connection point against the wire geometry,
+-        // falling back to its file-order part id and that part's wire-derived sheet (same recovery
+-        // the symbols use), since DipTrace stores no per-component sheet field.
+-        std::vector<VECTOR2I> connectionPoints;
++        std::vector<VECTOR2I> connectionPoints = pinConnections( comp );
+         VECTOR2I              firstPinDir( 0, 0 );
+-        bool                  havePin = false;
++        bool                  havePin = !comp.pins.empty();
+ 
+-        for( const DCH_PIN& dchPin : comp.pins )
++        if( havePin )
+         {
+-            VECTOR2I off( toKiCadCoordX( dchPin.x ), toKiCadCoordY( dchPin.y ) );
+-            int      len = toKiCadSize( dchPin.length );
+-            VECTOR2I dir( 0, 0 );
+-
+-            if( std::abs( off.x ) >= std::abs( off.y ) )
+-                dir.x = ( off.x >= 0 ) ? 1 : -1;
+-            else
+-                dir.y = ( off.y >= 0 ) ? 1 : -1;
+-
+-            connectionPoints.emplace_back( pos.x + off.x + dir.x * len, pos.y + off.y + dir.y * len );
+-
+-            if( !havePin )
++            switch( pinOrientation( comp, comp.pins.front() ) )
+             {
+-                firstPinDir = dir;
+-                havePin = true;
++            case 0: firstPinDir.x = -1; break;
++            case 1: firstPinDir.y = 1; break;
++            case 2: firstPinDir.x = 1; break;
++            case 3: firstPinDir.y = -1; break;
+             }
+         }
+ 
+-        // Resolve the port's sheet from its pin connection point matched against the decoded wire
+-        // geometry. Plain position voting ties when the same coordinate carries wires on more than
+-        // one sheet (DipTrace centres every sheet on the same origin), which sent one of the four
+-        // GND_ANALOG ports to a coincidental neighbour sheet. The part-aware tally breaks the tie
+-        // toward the sheet whose wire endpoint connects to the port's own object, and still falls
+-        // back to position voting when no endpoint carries a part.
+-        int  votedSheet = sheetForComponentPins( connectionPoints );
++        // DipTrace stores no per-component sheet field: the sheet is found the way the symbols' is
++        int  votedSheet = sheetForPart( comp );
+         auto offsetIt = m_offsetToPartId.find( comp.fileOffset );
+ 
+-        if( votedSheet < 0 && offsetIt != m_offsetToPartId.end() )
+-        {
+-            auto sheetIt = m_partIdSheet.find( offsetIt->second );
+-
+-            if( sheetIt != m_partIdSheet.end() )
+-                votedSheet = sheetIt->second;
+-        }
+-
+-        if( votedSheet < 0 && offsetIt != m_offsetToPartId.end() )
+-        {
+-            int partId = offsetIt->second;
+-
+-            for( int d = 1; d <= 12 && votedSheet < 0; d++ )
+-            {
+-                for( int candidate : { partId - d, partId + d } )
+-                {
+-                    auto sheetIt = m_partIdSheet.find( candidate );
+-
+-                    if( sheetIt != m_partIdSheet.end() )
+-                    {
+-                        votedSheet = sheetIt->second;
+-                        break;
+-                    }
+-                }
+-            }
+-        }
+-
+         // Last resort for a port whose pin geometry matched no wire and whose part id has no
+         // wire-derived sheet (an isolated port): snap to the sheet whose wire geometry is closest
+         // to the port's own placement, so the label still lands on the sheet DipTrace drew it on
+@@ -3493,6 +3668,9 @@ void SCH_PARSER::createNetPortLabels()
+         label->SetSpinStyle( spin );
+         screen->Append( label );
+         m_netPortLabelCount++;
++
++        if( offsetIt != m_offsetToPartId.end() )
++            m_placedParts[offsetIt->second] = { screen, &comp, nullptr, label };
+     }
+ }
+ 
+@@ -3522,26 +3700,30 @@ int SCH_PARSER::sheetForNearestWire( const VECTOR2I& aPos ) const
+ // True if the UTF-16-BE string at aData[aPos] is a plausible net name immediately followed by
+ // the fixed net-record header fields. This discriminates real net names from font blocks,
+ // footprint names, and binary noise inside the net-section preambles.
+-static bool isPlausibleNetName( const uint8_t* aData, size_t aPos, size_t aSectionEnd )
++// Files from before the cutover have it with a 3-byte length and one byte a character (aAscii).
++static bool isPlausibleNetName( const uint8_t* aData, size_t aPos, size_t aSectionEnd, bool aAscii )
+ {
+-    if( aPos + 2 > aSectionEnd )
++    const size_t lengthBytes = aAscii ? 3 : 2;
++    const size_t charBytes = aAscii ? 1 : 2;
++
++    if( aPos + lengthBytes > aSectionEnd )
+         return false;
+ 
+-    int cnt = ( aData[aPos] << 8 ) | aData[aPos + 1];
++    int cnt = aAscii ? ( ( aData[aPos] << 16 ) | ( aData[aPos + 1] << 8 ) | aData[aPos + 2] ) - INT3_BIAS
++                     : ( aData[aPos] << 8 ) | aData[aPos + 1];
+ 
+     if( cnt < 1 || cnt > 64 )
+         return false;
+ 
+-    size_t end = aPos + 2 + static_cast<size_t>( cnt ) * 2;
++    size_t end = aPos + lengthBytes + static_cast<size_t>( cnt ) * charBytes;
+ 
+     if( end + 8 + 3 + 1 + 3 > aSectionEnd )
+         return false;
+ 
+     for( int i = 0; i < cnt; i++ )
+     {
+-        unsigned hi = aData[aPos + 2 + static_cast<size_t>( i ) * 2];
+-        unsigned lo = aData[aPos + 2 + static_cast<size_t>( i ) * 2 + 1];
+-        unsigned ch = ( hi << 8 ) | lo;
++        size_t   at = aPos + lengthBytes + static_cast<size_t>( i ) * charBytes;
++        unsigned ch = aAscii ? aData[at] : ( aData[at] << 8 ) | aData[at + 1];
+ 
+         bool ok = ( ch >= 0x20 && ch < 0x7F )          // ASCII printable
+                   || ( ch >= 0x00A0 && ch <= 0x024F )  // Latin-1 / Latin Extended
+@@ -3579,12 +3761,17 @@ static bool isPlausibleNetName( const uint8_t* aData, size_t aPos, size_t aSecti
+ 
+ void SCH_PARSER::parseWireSection()
+ {
+-    // Accepted wire-net records use a marker lead-in followed by a 2-byte-prefixed
+-    // UTF-16-BE name. Older ASCII-string files keep the net-label-only import from
++    // Wire-net records use a marker lead-in followed by the net's name: a 2-byte-prefixed UTF-16-BE
++    // string, or a 3-byte-prefixed one of single bytes in files from before the cutover. Files from
++    // before format 24 are laid out in another way, and keep the net-label-only import from
+     // parseNetSection().
+-    if( m_version < SCHEMATIC_UTF16_STRING_VERSION )
++    if( m_version < 24 )
+         return;
+ 
++    const bool   ascii = m_version < SCHEMATIC_UTF16_STRING_VERSION;
++    const size_t lengthBytes = ascii ? 3 : 2;
++    const size_t charBytes = ascii ? 1 : 2;
++
+     const uint8_t* data = m_reader.GetData();
+     size_t         fileSize = m_reader.GetFileSize();
+     size_t         sectionEnd = m_tailOffset > 0 ? m_tailOffset : fileSize;
+@@ -3608,48 +3795,50 @@ void SCH_PARSER::parseWireSection()
+     static constexpr uint8_t WIRE_NET_MARKER[] = { 0x0F, 0x42, 0x3F };
+     static constexpr size_t  WIRE_NET_MARKER_LEN = sizeof( WIRE_NET_MARKER );
+ 
+-    auto isExpectedWireNetMarker = [&]( size_t aMarkerOffset, int aExpectedIndex ) -> bool
++    // The net's index when there's the marker of a net record at an offset, or -1. Indexes go up along
++    // the file, but not one by one: a net that was deleted leaves its index out.
++    auto wireNetMarkerIndex = [&]( size_t aMarkerOffset, int aFirstIndex ) -> int
+     {
+         if( aMarkerOffset < 13 || aMarkerOffset + WIRE_NET_MARKER_LEN > sectionEnd )
+-            return false;
++            return -1;
+ 
+         if( memcmp( data + aMarkerOffset, WIRE_NET_MARKER, WIRE_NET_MARKER_LEN ) != 0 )
+-            return false;
++            return -1;
+ 
+         if( data[aMarkerOffset - 13] != 0x01 )
+-            return false;
++            return -1;
+ 
+         int fieldA = rdInt3( aMarkerOffset - 9 );
+         int fieldB = rdInt3( aMarkerOffset - 6 );
+         int netIndex = rdInt3( aMarkerOffset - 3 );
+ 
+-        if( netIndex != aExpectedIndex )
+-            return false;
++        if( netIndex < aFirstIndex || netIndex > 100000 )
++            return -1;
+ 
+         // fieldB is a small signed marker discriminator that is -1 for some nets (e.g. auto-named
+         // "Net N" records). Requiring it to be non-negative rejected the first such net and aborted
+         // the whole sequential walk, dropping every wire after it. Allow -1 so the walk reaches the
+         // later sheets too.
+-        return fieldA >= -1 && fieldA <= 100000 && fieldB >= -1 && fieldB <= 100000;
++        return fieldA >= -1 && fieldA <= 100000 && fieldB >= -1 && fieldB <= 100000 ? netIndex : -1;
+     };
+ 
+     auto decodeWireNetName = [&]( size_t aNameOffset, wxString& aName, size_t& aAfterName, wxString& aError ) -> bool
+     {
+-        if( aNameOffset + 2 > sectionEnd )
++        if( aNameOffset + lengthBytes > sectionEnd )
+         {
+-            aError = wxT( "missing UTF-16 length" );
++            aError = wxT( "missing name length" );
+             return false;
+         }
+ 
+-        int nameLen = ( data[aNameOffset] << 8 ) | data[aNameOffset + 1];
++        int nameLen = ascii ? rdInt3( aNameOffset ) : ( data[aNameOffset] << 8 ) | data[aNameOffset + 1];
+ 
+         if( nameLen < 1 || nameLen > 64 )
+         {
+-            aError = wxString::Format( wxT( "invalid UTF-16 length %d" ), nameLen );
++            aError = wxString::Format( wxT( "invalid name length %d" ), nameLen );
+             return false;
+         }
+ 
+-        aAfterName = aNameOffset + 2 + static_cast<size_t>( nameLen ) * 2;
++        aAfterName = aNameOffset + lengthBytes + static_cast<size_t>( nameLen ) * charBytes;
+ 
+         if( aAfterName + 8 + 3 + 1 + 3 > sectionEnd )
+         {
+@@ -3659,28 +3848,31 @@ void SCH_PARSER::parseWireSection()
+ 
+         for( int i = 0; i < nameLen; i++ )
+         {
+-            unsigned hi = data[aNameOffset + 2 + static_cast<size_t>( i ) * 2];
+-            unsigned lo = data[aNameOffset + 2 + static_cast<size_t>( i ) * 2 + 1];
+-            unsigned ch = ( hi << 8 ) | lo;
++            size_t   at = aNameOffset + lengthBytes + static_cast<size_t>( i ) * charBytes;
++            unsigned ch = ascii ? data[at] : ( data[at] << 8 ) | data[at + 1];
+ 
+             bool valid =
+                     ( ch >= 0x20 && ch < 0x7F ) || ( ch >= 0x00A0 && ch <= 0x024F ) || ( ch >= 0x0400 && ch <= 0x04FF );
+ 
+             if( !valid )
+             {
+-                aError = wxString::Format( wxT( "invalid UTF-16 character 0x%04X" ), ch );
++                aError = wxString::Format( wxT( "invalid character 0x%04X in the name" ), ch );
+                 return false;
+             }
+         }
+ 
+-        wxMBConvUTF16BE conv;
+-        aName = wxString( reinterpret_cast<const char*>( data + aNameOffset + 2 ), conv,
+-                          static_cast<size_t>( nameLen ) * 2 );
++        const char* chars = reinterpret_cast<const char*>( data + aNameOffset + lengthBytes );
++
++        if( ascii )
++            aName = wxString( chars, wxConvISO8859_1, nameLen );
++        else
++            aName = wxString( chars, wxMBConvUTF16BE(), static_cast<size_t>( nameLen ) * 2 );
+ 
+         return true;
+     };
+ 
+-    auto findNextWireNetName = [&]( size_t aSearchStart, size_t aSearchEnd, int aExpectedIndex ) -> size_t
++    // The next net's name, from the index that comes next on; that is set to the one found
++    auto findNextWireNetName = [&]( size_t aSearchStart, size_t aSearchEnd, int& aIndex ) -> size_t
+     {
+         if( aSearchStart >= aSearchEnd )
+             return 0;
+@@ -3690,7 +3882,9 @@ void SCH_PARSER::parseWireSection()
+             if( memcmp( data + marker, WIRE_NET_MARKER, WIRE_NET_MARKER_LEN ) != 0 )
+                 continue;
+ 
+-            if( !isExpectedWireNetMarker( marker, aExpectedIndex ) )
++            int index = wireNetMarkerIndex( marker, aIndex );
++
++            if( index < 0 )
+                 continue;
+ 
+             size_t   nameOffset = marker + WIRE_NET_MARKER_LEN;
+@@ -3700,12 +3894,19 @@ void SCH_PARSER::parseWireSection()
+ 
+             if( !decodeWireNetName( nameOffset, candidateName, afterName, nameError ) )
+             {
++                // With another index than the next one, it can be something else that looks like a marker
++                if( index != aIndex )
++                    continue;
++
+                 THROW_IO_ERRORF( _( "DipTrace import: invalid wire-net name for net index %d at offset 0x%06zX: %s." ),
+-                                 aExpectedIndex, nameOffset, nameError );
++                                 aIndex, nameOffset, nameError );
+             }
+ 
+-            if( isPlausibleNetName( data, nameOffset, sectionEnd ) )
++            if( isPlausibleNetName( data, nameOffset, sectionEnd, ascii ) )
++            {
++                aIndex = index;
+                 return nameOffset;
++            }
+         }
+ 
+         return 0;
+@@ -3752,7 +3953,14 @@ void SCH_PARSER::parseWireSection()
+                              pinCount, netName, pinCountOffset );
+         }
+ 
+-        o += static_cast<size_t>( pinCount ) * 6;
++        DCH_NET net;
++        net.name = netName;
++        net.pins.reserve( pinCount );
++
++        for( int p = 0; p < pinCount; p++, o += 6 )
++            net.pins.emplace_back( rdInt3( o ), rdInt3( o + 3 ) );
++
++        m_netlist.push_back( std::move( net ) );
+ 
+         int    wireCount = rdInt3( o );
+         size_t wireCountOffset = o;
+@@ -3775,6 +3983,7 @@ void SCH_PARSER::parseWireSection()
+             }
+ 
+             DCH_WIRE wire;
++            wire.net = static_cast<int>( m_netlist.size() ) - 1;
+             wire.object1 = rdInt3( o + 0 );
+             wire.object2 = rdInt3( o + 3 );
+             wire.subObject1 = rdInt3( o + 6 );
+@@ -3815,10 +4024,8 @@ void SCH_PARSER::parseWireSection()
+ 
+             if( wire.points.size() >= 2 )
+             {
+-                // Labels are not synthesized per net here. DipTrace shows a label only where an
+-                // explicit net-port object is placed, so labels are emitted from those objects in
+-                // createNetPortLabels(). Auto-named internal nets ("Net 36") own no port object and
+-                // therefore carry no label, matching the source rendering.
++                // Labels are not synthesized here: createNetPortLabels() makes those that DipTrace
++                // shows, and createNetNameLabels() those that a net needs to stay whole.
+                 m_wires.push_back( std::move( wire ) );
+             }
+         }
+@@ -3834,6 +4041,14 @@ void SCH_PARSER::parseWireSection()
+     }
+ 
+     m_wireSectionEnd = lastRecordEnd;
++
++    // DipTrace connects a pin to a net without drawing a wire, and keeps that as a wire on no sheet
++    // (-1), with coordinates that mean nothing. The net's pins say all of it.
++    bool drawn = std::any_of( m_wires.begin(), m_wires.end(),
++                              []( const DCH_WIRE& aWire ) { return aWire.sheetIndex >= 0; } );
++
++    if( drawn )
++        std::erase_if( m_wires, []( const DCH_WIRE& aWire ) { return aWire.sheetIndex < 0; } );
+ }
+ 
+ 
+@@ -4009,6 +4224,82 @@ void SCH_PARSER::createSheetShapes()
+ }
+ 
+ 
++void SCH_PARSER::alignWireEnds()
++{
++    // Farther than that is another reading of the pin, not a wire drawn a little off
++    const int                           reach = schIUScale.MilsToIU( 10 );
++    std::map<int, const DCH_COMPONENT*> parts;
++
++    for( const DCH_COMPONENT& comp : m_components )
++    {
++        if( auto it = m_offsetToPartId.find( comp.fileOffset ); it != m_offsetToPartId.end() )
++            parts[it->second] = &comp;
++    }
++
++    // Everything of a net on a sheet that's at a point goes along with it, as wires tap each other
++    // at their points.
++    auto move = [&]( const DCH_WIRE& aOf, const VECTOR2I& aFrom, const VECTOR2I& aTo )
++    {
++        for( DCH_WIRE& wire : m_wires )
++        {
++            if( wire.net == aOf.net && wire.sheetIndex == aOf.sheetIndex )
++                std::replace( wire.points.begin(), wire.points.end(), aFrom, aTo );
++        }
++    };
++
++    for( DCH_WIRE& wire : m_wires )
++    {
++        for( bool front : { true, false } )
++        {
++            auto it = parts.find( front ? wire.object1 : wire.object2 );
++            int  pin = front ? wire.subObject1 : wire.subObject2;
++
++            // (Another number than -1 there: the end is at a wire)
++            if( ( front ? wire.bus1 : wire.bus2 ) != -1 || it == parts.end() || pin < 0
++                || pin >= static_cast<int>( it->second->pins.size() ) )
++            {
++                continue;
++            }
++
++            const DCH_COMPONENT& comp = *it->second;
++            const VECTOR2I       at = placement( comp ) + pinConnection( comp, comp.pins[pin] );
++            const VECTOR2I       end = front ? wire.points.front() : wire.points.back();
++            const VECTOR2I       miss = at - end;
++
++            if( miss == VECTOR2I( 0, 0 ) || std::abs( miss.x ) > reach || std::abs( miss.y ) > reach )
++                continue;
++
++            // More than rounding: the wire goes on to the pin, square, and stays where it is for what
++            // else is on it
++            if( std::abs( miss.x ) > 3 || std::abs( miss.y ) > 3 )
++            {
++                const VECTOR2I& before = front ? wire.points[1] : wire.points[wire.points.size() - 2];
++                const VECTOR2I  corner = before.y == end.y ? VECTOR2I( at.x, end.y ) : VECTOR2I( end.x, at.y );
++                const auto      where = [&]() { return front ? wire.points.begin() : wire.points.end(); };
++
++                if( corner != end && corner != at )
++                    wire.points.insert( where(), corner );
++
++                wire.points.insert( where(), at );
++                continue;
++            }
++
++            // The corner next to it follows, so that the wire stays straight
++            if( wire.points.size() > 2 )
++            {
++                const VECTOR2I corner = front ? wire.points[1] : wire.points[wire.points.size() - 2];
++                const VECTOR2I moved( corner.x == end.x ? at.x : corner.x, corner.y == end.y ? at.y : corner.y );
++
++                if( moved != corner )
++                    move( wire, corner, moved );
++            }
++
++            move( wire, end, at );
++        }
++    }
++}
++
++
+ void SCH_PARSER::createWires()
+ {
+     for( const DCH_WIRE& wire : m_wires )
+@@ -4039,6 +4330,331 @@ void SCH_PARSER::createWires()
+ }
+ 
+ 
++void SCH_PARSER::createNetNameLabels()
++{
++    // Everything here is in page coordinates, a piece of a net at a time: a wire or a pin.
++    struct PIECE
++    {
++        SCH_SCREEN*           screen = nullptr;
++        std::vector<VECTOR2I> points;              ///< One for a pin
++        int                   pinOrient = 0;       ///< A pin's KiCad orientation code
++        wxString              port;                ///< The name that a pin's power symbol or label gives its net
++    };
++
++    auto onWire = []( const PIECE& aWire, const VECTOR2I& aPoint ) -> bool
++    {
++        for( size_t i = 1; i < aWire.points.size(); i++ )
++        {
++            if( SEG( aWire.points[i - 1], aWire.points[i] ).Contains( aPoint ) )
++                return true;
++        }
++
++        return false;
++    };
++
++    auto atVertex = []( const PIECE& aWire, const VECTOR2I& aPoint ) -> bool
++    {
++        return std::find( aWire.points.begin(), aWire.points.end(), aPoint ) != aWire.points.end();
++    };
++
++    // What KiCad joins: wires where one of them has a corner or an end on the other (a junction goes
++    // there), a pin and a wire at a corner or an end, pins on one spot, and ports of one name.
++    auto joined = [&]( const PIECE& a, const PIECE& b ) -> bool
++    {
++        if( !a.port.IsEmpty() && a.port == b.port )
++            return true;
++
++        if( a.screen != b.screen )
++            return false;
++
++        bool wireA = a.points.size() > 1, wireB = b.points.size() > 1;
++
++        if( wireA && wireB )
++        {
++            return std::any_of( a.points.begin(), a.points.end(), [&]( const VECTOR2I& p ) { return onWire( b, p ); } )
++                   || std::any_of( b.points.begin(), b.points.end(),
++                                   [&]( const VECTOR2I& p ) { return onWire( a, p ); } );
++        }
++
++        return wireB ? atVertex( b, a.points.front() ) : atVertex( a, b.points.front() );
++    };
++
++    std::vector<std::vector<PIECE>> pieces( m_netlist.size() );
++    std::map<wxString, std::set<int>> portNets; // which nets have a port of a name, or that name
++    int                               lost = 0;
++
++    for( const DCH_WIRE& wire : m_wires )
++    {
++        if( wire.net < 0 || wire.net >= static_cast<int>( m_netlist.size() ) )
++            continue;
++
++        PIECE piece;
++        piece.screen = getOrCreateSheet( wire.sheetIndex >= 0 && wire.sheetIndex < m_numSheets ? wire.sheetIndex : 0 );
++
++        for( const VECTOR2I& pt : wire.points )
++        {
++            VECTOR2I p = applyPageOffset( pt );
++
++            if( piece.points.empty() || piece.points.back() != p )
++                piece.points.push_back( p );
++        }
++
++        if( piece.screen && piece.points.size() > 1 )
++            pieces[wire.net].push_back( std::move( piece ) );
++    }
++
++    for( int net = 0; net < static_cast<int>( m_netlist.size() ); net++ )
++    {
++        portNets[m_netlist[net].name].insert( net );
++
++        for( const auto& [partId, pinIndex] : m_netlist[net].pins )
++        {
++            auto it = m_placedParts.find( partId );
++
++            if( it == m_placedParts.end() || pinIndex < 0
++                || pinIndex >= static_cast<int>( it->second.comp->pins.size() ) )
++            {
++                lost++;
++                continue;
++            }
++
++            const DCH_COMPONENT& comp = *it->second.comp;
++
++            PIECE piece;
++            piece.screen = it->second.screen;
++            piece.points.push_back( pinConnections( comp )[pinIndex] );
++            piece.pinOrient = pinOrientation( comp, comp.pins[pinIndex] );
++
++            if( it->second.label || isPort( comp ) )
++            {
++                piece.port = comp.compName;
++                portNets[piece.port].insert( net );
++            }
++
++            pieces[net].push_back( std::move( piece ) );
++        }
++    }
++
++    // DipTrace connects a port to its own net, whatever the port says. KiCad goes by the name, so a
++    // port that says another net's name takes its own net's.
++    for( int net = 0; net < static_cast<int>( m_netlist.size() ); net++ )
++    {
++        for( const auto& [partId, pinIndex] : m_netlist[net].pins )
++        {
++            auto it = m_placedParts.find( partId );
++
++            if( it == m_placedParts.end() )
++                continue;
++
++            const PLACED_PART& part = it->second;
++            const wxString&    port = part.comp->compName;
++
++            if( !part.label && !isPort( *part.comp ) )
++                continue;
++
++            if( port.IsEmpty() || port == m_netlist[net].name || portNets[port].size() < 2 )
++                continue;
++
++            if( part.label )
++                part.label->SetText( EscapeString( m_netlist[net].name, CTX_NETNAME ) );
++            else
++                part.symbol->GetField( FIELD_T::VALUE )->SetText( m_netlist[net].name );
++
++            for( PIECE& piece : pieces[net] )
++            {
++                if( piece.port == port )
++                    piece.port = m_netlist[net].name;
++            }
++        }
++    }
++
++    // Nothing of another net may be where a label goes: it would join the two.
++    auto taken = [&]( int aNet, SCH_SCREEN* aScreen, const VECTOR2I& aPoint ) -> bool
++    {
++        for( int net = 0; net < static_cast<int>( pieces.size() ); net++ )
++        {
++            if( net == aNet )
++                continue;
++
++            for( const PIECE& piece : pieces[net] )
++            {
++                if( piece.screen == aScreen && ( atVertex( piece, aPoint ) || onWire( piece, aPoint ) ) )
++                    return true;
++            }
++        }
++
++        return false;
++    };
++
++    for( int net = 0; net < static_cast<int>( pieces.size() ); net++ )
++    {
++        const std::vector<PIECE>& all = pieces[net];
++        std::vector<int>          group( all.size() );
++        std::map<wxString, int>   ports;
++
++        for( const PIECE& piece : all )
++        {
++            if( !piece.port.IsEmpty() )
++                ports[piece.port]++;
++        }
++
++        // By the name that its ports give it, where it has them: a piece with a port needs no label
++        auto     common = std::max_element( ports.begin(), ports.end(),
++                                            []( const auto& a, const auto& b ) { return a.second < b.second; } );
++        wxString name = common == ports.end() ? m_netlist[net].name : common->first;
++
++        std::iota( group.begin(), group.end(), 0 );
++
++        for( size_t i = 0; i < all.size(); i++ )
++        {
++            for( size_t j = i + 1; j < all.size(); j++ )
++            {
++                if( group[i] != group[j] && joined( all[i], all[j] ) )
++                    std::replace( group.begin(), group.end(), int( group[j] ), int( group[i] ) );
++            }
++        }
++
++        std::map<int, std::vector<const PIECE*>> parts;
++
++        for( size_t i = 0; i < all.size(); i++ )
++            parts[group[i]].push_back( &all[i] );
++
++        // DipTrace's own names ("Net 36") say nothing
++        long number = 0;
++        bool automatic = name.StartsWith( wxT( "Net " ) ) && name.Mid( 4 ).ToLong( &number );
++
++        if( parts.size() < 2 && ( automatic || !ports.empty() ) )
++            continue;
++
++        for( const auto& [id, part] : parts )
++        {
++            if( std::any_of( part.begin(), part.end(), [&]( const PIECE* p ) { return p->port == name; } ) )
++                continue;
++
++            SCH_SCREEN*             screen = nullptr;
++            std::optional<VECTOR2I> at;
++            SPIN_STYLE              spin = SPIN_STYLE::RIGHT;
++
++            // Best where a wire just stops
++            for( const PIECE* wire : part )
++            {
++                if( wire->points.size() < 2 )
++                    continue;
++
++                for( bool front : { true, false } )
++                {
++                    const VECTOR2I& end = front ? wire->points.front() : wire->points.back();
++                    const VECTOR2I& before = front ? wire->points[1] : wire->points[wire->points.size() - 2];
++
++                    bool stops = std::none_of( part.begin(), part.end(),
++                                               [&]( const PIECE* o )
++                                               {
++                                                   return o != wire && o->screen == wire->screen
++                                                          && ( atVertex( *o, end ) || onWire( *o, end ) );
++                                               } );
++
++                    if( at || !stops || taken( net, wire->screen, end ) )
++                        continue;
++
++                    VECTOR2I dir = end - before;
++
++                    screen = wire->screen;
++                    at = end;
++
++                    if( std::abs( dir.x ) >= std::abs( dir.y ) )
++                        spin = dir.x >= 0 ? SPIN_STYLE::RIGHT : SPIN_STYLE::LEFT;
++                    else
++                        spin = dir.y >= 0 ? SPIN_STYLE::BOTTOM : SPIN_STYLE::UP;
++                }
++            }
++
++            // Else at a pin that has no wire
++            for( const PIECE* pin : part )
++            {
++                if( at || pin->points.size() != 1 )
++                    continue;
++
++                bool bare = std::none_of( part.begin(), part.end(),
++                                          [&]( const PIECE* o )
++                                          {
++                                              return o != pin && o->screen == pin->screen
++                                                     && atVertex( *o, pin->points.front() );
++                                          } );
++
++                if( !bare || taken( net, pin->screen, pin->points.front() ) )
++                    continue;
++
++                screen = pin->screen;
++                at = pin->points.front();
++
++                switch( pin->pinOrient )
++                {
++                case 0: spin = SPIN_STYLE::LEFT; break;
++                case 1: spin = SPIN_STYLE::BOTTOM; break;
++                case 2: spin = SPIN_STYLE::RIGHT; break;
++                case 3: spin = SPIN_STYLE::UP; break;
++                }
++            }
++
++            // Else across the longest stretch of wire, as near its middle as there's room, on the grid
++            // that the wire starts from
++            const int grid = schIUScale.MilsToIU( 50 );
++            int64_t   longest = 0;
++
++            for( const PIECE* wire : part )
++            {
++                for( size_t i = 1; i < wire->points.size(); i++ )
++                {
++                    VECTOR2I a = wire->points[i - 1], b = wire->points[i];
++                    int      len = ( b - a ).EuclideanNorm();
++
++                    if( ( at && !longest ) || len <= longest || ( a.x != b.x && a.y != b.y ) )
++                        continue;
++
++                    VECTOR2I unit( b.x > a.x ? 1 : b.x < a.x ? -1 : 0, b.y > a.y ? 1 : b.y < a.y ? -1 : 0 );
++                    int      steps = len / grid;
++
++                    for( int k = 0; k <= steps; k++ )
++                    {
++                        // The middle, then a step to either side of it, and so on
++                        int      step = steps / 2 + ( k % 2 ? ( k + 1 ) / 2 : -k / 2 );
++                        VECTOR2I p = a + unit * ( step * grid );
++
++                        if( step < 0 || step > steps || taken( net, wire->screen, p ) )
++                            continue;
++
++                        longest = len;
++                        screen = wire->screen;
++                        at = p;
++                        spin = unit.x ? SPIN_STYLE::UP : SPIN_STYLE::RIGHT;
++                        break;
++                    }
++                }
++            }
++
++            if( !at )
++            {
++                lost++;
++                continue;
++            }
++
++            SCH_GLOBALLABEL* label = new SCH_GLOBALLABEL( *at, EscapeString( name, CTX_NETNAME ) );
++            label->SetShape( LABEL_FLAG_SHAPE::L_BIDI );
++            label->SetSpinStyle( spin );
++            screen->Append( label );
++        }
++    }
++
++    if( lost && m_reporter )
++    {
++        m_reporter->Report( wxString::Format( _( "DipTrace import: %d connections of the design's nets have no "
++                                                 "place in the schematic. Compare it with the original." ),
++                                              lost ),
++                            RPT_SEVERITY_WARNING );
++    }
++}
++
++
+ void SCH_PARSER::createJunctions()
+ {
+     // Junctions come from two sources, deduplicated per screen. Must run after wires, labels and
+@@ -4121,6 +4737,50 @@ void SCH_PARSER::createJunctions()
+         }
+     }
+ 
++    // Two wires of a net can also cross where both have a corner: neither ends there, so neither rule
++    // finds it. Where wires of one net leave a corner or an end in three directions or more, they join.
++    std::map<std::pair<SCH_SCREEN*, int>, std::vector<SEG>> netSegments;
++
++    for( const DCH_WIRE& wire : m_wires )
++    {
++        SCH_SCREEN* screen = screenFor( wire );
++
++        for( size_t i = 1; screen && wire.net >= 0 && i < wire.points.size(); i++ )
++        {
++            if( wire.points[i - 1] != wire.points[i] )
++            {
++                netSegments[{ screen, wire.net }].emplace_back( applyPageOffset( wire.points[i - 1] ),
++                                                                applyPageOffset( wire.points[i] ) );
++            }
++        }
++    }
++
++    for( const auto& [key, segments] : netSegments )
++    {
++        for( const SEG& segment : segments )
++        {
++            for( const VECTOR2I& p : { segment.A, segment.B } )
++            {
++                std::set<int> directions; // in tenths of a degree
++
++                for( const SEG& other : segments )
++                {
++                    if( !other.Contains( p ) )
++                        continue;
++
++                    for( const VECTOR2I& end : { other.A, other.B } )
++                    {
++                        if( end != p )
++                            directions.insert( KiROUND( EDA_ANGLE( end - p ).Normalize().AsDegrees() * 10 ) % 3600 );
++                    }
++                }
++
++                if( directions.size() > 2 )
++                    junctions[key.first].insert( { p.x, p.y } );
++            }
++        }
++    }
++
+     for( const auto& [screen, pts] : junctions )
+     {
+         for( const std::pair<int, int>& pt : pts )
+@@ -4165,14 +4825,16 @@ void SCH_PARSER::createKiCadObjects()
+ 
+     finalizeFlatSheetOrder();
+ 
+-    // Apply the decoded page size to every screen so the imported content sits on a page that
+-    // matches the source. Only done when a page record was found; otherwise the KiCad default
+-    // remains and no placement offset is applied.
+-    if( m_page.found )
++    // Apply the decoded page size to every screen, or the one that the drawing fits on, so the imported
++    // content sits on its page.
+     {
+-        PAGE_INFO pageInfo( PAGE_SIZE_TYPE::User );
+-        pageInfo.SetWidthMM( m_page.widthMM );
+-        pageInfo.SetHeightMM( m_page.heightMM );
++        PAGE_INFO pageInfo( m_page.found ? PAGE_SIZE_TYPE::User : m_page.fallback );
++
++        if( m_page.found )
++        {
++            pageInfo.SetWidthMM( m_page.widthMM );
++            pageInfo.SetHeightMM( m_page.heightMM );
++        }
+ 
+         std::set<SCH_SCREEN*> screens;
+ 
+@@ -4191,11 +4853,13 @@ void SCH_PARSER::createKiCadObjects()
+ 
+     // Index the decoded wire geometry by position so each symbol and label can be routed to the
+     // sheet it connects to (DipTrace does not record sheet membership on components).
+-    buildWirePointSheets();
+     buildComponentPartIds();
++    alignWireEnds();
++    buildWirePointSheets();
+     m_lastSymbolPartId = -1;
+     m_refdesUnitMap.clear();
+     m_placedSymbolsByLibName.clear();
++    m_placedParts.clear();
+ 
+     for( const DCH_COMPONENT& comp : m_components )
+     {
+@@ -4218,6 +4882,7 @@ void SCH_PARSER::createKiCadObjects()
+     syncEmbeddedLibrarySymbols();
+     createNetPortLabels();
+     createWires();
++    createNetNameLabels();
+     createSheetShapes();
+     createJunctions();
+ 
+diff --git a/eeschema/sch_io/diptrace/diptrace_sch_parser.h b/eeschema/sch_io/diptrace/diptrace_sch_parser.h
+index 3cbfa891519ef9dabaa75168ee20f6e5253e8a63..a8ba95d193053ad814b8e7a96ee6fe1f361c4626 100644
+--- a/eeschema/sch_io/diptrace/diptrace_sch_parser.h
++++ b/eeschema/sch_io/diptrace/diptrace_sch_parser.h
+@@ -29,6 +29,7 @@
+ #include <set>
+ 
+ #include <math/vector2d.h>
++#include <page_info.h>
+ #include <wx/string.h>
+ 
+ 
+@@ -95,6 +96,13 @@ struct DCH_PIN
+     int      stubDx = 0;
+     int      stubDy = 0;
+     int      tailByte = 0;
++
++    /// The side of the body that the pin points to: 0 left, 1 up, 2 right, 3 down, -1 when the file
++    /// doesn't say.
++    int direction = -1;
++
++    /// The same for the pin after this one: a pin's header is stored behind the pin before it.
++    int nextDirection = -1;
+ };
+ 
+ 
+@@ -201,12 +209,15 @@ struct DCH_PAGE
+     bool   found = false; ///< True when a page record was located in the binary
+     double widthMM = 0.0;
+     double heightMM = 0.0;
++
++    PAGE_SIZE_TYPE fallback = PAGE_SIZE_TYPE::A4; ///< What the drawing fits on, without a record
+ };
+ 
+ 
+ /// A single schematic wire decoded from the net/wire section.
+ struct DCH_WIRE
+ {
++    int                   net = -1;       ///< Index in the parser's netlist
+     int                   sheetIndex = 0; ///< DipTrace sheet index
+     std::vector<VECTOR2I> points;         ///< KiCad nm, ready for SCH_LINE
+     int                   object1 = 0;    ///< Connected item id at endpoint 1
+@@ -218,6 +229,15 @@ struct DCH_WIRE
+ };
+ 
+ 
++/// A net of the design with everything that it connects.  DipTrace joins pieces of a net by its name
++/// alone, on one sheet or across several, without drawing anything where they stop.
++struct DCH_NET
++{
++    wxString                         name;
++    std::vector<std::pair<int, int>> pins; ///< Part ids with the index of their pin
++};
++
++
+ // ---------------------------------------------------------------------------
+ // Parser class
+ // ---------------------------------------------------------------------------
+@@ -342,6 +362,10 @@ private:
+      * shape coordinates are stored already rotated.
+      */
+     wxString componentSymbolName( const DCH_COMPONENT& aComp ) const;
++
++    /// componentSymbolName(), with a number behind it where that name's symbol has its pins or its
++    /// drawing elsewhere: DipTrace keeps them with each placed part, and a part's can be edited.
++    wxString componentSymbolName( const DCH_COMPONENT& aComp, int aUnit );
+     wxString normalizedRefdes( const DCH_COMPONENT& aComp ) const;
+ 
+     /**
+@@ -365,6 +389,12 @@ private:
+ 
+     /// Emit SCH_LINE wire segments decoded from the net/wire section.
+     void createWires();
++
++    /**
++     * Give a net a global label at each of its pieces that nothing drawn connects to the others, and
++     * one label to a net in one piece that the designer named, so that the net keeps its name.
++     */
++    void createNetNameLabels();
+     void createSheetShapes();
+ 
+     /// Synthesize junctions where conductors coincide (DipTrace stores none explicitly).
+@@ -378,6 +408,12 @@ private:
+     /// component's file offset maps to its DipTrace part id.  Fills m_offsetToPartId.
+     void buildComponentPartIds();
+ 
++    /// Put the ends of wires that stop just short of the pin they're on, by rounding or by hand, on it.
++    void alignWireEnds();
++
++    /// Pick a page that the drawing fits on, and center it there, unless it's on the file's own page.
++    void fitPage();
++
+     /// True if a component record header (placement + five header strings) starts at aOffset.
+     /// Looser than scanComponentBoundaries so net ports are enumerated too.
+     bool isComponentHeaderAt( size_t aOffset ) const;
+@@ -398,6 +434,14 @@ private:
+      */
+     int sheetForComponentPins( const std::vector<VECTOR2I>& aConnectionPoints );
+ 
++    /**
++     * The sheet that a component is on: that of the wires that end on it, or else that of the parts
++     * next to it in the file, as each sheet's parts are stored together.  Every sheet has the same
++     * origin, so a wire of another sheet can end where one of its pins is: positions only count when
++     * the wires don't say which parts they end on.  -1 when nothing says.
++     */
++    int sheetForPart( const DCH_COMPONENT& aComp );
++
+     /// Resolve a (partId, sheet) -> hit-count tally to a sheet, preferring the highest-count pair
+     /// with a part id greater than the last assigned (monotonic).  Updates m_lastSymbolPartId.
+     int resolveSheetTally( const std::map<std::pair<int, int>, int>& aTally );
+@@ -410,6 +454,25 @@ private:
+      */
+     static int pinOrientationFromOffset( int aOffsetX, int aOffsetY, int aHalfWidth, int aHalfHeight );
+ 
++    /// A pin's KiCad orientation code: the way it points where the file says it, else from its offset.
++    static int pinOrientation( const DCH_COMPONENT& aComp, const DCH_PIN& aPin );
++
++    /// Is this the symbol of a net's port (a supply, a ground, a flag)?
++    static bool isPort( const DCH_COMPONENT& aComp );
++
++    /**
++     * A component's center, without the page's offset.  DipTrace's units are a third of KiCad's, so
++     * a pin's end, which is a sum, can round to one unit beside the end of its wire.  The center goes
++     * where most of the pins' ends come out right.
++     */
++    static VECTOR2I placement( const DCH_COMPONENT& aComp );
++
++    /// Where wires attach to a pin, relative to the component's center.
++    static VECTOR2I pinConnection( const DCH_COMPONENT& aComp, const DCH_PIN& aPin );
++
++    /// Where wires attach to each of a component's pins, on the page.
++    std::vector<VECTOR2I> pinConnections( const DCH_COMPONENT& aComp ) const;
++
+     /**
+      * Convert a DipTrace coordinate to KiCad schematic internal units.
+      *
+@@ -455,6 +518,7 @@ private:
+     std::vector<DCH_BUS_ENTRY>   m_buses;
+     std::vector<DCH_NET_ENTRY>   m_nets;
+     std::vector<DCH_WIRE>        m_wires;
++    std::vector<DCH_NET>         m_netlist;
+     std::vector<DCH_SHEET_SHAPE> m_sheetShapes;
+ 
+     /// Wire-point position (KiCad nm) -> set of sheet indices carrying a wire there.  Used to
+@@ -473,6 +537,9 @@ private:
+     DCH_PAGE m_page;
+     VECTOR2I m_pageOffset;
+ 
++    /// Whether the pins of the component being read say which way they point (since format 31 or before).
++    bool m_fullPinHeaders = true;
++
+     /// File offset of the component section start, used to enumerate components in part-id order.
+     size_t m_componentSectionStart = 0;
+ 
+@@ -486,6 +553,17 @@ private:
+     /// on its true sheet even when its pin geometry was mis-parsed.
+     std::map<int, int> m_partIdSheet;
+ 
++    /// What stands for a component in the schematic, by part id.
++    struct PLACED_PART
++    {
++        SCH_SCREEN*          screen = nullptr;
++        const DCH_COMPONENT* comp = nullptr;
++        SCH_SYMBOL*          symbol = nullptr; ///< Or
++        SCH_GLOBALLABEL*     label = nullptr;  ///< its label, for a port from the net port library
++    };
++
++    std::map<int, PLACED_PART> m_placedParts;
++
+     /// Names of nets that own a placed net-port component; these are the only nets DipTrace draws a
+     /// label for, so they are the only labels emitted (createNetPortLabels).
+     std::set<wxString> m_netPortNames;
+@@ -496,6 +574,9 @@ private:
+     // KiCad object management
+     std::vector<SCH_SHEET*>                         m_sheets;     ///< One per DipTrace sheet
+     std::map<wxString, std::unique_ptr<LIB_SYMBOL>> m_libSymbols; ///< Symbol library cache
++
++    /// What each symbol's unit looks like, by the symbol's name and the unit.
++    std::map<std::pair<wxString, int>, std::vector<int>> m_symbolLooks;
+     std::map<wxString, std::vector<SCH_SYMBOL*>>    m_placedSymbolsByLibName;
+ 
+     /// Map from refdes to the number of units already created for multi-unit symbols.
+diff --git a/qa/data/eeschema/plugins/diptrace/README.md b/qa/data/eeschema/plugins/diptrace/README.md
+index 972bf94d53b3780ac60191c677740b981aaedb27..f365faf2abd7e4262255c4f0319649cd224c15b7 100644
+--- a/qa/data/eeschema/plugins/diptrace/README.md
++++ b/qa/data/eeschema/plugins/diptrace/README.md
+@@ -2,6 +2,8 @@
+ 
+ These files are third-party DipTrace examples used by the importer QA tests.
+ 
++`<name>.nets.json` lists the nets of a file with their pins, as the file's own net records have them.
++
+ | Local file | Upstream source | Author | License |
+ |------------|-----------------|--------|---------|
+ | `power_supply.dch` | [swordey/smarthomeproject: pcb/power_supply.dch](https://github.com/swordey/smarthomeproject/blob/master/pcb/power_supply.dch) | Tamas Kardos (`swordey`) | No license in upstream repository |
+diff --git a/qa/data/eeschema/plugins/diptrace/power_supply.nets.json b/qa/data/eeschema/plugins/diptrace/power_supply.nets.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..ef34f11dca969ef0379841014dd61bbd461a1246
+--- /dev/null
++++ b/qa/data/eeschema/plugins/diptrace/power_supply.nets.json
+@@ -0,0 +1,14 @@
++{
++  "Net 0": ["D1-4", "T1-12", "T1-9"],
++  "Net 1": ["J1-LOW", "S1-C1"],
++  "Net 10": ["C2-1", "U1-3"],
++  "Net 12": ["C4-2", "U2-3"],
++  "Net 2": ["F1-1", "S1-C2"],
++  "Net 3": ["D2-2", "F1-2", "T1-3", "T1-6"],
++  "Net 4": ["D1-3", "T1-10", "T1-7"],
++  "Net 5": ["D3-1", "J1-HIGH", "T1-1", "T1-4"],
++  "Net 6": ["D3-2", "R1-1"],
++  "Net 7": ["D2-1", "R1-2"],
++  "Net 8": ["C1-1", "C3-2", "C5-1", "D1-1", "U1-1", "U2-1"],
++  "Net 9": ["C1-2", "C2-2", "C3-1", "C4-1", "C5-2", "D1-2", "U1-4", "U2-2"]
++}
+diff --git a/qa/data/eeschema/plugins/diptrace/pppp.nets.json b/qa/data/eeschema/plugins/diptrace/pppp.nets.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..8d28adebc697f7b59e2bc3cba8022a67c8aae42f
+--- /dev/null
++++ b/qa/data/eeschema/plugins/diptrace/pppp.nets.json
+@@ -0,0 +1,7 @@
++{
++  "Net 0": ["B1-2", "C1-2", "D1-1", "D10-1", "D11-1", "D12-1", "D13-1", "D14-1", "D15-1", "D16-1", "D17-1", "D18-1", "D19-1", "D2-2", "D20-1", "D21-1", "D22-1", "D23-1", "D24-1", "D5-1", "D6-1", "D7-1", "D8-1", "D9-1"],
++  "Net 1": ["B1-1", "D3-1", "D4-2"],
++  "Net 2": ["C1-1", "D2-1", "D4-1", "R1-2"],
++  "Net 3": ["D1-2", "D3-2"],
++  "Net 4": ["D10-2", "D11-2", "D12-2", "D13-2", "D14-2", "D15-2", "D16-2", "D17-2", "D18-2", "D19-2", "D20-2", "D21-2", "D22-2", "D23-2", "D24-2", "D5-2", "D6-2", "D7-2", "D8-2", "D9-2", "R1-1"]
++}
+diff --git a/qa/data/eeschema/plugins/diptrace/re-arm_pub.nets.json b/qa/data/eeschema/plugins/diptrace/re-arm_pub.nets.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..f39a049da5b91e0ec4d9bee071be15223811a708
+--- /dev/null
++++ b/qa/data/eeschema/plugins/diptrace/re-arm_pub.nets.json
+@@ -0,0 +1,115 @@
++{
++  "+12V": ["D2-2", "J11-1", "U2-VIN"],
++  "+3.3REG": ["C13-1", "C2-1", "C3-1", "C4-1", "C5-1", "J1-2", "J12-1", "L2-2", "L4-1", "PWR-2", "R14-1", "R14-2", "R14-3", "R14-6", "R14-7", "R14-8", "R5-1", "R6-1", "R7-1", "U2-5V@1", "U2-5V@2", "U3-2", "U4-3", "X1-4"],
++  "+VUSB": ["C6-1", "D1-5", "JP1-1", "L1-2"],
++  "3.3V": ["C12-1", "C15-1", "C18-1", "C19-1", "C20-1", "C21-1", "C22-1", "C23-1", "IC1-19", "IC1-28", "IC1-42", "IC1-54", "IC1-71", "IC1-84", "IC1-96", "L4-2", "P+1-1", "P+2-1", "P+3-1", "P+5-1", "P+6-1", "R19-2", "R20-2"],
++  "E1-DIR": ["IC1-80", "U2-D28"],
++  "E1-EN": ["IC1-81", "U2-D24"],
++  "E1-STEP": ["IC1-75", "U2-D26"],
++  "E2-DIR": ["IC1-50", "U2-D34"],
++  "E2-EN": ["IC1-85", "U2-D30"],
++  "E2-STEP": ["IC1-65", "U2-D36"],
++  "ENET_CRS": ["IC1-92", "J12-9"],
++  "ENET_MDC": ["IC1-87", "J12-3"],
++  "ENET_MDIO": ["IC1-86", "J12-4"],
++  "ENET_REF_CLK": ["IC1-88", "J12-5"],
++  "ENET_RXD0": ["IC1-91", "J12-7"],
++  "ENET_RXD1": ["IC1-90", "J12-8"],
++  "ENET_RX_ER": ["IC1-89", "J12-6"],
++  "ENET_TXD0": ["IC1-95", "J12-11"],
++  "ENET_TXD1": ["IC1-94", "J12-12"],
++  "ENET_TX_EN": ["IC1-93", "J12-10"],
++  "GND": ["C1-2", "C12-2", "C13-2", "C14-2", "C15-2", "C16-2", "C17-2", "C18-2", "C19-2", "C2-2", "C20-2", "C21-2", "C22-2", "C23-2", "C25-2", "C26-2", "C27-2", "C28-2", "C29-2", "C3-2", "C30-2", "C31-2", "C32-2", "C33-2", "C34-2", "C35-2", "C36-2", "C37-2", "C4-2", "C5-2", "C6-2", "C7-2", "C8-2", "D1-2", "D3-2", "IC1-31", "IC1-41", "IC1-55", "IC1-72", "IC1-83", "IC1-97", "J11-2", "J11-3", "J12-2", "J3-11", "J4-1", "J4-2", "J6-5", "JD1-1", "L3-2", "R1-1", "R18-1", "R2-1", "R3-1", "R4-1", "RST-GND1", "RST-GND2", "RST-P$2", "SUPPLY1-1", "SUPPLY2-1", "SUPPLY3-1", "SUPPLY4-1", "SUPPLY5-1", "U1-1", "U1-10", "U1-13", "U1-4", "U1-7", "U2-GND@0", "U2-GND@1", "U2-GND@2", "U2-GND@3", "U2-GND@4", "U4-2", "U4-4", "U5-2", "X1-6", "X1-GND1", "X1-GND2", "X1-GND3"],
++  "HBED_MOSFET": ["U1-8", "U2-D8"],
++  "HB_PWM": ["IC1-66", "R1-2", "U1-9"],
++  "HE1_MOSFET": ["U1-3", "U2-D10"],
++  "HE1_PWM": ["IC1-68", "R3-2", "U1-2"],
++  "HE2_MOSFET": ["U1-6", "U2-D9"],
++  "HE2_PWM": ["IC1-69", "R2-2", "U1-5"],
++  "ISP_BOOT": ["IC1-53", "JD1-2", "R19-1"],
++  "N$1": ["A1-2", "C7-1", "IC1-22"],
++  "N$18": ["C17-1", "IC1-10", "IC1-12", "L2-1", "R11-1", "R12-1", "R13-1"],
++  "N$2": ["A1-1", "C8-1", "IC1-23"],
++  "Net 0": ["C11-1", "J10-1", "J8-6", "R12-2"],
++  "Net 103": ["C9-1", "J7-1", "J8-2", "R13-2"],
++  "Net 104": ["C10-1", "J8-4", "J9-1", "R11-2"],
++  "Net 105": ["C24-1", "D3-1", "L5-1", "U5-6"],
++  "Net 106": ["C10-2", "C11-2", "C9-2", "IC1-11", "IC1-15", "J8-1", "J8-3", "J8-5", "L3-1"],
++  "Net 107": ["C36-1", "R16-1", "R18-2", "U5-3"],
++  "Net 108": ["C24-2", "U5-1"],
++  "Net 109": ["R17-1", "U5-4"],
++  "Net 111": ["J1-3", "U2-3.3V"],
++  "Net 112": ["J1-1", "U2-5V@0"],
++  "Net 116": ["C26-1", "IC1-38", "R14-16", "R15-1"],
++  "Net 117": ["C29-1", "IC1-39", "R14-15", "R15-2"],
++  "Net 118": ["C25-1", "IC1-40", "R14-14", "R15-3"],
++  "Net 119": ["C27-1", "IC1-43", "R14-11", "R15-6"],
++  "Net 120": ["C28-1", "IC1-44", "R14-9", "R15-8"],
++  "Net 121": ["C30-1", "IC1-45", "R14-10", "R15-7"],
++  "Net 129": ["J6-1", "L1-1"],
++  "Net 131": ["R8-1", "U3-3"],
++  "Net 149": ["PWR-1", "R4-2"],
++  "Net 30": ["D1-6", "J6-3", "R9-2"],
++  "Net 31": ["D1-1", "J6-2", "R10-2"],
++  "Net 56": ["F1-2", "JP1-2"],
++  "Net 61": ["C14-1", "J6-6", "J6-7"],
++  "Net 97": ["C33-1", "C35-1", "D2-1", "R17-2", "U5-5"],
++  "P0.15_SCK": ["IC1-62", "J3-9", "U2-D23", "U2-D52"],
++  "P0.16_CS": ["IC1-63", "J3-7", "U2-D16"],
++  "P0.17_MISO": ["IC1-61", "J3-6", "U2-D50"],
++  "P0.18_MOSI": ["IC1-60", "J3-10", "U2-D17", "U2-D51"],
++  "P0.26": ["IC1-6", "J5-3", "U2-A9"],
++  "P0.27": ["IC1-25", "U2-A3"],
++  "P0.28": ["IC1-24", "U2-A4"],
++  "P1.18": ["IC1-32", "U1-12"],
++  "P1.18LS": ["U1-11", "U2-D4"],
++  "P1.19": ["IC1-33", "U2-D5"],
++  "P1.20": ["IC1-34", "U2-D11"],
++  "P1.21": ["IC1-35", "J5-1", "U2-D6"],
++  "P1.22": ["IC1-36", "J5-4", "U2-D41"],
++  "P1.23": ["IC1-37", "J3-5", "U2-D53"],
++  "P1.30": ["IC1-21", "J5-2", "U2-D37"],
++  "P1.31": ["IC1-20", "J3-1", "U2-D49"],
++  "P2.11": ["IC1-52", "J3-3", "U2-D35"],
++  "P2.12": ["IC1-51", "U2-D12"],
++  "P2.6": ["IC1-67", "J3-8", "U2-A5"],
++  "P3.25": ["IC1-27", "J3-4", "U2-D33"],
++  "P3.26": ["IC1-26", "J3-2", "U2-D31"],
++  "PLAY_LED": ["IC1-82", "U2-D13"],
++  "POT_SCL": ["IC1-47", "U2-D21"],
++  "POT_SDA": ["IC1-46", "U2-D20"],
++  "RESET": ["C37-1", "IC1-17", "R20-1", "RST-P$1", "U2-RES"],
++  "RSTOUT": ["IC1-14", "J12-13"],
++  "RX_0": ["IC1-99", "J4-4", "U2-RX"],
++  "SD_CS": ["IC1-79", "J2-1", "R7-2", "X1-2"],
++  "SD_MISO": ["IC1-77", "J2-4", "R5-2", "X1-7"],
++  "SD_MOSI": ["IC1-76", "J2-2", "R6-2", "X1-3"],
++  "SD_SCK": ["IC1-78", "J2-3", "X1-5"],
++  "T0/H1": ["J7-3", "U2-A13"],
++  "T1/HB": ["J9-3", "U2-A14"],
++  "T2/H2": ["J10-3", "U2-A15"],
++  "TH1/AD0[0]": ["IC1-9", "J7-2"],
++  "TH2/AD0[1]": ["IC1-8", "J9-2"],
++  "TH3/AD0[2]": ["IC1-7", "J10-2"],
++  "TX_0": ["IC1-98", "J4-5", "U2-TX"],
++  "USB D+": ["IC1-29", "R8-2", "R9-1"],
++  "USB D-": ["IC1-30", "R10-1"],
++  "USB_CONN": ["IC1-64", "U3-1"],
++  "VCC": ["C1-1", "C16-1", "C31-1", "F1-1", "J12-14", "J3-12", "J4-3", "U1-14", "U4-1"],
++  "X-DIR": ["IC1-49", "U2-A1"],
++  "X-EN": ["IC1-48", "U2-D38"],
++  "X-STEP": ["IC1-74", "U2-A0"],
++  "X_MAX": ["R15-15", "U2-D2"],
++  "X_MIN": ["R15-16", "U2-D3"],
++  "Y-DIR": ["IC1-58", "U2-A7"],
++  "Y-EN": ["IC1-59", "U2-A2"],
++  "Y-STEP": ["IC1-73", "U2-A6"],
++  "Y_MAX": ["R15-11", "U2-D15"],
++  "Y_MIN": ["R15-14", "U2-D14"],
++  "Z-DIR": ["IC1-56", "U2-D48"],
++  "Z-EN": ["IC1-57", "U2-A8"],
++  "Z-STEP": ["IC1-70", "U2-D46"],
++  "Z_MAX": ["R15-9", "U2-D19"],
++  "Z_MIN": ["R15-10", "U2-D18"],
++  "vPS": ["C32-1", "C34-1", "JP1-3", "L5-2", "R16-2"]
++}
+diff --git a/qa/data/eeschema/plugins/diptrace/z80_board.nets.json b/qa/data/eeschema/plugins/diptrace/z80_board.nets.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..01fc6ac01914e1742317328da8d601bc8d37e5d3
+--- /dev/null
++++ b/qa/data/eeschema/plugins/diptrace/z80_board.nets.json
+@@ -0,0 +1,101 @@
++{
++  "3v3": ["C503-1", "C509-2", "C510-2", "J301-4", "J701-3", "U301-15", "U301-23", "U301-3", "U301-35", "U502-3"],
++  "5V": ["C502-1", "C504-2", "C505-2", "C506-2", "C507-2", "C508-2", "D501-2", "J601-4", "J602-2", "J701-1", "R101-1", "R601-1", "S201-3", "S201-4", "S202-3", "S202-4", "S203-3", "S203-4", "S204-3", "S204-4", "S205-3", "S205-4", "S206-3", "S206-4", "S207-3", "S207-4", "S208-3", "S208-4", "U101-11", "U102-1", "U201-14", "U202-20", "U203-20", "U401-28", "U402-28", "U501-3", "U502-2", "U601-9", "U602-20", "U602-21", "U602-7", "U603-18", "U603-5", "Y101-8"],
++  "A0": ["J701-5", "U101-30", "U301-44", "U401-10", "U402-10", "U601-21"],
++  "A1": ["J701-7", "U101-31", "U301-2", "U401-9", "U402-9", "U601-22"],
++  "A10": ["J701-25", "U101-40", "U301-16", "U401-21", "U402-21", "U601-3"],
++  "A11": ["J701-27", "U101-1", "U301-17", "U401-23", "U402-23", "U601-4"],
++  "A12": ["J701-29", "U101-2", "U301-18", "U401-2", "U402-2", "U601-5"],
++  "A13": ["J701-31", "U101-3", "U301-19", "U402-26", "U601-6"],
++  "A14": ["J701-33", "U101-4", "U301-20", "U402-1", "U601-7"],
++  "A15": ["J701-35", "U101-5", "U301-21", "U601-8"],
++  "A2": ["J701-9", "U101-32", "U301-4", "U401-8", "U402-8", "U601-23"],
++  "A3": ["J701-11", "U101-33", "U301-5", "U401-7", "U402-7", "U601-24"],
++  "A4": ["J701-13", "U101-34", "U301-6", "U401-6", "U402-6", "U601-25"],
++  "A5": ["J701-15", "U101-35", "U301-8", "U401-5", "U402-5", "U601-26"],
++  "A6": ["J701-17", "U101-36", "U301-9", "U401-4", "U402-4", "U601-27"],
++  "A7": ["J701-19", "U101-37", "U301-11", "U401-3", "U402-3", "U601-28"],
++  "A8": ["J701-21", "U101-38", "U301-12", "U401-25", "U402-25", "U601-1"],
++  "A9": ["J701-23", "U101-39", "U301-14", "U401-24", "U402-24", "U601-2"],
++  "CLK": ["J701-4", "U101-6", "U301-43", "Y101-5"],
++  "CS1": ["R101-7", "U301-24", "U401-20"],
++  "CS2": ["R101-8", "U301-25", "U402-20"],
++  "CS3": ["R101-9", "U201-11", "U201-2", "U301-26"],
++  "CS4": ["J701-22", "U301-27"],
++  "CS5": ["J701-41", "U301-28"],
++  "CS6": ["J701-43", "U301-29"],
++  "CS7": ["J701-45", "U301-31"],
++  "CS8": ["J701-47", "U301-33"],
++  "D0": ["J701-6", "U101-14", "U202-2", "U203-19", "U401-11", "U402-11", "U603-10"],
++  "D1": ["J701-8", "U101-15", "U202-3", "U203-18", "U401-12", "U402-12", "U603-11"],
++  "D2": ["J701-10", "U101-12", "U202-4", "U203-17", "U401-13", "U402-13", "U603-12"],
++  "D3": ["J701-12", "U101-8", "U202-5", "U203-16", "U401-15", "U402-15", "U603-13"],
++  "D4": ["J701-14", "U101-7", "U202-6", "U203-15", "U401-16", "U402-16", "U603-14"],
++  "D5": ["J701-16", "U101-9", "U202-7", "U203-14", "U401-17", "U402-17", "U603-15"],
++  "D6": ["J701-18", "U101-10", "U202-8", "U203-13", "U401-18", "U402-18", "U603-16"],
++  "D7": ["J701-20", "U101-13", "U202-9", "U203-12", "U401-19", "U402-19", "U603-17"],
++  "GND": ["C501-2", "C502-2", "C503-2", "C504-1", "C505-1", "C506-1", "C507-1", "C508-1", "C509-1", "C510-1", "C601-2", "C602-2", "D601-2", "D602-2", "J301-10", "J301-2", "J501-2", "J501-3", "J601-1", "J602-6", "J603-4", "J603-5", "J701-2", "J701-40", "J701-42", "J701-44", "J701-46", "R201-1", "R501-2", "S101-1", "S101-2", "S601-1", "S601-2", "U101-29", "U102-3", "U201-5", "U201-7", "U201-8", "U202-1", "U202-10", "U203-10", "U301-10", "U301-22", "U301-30", "U301-42", "U401-14", "U402-14", "U501-1", "U502-1", "U601-10", "U601-15", "U601-16", "U601-17", "U602-22", "U602-8", "U603-3", "U603-4", "U603-9", "Y101-4"],
++  "Halt": ["J701-49", "U101-18"],
++  "IEO": ["J701-37"],
++  "INT": ["J701-34", "R101-4", "U101-16"],
++  "JTAG_TCK": ["J301-1", "U301-32", "U602-12"],
++  "JTAG_TDI": ["J301-9", "U301-7", "U602-5"],
++  "JTAG_TDO": ["J301-3", "U301-38", "U602-11"],
++  "JTAG_TMS": ["J301-5", "U301-13", "U602-13"],
++  "NMI": ["J701-36", "R101-5", "U101-17"],
++  "Net 0": ["J601-2", "U602-3"],
++  "Net 1": ["J602-1", "U602-18"],
++  "Net 2": ["J602-3", "U602-19"],
++  "Net 3": ["J602-4", "U602-17"],
++  "Net 4": ["D205-2", "U202-15"],
++  "Net 5": ["D206-2", "U202-14"],
++  "Net 50": ["D201-2", "U202-19"],
++  "Net 51": ["D202-2", "U202-18"],
++  "Net 52": ["D203-2", "U202-17"],
++  "Net 53": ["D204-2", "U202-16"],
++  "Net 54": ["D201-1", "R201-2"],
++  "Net 55": ["D202-1", "R201-3"],
++  "Net 56": ["D203-1", "R201-4"],
++  "Net 57": ["D204-1", "R201-5"],
++  "Net 58": ["D205-1", "R201-6"],
++  "Net 59": ["D206-1", "R201-7"],
++  "Net 6": ["D207-2", "U202-13"],
++  "Net 60": ["D207-1", "R201-8"],
++  "Net 61": ["D208-1", "R201-9"],
++  "Net 62": ["S201-1", "S201-2", "U203-2"],
++  "Net 63": ["S204-1", "S204-2", "U203-5"],
++  "Net 64": ["S207-1", "S207-2", "U203-8"],
++  "Net 65": ["S202-1", "S202-2", "U203-3"],
++  "Net 66": ["S206-1", "S206-2", "U203-7"],
++  "Net 67": ["S208-1", "S208-2", "U203-9"],
++  "Net 68": ["S203-1", "S203-2", "U203-4"],
++  "Net 69": ["S205-1", "S205-2", "U203-6"],
++  "Net 7": ["D208-2", "U202-12"],
++  "Net 70": ["J601-3", "U602-2"],
++  "Net 8": ["D501-1", "R501-1"],
++  "Net 87": ["C601-1", "U602-9", "Y601-2"],
++  "Net 88": ["C602-1", "U602-10", "Y601-1"],
++  "Net 89": ["R603-2", "U602-4"],
++  "Net 90": ["R604-2", "U602-6"],
++  "Net 91": ["D601-1", "J603-2", "R602-1", "R604-1"],
++  "Net 92": ["D602-1", "J603-3", "R603-1"],
++  "Net 94": ["J603-1", "R602-2"],
++  "Net 95": ["U201-1", "U202-11"],
++  "Net 96": ["U201-4", "U203-11"],
++  "Net 97": ["U201-10", "U203-1"],
++  "Net 98": ["U201-13", "U201-9"],
++  "SCL": ["R601-3", "U601-12", "U602-28", "U603-1"],
++  "SDA": ["R601-2", "U601-13", "U602-27", "U603-2"],
++  "V_IN": ["C501-1", "J501-1", "U501-2"],
++  "Wait": ["R101-6", "U101-24"],
++  "~BusAck": ["J701-38", "U101-23", "U602-26"],
++  "~BusReq": ["J701-39", "R101-3", "U101-25", "U602-25"],
++  "~IORQ": ["J701-26", "U101-20", "U301-34", "U602-23"],
++  "~M1": ["J701-24", "U101-27"],
++  "~MREQ": ["J701-28", "U101-19", "U301-37", "U602-24"],
++  "~RD": ["J701-30", "U101-21", "U201-12", "U201-6", "U301-39", "U401-22", "U402-22", "U602-15"],
++  "~RFSH": ["U101-28"],
++  "~WR": ["J701-32", "U101-22", "U201-3", "U301-40", "U401-27", "U402-27", "U602-14"],
++  "~cpu_reset": ["R101-2", "S101-3", "S101-4", "U101-26", "U102-2", "U602-16"],
++  "~prgmr_reset": ["J602-5", "R601-4", "S601-3", "S601-4", "U601-18", "U602-1", "U603-6"]
++}
+diff --git a/qa/tests/eeschema/sch_io/diptrace/test_diptrace_sch_import.cpp b/qa/tests/eeschema/sch_io/diptrace/test_diptrace_sch_import.cpp
+index d493ce11bcbf5a926d6861d9f7fe60e016441a3e..c9ad7294b1d7ac9ed568e7b7886a65f33c638c8d 100644
+--- a/qa/tests/eeschema/sch_io/diptrace/test_diptrace_sch_import.cpp
++++ b/qa/tests/eeschema/sch_io/diptrace/test_diptrace_sch_import.cpp
+@@ -24,6 +24,10 @@
+ 
+ #include "test_diptrace_sch_import_fixture.h"
+ 
++#include <fstream>
++
++#include <nlohmann/json.hpp>
++
+ 
+ BOOST_FIXTURE_TEST_SUITE( DipTraceSchImport, DIPTRACE_SCH_IMPORT_FIXTURE )
+ 
+@@ -938,6 +942,73 @@ BOOST_AUTO_TEST_CASE( ImportedNetConnectivityIsConsistent )
+ }
+ 
+ 
++/**
++ * DipTrace joins pins by wires, by ports, and by the net's name alone.  Whichever way it was, the
++ * pins of each net in the file are one KiCad net, with no pin of another.
++ */
++BOOST_AUTO_TEST_CASE( NetsAreThoseOfTheFile )
++{
++    for( const std::string name : { "z80_board", "re-arm_pub", "power_supply", "pppp" } )
++    {
++        BOOST_TEST_CONTEXT( name )
++        {
++            const std::string path = GetTestDataDir() + name + ".dch";
++
++            SCH_SHEET* root = LoadDipTraceSchematic( path );
++            BOOST_REQUIRE( root != nullptr );
++
++            SCH_SHEET_LIST sheets = m_schematic->BuildSheetListSortedByPageNumbers();
++            m_schematic->ConnectionGraph()->Recalculate( sheets, true );
++
++            std::map<std::string, std::string>           netOf;
++            std::map<std::string, std::set<std::string>> pinsOf;
++
++            for( const auto& [key, subgraphs] : m_schematic->ConnectionGraph()->GetNetMap() )
++            {
++                for( CONNECTION_SUBGRAPH* sg : subgraphs )
++                {
++                    for( SCH_ITEM* item : sg->GetItems() )
++                    {
++                        if( item->Type() != SCH_PIN_T )
++                            continue;
++
++                        SCH_PIN*    pin = static_cast<SCH_PIN*>( item );
++                        SCH_SYMBOL* symbol = static_cast<SCH_SYMBOL*>( pin->GetParentSymbol() );
++                        wxString    ref = symbol->GetRef( &sg->GetSheet() );
++
++                        // The symbols of ports aren't parts
++                        if( ref.StartsWith( wxT( "#" ) ) )
++                            continue;
++
++                        std::string node = ( ref + wxT( "-" ) + pin->GetNumber() ).ToStdString( wxConvUTF8 );
++                        std::string net = key.Name.ToStdString( wxConvUTF8 );
++
++                        netOf[node] = net;
++                        pinsOf[net].insert( node );
++                    }
++                }
++            }
++
++            std::ifstream  file( GetTestDataDir() + name + ".nets.json" );
++            nlohmann::json nets = nlohmann::json::parse( file );
++            BOOST_REQUIRE( !nets.empty() );
++
++            for( const auto& [net, nodes] : nets.items() )
++            {
++                std::set<std::string> expected = nodes.get<std::set<std::string>>();
++                BOOST_REQUIRE( !expected.empty() );
++
++                const std::set<std::string>& got = pinsOf[netOf[*expected.begin()]];
++                BOOST_CHECK_MESSAGE( got == expected, "Net " << net << " has " << got.size() << " pins, not its "
++                                                             << expected.size() );
++            }
++
++            RemoveGeneratedLibrary( path );
++        }
++    }
++}
++
++
+ /**
+  * The corrected coordinate scaling must place every imported symbol within a sane area around the
+  * origin. DipTrace .dch files store no explicit page size, so the KiCad default sheet size is used
+@@ -1165,26 +1236,37 @@ BOOST_AUTO_TEST_CASE( PinsCarryNonDefaultOrientations )
+ 
+ 
+ /**
+- * A DipTrace file that stores its page geometry must drive the KiCad page size. power_supply.dch
+- * carries an A4 (297 x 210 mm) page record, so the imported root screen must read back that size
+- * rather than the default. Files without a page record keep the KiCad default, which is covered by
+- * the other import tests that load z80_board.dch unchanged.
++ * The drawing is on its page.  The drawing of power_supply.dch is larger than the A4 page of its record,
++ * and the other files have no page record, so all of them get a page that they fit on.
+  */
+-BOOST_AUTO_TEST_CASE( PageSizeIsAppliedWhenStored )
++BOOST_AUTO_TEST_CASE( DrawingIsOnItsPage )
+ {
+-    const std::string path = GetTestDataDir() + "power_supply.dch";
++    for( const std::string name : { "z80_board", "re-arm_pub", "power_supply", "pppp" } )
++    {
++        BOOST_TEST_CONTEXT( name )
++        {
++            const std::string path = GetTestDataDir() + name + ".dch";
+ 
+-    SCH_SHEET* root = LoadDipTraceSchematic( path );
+-    BOOST_REQUIRE( root != nullptr );
+-    BOOST_REQUIRE( root->GetScreen() != nullptr );
++            SCH_SHEET* root = LoadDipTraceSchematic( path );
++            BOOST_REQUIRE( root != nullptr );
+ 
+-    const PAGE_INFO& page = root->GetScreen()->GetPageSettings();
++            for( const SCH_SHEET_PATH& sheetPath : m_schematic->BuildUnorderedSheetList() )
++            {
++                SCH_SCREEN*      screen = sheetPath.LastScreen();
++                const PAGE_INFO& page = screen->GetPageSettings();
++                BOX2I            paper( VECTOR2I( 0, 0 ), VECTOR2I( schIUScale.mmToIU( page.GetWidthMM() ),
++                                                                    schIUScale.mmToIU( page.GetHeightMM() ) ) );
+ 
+-    // A4 is 297 x 210 mm; allow a small tolerance for the mm -> mils -> mm round trip.
+-    BOOST_CHECK_CLOSE( page.GetWidthMM(), 297.0, 0.5 );
+-    BOOST_CHECK_CLOSE( page.GetHeightMM(), 210.0, 0.5 );
++                for( SCH_ITEM* item : screen->Items() )
++                {
++                    if( item->Type() == SCH_SYMBOL_T || item->Type() == SCH_LINE_T )
++                        BOOST_CHECK( paper.Contains( item->GetBoundingBox() ) );
++                }
++            }
+ 
+-    RemoveGeneratedLibrary( path );
++            RemoveGeneratedLibrary( path );
++        }
++    }
+ }
+ 
+ 

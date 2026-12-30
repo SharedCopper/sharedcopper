@@ -2,17 +2,19 @@
 // A converted project in the editors' core (kicad-web-core.mjs): it opens, and its schematic and its board are the same
 // design. Update PCB from Schematic, dry run, says how far they are: a board made from this schematic needs nothing.
 //
-//   node import-check.mjs <kicad-web-core.mjs> <converted project's folder> <its name>
+//   node import-check.mjs <kicad-web-core.mjs> <converted project's folder> <its name> [differs]
 //
 // Prints JSON: "sheets", "symbols", "footprints" (the parts the dry run looked at), "updates" (what it would change, by
 // kind, with "examples"), and "error" where it stopped ("annotation": the source's own designators aren't complete, as on
-// the desktop). Exit 1 if the schematic has no symbols, the board doesn't open, or a part would be added or replaced.
+// the desktop). Exit 1 if the schematic has no symbols, the board doesn't open, or anything of a part would be changed.
+// With "differs", for a source whose own schematic and board aren't quite the same design, only a part to add or replace
+// counts.
 
 import { existsSync, readdirSync, readFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const [modulePath, dir, name] = process.argv.slice(2);
+const [modulePath, dir, name, differs] = process.argv.slice(2);
 const { default: createKiCadCore } = await import(pathToFileURL(modulePath).href);
 const core = await createKiCadCore({ printErr: () => {} });
 const cfg = "/home/web_user/.config/kicad";
@@ -55,6 +57,7 @@ if (files[`${name}.kicad_sch`]) {
 }
 // (written whole: exiting drops what a pipe hasn't taken yet)
 for (let rest = Buffer.from(JSON.stringify(out, null, 1) + "\n"); rest.length; ) rest = rest.subarray(writeSync(1, rest));
-const changed = Object.keys(out.updates ?? {}).filter((k) => /^action: (Add|Replace|Change|Reconnect|Disconnect)/.test(k));
+const wrong = differs ? /^error: |^action: (Add(?! net )|Replace)/ : /^action: (Add|Replace|Change|Reconnect|Disconnect)/;
+const changed = Object.keys(out.updates ?? {}).filter((k) => wrong.test(k));
 const failed = !out.symbols || (existsSync(pcb) && !board) || (out.error && !out.annotation) || changed.length > 0;
 process.exit(failed ? 1 : 0);
