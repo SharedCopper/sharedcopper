@@ -81,18 +81,36 @@ export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n ==
 export const UNDO_KEY = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? "⌘Z" : "Ctrl+Z";
 
 /** Rows of the list: consecutive versions by one author within GROUP_MS (named versions and history
- *  operations stand alone). Newest first, as the versions are. */
+ *  operations stand alone). Newest first, as the versions are. A version that only filled the zones an edit left goes with
+ *  that edit: the row's newest is then the edit with its fills. */
 export function groupVersions(versions: VersionInfo[]) {
-  const alone = (v: VersionInfo) => !!v.name || sourceText(v.source) !== undefined || v.seq === 0;
-  const rows: VersionInfo[][] = [];
-  for (const v of versions) {
+  const alone = (e: VersionInfo[]) => e.some((v) => !!v.name || sourceText(v.source) !== undefined || v.seq === 0);
+  const rows: VersionInfo[][][] = [];
+  for (const e of withFills(versions)) {
     const row = rows[rows.length - 1];
-    const oldest = row?.[row.length - 1];
-    if (row && oldest && !alone(v) && !alone(row[0]) && authorOf(v) === authorOf(row[0]) && oldest.at - v.at <= GROUP_MS) row.push(v);
-    else rows.push([v]);
+    const newer = row?.[row.length - 1];
+    if (newer && !alone(e) && !alone(row[0]) && authorOf(editOf(e)) === authorOf(editOf(newer)) && editOf(newer).at - editOf(e).at <= GROUP_MS) row.push(e);
+    else rows.push([e]);
   }
-  return rows;
+  return rows.map((row) => row.flat());
 }
+
+/** @a versions (newest first), each edit after the versions that only filled what it left. */
+export function withFills(versions: VersionInfo[]) {
+  const edits: VersionInfo[][] = [];
+  let fills: VersionInfo[] = [];
+  for (const v of versions) {
+    fills.push(v);
+    if (v.follows) continue;
+    edits.push(fills);
+    fills = [];
+  }
+  if (fills.length) edits.push(fills); // (their edit is on the next page of the history)
+  return edits;
+}
+
+/** The newest edit of a row: not the fill that followed it. */
+const editOf = (row: VersionInfo[]) => row.find((v) => !v.follows) ?? row[0];
 
 export interface HistoryDeps {
   subject: HistorySubject;
@@ -193,6 +211,10 @@ function placeButton(label: string, go: () => void) {
   b.addEventListener("click", go);
   return b;
 }
+
+/** Do the zones have to be filled after @a plan? A version comes back with its own fills, and so does what one last version
+ *  changed; the others put items on a board that has changed since. */
+const refills = (plan: HistoryPlan) => plan.mode === "merge" || plan.mode === "replay" || (plan.mode === "revert" && plan.target !== plan.seq);
 
 export class HistoryPanel {
   /** The version shown instead of the live document, or null. */
@@ -390,9 +412,10 @@ export class HistoryPanel {
       const head = row[0];
       const li = el("li", { className: "history-item" });
       li.append(this.rowLine(row, head.seq === live));
-      if (row.length > 1) {
-        const open = this.expanded.has(head.seq) || (this.choosing?.kind === "replay" && row.some((v) => this.choosing?.kind === "replay" && this.choosing.seqs.has(v.seq) && v !== head));
-        const toggle = el("button", { type: "button", className: "history-expand" }, open ? "Hide earlier versions" : `Show all ${row.length} versions`);
+      const edits = withFills(row);
+      if (edits.length > 1) {
+        const open = this.expanded.has(head.seq) || (this.choosing?.kind === "replay" && row.some((v) => this.choosing?.kind === "replay" && this.choosing.seqs.has(v.seq) && v !== editOf(row)));
+        const toggle = el("button", { type: "button", className: "history-expand" }, open ? "Hide earlier versions" : `Show all ${edits.length} versions`);
         toggle.setAttribute("aria-expanded", String(open));
         toggle.addEventListener("click", () => {
           if (open) this.expanded.delete(head.seq);
@@ -402,7 +425,7 @@ export class HistoryPanel {
         li.append(toggle);
         if (open) {
           const sub = el("ol", { className: "history-sublist" });
-          for (const v of row) sub.append(el("li", {}, this.rowLine([v], v.seq === live)));
+          for (const e of edits) sub.append(el("li", {}, this.rowLine(e, e[0].seq === live)));
           li.append(sub);
         }
       }
@@ -448,7 +471,7 @@ export class HistoryPanel {
       more.setAttribute("aria-haspopup", "menu");
       more.addEventListener("click", (e) => {
         e.stopPropagation();
-        this.openRowMenu(head, more);
+        this.openRowMenu(row, more);
       });
       line.append(more);
     }
@@ -458,25 +481,26 @@ export class HistoryPanel {
   private rowButton(row: VersionInfo[], live: boolean) {
     const head = row[0];
     const oldest = row[row.length - 1];
-    const author = authorOf(head);
+    const edit = editOf(row);
+    const edits = withFills(row).length;
+    const author = authorOf(edit);
     const b = el("button", { type: "button", className: "history-row" });
     b.dataset.seq = String(head.seq);
     b.dataset.focus = `row-${head.seq}`;
     const replaying = this.choosing?.kind === "replay" ? this.choosing.seqs : null;
     if (replaying) {
       // Choosing versions to replay: the row is a toggle (the upload is not a change to replay)
-      b.setAttribute("aria-pressed", String(replaying.has(head.seq)));
+      b.setAttribute("aria-pressed", String(replaying.has(edit.seq)));
       b.disabled = head.seq === 0;
-    } else if (this.previewing === head.seq || this.planView?.req?.seq === head.seq || this.planView?.req?.seqs?.includes(head.seq))
+    } else if (this.previewing === head.seq || this.planView?.req?.seq === head.seq || this.planView?.req?.seqs?.includes(edit.seq))
       b.setAttribute("aria-current", "true");
     const swatch = el("span", { className: "swatch" });
     swatch.style.background = head.seq === 0 && !head.author ? "var(--muted)" : this.deps.colorFor(author);
-    const when = row.length > 1 ? localRange(oldest.at, head.at) : localTime(head.at);
+    const when = edits > 1 ? localRange(oldest.at, edit.at) : localTime(edit.at);
     const top = el("span", { className: "history-row-top" }, swatch, el("span", { className: "history-author" }, author), el("span", { className: "history-time" }, when));
     if (replaying) top.prepend(el("span", { className: "history-check" }));
-    // (The zones filled after an edit aren't what the row is about)
-    const did = this.summaryOf(row.find((v) => !v.follows) ?? head);
-    const summary = row.length > 1 ? `${did} · ${row.length} versions` : did;
+    const did = this.summaryOf(edit);
+    const summary = edits > 1 ? `${did} · ${edits} versions` : did;
     const parts: Node[] = [top, el("span", { className: "history-summary" }, summary)];
     if (head.name) parts.unshift(el("span", { className: "history-name" }, head.name));
     const meta = el("span", { className: "history-seq" }, live ? `Version ${head.seq} · live` : `Version ${head.seq}`);
@@ -489,8 +513,8 @@ export class HistoryPanel {
     b.addEventListener("click", () => {
       const c = this.choosing;
       if (c?.kind === "replay") {
-        if (c.seqs.has(head.seq)) c.seqs.delete(head.seq);
-        else c.seqs.add(head.seq);
+        if (c.seqs.has(edit.seq)) c.seqs.delete(edit.seq);
+        else c.seqs.add(edit.seq);
         this.render();
       } else if (c?.kind === "pick") void this.plan({ mode: "restore", seq: head.seq, ...c.scope });
       else void this.preview(head.seq);
@@ -505,7 +529,10 @@ export class HistoryPanel {
     return (isHistoryOp(v.source, this.deps.doc) && sourceText(v.source, this.nameOf)) || v.summary;
   }
 
-  private openRowMenu(v: VersionInfo, button: HTMLElement) {
+  /** The menu of a row: of its newest version, whose changes are the edit's. */
+  private openRowMenu(row: VersionInfo[], button: HTMLElement) {
+    const v = row[0];
+    const edit = editOf(row);
     const r = button.getBoundingClientRect();
     button.setAttribute("aria-expanded", "true");
     const done = () => button.setAttribute("aria-expanded", "false");
@@ -529,8 +556,8 @@ export class HistoryPanel {
       onChoose: (id) => {
         done();
         if (id === "compare") void this.plan({ mode: "compare", seq: v.seq });
-        else if (id === "revert") void this.plan({ mode: "revert", seqs: [v.seq] });
-        else if (id === "replay") this.startReplay(v.seq);
+        else if (id === "revert") void this.plan({ mode: "revert", seqs: [edit.seq] });
+        else if (id === "replay") this.startReplay(edit.seq);
         else if (id === "view") void this.preview(v.seq);
         else void actions.find((a) => a.id === id)?.run();
       },
@@ -1100,7 +1127,7 @@ export class HistoryPanel {
             return;
           }
         }
-        const r = await this.deps.session.applyHistory(plan.source!, plan.seq, plan.ops, { refill: plan.mode === "merge" });
+        const r = await this.deps.session.applyHistory(plan.source!, plan.seq, plan.ops, { refill: refills(plan) });
         if (r.ok) {
           this.busy = false;
           const title = this.doneTitle(plan);

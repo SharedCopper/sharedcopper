@@ -173,6 +173,8 @@ step follow bash "$S/follow-test.sh" cairo
 step checks bash "$S/checks-test.sh" cairo
 step remote-fill bash "$S/remote-fill-test.sh" cairo
 step sch-history bash "$S/sch-history-test.sh" cairo
+# (a shorter history than the measurements in docs/build/b1-results.md)
+step history env HISTORY_GROUPS=1000 bash "$ROOT/scripts/history-test.sh" bench ops cairo
 step merge-copy bash "$S/merge-copy-test.sh" cairo
 step areas bash "$S/areas-test.sh" cairo
 step offline bash "$S/offline-test.sh" cairo

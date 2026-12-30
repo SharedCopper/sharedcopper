@@ -1701,6 +1701,8 @@ export class DocSession {
     let source: OpSource | undefined;
     const cursors: ReturnType<DocSession["cursor"]>[] = [];
     const scratches: number[] = [];
+    /** Is @a now the zone @a was with only another fill, or a teardrop? */
+    const filled = (was: Snap, now: Snap["state"]) => was.info?.type === "ZONE" && !!followsFrom(was.state?.state, now?.state);
     try {
       if (mode === "restore" || mode === "compare") {
         if (!seqOk(req.seq)) throw bad(`no seq ${req.seq} (document at ${this.seq})`);
@@ -1744,10 +1746,12 @@ export class DocSession {
           if (!wanted(x, prior.info)) continue;
           const live = fp(this.h, x);
           if (live === prior.fp) continue; // already as it was before k
-          if (live === fp(cur.h, x)) {
+          const then = snap(cur.h, x);
+          // (A later fill is nobody's change, and one that k made is made again after the revert)
+          if (live === then.fp || filled(then, m.stateOf(this.h, x))) {
             wants.set(x, prior);
             from.set(x, k - 1);
-          }
+          } else if (filled(prior, then.state)) continue;
           else conflicts.push({ kiid: x, ...labelled(prior.info ?? m.info(cur.h, x)), reason: live ? "changed" : "deleted", by: byOf(last.get(x)), taken: false });
         }
         source = { doc: this.id, seq: k, what: "Revert" };
@@ -1780,9 +1784,8 @@ export class DocSession {
             const live = fp(this.h, kiid);
             if (was.fp === then.fp || live === then.fp) continue;
             // (A zone's fill isn't anybody's change: what is merged is filled here)
-            const filled = (s: Snap["state"]) => was.info?.type === "ZONE" && !!followsFrom(was.state?.state, s?.state);
-            if (filled(then.state)) continue;
-            if ((live === was.fp && (then.state || !holdsMore(h, kiid))) || filled(m.stateOf(this.h, kiid))) wants.set(kiid, then);
+            if (filled(was, then.state)) continue;
+            if ((live === was.fp && (then.state || !holdsMore(h, kiid))) || filled(was, m.stateOf(this.h, kiid))) wants.set(kiid, then);
             else if (!undone) both.push({ kiid, base: h, was, then });
           }
         }
@@ -1862,13 +1865,15 @@ export class DocSession {
           if (!wanted(x, g.info)) continue;
           const live = fp(this.h, x);
           if (live === g.fp) continue; // already as replaying would make it
+          const was = base.get(x)!;
           const b = between.get(x);
-          const changedSince = live !== base.get(x)!.fp;
+          const changedSince = live !== was.fp && !filled(was, m.stateOf(this.h, x));
+          if ((b !== undefined || changedSince) && filled(was, g.state)) continue; // (filled again after the replay)
           if (b !== undefined || changedSince) {
             const taken = take.has(x);
             conflicts.push({
               kiid: x,
-              ...labelled(g.info ?? m.info(this.h, x) ?? base.get(x)!.info),
+              ...labelled(g.info ?? m.info(this.h, x) ?? was.info),
               reason: b !== undefined ? "between" : live ? "changed" : "deleted",
               by: byOf(b ?? lastOther.get(x)),
               taken,

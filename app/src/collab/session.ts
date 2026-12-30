@@ -1470,7 +1470,7 @@ export class CollabSession {
     const t = performance.now();
     while (performance.now() - t < timeoutMs) {
       await this.queue;
-      if (!this.pending.length && !this.held.length && !this.dragging && !this.filling.size) return true;
+      if (!this.pending.length && !this.held.length && !this.dragging && !this.filling.size && !(this.connected && this.toFill.size)) return true;
       await new Promise((r) => setTimeout(r, 10));
     }
     return false;
@@ -1533,7 +1533,7 @@ export class CollabSession {
         this.changed();
         return;
       case "job":
-        if (msg.auto) {
+        if (msg.auto && msg.kind !== "fill") {
           this.checking = msg.status === "running";
           if (msg.result) this.drc = msg.result;
           if (msg.erc) this.erc = msg.erc;
@@ -1643,6 +1643,7 @@ export class CollabSession {
             ops: msg.ops.length,
             summary: msg.summary ?? "",
             ...(msg.source ? { source: msg.source } : {}),
+            ...(msg.gid.startsWith(AUTO_FILL) ? { follows: true } : {}),
           });
         void this.run(() => (this.dragging ? (this.deferred.push(msg), Promise.resolve()) : this.handle(msg)));
         return;

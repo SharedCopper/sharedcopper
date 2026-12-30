@@ -92,11 +92,13 @@ try {
     const m = await moved(alice, PARTS[0], 2e6, 0);
     const during = await state(alice);
     await filled(both, since + 1);
+    const settled = await ev(alice, () => window.sharedcopper.collab.session.settled(1000));
     const vs = await versions(alice, since);
     step(
       "R1 the edit goes out at once, and the server fills",
       {
         "the page isn't held up": m.ok && m.ms < 1500,
+        "she knows that it's filled": settled,
         "a group of its own": m.ops.length === 1 && m.ops[0] === "modify FOOTPRINT",
         "then the fill, by her name": vs.length === 2 && vs[0].author === "Alice" && vs[0].follows === true && !vs[1].follows,
         "the panel says so": /^Filled \d+ zones/.test((await state(bob)).said),

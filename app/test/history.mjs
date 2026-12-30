@@ -24,6 +24,7 @@ import { basename, join, relative } from "node:path";
 import { createRequire } from "node:module";
 import { WEBGPU_FLAGS, LOG_FLAGS } from "./webgpu-flags.mjs";
 import { TEST_ORG, signedIn, withTestAccount } from "../../server/test/test-org.ts";
+import { passed } from "./step-passed.mjs";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
 
@@ -113,6 +114,10 @@ async function waitIn(c, fn, arg, timeout = 20000) {
   return Date.now() - t;
 }
 const serverSeq = async () => (await (await fetch(`${base}/api/boards/${id}`)).json()).seq;
+/** The edits after version @a seq, newest first: not the versions that only filled the zones they left (the server's, where
+ *  a page would take long). */
+const editsSince = async (seq) => (await (await fetch(`${base}/api/boards/${id}/history?limit=50`)).json()).versions.filter((v) => v.seq > seq && !v.follows);
+const lastEdit = async () => (await editsSince(-1))[0];
 async function converged(label) {
   for (const c of [A, B]) await ev(c, () => window.sharedcopper.collab.session.settled(20000));
   const seq = await serverSeq();
@@ -168,7 +173,7 @@ try {
   step({
     name: "History panel: newest first, authors, summaries, Alice's two quick moves grouped, the upload last",
     ok:
-      head.seq === V + 1 && /Alice/.test(head.text) && /Moved 1 footprint(?! and)/.test(head.text) &&
+      head.seq > V && (await editsSince(V)).length === 1 && /Alice/.test(head.text) && /Moved 1 footprint(?! and)/.test(head.text) &&
       rows.some((r) => r.seq === V && /Bob/.test(r.text) && /Edited 1 footprint(?! and)/.test(r.text)) &&
       rows.some((r) => /Alice/.test(r.text) && /2 versions/.test(r.text)) &&
       /Uploaded board/.test(rows[rows.length - 1].text) &&
@@ -230,7 +235,7 @@ try {
   });
   step({
     name: "preview isolation: Bob's page saw no change from the preview (only his own groups)",
-    ok: (await ev(B, () => window.sharedcopper.collab.session.serverSeq)) === bobSeqBefore + 2,
+    ok: (await ev(B, () => window.sharedcopper.collab.session.serverSeq)) > bobSeqBefore && (await editsSince(bobSeqBefore)).map((v) => v.author).join() === "Bob,Bob",
   });
 
   // Editing keys do nothing while a version is shown
@@ -281,7 +286,7 @@ try {
   await waitIn(A, () => document.querySelector(".history-bar").hidden, null, 60000);
   const cr = await converged("restore");
   const fileRestored = await fileAt();
-  step({ ...cr, name: "restore: one new group, both pages and the server converge", ok: cr.ok && cr.seq === seqBefore + 1, note: question });
+  step({ ...cr, name: "restore: one new group, both pages and the server converge", ok: cr.ok && (await editsSince(seqBefore)).length === 1, note: question });
   {
     const a = topItems(fileV);
     const b = topItems(fileRestored);
@@ -301,20 +306,20 @@ try {
       ...(onlyV.length || onlyNow.length ? { onlyV, onlyNow } : {}),
     });
   }
-  const top = (await (await fetch(`${base}/api/boards/${id}/history?limit=1`)).json()).versions[0];
+  const top = await lastEdit();
   step({ name: "restore: listed as Alice's 'restored version V'", ok: top.author === "Alice" && top.summary === `Restored version ${V} (Before Bob's second pass)`, note: top.summary });
   await waitIn(B, () => !document.getElementById("collab-tools").inert);
 
   // ---- one Ctrl+Z on Alice's page undoes the restore
   await A.page.click("#stage", { position: { x: 30, y: 300 } });
   await A.page.keyboard.press("Control+z");
-  await waitIn(A, (s) => window.sharedcopper.collab.session.serverSeq >= s, seqBefore + 2, 20000);
+  await waitIn(A, (s) => window.sharedcopper.collab.session.serverSeq >= s, cr.seq + 1, 20000);
   const cu = await converged("undo");
-  step({ ...cu, name: "one Ctrl+Z undoes the restore: both pages converge", ok: cu.ok && cu.seq === seqBefore + 2 });
+  step({ ...cu, name: "one Ctrl+Z undoes the restore: both pages converge", ok: cu.ok && (await editsSince(seqBefore)).length === 2 });
   step({ name: "after the undo: the board holds the items it had before the restore", ok: sameItems(await fileAt(), fileBefore) });
 
   // ---- the panel after all that, and the phone layout
-  await waitIn(A, (s) => Number(document.querySelector("#history-body .history-row")?.dataset.seq) === s, seqBefore + 2);
+  await waitIn(A, (s) => Number(document.querySelector("#history-body .history-row")?.dataset.seq) === s, cu.seq);
   await A.page.locator("#history-panel").screenshot({ path: join(out, "panel-after.png") });
   await A.page.setViewportSize({ width: 390, height: 844 });
   // (at this width the dock scrolls under the stacked panels: open the version as its row would)
@@ -350,7 +355,7 @@ async function apiPlan(req, docId = id) {
   return res.json();
 }
 function diffSet(p) {
-  return p.diff.map((d) => `${d.change}:${d.kiid}`).sort();
+  return p.diff.filter((d) => !d.follows).map((d) => `${d.change}:${d.kiid}`).sort();
 }
 function same(a, b) {
   return JSON.stringify(a) === JSON.stringify(b);
@@ -393,7 +398,8 @@ async function confirmPlan(label) {
   await A.page.click(".history-bar .primary-btn");
   await waitIn(A, () => document.querySelector(".history-bar").hidden, null, 60000);
   const c = await converged(label);
-  return { ...c, ok: c.ok && c.seq === seqBefore + 1, seqBefore };
+  const made = await editsSince(seqBefore);
+  return { ...c, ok: c.ok && made.length === 1, seq: made[0]?.seq, seqBefore };
 }
 /** One Ctrl+Z on Alice's page; both converge. */
 async function undoOnce(label) {
@@ -532,7 +538,7 @@ async function historyOps(spare) {
   });
   const actual = await apiPlan({ mode: "compare", seq: cr.seqBefore });
   step({ name: "B1b: the diff's counts match what the group changed (compare with the version before it)", ok: same(diffSet(actual), diffSet(p)), note: `plan ${diffSet(p).length}, actual ${diffSet(actual).length}` });
-  const top = (await (await fetch(`${base}/api/boards/${id}/history?limit=1`)).json()).versions[0];
+  const top = await lastEdit();
   step({ name: "B1b area restore: listed as Alice's 'Restored an area to version N'", ok: top.author === "Alice" && top.summary.startsWith(`Restored an area to version ${N}`), note: top.summary });
   const rep1 = await reportShown(A, cr.seq);
   step({ name: "B1b: DRC runs after the operation; the panel says what it found where it changed things", ok: /DRC — Restored an area/.test(rep1.text) && rep1.seq >= cr.seq, note: rep1.text.replace(/\s+/g, " ") });
@@ -546,12 +552,12 @@ async function historyOps(spare) {
     const placeF1 = await placeOf([F1]);
     await ev(A, ([a, b]) => window.sharedcopper.collab.moveBy([a, b], 0, 3_000_000), [F1, F2]);
     await converged("revert: Alice's edit");
-    const k = await serverSeq();
+    const [k, edit] = [await serverSeq(), (await lastEdit()).seq];
     await moveBy(B, F2, 2 * mm, 0);
     await converged("revert: Bob's later edit");
-    const later = await serverSeq();
+    const later = (await lastEdit()).seq;
     const placeF2 = await placeOf([F2]);
-    if (!(await rowMenu(k, "Revert this version's changes…"))) await ev(A, (k) => window.sharedcopper.collab.history.plan({ mode: "revert", seqs: [k] }), k);
+    if (!(await rowMenu(k, "Revert this version's changes…"))) await ev(A, (k) => window.sharedcopper.collab.history.plan({ mode: "revert", seqs: [k] }), edit);
     const sr = await planShown(A);
     const c = sr.plan.conflicts[0];
     step({
@@ -574,12 +580,12 @@ async function historyOps(spare) {
     const [p0F3, p0F4] = [await placeOf([F3]), await placeOf([F4])];
     await moveBy(A, F3, 1 * mm, 1 * mm);
     await converged("replay v1");
-    const v1 = await serverSeq();
+    const [v1, e1] = [await serverSeq(), (await lastEdit()).seq];
     await setValue(B, F3, "BOB-REPLAY");
     await converged("replay v2");
     await ev(A, ([a, b]) => window.sharedcopper.collab.moveBy([a, b], 2_000_000, 0), [F3, F4]);
     await converged("replay v3");
-    const v3 = await serverSeq();
+    const [v3, e3] = [await serverSeq(), (await lastEdit()).seq];
     const [p3F3, p3F4] = [await placeOf([F3]), await placeOf([F4])];
     // Alice restores all of B0
     await ev(A, (s) => window.sharedcopper.collab.history.plan({ mode: "restore", seq: s }), B0);
@@ -587,10 +593,10 @@ async function historyOps(spare) {
     const rr = await confirmPlan("replay: the restore");
     await reportShown(A, rr.seq);
     // Replay v1 and v3, from the rows: v1's menu, then v3's row
-    if (!(await rowMenu(v1, "Choose versions to replay…"))) await ev(A, (s) => window.sharedcopper.collab.history.startReplay(s), v1);
+    if (!(await rowMenu(v1, "Choose versions to replay…"))) await ev(A, (s) => window.sharedcopper.collab.history.startReplay(s), e1);
     const row3 = A.page.locator(`#history-body .history-row[data-seq="${v3}"]`);
     if (await row3.count()) await row3.click();
-    else await ev(A, (s) => (window.sharedcopper.collab.history.choosing.seqs.add(s), window.sharedcopper.collab.history.render()), v3);
+    else await ev(A, (s) => (window.sharedcopper.collab.history.choosing.seqs.add(s), window.sharedcopper.collab.history.render()), e3);
     const go = await ev(A, () => document.querySelector('[data-focus="replay-go"]')?.innerText);
     await A.page.click('[data-focus="replay-go"]');
     const sp = await planShown(A);
@@ -606,7 +612,7 @@ async function historyOps(spare) {
     await reportShown(A, rs.seq);
     const ru = await undoOnce("undo replay");
     step({ ...ru, name: "B1b replay: one Ctrl+Z undoes it", ok: ru.ok && (await placeOf([F4])) === p0F4 && (await placeOf([F3])) === p0F3 });
-    await ev(A, ([a, b]) => window.sharedcopper.collab.history.plan({ mode: "replay", seqs: [a, b] }), [v1, v3]);
+    await ev(A, ([a, b]) => window.sharedcopper.collab.history.plan({ mode: "replay", seqs: [a, b] }), [e1, e3]);
     await planShown(A);
     await A.page.click(`[data-focus="take-${F3}"]`);
     await waitIn(A, (k) => window.sharedcopper.collab.history.planView?.plan?.conflicts.find((x) => x.kiid === k)?.taken === true && !window.sharedcopper.collab.history.busy, F3, 60000);
@@ -627,7 +633,7 @@ async function historyOps(spare) {
     const api = await apiPlan({ mode: "compare", seq: target.seq });
     step({
       name: "B1b Compare with live: the live board with the diff since that version; counts are the server's",
-      ok: same(sc.plan.counts, api.counts) && same(diffSet(sc.plan), diffSet(api)) && /Changes from version \d+ to live/.test(sc.bar) && (await ev(A, () => window.sharedcopper.collab.view.shownBoard === window.sharedcopper.collab.history["liveBoard"])),
+      ok: same(sc.plan.counts, api.counts) && same(diffSet(sc.plan), diffSet(api)) && /Changes from version \d+ to live/.test(sc.bar) && (await ev(A, () => Promise.all([window.sharedcopper.collab.shownBoardHash(), window.sharedcopper.collab.boardHash()]).then(([a, b]) => a === b))),
       note: `${JSON.stringify(api.counts)}; diff drawn in ${sc.diff.ms.toFixed(1)} ms`,
     });
     result.compare = { planMs: sc.plan.ms, diffMs: sc.diff.ms, shapes: sc.diff.shapes, counts: sc.plan.counts };
@@ -776,9 +782,9 @@ for (const c of [A, B]) {
 result.serverLog = serverLog.join("").split("\n").slice(-30);
 const kept = [A, B].every((c) => result[`drawnWithAtEnd${c.name}`]?.renderer === renderer);
 if (!kept && !result.error) result.error = `a page stopped drawing with ${renderer}`;
-result.ok = !result.error && result.steps.every((s) => s.ok !== false);
+result.ok = !result.error && result.steps.every((s) => passed(s));
 await writeFile(join(out, "results.json"), JSON.stringify(result, null, 2));
-console.log(JSON.stringify({ ok: result.ok, error: result.error, steps: result.steps.map((s) => [s.name, s.ok !== false]) }));
+console.log(JSON.stringify({ ok: result.ok, error: result.error, steps: result.steps.map((s) => [s.name, passed(s)]) }));
 await browser.close();
 server.kill("SIGTERM");
 process.exit(result.ok ? 0 : 1);

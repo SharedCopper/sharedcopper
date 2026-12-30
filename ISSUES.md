@@ -94,16 +94,6 @@ before starting on it; remove it or mark it fixed with the commit hash when done
   (2026-12-28, M12 d's core); each page used about 590 MB. The test now prints the crash's status and code.
 - **Why it matters:** the history checks after that point don't run, and a person's page might crash the same way.
 
-## History browser test: B1b revert skips a zone too since zones refill automatically
-
-- **What:** `app/test/history.mjs` (cairo, 2026-12-12 on sentinel, after `a8344e6` "Zones refill automatically"):
-  "B1b revert: the item a later version changed is flagged and skipped" fails: the plan skips 2 items, not 1. The
-  second is the GND zone on the bottom layer, "changed later in version 17 by Bob": the edits that make versions 16
-  and 17 now carry the zone's refill. The other 38 browser steps pass, as do the bench (26/26) and ops (39/39) steps.
-- **Repro:** `bash scripts/history-test.sh bench ops cairo` on sentinel.
-- **Why it matters:** a revert now reports a refilled zone as a conflict with whoever's edit last refilled it, and
-  the suite fails on it.
-
 ## Saved track order can still differ for a late joiner in one edge case
 
 - **What:** patch 0023 writes tracks in the order a reload numbers their nets. Nets that first
