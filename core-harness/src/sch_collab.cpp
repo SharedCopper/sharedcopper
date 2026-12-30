@@ -289,6 +289,47 @@ bool useSexpr( KICAD_T aType )
 }
 
 
+/// While it lives, a sheet file has a symbol's own library definition under the name the symbol uses, if what it had there
+/// is another one or nothing.
+class OWN_DEFINITION
+{
+public:
+    OWN_DEFINITION( SCH_SCREEN* aScreen, SCH_SYMBOL* aSymbol )
+    {
+        if( !aScreen || !aSymbol || !aSymbol->GetLibSymbolRef() )
+            return;
+
+        // (KiCad has no way to replace one entry, and this one goes back)
+        auto& all = const_cast<std::map<wxString, LIB_SYMBOL*>&>( aScreen->GetLibSymbols() );
+        m_name = aSymbol->GetSchSymbolLibraryName();
+        auto it = all.find( m_name );
+
+        if( it != all.end() && it->second && *it->second == *aSymbol->GetLibSymbolRef() )
+            return;
+
+        m_all = &all;
+        m_had = it != all.end() ? std::optional( it->second ) : std::nullopt;
+        all[m_name] = aSymbol->GetLibSymbolRef().get();
+    }
+
+    ~OWN_DEFINITION()
+    {
+        if( m_all && m_had )
+            ( *m_all )[m_name] = *m_had;
+        else if( m_all )
+            m_all->erase( m_name );
+    }
+
+    OWN_DEFINITION( const OWN_DEFINITION& ) = delete;
+    OWN_DEFINITION& operator=( const OWN_DEFINITION& ) = delete;
+
+private:
+    std::map<wxString, LIB_SYMBOL*>* m_all = nullptr;
+    wxString                         m_name;
+    std::optional<LIB_SYMBOL*>       m_had;
+};
+
+
 /// KiCad's s-expression of one item as eeschema writes it to its clipboard and files (a symbol with
 /// its library definition and every placement).
 std::string formatSexpr( SCHEMATIC& aSch, SCH_SCREEN* aScreen, SCH_ITEM* aItem )
@@ -303,6 +344,9 @@ std::string formatSexpr( SCHEMATIC& aSch, SCH_SCREEN* aScreen, SCH_ITEM* aItem )
         SCH_SELECTION selection( aScreen );
         selection.Add( aItem );
 
+        // KiCad writes the definition that the sheet file has under the symbol's library name. A symbol from before an
+        // edit (or one in a state) has its own, which that file may have dropped or replaced since
+        OWN_DEFINITION     own( aScreen, dynamic_cast<SCH_SYMBOL*>( aItem ) );
         STRING_FORMATTER   formatter;
         SCH_IO_KICAD_SEXPR io;
         io.Format( &selection, &*path, aSch, &formatter, false );
@@ -446,9 +490,18 @@ bool samePinPlaces( const LIB_SYMBOL& aFirst, const LIB_SYMBOL& aSecond )
 }
 
 
+/// The library definitions at the start of a symbol's state (formatSexpr()), as text.
+std::string definitionsOf( const std::string& aState )
+{
+    // (A quote in a text is escaped, so no text has either of these in it)
+    return aState.substr( 0, std::min( aState.find( "(symbol(lib_id \"" ), aState.find( "(symbol(lib_name \"" ) ) );
+}
+
+
 /// A detached item from a state of either encoding: not in @a aContainer's items, but its parent.
+/// @a aOther: gets the state's own library definition when the sheet file has another one that the symbol took instead.
 std::unique_ptr<SCH_ITEM> decodeState( SCHEMATIC& aSch, SCH_SCREEN* aContainer, const std::string& aState,
-                                       std::string* aError )
+                                       std::string* aError, std::unique_ptr<LIB_SYMBOL>* aOther = nullptr )
 {
     std::string bytes = SHAREDCOPPER::Base64Decode( aState );
 
@@ -468,12 +521,22 @@ std::unique_ptr<SCH_ITEM> decodeState( SCHEMATIC& aSch, SCH_SCREEN* aContainer, 
     // pins are elsewhere: their places are the edit (KiCad keeps the name if no other symbol uses it).
     if( SCH_SYMBOL* symbol = dynamic_cast<SCH_SYMBOL*>( item.get() ); symbol && aContainer )
     {
+        symbol->SetParent( aContainer );
         auto it = aContainer->GetLibSymbols().find( symbol->GetSchSymbolLibraryName() );
 
         if( it != aContainer->GetLibSymbols().end() && it->second
             && ( !symbol->GetLibSymbolRef() || samePinPlaces( *it->second, *symbol->GetLibSymbolRef() ) ) )
         {
+            std::unique_ptr<LIB_SYMBOL> own;
+
+            if( aOther && symbol->GetLibSymbolRef() )
+                own = std::make_unique<LIB_SYMBOL>( *symbol->GetLibSymbolRef() );
+
             symbol->SetLibSymbol( new LIB_SYMBOL( *it->second ) );
+
+            // (By their texts: a definition read back from its text can differ from the one it was written from)
+            if( own && definitionsOf( bytes ) != definitionsOf( formatSexpr( aSch, aContainer, symbol ) ) )
+                *aOther = std::move( own );
         }
     }
 
@@ -1268,6 +1331,8 @@ std::string schCollabApply( int aSch, const std::string& aOpsJson, bool aCapture
         SCH_ITEM*                 target = nullptr;
         SCH_SCREEN*               screen = nullptr;
         std::unique_ptr<SCH_ITEM> item;
+        /// The state's own library definition, when the sheet file has another (decodeState())
+        std::unique_ptr<LIB_SYMBOL> definition;
         std::string               state;             ///< as the op has it
         std::vector<wxString>     props;
         json                      files;
@@ -1398,7 +1463,7 @@ std::string schCollabApply( int aSch, const std::string& aOpsJson, bool aCapture
             if( p.kind != "remove" )
             {
                 p.state = op.value( "state", "" );
-                p.item = decodeState( *sch, p.screen, p.state, &err );
+                p.item = decodeState( *sch, p.screen, p.state, &err, p.kind == "modify" ? &p.definition : nullptr );
 
                 if( !p.item )
                     return errorJson( p.kind + ": " + err, i );
@@ -1414,6 +1479,7 @@ std::string schCollabApply( int aSch, const std::string& aOpsJson, bool aCapture
                         return errorJson( p.kind + ": state is of another type", i );
 
                     p.replace = true;
+                    p.definition.reset();
                 }
             }
 
@@ -1489,6 +1555,53 @@ std::string schCollabApply( int aSch, const std::string& aOpsJson, bool aCapture
                                       + utf8( owner->second->GetClass() ) + " " + kiidStr( owner->second->m_Uuid ) );
                 }
             }
+        }
+    }
+
+    // A library definition is the sheet file's, for all symbols that use it. The group brings another one (Update Symbols
+    // from Library, or its undo) when it has every one of those symbols; for some of them alone, the file's stays: their
+    // state may be from before it changed.
+    std::map<std::pair<SCH_SCREEN*, wxString>, std::vector<SCH_ITEM*>> redefined;
+    {
+        std::set<SCH_ITEM*> changing;
+
+        for( const PREPARED& p : prepared )
+        {
+            if( p.target && p.kind != "props" )
+                changing.insert( p.target );
+        }
+
+        auto definitionOf = []( const PREPARED& aPrepared )
+        {
+            return std::pair( aPrepared.screen,
+                              static_cast<SCH_SYMBOL*>( aPrepared.item.get() )->GetSchSymbolLibraryName() );
+        };
+
+        for( const PREPARED& p : prepared )
+        {
+            if( p.definition )
+                redefined[definitionOf( p )].push_back( p.target );
+        }
+
+        std::erase_if( redefined,
+                       [&]( const auto& aEntry )
+                       {
+                           for( SCH_ITEM* item : aEntry.first.first->Items().OfType( SCH_SYMBOL_T ) )
+                           {
+                               if( !changing.count( item )
+                                   && static_cast<SCH_SYMBOL*>( item )->GetSchSymbolLibraryName() == aEntry.first.second )
+                               {
+                                   return true;
+                               }
+                           }
+
+                           return false;
+                       } );
+
+        for( PREPARED& p : prepared )
+        {
+            if( p.definition && redefined.count( definitionOf( p ) ) )
+                static_cast<SCH_SYMBOL*>( p.item.get() )->SetLibSymbol( p.definition.release() );
         }
     }
 
@@ -1611,6 +1724,16 @@ std::string schCollabApply( int aSch, const std::string& aOpsJson, bool aCapture
             if( p.target->IsConnectable() )
                 p.target->SetConnectivityDirty();
         }
+    }
+
+    // As KiCad's Change Symbols: with all of a definition's symbols out, the file drops it, and takes the new one with them
+    for( const auto& [definition, symbols] : redefined )
+    {
+        for( SCH_ITEM* symbol : symbols )
+            definition.first->Remove( symbol );
+
+        for( SCH_ITEM* symbol : symbols )
+            definition.first->Append( symbol );
     }
 
     // (all of them empty first: an item can go from one into another)
