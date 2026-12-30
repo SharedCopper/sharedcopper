@@ -911,12 +911,12 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
 
   async "sharedcopper.collab.v1.StatesOf"({ of, kiids }) {
     const states = [];
-    for (const kiid of kiids) states.push((await handlers[of]({ kiid })).state);
+    for (const kiid of kiids) states.push(await handlers[of]({ kiid }));
     return { states };
   },
   "sharedcopper.collab.v1.StateOf"({ kiid }) {
-    const r = JSON.parse(need().collabStateOf(needBoard(), kiid)) as { state: string } | null;
-    return { state: r ? r.state : null };
+    const r = JSON.parse(need().collabStateOf(needBoard(), kiid)) as { state: string; rounded?: true } | null;
+    return { state: r ? r.state : null, rounded: r?.rounded };
   },
 
   "sharedcopper.schcollab.v1.Apply"({ ops, capture }) {

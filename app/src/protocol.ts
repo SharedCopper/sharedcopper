@@ -3858,8 +3858,9 @@ export interface Requests extends GerberRequests {
   /** Apply ops through a commit (remote ops: capture false; undo/redo: capture true). */
   "sharedcopper.collab.v1.Apply": [{ ops: ApplyOp[]; capture: boolean }, EditResult];
   /** Many of a document's items at once: what `of` says of each. */
-  "sharedcopper.collab.v1.StatesOf": [{ of: StateOfRequest; kiids: string[] }, { states: (ItemState | null)[] }];
-  "sharedcopper.collab.v1.StateOf": [{ kiid: string }, { state: ItemState | null; parent?: string }];
+  "sharedcopper.collab.v1.StatesOf": [{ of: StateOfRequest; kiids: string[] }, { states: { state: ItemState | null; rounded?: boolean }[] }];
+  /** `rounded`: applying the state may give an item a nanometer off from this one (a footprint at an odd angle). */
+  "sharedcopper.collab.v1.StateOf": [{ kiid: string }, { state: ItemState | null; rounded?: boolean; parent?: string }];
 
   /** The same for the open schematic (core-harness/src/sch_collab.h): one document, all its sheets. */
   "sharedcopper.schcollab.v1.Apply": [{ ops: ApplyOp[]; capture: boolean }, EditResult];

@@ -2470,6 +2470,17 @@ std::string SHAREDCOPPER::CollabStateOf( int aBoard, const std::string& aKiid )
     j["type"] = utf8( item->GetClass() );
     j["state"] = serializeState( item );
     j["fp"] = fingerprint( formatItem( item ) );
+
+    // A state has a footprint's parts where they are on the board, and a footprint keeps them relative to itself: turned by
+    // anything but a quarter, or scaled, it may have one a nanometer from where its own state puts it
+    if( item->Type() == PCB_FOOTPRINT_T )
+    {
+        const FOOTPRINT* fp = static_cast<const FOOTPRINT*>( item );
+
+        if( !fp->GetOrientation().IsCardinal() || fp->GetScaleX() != 1.0 || fp->GetScaleY() != 1.0 )
+            j["rounded"] = true;
+    }
+
     return j.dump();
 }
 

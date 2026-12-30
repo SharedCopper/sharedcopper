@@ -877,7 +877,7 @@ export class CollabSession {
     const apply: ApplyOp[] = [];
     const now = await this.states(ops);
     for (const op of [...ops].reverse()) {
-      const inv = inverse(op, now.get(op.kiid) !== null);
+      const inv = inverse(op, now.get(op.kiid)!.state !== null);
       if (inv) apply.push(inv);
       else this.note(`${origin}: nothing to do for ${op.kind} ${op.kiid} (changed by someone else)`);
     }
@@ -1024,7 +1024,7 @@ export class CollabSession {
     const back: ApplyOp[] = [];
     const now = await this.states(ops);
     for (const op of [...ops].reverse()) {
-      const inv = inverse(op, now.get(op.kiid) !== null);
+      const inv = inverse(op, now.get(op.kiid)!.state !== null);
       if (inv) back.push(inv);
     }
     return this.applyCore(back, false);
@@ -1372,8 +1372,8 @@ export class CollabSession {
 
   /** Set an item to a given state (null: absent), whatever it is locally now. */
   private async setTo(kiid: string, state: string | null, parent?: string, files?: Record<string, string>) {
-    const { state: local } = await this.core.request(this.api.stateOf, { kiid });
-    if (local === state) return;
+    const { state: local, rounded } = (await this.states([{ kiid }])).get(kiid)!;
+    if (local === state && !rounded) return;
     const op: ApplyOp | null =
       state === null
         ? local === null ? null : { kind: "remove", kiid }
@@ -1442,11 +1442,12 @@ export class CollabSession {
     }
 
     // Our own echo, or items we have pending edits on: server state, then our pending edits. (The echo of an edit is
-    // nearly always what is here already.)
+    // nearly always what is here already, unless it had to be rounded: then this copy takes it as the others do.)
     const now = await this.states(rebase);
     let changed = false;
     for (const op of rebase) {
-      if (!changed && now.get(op.kiid) === (op.kind === "remove" ? null : (op.state ?? null)) && !this.pendingOn(op.kiid).length) continue;
+      const { state, rounded } = now.get(op.kiid)!;
+      if (!changed && !rounded && state === (op.kind === "remove" ? null : (op.state ?? null)) && !this.pendingOn(op.kiid).length) continue;
       // (from here on an item may have changed with another: each is asked for again)
       changed = true;
       await this.setTo(op.kiid, op.kind === "remove" ? null : (op.state ?? null), op.parent, op.files);
