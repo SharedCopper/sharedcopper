@@ -1047,7 +1047,10 @@ export class CollabSession {
     if (!ops) return false;
     const apply: ApplyOp[] = [];
     const now = await this.states(ops);
+    // (An item the group added goes as it is now, with the fill it got since: that's how it comes back)
+    const added = new Set(ops.filter((op) => op.kind === "add").map((op) => op.kiid));
     for (const op of [...ops].reverse()) {
+      if (op.kind === "modify" && added.has(op.kiid)) continue;
       const inv = inverse(op, now.get(op.kiid)!.state !== null);
       if (inv) apply.push(inv);
       else this.note(`${origin}: nothing to do for ${op.kind} ${op.kiid} (changed by someone else)`);
