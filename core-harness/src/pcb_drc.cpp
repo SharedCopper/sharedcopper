@@ -112,6 +112,22 @@ std::string keyOf( const PCB_MARKER& aMarker )
 }
 
 
+/// The markers that are what a plugin found: whose they are, and the title that KiCad's generic errors don't have.
+struct FINDING
+{
+    std::string plugin;
+    std::string name;
+    std::string title;
+};
+
+
+std::map<KIID, FINDING>& findings()
+{
+    static std::map<KIID, FINDING> s_all;
+    return s_all;
+}
+
+
 /// Which list of the dialog a marker is in: the DRC_ITEMS_PROVIDERs' marker types.
 enum class LIST
 {
@@ -169,6 +185,13 @@ json violationJson( BOARD& aBoard, PCB_MARKER& aMarker )
                          ? utf8( aBoard.GetLayerName( aMarker.GetLayer() ) )
                          : "";
     v["rule"] = rule && !rule->IsImplicit() ? utf8( rule->m_Name ) : "";
+
+    if( const auto it = findings().find( aMarker.m_Uuid ); it != findings().end() )
+    {
+        v["title"] = it->second.title;
+        v["by"] = it->second.name;
+    }
+
     v["items"] = json::array();
 
     for( const KIID& id : item->GetIDs() )
@@ -295,7 +318,10 @@ void removeMarkers( int aBoard, BOARD& aPcb, const std::function<bool( PCB_MARKE
 
     // (a VIEW_ITEM leaves its view when it is deleted)
     for( PCB_MARKER* marker : gone )
+    {
+        findings().erase( marker->m_Uuid );
         delete marker;
+    }
 }
 
 
@@ -505,6 +531,81 @@ std::string SHAREDCOPPER::PcbDrcReport( int aBoard )
 }
 
 
+std::string SHAREDCOPPER::PcbDrcFindings( int aBoard, const std::string& aJson )
+{
+    BOARD*        board = GetBoard( aBoard );
+    TOOL_MANAGER* tools = GetToolManager( aBoard );
+    json          in = json::parse( aJson, nullptr, false );
+
+    if( !board || !tools || !in.is_object() )
+        return fail( "bad findings" );
+
+    const std::string plugin = in.value( "plugin", "" );
+
+    if( !in.value( "add", false ) )
+    {
+        removeMarkers( aBoard, *board,
+                       [&]( PCB_MARKER* aMarker )
+                       {
+                           const auto it = findings().find( aMarker->m_Uuid );
+                           return it != findings().end() && it->second.plugin == plugin;
+                       } );
+    }
+
+    BOARD_COMMIT commit( tools );
+    json         added = json::array();
+
+    for( const json& f : in.value( "findings", json::array() ) )
+    {
+        std::vector<KIID>       ids;
+        std::optional<VECTOR2I> at;
+
+        if( f.contains( "x" ) && f.contains( "y" ) )
+            at = VECTOR2I( KiROUND( f["x"].get<double>() ), KiROUND( f["y"].get<double>() ) );
+
+        for( const json& id : f.value( "items", json::array() ) )
+        {
+            const wxString text = wxString::FromUTF8( id.get<std::string>() );
+
+            if( !KIID::SniffTest( text ) || ids.size() == 4 )
+                continue;
+
+            ids.emplace_back( text );
+
+            if( BOARD_ITEM* item = at ? nullptr : board->ResolveItem( ids.back(), true ) )
+                at = item->GetPosition();
+        }
+
+        if( !at )
+            continue;
+
+        const bool                warning = f.value( "severity", "" ) == "warning";
+        std::shared_ptr<DRC_ITEM> item = DRC_ITEM::Create( warning ? DRCE_GENERIC_WARNING : DRCE_GENERIC_ERROR );
+        const std::string         title = f.value( "title", "" );
+        const std::string         detail = f.value( "detail", "" );
+
+        // (As DRC's own messages: the title, and what is known about this one)
+        item->SetErrorMessage( wxString::FromUTF8( detail.empty() ? title : title + " (" + detail + ")" ) );
+
+        if( !ids.empty() )
+            item->SetItems( ids );
+
+        PCB_MARKER* marker = new PCB_MARKER( item, *at, F_Cu );
+        findings()[marker->m_Uuid] = { plugin, in.value( "name", "" ), title };
+        added.push_back( utf8( marker->m_Uuid.AsString() ) );
+        commit.Add( marker );
+    }
+
+    commit.Push( _( "DRC" ), SKIP_UNDO | SKIP_SET_DIRTY );
+    markExclusions( *board );
+    redraw( aBoard );
+
+    json r = report( *board );
+    r["added"] = std::move( added );
+    return r.dump();
+}
+
+
 std::string SHAREDCOPPER::PcbDrcShow( int aBoard, const std::string& aReportJson )
 {
     BOARD*        board = GetBoard( aBoard );
@@ -514,7 +615,11 @@ std::string SHAREDCOPPER::PcbDrcShow( int aBoard, const std::string& aReportJson
     if( !board || !tools || !in.is_object() )
         return fail( "bad report" );
 
-    clearMarkers( aBoard, *board );
+    removeMarkers( aBoard, *board,
+                   []( PCB_MARKER* aMarker )
+                   {
+                       return !findings().contains( aMarker->m_Uuid );
+                   } );
     BOARD_COMMIT commit( tools );
 
     for( const char* list : { "violations", "unconnected", "footprints" } )

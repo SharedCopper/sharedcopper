@@ -1,19 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// A plugin that runs: its box, what it can call, and its panels. It starts with its first action and ends when its last
-// panel is closed. Loaded with the first plugin that runs.
+// A plugin that runs: its box, what it can call, its panels, and its layers. It starts with its first action and ends when
+// its last panel is closed and its last layer removed. Loaded with the first plugin that runs.
 
 import { DesignAccess, type Designs } from "./design";
 import { PluginHost, Refusal, type Method } from "./host";
 import type { Kept } from "./keep";
+import { Layers } from "./layers";
 import { LIMITS } from "./limits";
+import { readLayer } from "./marks";
 import { netFetch } from "./net";
 import { PluginPanel } from "./panel";
 import type { Installed } from "./plugins";
 import { readPanel } from "./view";
 
-/** A plugin without a panel is let go after this long, ms (it may be about to open one). */
+/** A plugin without a panel or a layer is let go after this long, ms (it may be about to open one). */
 const IDLE_MS = 1500;
+/** One that has done something else gets this long to open a panel, too, ms. */
+const PANEL_MS = 200;
 
 const fields = (body: unknown) => (typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {});
 const wanted = (body: unknown, key: string, most: number) => {
@@ -22,6 +26,17 @@ const wanted = (body: unknown, key: string, most: number) => {
   return v;
 };
 const free = () => null;
+const read = () => "design:read" as const;
+
+/** All plugins' layers on the page. */
+let layers: Layers | null = null;
+function layersOf(page: Designs) {
+  if (!layers) {
+    const all = (layers = new Layers((paint) => page.on3d(paint)));
+    page.onView(() => all.arrange());
+  }
+  return layers;
+}
 
 /** One that runs. */
 export class Running {
@@ -31,26 +46,40 @@ export class Running {
   private first: PluginPanel | null;
   private readonly host: Promise<PluginHost>;
   private readonly design: DesignAccess;
+  private readonly layers: Layers;
+  private readonly owner: { name: string; gone(layer: string): void };
   /** The person is asked something, and their answer goes here. */
   private question: ((yes: boolean) => void) | null = null;
   private started: PluginHost | null = null;
   private action = "";
   private busy = 0;
+  /** It has a layer, or found something. */
+  private elsewhere = false;
   private idle: ReturnType<typeof setTimeout> | undefined;
   private over = false;
 
   constructor(
     plugin: Installed,
     kept: Kept,
-    designs: Designs,
+    private readonly page: Designs,
+    /** The person didn't start it, so it has no window until it opens one. */
+    quiet: boolean,
     private readonly onEnd: (r: Running) => void,
     private readonly again: (action: string) => void,
   ) {
     this.plugin = plugin;
     const { manifest, allowed } = plugin;
     const mayWrite = [manifest.permissions, allowed].every((all) => all.includes("design:write"));
-    this.design = new DesignAccess(designs, manifest.name, mayWrite, (changed) => this.goOn(changed));
-    this.first = this.window();
+    this.design = new DesignAccess(page, manifest, mayWrite, (changed) => this.goOn(changed));
+    this.layers = layersOf(page);
+    this.owner = {
+      name: manifest.name,
+      gone: (layer) => {
+        this.started?.event("layer.closed", { layer });
+        this.rest();
+      },
+    };
+    this.first = quiet ? null : this.window();
     this.host = this.start(kept);
     this.host.catch((e) => this.end(e instanceof Error ? e.message : String(e)));
   }
@@ -98,7 +127,31 @@ export class Running {
           await kept.set(wanted(body, "key", 200), value === null ? null : JSON.stringify(value));
         },
       },
-      "design.request": { needs: () => "design:read", run: async (_, data, signal) => ({ data: await this.design.request(data, signal) }) },
+      "design.watch": { needs: read, run: () => this.design.watch((document) => this.started?.event("design.changed", { document })) },
+      "layer.show": {
+        needs: read,
+        run: (body) => {
+          let layer;
+          try {
+            layer = readLayer(body);
+          } catch (e) {
+            console.warn(`${manifest.name}: ${(e as Error).message}`);
+            throw new Refusal("bad-request", (e as Error).message);
+          }
+          this.layers.show(this.owner, layer, this.design.document(layer.document));
+          this.elsewhere = true;
+          this.rest();
+        },
+      },
+      "layer.close": {
+        needs: read,
+        run: (body) => {
+          this.layers.close(this.owner, wanted(body, "layer", 200));
+          this.rest();
+        },
+      },
+      "findings.show": { needs: read, run: (body) => this.design.found(body).then(() => void (this.elsewhere = true)) },
+      "design.request": { needs: read, run: async (_, data, signal) => ({ data: await this.design.request(data, signal) }) },
       "package.read": { needs: free, run: async (body) => ({ data: await this.plugin.file(wanted(body, "path", 500)) }) },
     };
     const host = new PluginHost({
@@ -116,9 +169,10 @@ export class Running {
     return host;
   }
 
-  /** Run one of its actions. */
-  async run(action: string) {
-    this.action = action;
+  /** Run one of its actions. @a asked: the person did, and sees what comes of it. */
+  async run(action: string, asked: boolean) {
+    if (asked) this.action = action;
+    this.design.begin(asked);
     this.busy++;
     try {
       const host = await this.host;
@@ -128,7 +182,8 @@ export class Running {
       if (this.over) return;
       const why = `${this.plugin.manifest.name}: ${(e as Error).message}`;
       if (this.first) this.end(why);
-      else console.warn(why);
+      else if (asked) console.warn(why);
+      else this.page.say(why);
     } finally {
       this.busy--;
       this.rest();
@@ -173,11 +228,23 @@ export class Running {
     for (const p of [this.first, ...this.panels.values()]) p?.focus();
   }
 
-  /** End it, unless there is something left of it to see or to do. */
+  /** End it when nothing is left of it to see or to do. What it did may be on the canvas or in a list: then the window that
+   *  waits for its first panel goes soon. */
   private rest() {
     clearTimeout(this.idle);
     if (this.over || this.panels.size) return;
-    this.idle = setTimeout(() => !this.busy && !this.panels.size && this.end(), IDLE_MS);
+    const waits = this.first && this.elsewhere;
+    if (!waits && this.layers.has(this.owner)) return;
+    this.idle = setTimeout(
+      () => {
+        if (this.busy || this.panels.size) return;
+        if (!waits) return this.end();
+        this.first?.close();
+        this.first = null;
+        this.rest();
+      },
+      waits ? PANEL_MS : IDLE_MS,
+    );
   }
 
   /** @a why: it failed, and what to say about it. */
@@ -187,7 +254,9 @@ export class Running {
     clearTimeout(this.idle);
     this.question?.(false);
     this.started?.end();
+    this.layers.close(this.owner);
     void this.design.end();
+    if (why && !this.first && !this.panels.size) this.page.say(why);
     for (const p of [this.first, ...this.panels.values()]) {
       if (why) p?.ended(why);
       else p?.close();

@@ -766,3 +766,81 @@
     padding-block: 8px;
   }
 }
+
+/* ---- Layers over the canvas (layers.ts): a card for each, in the corner of the canvas that shows it */
+
+.plugin-layers {
+  position: absolute;
+  z-index: 3;
+  top: 12px;
+  left: 12px;
+  display: grid;
+  gap: 6px;
+  width: 210px;
+  max-width: calc(100% - 24px);
+}
+
+.plugin-layers:not(:has(> .plugin-layer:not([hidden]))) {
+  display: none;
+}
+
+.plugin-layer {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 2px 6px;
+  padding: 5px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--panel) 90%, transparent);
+  backdrop-filter: blur(8px);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.plugin-layer[hidden],
+.plugin-layer-scale[hidden] {
+  display: none;
+}
+
+.plugin-layer-names {
+  display: grid;
+  min-width: 0;
+  line-height: 1.3;
+}
+
+.plugin-layer-names > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plugin-layer-names > b {
+  font-weight: 600;
+}
+
+.plugin-layer-names > span {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.plugin-layer.is-hidden :is(.plugin-layer-names, .plugin-layer-scale) {
+  opacity: 0.55;
+}
+
+.plugin-layer-scale {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px 3px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.plugin-layer-scale > i {
+  flex: 1;
+  height: 8px;
+  border-radius: 4px;
+}

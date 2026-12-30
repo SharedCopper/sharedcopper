@@ -173,6 +173,10 @@ struct OPEN_COMMIT
 };
 
 
+/// The clients that have put a violation into a rules checker's list: by client and document
+std::set<std::pair<std::string, std::string>> g_found;
+
+
 /// By client and document
 std::map<std::pair<std::string, std::string>, std::unique_ptr<OPEN_COMMIT>> g_commits;
 
@@ -708,6 +712,20 @@ API_RESULT handle( PLUGIN_DOCUMENT& aDocument, const std::string& aKey, const st
     if( command->second == PLUGIN_COMMAND::SELECTION )
         return selection( aDocument, type, request, aAsk, aResult );
 
+    if( command->second == PLUGIN_COMMAND::FINDING )
+    {
+        // (What it found the last time it ran goes when it finds something now)
+        const API_RESULT result = aDocument.Finding( request, { { "plugin", aAsk.value( "plugin", "" ) },
+                                                                { "name", aAsk.value( "name", "" ) },
+                                                                { "add", g_found.contains( key ) } } );
+        aResult["findings"] = result.has_value();
+
+        if( result )
+            g_found.insert( key );
+
+        return result;
+    }
+
     if( command->second == PLUGIN_COMMAND::WRITE && !write )
         return refuse( ApiStatusCode::AS_BAD_REQUEST, mayNot );
 
@@ -723,6 +741,12 @@ API_RESULT handle( PLUGIN_DOCUMENT& aDocument, const std::string& aKey, const st
     return run( aDocument, command->second, request, aResult["ops"] );
 }
 } // namespace
+
+
+API_RESULT SHAREDCOPPER::PLUGIN_DOCUMENT::Finding( ApiRequest&, json )
+{
+    return refuse( ApiStatusCode::AS_UNHANDLED, "" );
+}
 
 
 json SHAREDCOPPER::PLUGIN_DOCUMENT::Redo( const json& aOps )
@@ -808,6 +832,10 @@ json SHAREDCOPPER::PluginTake( PLUGIN_DOCUMENT& aDocument, const std::string& aK
 
 void SHAREDCOPPER::PluginForget( const std::string& aClient )
 {
+    std::erase_if( g_found, [&]( const auto& aKey )
+                            {
+                                return aKey.first == aClient;
+                            } );
     std::erase_if( g_commits, [&]( const auto& aEntry )
                               {
                                   return aEntry.first.first == aClient;

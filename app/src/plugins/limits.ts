@@ -21,6 +21,10 @@ export const LIMITS = {
   requestMs: 60_000,
   /** Items that it changes; then the person is asked whether it may go on, and again after as many more. */
   itemsChanged: 5_000,
+  /** What all layers have over the design, in points of their shapes; then the oldest go. */
+  layerPoints: 100_000,
+  /** What it finds wrong with the design, at once. */
+  findings: 2_000,
   /** Its panels at once. */
   panels: 8,
   /** What it keeps in the browser for a person, bytes (a text's characters count as two). */

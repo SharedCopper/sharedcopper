@@ -187,7 +187,7 @@ scripts/sheet-drawing-test.sh -> sheet-drawing
 scripts/sch-shapes/** -> sch-shapes-smoke
 scripts/sch-commands/** -> sch-commands-smoke
 scripts/page-settings-test.sh -> page-settings
-core-harness/src/pcb_drc.cpp -> drc board-setup inspect layer-pairs net-colors
+core-harness/src/pcb_drc.cpp -> drc board-setup inspect layer-pairs net-colors plugin-smoke plugins
 core-harness/src/drc_libraries.* -> drc board-setup
 core-harness/src/pcb_drawing.cpp -> pcb-drawing place-vias via-stitch import-graphics footprint-editor
 core-harness/src/dimension_properties.cpp -> pcb-drawing footprint-editor
@@ -350,38 +350,7 @@ app/src/collab/measure.ts -> measure
 app/src/collab/constraints-panel.ts -> constraints
 app/src/collab/layer-pairs.ts -> layer-pairs
 app/src/collab/inspect-report.ts -> inspect
-app/src/collab/drc-panel.ts -> drc checks
-app/src/schematic/erc-panel.ts -> sch-collab checks
-app/src/collab/auto-check.ts -> checks drc sch-collab
-server/src/checks.ts -> checks
-server/src/fabrication.ts -> checks
-server/test/checks-test.ts -> checks
-app/test/checks.mjs -> checks
-scripts/checks-test.sh -> checks
-app/test/remote-fill.mjs -> remote-fill
-scripts/remote-fill-test.sh -> remote-fill
-app/src/schematic/history.ts -> sch-history
-app/src/collab/history-dock.ts -> compare-file sch-history history project
-app/src/collab/history-subject.ts -> sch-history history
-app/src/collab/history-panel.ts -> compare-file sch-history history merge-copy
-app/src/collab/history-report.ts -> sch-history history merge-copy
-app/test/history.mjs -> history
-scripts/history-test.sh -> history
-server/test/history-bench.ts -> history
-server/test/history-ops.ts -> history
-server/src/derived.ts -> history merge-copy remote-fill
-app/test/step-passed.mjs -> collab decoupling deploy exchange history layout placement project selection viewstate
-app/test/edits-since.mjs -> find-properties board-append board-commands board-moves board-setup board-tables cleanup-teardrops constraints drc generator-edit history import-settings item-properties net-find pcb-drawing place-vias repeat-layout saved-views touch track-via via-stitch zone-manager
-app/test/sch-history.mjs -> sch-history
-scripts/sch-history-test.sh -> sch-history
-app/src/collab/merge-copy.ts -> merge-copy
-server/src/merge.ts -> merge-copy
-server/test/merge-test.ts -> merge-copy
-server/test/merge-files-test.ts -> merge-copy
-server/src/project-json.ts -> merge-copy
-server/src/import.ts -> merge-copy project-files other-half library-tables
-app/test/merge-copy.mjs -> merge-copy
-scripts/merge-copy-test.sh -> merge-copy
+app/src/collab/drc-panel.ts -> drc plugins
 app/src/collab/board-setup*.ts -> board-setup
 app/src/collab/export-report.ts -> pcb-exports
 app/src/collab/fab-outputs.ts -> pcb-exports board-files checks

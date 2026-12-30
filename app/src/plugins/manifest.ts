@@ -23,6 +23,8 @@ export interface Manifest {
   main: string;
   permissions: Permission[];
   actions: PluginAction[];
+  /** The actions that check the design: they run with the rules checker, too. */
+  checks: string[];
 }
 
 const PLUGIN_ID = /^[a-zA-Z][-_a-zA-Z0-9.]{0,98}[a-zA-Z0-9]$/;
@@ -78,9 +80,11 @@ export function readManifest(text: string): { ok: true; manifest: Manifest } | {
       return { identifier: id, name: text_(a, "name", 200, at), description: text_(a, "description", 500, at), scopes: scopes as string[] };
     });
     if (new Set(actions.map((a) => a.identifier)).size < actions.length) return wrong("two actions have the same identifier");
+    const checks = own.checks ?? [];
+    if (!Array.isArray(checks) || checks.some((c) => !actions.some((a) => a.identifier === c))) return wrong('"checks" must be some of the actions');
     return {
       ok: true,
-      manifest: { identifier, name: text_(j, "name", 200), description: text_(j, "description", 500), runtime: "web", main, permissions: [...new Set(asks as Permission[])], actions },
+      manifest: { identifier, name: text_(j, "name", 200), description: text_(j, "description", 500), runtime: "web", main, permissions: [...new Set(asks as Permission[])], actions, checks: [...new Set(checks as string[])] },
     };
   } catch (e) {
     return wrong((e as Error).message);

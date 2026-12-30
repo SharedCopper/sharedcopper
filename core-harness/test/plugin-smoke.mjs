@@ -8,6 +8,8 @@
 //   review     edits that are held: seen by the plugin, dropped in part, taken as one
 //   refusals   while something is moved, a plugin that may only read, commands that aren't for plugins, another project, what isn't a request
 //   selection  asked, added to, and cleared, as the page has it
+//   findings   what a plugin found, in the rules checker's report: replaced, excluded, gone with the next run, kept by a
+//              server's report; and KiCad's own command for one
 //
 //   node plugin-smoke.mjs <kicad-web-core.mjs> <board.kicad_pcb> <schematic project dir> <root.kicad_sch>
 
@@ -71,7 +73,7 @@ const BAD = ApiStatusCode.AS_BAD_REQUEST;
 const { CMA_COMMIT, CMA_DROP } = editor.CommitAction;
 
 /** What a document of either kind has to do. */
-function kind({ name, copies, run, take, save, apply, stateOf, documentType, header, itemType, itemSchema, make: item, changed, read }) {
+function kind({ name, copies, run, take, save, apply, stateOf, documentType, header, itemType, itemSchema, make: item, changed, read, checker }) {
   const [S, A, B] = copies;
   const on = (h) => (schema, value, o) => ask((bytes, json) => run(h, bytes, json), schema, value, o);
   const a = on(A);
@@ -256,6 +258,50 @@ function kind({ name, copies, run, take, save, apply, stateOf, documentType, hea
   check(`${name}: taken from`, r.status === OK && r.select?.join() === y, r);
   r = a(editor.ClearSelectionSchema, { header }, { selection: [x, y] });
   check(`${name}: cleared`, r.status === OK && r.select?.length === 0, r);
+
+  // What a plugin found, among the violations
+  const { found, run: check_, show, exclude, clear } = checker;
+  const mine = (report) => report.violations.filter((v) => v.by);
+  const violation = (n, more) => ({ severity: "error", title: `Finding ${n}`, x: n * 1e6, y: 2e6, items: [x], ...more });
+  const before = saves()[0];
+  const own = check_(A);
+  const count = own.violations.length;
+  let f = found(A, { plugin: "test.one", name: "One", findings: [violation(1, { detail: "0.1 mm" }), violation(2, { severity: "warning", x: undefined, y: undefined })] });
+  const [e, w] = mine(f);
+  check(`${name}: what a plugin found is among the violations`, f.ok && f.added.length === 2 && mine(f).length === 2 && f.violations.length === count + 2 && f.errors === own.errors + 1 && f.warnings === own.warnings + 1, { f: mine(f), count });
+  check(`${name}: with its title, detail, place, and item`, e?.title === "Finding 1" && e.description === "Finding 1 (0.1 mm)" && e.by === "One" && e.severity === "error" && e.x === 1e6 && e.y === 2e6 && e.items[0]?.kiid === x && !!e.items[0].description, e);
+  check(`${name}: one without a place is where its item is`, w?.severity === "warning" && Number.isFinite(w.x) && w.y !== 2e6, w);
+  f = found(A, { plugin: "test.two", name: "Two", findings: [violation(3)] });
+  f = found(A, { plugin: "test.one", name: "One", findings: [violation(4)] });
+  check(`${name}: a plugin's new ones take the place of its own`, mine(f).map((v) => v.title).sort().join() === "Finding 3,Finding 4", mine(f));
+  f = found(A, { plugin: "test.one", name: "One", findings: [{ severity: "error", title: "Nowhere", items: ["00000000-0000-4000-8000-000000000001"] }] });
+  check(`${name}: one of an item that is gone is left out`, f.added.length === 0 && mine(f).length === 1, mine(f));
+  f = show(A, own);
+  check(`${name}: a server's report leaves them`, mine(f).length === 1 && f.violations.length === count + 1, mine(f));
+  f = exclude(A, mine(f)[0].key, true);
+  check(`${name}: one can be excluded`, f.ok && mine(f)[0].excluded && f.ops.length === 1, f);
+  const back = f.ops;
+  f = found(A, { plugin: "test.two", name: "Two", findings: [violation(3)] });
+  check(`${name}: and still is when it's found again`, mine(f)[0].excluded, mine(f));
+  f = exclude(A, mine(f)[0].key, false);
+  check(`${name}: and back`, f.ok && !mine(f)[0].excluded && f.ops.length === 1 && back[0].after === f.ops[0].before, f.ops);
+  check(`${name}: the next run takes them away`, mine(check_(A)).length === 0 && saves()[0] === before);
+  found(A, { plugin: "test.two", name: "Two", findings: [violation(3)] });
+  clear(A);
+  check(`${name}: so does deleting all markers`, mine(checker.report(A)).length === 0);
+  const inject = (n, client) => a(boardCommands.InjectDrcErrorSchema, { board: header.document, severity: boardCommands.DrcSeverity.DRS_WARNING, message: `Injected ${n}`, position: { xNm: 3000000n, yNm: 4000000n }, items: [{ value: x }] }, { answer: boardCommands.InjectDrcErrorResponseSchema, write: false, client, plugin: "test.kicad", name: "KiCad's" });
+  r = inject(1, "first run");
+  if (documentType === types.DocumentType.DOCTYPE_PCB) {
+    check(`${name}: KiCad's own command for it`, r.status === OK && r.findings && r.message?.marker?.value, r);
+    inject(2, "first run");
+    f = checker.report(A);
+    check(`${name}: one after the other`, mine(f).map((v) => `${v.title} ${v.severity} ${v.by} ${v.x}`).sort().join() === "Injected 1 warning KiCad's 3000000,Injected 2 warning KiCad's 3000000", mine(f));
+    core.pluginForget("first run");
+    inject(3, "second run");
+    check(`${name}: the next time it runs, those are gone`, mine(checker.report(A)).map((v) => v.title).join() === "Injected 3", mine(checker.report(A)));
+    clear(A);
+  } else check(`${name}: KiCad has no command for it`, r.status === UNHANDLED, r);
+  check(`${name}: nothing of that is in the document`, saves()[0] === before);
   return a;
 }
 
@@ -279,6 +325,14 @@ function kind({ name, copies, run, take, save, apply, stateOf, documentType, hea
     stateOf: core.collabStateOf,
     documentType: types.DocumentType.DOCTYPE_PCB,
     header: { document },
+    checker: {
+      run: (h) => J(core.pcbDrcRun(h, 0, "{}")),
+      report: (h) => J(core.pcbDrcReport(h)),
+      show: (h, report) => J(core.pcbDrcShow(h, JSON.stringify(report))),
+      found: (h, o) => J(core.pcbDrcFindings(h, JSON.stringify(o))),
+      exclude: (h, key, exclude) => J(core.pcbDrcExclude(h, JSON.stringify({ keys: [key], exclude }))),
+      clear: (h) => core.pcbDrcClear(h),
+    },
     itemType: KiCadObjectType.KOT_PCB_TRACE,
     itemSchema: boardTypes.TrackSchema,
     make: (n) => ({ start: { xNm: mm(n), yNm: mm(300) }, end: { xNm: mm(n), yNm: mm(310) }, width: { valueNm: mm(0.25) }, layer: F }),
@@ -354,6 +408,14 @@ function kind({ name, copies, run, take, save, apply, stateOf, documentType, hea
     stateOf: core.schCollabStateOf,
     documentType: types.DocumentType.DOCTYPE_SCHEMATIC,
     header: { document },
+    checker: {
+      run: (h) => J(core.schErcRun(h)),
+      report: (h) => J(core.schErcReport(h)),
+      show: (h, report) => J(core.schErcShow(h, JSON.stringify(report))),
+      found: (h, o) => J(core.schErcFindings(h, JSON.stringify(o))),
+      exclude: (h, key, exclude) => J(core.schErcExclude(h, JSON.stringify({ key, exclude }))),
+      clear: (h) => core.schErcClear(h),
+    },
     itemType: KiCadObjectType.KOT_SCH_TEXT,
     itemSchema: schTypes.SchematicTextSchema,
     make: (n) => ({ text: { position: at(n), text: `Text ${n}`, attributes: { size: { xNm: 1270000n, yNm: 1270000n } } } }),

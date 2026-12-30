@@ -5,13 +5,16 @@
 
 import {
   AmbientLight,
+  BackSide,
   Box3 as ThreeBox,
   BoxGeometry,
   BufferAttribute,
   BufferGeometry,
+  CanvasTexture,
   Color,
   DirectionalLight,
   DoubleSide,
+  FrontSide,
   Group,
   InstancedMesh,
   LineSegments,
@@ -24,6 +27,7 @@ import {
   type Object3D,
   OrthographicCamera,
   PerspectiveCamera,
+  PlaneGeometry,
   PMREMGenerator,
   Raycaster,
   Scene,
@@ -47,6 +51,9 @@ import { extrude, ringGroups, type BoardScene, type Faces, type MeshData, type R
 
 export type Projection = "perspective" | "orthographic";
 export type Grid = 0 | 1 | 2.5 | 5 | 10;
+
+/** Above the board's faces and what is printed on them, mm. */
+const SHEET_LIFT = 0.07;
 
 /** What is shown. */
 export interface Shown {
@@ -176,6 +183,8 @@ export class Board3D {
   private readonly marks = new Group();
   /** What the others who have the board open do (peers.ts). */
   private readonly others = new Group();
+  /** What plugins have on the board. */
+  private readonly sheets = new Group();
   private readonly gridGroup = new Group();
   /** The boxes around the models, and the blocks in place of those that are missing; made again when stale. */
   private readonly boxes = new Group();
@@ -230,7 +239,7 @@ export class Board3D {
     const key = new DirectionalLight(0xffffff, 3);
     key.position.set(-0.5, 0.9, 1);
     this.lights.add(key, key.target, new AmbientLight(0xffffff, 0.5));
-    this.scene.add(this.lights, this.boardGroup, this.partsGroup, this.marks, this.others, this.gridGroup, this.boxes, this.blocks);
+    this.scene.add(this.lights, this.boardGroup, this.partsGroup, this.marks, this.others, this.sheets, this.gridGroup, this.boxes, this.blocks);
 
     for (const c of [this.perspective, this.orthographic]) c.up.set(0, 0, 1);
     this.controls = new OrbitControls(this.camera, this.canvas);
@@ -955,6 +964,34 @@ export class Board3D {
       line.renderOrder = 1;
       this.others.add(line);
     }
+    this.invalidate();
+  }
+
+  /** What lies on the board's two sides, as large as the board is, in place of what did. */
+  setSheets(sheets: { front: HTMLCanvasElement | null; back: HTMLCanvasElement | null }) {
+    this.clearSheets();
+    if (!this.data) return;
+    const { size, thickness } = this.data.head;
+    for (const [side, picture] of [[1, sheets.front], [-1, sheets.back]] as const) {
+      if (!picture) continue;
+      const map = new CanvasTexture(picture);
+      map.colorSpace = SRGBColorSpace;
+      map.anisotropy = 8;
+      const material = new MeshBasicMaterial({ map, transparent: true, premultipliedAlpha: true, depthWrite: false, toneMapped: false, side: side > 0 ? FrontSide : BackSide });
+      const sheet = new Mesh(new PlaneGeometry(...size), material);
+      sheet.position.z = side * (thickness / 2 + SHEET_LIFT);
+      this.sheets.add(sheet);
+    }
+    this.invalidate();
+  }
+
+  private clearSheets() {
+    for (const o of this.sheets.children as Mesh<PlaneGeometry, MeshBasicMaterial>[]) {
+      o.geometry.dispose();
+      o.material.map?.dispose();
+      o.material.dispose();
+    }
+    this.sheets.clear();
     this.invalidate();
   }
 

@@ -84,7 +84,7 @@
  *   the commands on what is selected (board_commands.h): boardCommandState(h) (which ones fit),
  *   boardCommand(h, json) -> ops;
  *   the DRC panel (pcb_drc.h): drcLibraryNeeds(h, sch, libRoot) (the libraries to fetch first: drc_libraries.h),
- *   pcbDrcRun(h, sch, optsJson), pcbDrcReport(h), pcbDrcShow(h, reportJson),
+ *   pcbDrcRun(h, sch, optsJson), pcbDrcReport(h), pcbDrcShow(h, reportJson), pcbDrcFindings(h, json),
  *   pcbDrcClear(h), pcbDrcExclude(h, json) -> the report and ops, pcbDrcSaveReport(h, json);
  *   via stitching (via_stitch.h): boardViaStitchPreview(h, json), boardViaStitchProperties(h, json),
  *   boardSetViaStitchProperties(h, json) -> ops, boardExcludeStitchVias(h, json) -> ops,
@@ -764,6 +764,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "drcLibraryNeeds", &SHAREDCOPPER::DrcLibraryNeeds );
     emscripten::function( "pcbDrcRun", &SHAREDCOPPER::PcbDrcRun );
     emscripten::function( "pcbDrcReport", &SHAREDCOPPER::PcbDrcReport );
+    emscripten::function( "pcbDrcFindings", &SHAREDCOPPER::PcbDrcFindings );
     emscripten::function( "pcbDrcShow", &SHAREDCOPPER::PcbDrcShow );
     emscripten::function( "pcbDrcClear", &SHAREDCOPPER::PcbDrcClear );
     emscripten::function( "pcbDrcExclude", &SHAREDCOPPER::PcbDrcExclude );

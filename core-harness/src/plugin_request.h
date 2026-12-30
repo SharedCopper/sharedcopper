@@ -34,6 +34,7 @@ enum class PLUGIN_COMMAND
     READ,         ///< of the document as a whole
     READ_ITEMS,   ///< of the items it names only
     WRITE,
+    FINDING,      ///< a violation for the rules checker's list, which changes nothing of the document
     SELECTION     ///< what is selected, which the page knows (PluginRequest() answers these)
 };
 
@@ -54,6 +55,9 @@ public:
     virtual API_RESULT Read( ApiRequest& aRequest ) = 0;
     /// What it changed is in @a aOps (one op group); nothing is, when it fails.
     virtual API_RESULT Write( ApiRequest& aRequest, nlohmann::json& aOps ) = 0;
+
+    /// Put a FINDING beside those of @a aFindings ({"plugin", "name", "add"}: as PcbDrcFindings(), without its list).
+    virtual API_RESULT Finding( ApiRequest& aRequest, nlohmann::json aFindings );
 
     /// As CollabApply() with its ops, and CollabRedo().
     virtual nlohmann::json Apply( const nlohmann::json& aOps ) = 0;
@@ -79,14 +83,14 @@ struct PLUGIN_REPLY
     /// {"ops": what changed for good, "gone"?: how many items a commit changed that are gone, "filled"?: it filled zones,
     /// "select"?: [KIIDs] to select now, "unhandled": it may be for the project's other document,
     /// "open"?: is a commit of the plugin's open, "held"?: how many changes are held for review,
-    /// "moving"?: it was refused for that}
+    /// "moving"?: it was refused for that, "findings": it put something into the rules checker's list}
     nlohmann::json result;
 };
 
 /// Run @a aRequest (an ApiRequest, serialized) on @a aDocument. @a aAsk: {"write": may it change the document?,
 /// "client": a name for the plugin that runs, "selection": [KIIDs], "why"?: what to say to a plugin that may not write,
 /// "hold"?: its edits wait for review, so all that it writes is kept until PluginTake(), "moving"?: something follows the
-/// person's pointer, so nothing may be written now (AS_BUSY)}. Its open commit is kept here, for that client and
+/// person's pointer, so nothing may be written now (AS_BUSY), "plugin"?, "name"?: its identifier and its name}. Its open commit is kept here, for that client and
 /// @a aKey (the document).
 PLUGIN_REPLY PluginRequest( PLUGIN_DOCUMENT& aDocument, const std::string& aKey, const std::string& aRequest,
                             const nlohmann::json& aAsk );

@@ -1543,6 +1543,16 @@ export interface PluginAsk {
   moving?: boolean;
   selection: string[];
   sheet?: string;
+  /** Its identifier and its name: whose a violation is. */
+  plugin: string;
+  name: string;
+}
+
+/** What a plugin found (core-harness/src/pcb_drc.h's PcbDrcFindings()), in place of what it found before. */
+export interface PluginFindings {
+  plugin: string;
+  name: string;
+  findings: { severity: "error" | "warning"; title: string; detail?: string; x?: number; y?: number; sheet?: string; items?: string[] }[];
 }
 
 /** What came of a plugin's request. */
@@ -1563,6 +1573,8 @@ export interface PluginAnswer extends EditResult {
   held?: number;
   /** Refused, because of what follows the pointer. */
   moving?: boolean;
+  /** It put something into the rules checker's list. */
+  findings?: boolean;
 }
 
 /** A line of a KiCad dialog's report panel (WX_HTML_REPORT_PANEL), in its order. */
@@ -4270,6 +4282,7 @@ export interface Requests extends GerberRequests {
   "sharedcopper.scherc.v1.Run": [Record<string, never>, SchErcReport];
   "sharedcopper.scherc.v1.Report": [Record<string, never>, SchErcReport];
   "sharedcopper.scherc.v1.Show": [{ report: { violations: ErcViolation[] } }, SchErcReport];
+  "sharedcopper.scherc.v1.Findings": [PluginFindings, SchErcReport & { added: string[] }];
   "sharedcopper.scherc.v1.Clear": [Record<string, never>, Record<string, never>];
   "sharedcopper.scherc.v1.Exclude": [{ key: string; exclude: boolean; comment?: string }, SchErcReport & EditResult];
   /** The libraries the board's footprints name: the official ones that aren't here yet are fetched before a run. */
@@ -4277,6 +4290,7 @@ export interface Requests extends GerberRequests {
   "sharedcopper.pcbdrc.v1.Run": [{ allTrackErrors?: boolean; parity?: boolean }, PcbDrcReport];
   "sharedcopper.pcbdrc.v1.Report": [Record<string, never>, PcbDrcReport];
   "sharedcopper.pcbdrc.v1.Show": [{ report: PcbDrcReport }, PcbDrcReport];
+  "sharedcopper.pcbdrc.v1.Findings": [PluginFindings, PcbDrcReport & { added: string[] }];
   "sharedcopper.pcbdrc.v1.Clear": [Record<string, never>, Record<string, never>];
   "sharedcopper.pcbdrc.v1.Exclude": [{ keys: string[]; exclude: boolean; comment?: string }, PcbDrcReport & EditResult];
   "sharedcopper.pcbdrc.v1.SaveReport": [{ format: "text" | "json" }, { ok: boolean; text?: string; error?: string }];

@@ -19,6 +19,9 @@
  * "comment", "x", "y" (nm), "layer" (name), "rule" (the violating custom rule's name, or ""), "items":
  * [{"kiid", "description"}], "marker" (the marker's IPC-API protobuf, base64)}]), "ignored": [{"code",
  * "title"}]}; each list sorted by severity, position and key. The counts are the three lists'.
+ *
+ * What a plugin found (PcbDrcFindings()) is among the violations, as KiCad's generic errors and warnings, with "by", the
+ * plugin's name. It can be excluded as the others. The next DRC takes it away; a server's report leaves it.
  */
 
 #ifndef SHAREDCOPPER_PCB_DRC_H
@@ -41,6 +44,12 @@ std::string PcbDrcRun( int aBoard, int aSch, const std::string& aOptsJson );
 
 /// The markers on the board now, as the report (after an exclusion or severity changed, or ops applied).
 std::string PcbDrcReport( int aBoard );
+
+/// What a plugin found, in place of what it found before (or, with "add", beside it): {"plugin" (its identifier), "name",
+/// "add"?, "findings": [{"severity": "error"|"warning", "title", "detail"?, "x"?, "y"? (nm; without them, where the first
+/// item is), "items"?: [KIIDs, four at most]}]} -> the report, with "added" (the markers' KIIDs). One whose place nobody
+/// knows any more is left out.
+std::string PcbDrcFindings( int aBoard, const std::string& aJson );
 
 /// Show a report's markers (a server job's) in place of the ones there: the report as shown.
 std::string PcbDrcShow( int aBoard, const std::string& aReportJson );

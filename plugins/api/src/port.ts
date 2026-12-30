@@ -20,6 +20,9 @@ export interface Message {
   error?: { code: string; message: string };
 }
 
+/** What hears the app's events of other parts of the package than index.ts. */
+export const on = new Map<string, (body: unknown) => void>();
+
 let port: MessagePort | undefined;
 let calls = 0;
 const waiting = new Map<number, { resolve(m: Message): void; reject(e: Error): void }>();

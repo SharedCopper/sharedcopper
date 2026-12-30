@@ -71,6 +71,7 @@ import type { ViewState } from "./viewstate";
 import type { Export3DDialog } from "./export3d/dialog";
 import type { Pane3D } from "./view3d/pane";
 import type { Designs, OpenDesign } from "./plugins/design";
+import type { PaintSheets } from "./plugins/layers";
 import { Plugins } from "./plugins/plugins";
 import type { SceneFootprint } from "./view3d/scene";
 import { tapText } from "./fingers";
@@ -899,6 +900,7 @@ async function open3d() {
       saved: saved3d?.state ?? {},
       save: (state) => saved3d?.save(state),
       peers: () => boardSession?.peers.values() ?? [],
+      sheets: () => sheets3d,
       onPoint: point3d,
       onHover: hover3d,
       onPick: pick3d,
@@ -1000,10 +1002,21 @@ const designs: Designs = {
   core: client,
   open: () => {
     const open: OpenDesign[] = [];
-    if (boardSession && boardSelection) open.push({ kind: "board", session: boardSession, ...boardSelection });
+    if (boardSession && boardDesign) open.push({ kind: "board", session: boardSession, stage: () => (views.shows("3d") && !views.shows("board") ? stage3d : stage), ...boardDesign });
     if (project) {
-      const { session, tools, pane } = project;
-      open.push({ kind: "schematic", session, selection: () => tools.selection, select: (kiids) => tools.select(kiids), sheet: () => pane.current?.path });
+      const { session, tools, pane, overlay, ercPanel } = project;
+      open.push({
+        kind: "schematic",
+        session,
+        overlay,
+        view: pane.view,
+        stage: () => $("sch-canvas"),
+        sheet: () => pane.current?.path,
+        selection: () => tools.selection,
+        select: (kiids) => tools.select(kiids),
+        // (KiCad has no command of its own for a schematic's)
+        found: async (findings, show) => void (findings && (await ercPanel.found(findings, show))),
+      });
     }
     return views.active === "sch" ? open.reverse() : open;
   },
@@ -1013,12 +1026,19 @@ const designs: Designs = {
     const info = await fetchJson<RepoInfo>(repoApi(repoPath)).catch(() => repoInfo!);
     return info.settings.agentReview === "review" || info.agentReviewInherited.length > 0;
   },
+  on3d: (paint) => {
+    sheets3d = paint;
+    pane3d?.sheetsChanged();
+  },
+  onView: (heard) => views.onChange(heard),
   say: status,
 };
+/** What plugins have on the board, for the 3D view. */
+let sheets3d: PaintSheets | null = null;
 const plugins = new Plugins(() => signedInMe?.user?.id ?? "", designs);
 /** The live board's session, and the page's project (for feedback's details). */
 let boardSession: CollabSession | null = null;
-let boardSelection: Pick<OpenDesign, "selection" | "select"> | null = null;
+let boardDesign: Omit<OpenDesign, "kind" | "session" | "stage"> | null = null;
 let feedbackProject: ProjectInfo | null = null;
 
 async function fetchJson<T>(url: string): Promise<T> {
@@ -1072,6 +1092,7 @@ async function showProject(info: ProjectInfo, user: string, board: BoardSide | n
     views,
     history: historyDock,
     status,
+    checks: () => plugins.check("schematic"),
     deleted: deletedNotice,
     describe: (text) => ($("pick").textContent = text),
     onModelFiles: () => pane3d?.filesChanged(),
@@ -1149,6 +1170,7 @@ const collabPage: CollabPage = {
   viewHooks,
   openBoard,
   status,
+  checks: () => plugins.check("pcb"),
   deleted: deletedNotice,
   markSelectedLayers,
   markActiveLayer,
@@ -1221,7 +1243,7 @@ async function startBoard(projectInfo: ProjectInfo | null) {
   document.body.classList.add("collab");
   const api = await startCollab(collabPage, params);
   boardSession = api.session;
-  boardSelection = { selection: () => api.tool.selection, select: (kiids) => api.select(kiids) };
+  boardDesign = { overlay: api.overlay, view: api.view, selection: () => api.tool.selection, select: (kiids) => api.select(kiids), found: (findings, show) => api.drcPanel.found(findings, show) };
   selectOnBoard = (kiids) => api.select(kiids);
   saved3d = {
     get state() {

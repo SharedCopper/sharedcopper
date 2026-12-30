@@ -19,7 +19,7 @@
 //
 // A panel is a function that says what it holds now. It is asked again after everything a person does in it.
 
-import { ask, listen, send, type Message } from "./port";
+import { ask, listen, on, send, type Message } from "./port";
 import { VERSION, type ButtonView, type ChoiceView, type ColumnsView, type DrawingView, type EntryView, type GroupView, type NumberView, type PagesView, type PanelInput, type PanelShow, type PlotView, type ResultsView, type SwitchView, type TableView, type TextView, type Tone, type View } from "./views";
 
 export * from "./views";
@@ -167,6 +167,7 @@ export function plugin(actions: Record<string, (app: App) => void | Promise<void
   const hear = async (m: Message) => {
     const body = m.body === undefined ? undefined : JSON.parse(m.body);
     if (m.t === "event") {
+      on.get(m.method!)?.(body);
       if (m.method === "panel.input") panels.get((body as PanelInput).panel)?.input(body as PanelInput);
       else if (m.method === "panel.closed") panels.get((body as { panel: string }).panel)?.closed();
       return;

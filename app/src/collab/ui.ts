@@ -143,6 +143,8 @@ export interface CollabPage {
   viewHooks: ViewCallbacks;
   openBoard(name: string, pcb: ArrayBuffer, pro?: ArrayBuffer): Promise<{ board: number; view: BoardView }>;
   status(text: string): void;
+  /** Run the plugins that check boards. */
+  checks(): Promise<unknown>;
   /** Which panel is under the canvas on a phone. */
   panes: PhonePanes;
   /** The dock's History section. */
@@ -1811,6 +1813,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     },
     boardSetup: (p) => void boardSetup.show(p),
     inspect: (v) => void inspectReport?.violation(v.key),
+    checks: page.checks,
     onMessage: page.status,
   });
   $("drc").addEventListener("click", () => void drcPanel.toggle());

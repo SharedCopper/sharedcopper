@@ -21,7 +21,7 @@ export interface Installed {
 export class Plugins {
   private readonly running = new Map<string, Running>();
   /** Those that come with the app. */
-  private readonly ours: Installed[];
+  readonly ours: Installed[];
 
   /** @a user: who is signed in ("" for nobody): what a plugin keeps is that person's. */
   constructor(
@@ -59,22 +59,33 @@ export class Plugins {
     if (p) void this.run(p, action);
   }
 
-  async run(plugin: Installed, action: string) {
+  /** Run those that check a page of @a scope, one after the other: what they find goes beside the rules checker's. */
+  async check(scope: "pcb" | "schematic") {
+    for (const p of this.ours) {
+      for (const a of p.manifest.actions) {
+        if (p.manifest.checks.includes(a.identifier) && (!a.scopes.length || a.scopes.includes(scope))) await this.run(p, a.identifier, false);
+      }
+    }
+  }
+
+  /** @a asked: the person did. */
+  async run(plugin: Installed, action: string, asked = true) {
     const code = await import("./running").catch((e) => this.designs.say(`${plugin.manifest.name} didn't load: ${(e as Error).message}`));
     if (!code) return;
     const id = plugin.manifest.identifier;
     let r = this.running.get(id);
-    if (r) r.focus();
+    if (r) asked && r.focus();
     else {
       r = new code.Running(
         plugin,
         new Kept(this.user(), id),
         this.designs,
+        !asked,
         (ended) => this.running.get(id) === ended && this.running.delete(id),
         (again) => void this.run(plugin, again),
       );
       this.running.set(id, r);
     }
-    void r.run(action);
+    await r.run(action, asked);
   }
 }

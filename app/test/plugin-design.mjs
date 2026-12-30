@@ -13,6 +13,11 @@
 //   G7  it changes very much: the person is asked, and can go on or stop it
 //   G8  the schematic: an edit on the sheet that is on screen
 //   G9  a plugin that is closed while its edit is open leaves nothing
+//   G10 a layer: over the board and on it in 3D, with its card, which hides it and removes it; it is told of others' edits,
+//       and draws again; one on a sheet is only there
+//   G11 layers with too much on them: the oldest goes, and what isn't right is refused
+//   G12 what it finds is in the DRC panel, with its name: gone to, excluded for everyone, replaced; KiCad's own command
+//   G13 a plugin that checks runs with DRC and ERC, without a window
 // Usage: as library-editor.mjs
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
@@ -55,7 +60,7 @@ async function open(name, o = {}) {
 const show = (p, view) => p.page.click(`#view-switch [data-mode="${view}"]`);
 const ALL = ["design:read", "design:write"];
 const start = (p, action, { permissions = ALL, id = "test.design" } = {}) =>
-  ev(p, ([action, script, permissions, id]) => void window.sharedcopper.plugins.run({ manifest: { identifier: id, name: "Test Plugin", description: "", runtime: "web", main: "main.js", permissions, actions: [] }, allowed: permissions, script: async () => script }, action), [action, script, permissions, id]);
+  ev(p, ([action, script, permissions, id]) => void window.sharedcopper.plugins.run({ manifest: { identifier: id, name: "Test Plugin", description: "", runtime: "web", main: "main.js", permissions, actions: [], checks: [] }, allowed: permissions, script: async () => script }, action), [action, script, permissions, id]);
 const saying = (p) => ev(p, () => document.querySelector(".plugin-panel .pv-text")?.textContent ?? "");
 const said = async (p, action, before, ms = 40000) => {
   const t = await until(async () => {
@@ -72,6 +77,7 @@ const run = async (p, action, o) => {
 const close = async (p) => {
   while (await p.page.locator(PANEL).count()) await p.page.locator(`${PANEL} > header button`).last().click();
 };
+const alive = (p, id = "test.design") => ev(p, (id) => window.sharedcopper.plugins.running.has(id), id);
 const tracks = (p) => ev(p, async () => (await window.sharedcopper.collab.list("PCB_TRACK")).length);
 const has = (p, kiid) => ev(p, async (k) => !!(await window.sharedcopper.collab.info(k)), kiid);
 const settled = (...pages) => Promise.all(pages.flatMap((p) => ["collab", "project"].map((k) => ev(p, (k) => window.sharedcopper[k].session.settled(20000), k))));
@@ -247,7 +253,11 @@ try {
     const lands = await until(async () => (await tracks(alice)) === before + 3, 10000);
     const [author] = await authors(alice);
     const t = await run(alice, "text");
+    // (The same plugin, still running, goes by how it is set now)
     const off = await review(null);
+    const free = await run(alice, "one");
+    const direct = await until(async () => (await tracks(bob)) === before + 4, 10000);
+    await undo(alice);
     await bob.page.locator("#proposals-body .proposal-card").first().locator("button", { hasText: /^Reject/ }).click();
     await bob.page.locator("#proposals-body .proposal-card").first().locator("button", { hasText: /^Reject$/ }).click();
     step(
@@ -260,14 +270,17 @@ try {
         told: !!told,
         "another, with what it is for": !!two && note.some((n) => n.includes("Three tracks")),
         accepted: !!lands && /^Test Plugin · Alice \(accepted by Bob\)$/.test(author),
+        "no longer, once it is off": free.made?.length === 1 && !!direct,
         "not a schematic's": t.code === "bad-request" && /review/.test(t.error),
       },
-      { r, e, cards, note, author, t, on: on.status, said: alice.said.slice(-4) },
+      { r, e, cards, note, author, t, free, on: on.status, said: alice.said.slice(-4) },
     );
     await close(alice);
   }
 
   if (runs("G7")) {
+    // (One that starts anew counts from 0)
+    await until(async () => !(await alive(alice)), 5000);
     const before = await tracks(alice);
     const asks = (p) => until(() => ev(p, () => document.querySelector('.plugin-panel[data-state="asks"] .plugin-panel-message')?.innerText), 60000);
     const was = await saying(alice);
@@ -308,6 +321,182 @@ try {
     const r = await run(alice, "edit");
     step("G9 closed while its edit is open", { began: b.within === before + 1, "nothing is left": r.before === before, "the next one can begin": r.after === before + 2, equal: await same(alice, bob) }, { b, r });
     await close(alice);
+  }
+
+  const cards = (p) => ev(p, () => [...document.querySelectorAll(".plugin-layer")].filter((c) => c.checkVisibility()).map((c) => ({ text: c.innerText.replace(/\s+/g, " ").trim(), stage: c.closest(".plugin-layers").parentElement.id })));
+  const sheets = (p) => ev(p, () => window.sharedcopper.get3d()?.view?.sheets.children.length);
+  /** The overlay's color at a point of the board (nm). */
+  const ink = (p, x, y) =>
+    ev(p, ([x, y]) => {
+      const c = document.querySelector("#stage .overlay-canvas");
+      const at = window.sharedcopper.collab.view.worldToCss(x, y);
+      const k = c.width / c.getBoundingClientRect().width;
+      return [...c.getContext("2d").getImageData(Math.round(at.x * k), Math.round(at.y * k), 1, 1).data];
+    }, [x, y]);
+
+  if (runs("G10")) {
+    const [x, y] = await ev(alice, async () => {
+      const [f] = await window.sharedcopper.collab.list("FOOTPRINT");
+      const { x, y } = await window.sharedcopper.collab.info(f.kiid);
+      await window.sharedcopper.collab.view.showViewport({ cx: x, cy: y, nmPerCssPixel: 50000 });
+      return [x, y];
+    });
+    await start(alice, "layer");
+    const card = await until(async () => (await cards(alice))[0], 20000);
+    const alone = await until(async () => !(await alice.page.locator(PANEL).count()), 5000);
+    await sleep(300);
+    const warm = [x + 8e6, y - 1.5e6];
+    const [low, high, dot] = [await ink(alice, x - 9e6, y - 2e6), await ink(alice, ...warm), await ink(alice, x - 1.2e6, y + 1e6)];
+    await alice.page.screenshot({ path: join(out, "layer.png") });
+    await sleep(2000);
+    const stays = await alive(alice);
+    // Somebody else's edits
+    const mine = await run(bob, "one");
+    const again = await until(async () => /101/.test((await cards(alice))[0]?.text), 10000);
+    await undo(bob);
+    const twice = await until(async () => /102/.test((await cards(alice))[0]?.text), 10000);
+    await alice.page.locator(".plugin-layer button").first().click();
+    await sleep(200);
+    const hidden = await ink(alice, ...warm);
+    await alice.page.locator(".plugin-layer button").first().click();
+    // On the board in 3D
+    await show(alice, "3d");
+    const lie = await until(() => sheets(alice), 60000);
+    const there = (await cards(alice))[0]?.stage;
+    await sleep(1500);
+    await alice.page.screenshot({ path: join(out, "layer-3d.png") });
+    await alice.page.locator(".plugin-layer button").last().click();
+    const ends = await until(async () => !(await alive(alice)), 5000);
+    const clear = await until(async () => (await sheets(alice)) === 0, 3000);
+    // On a sheet
+    await show(alice, "sch");
+    await start(alice, "sheet");
+    const notes = await until(async () => (await cards(alice))[0], 20000);
+    await sleep(300);
+    await alice.page.screenshot({ path: join(out, "layer-sheet.png") });
+    const from = await ev(alice, async () => {
+      const { pane } = window.sharedcopper.project;
+      const here = pane.current.path;
+      const next = pane.sheets.find((s) => s.path !== here);
+      if (next) await pane.showSheet(next.path);
+      return next && here;
+    });
+    const elsewhere = from && (await until(async () => !(await cards(alice)).length, 5000));
+    if (from) await ev(alice, (s) => window.sharedcopper.project.pane.showSheet(s), from);
+    const back = await until(async () => (await cards(alice)).length === 1, 5000);
+    await alice.page.locator(".plugin-layer button").last().click();
+    await until(async () => !(await alive(alice)), 5000);
+    await show(alice, "board");
+    step(
+      "G10 a layer over the board",
+      {
+        card: /Temperature Test Plugin/.test(card?.text) && /20.*100/.test(card?.text) && card.stage === "stage",
+        "no window": !!alone,
+        "its colors": low[3] > 0 && high[3] > 0 && low.join() !== high.join() && dot[0] > dot[1] + 40,
+        "it stays": stays,
+        "told of edits": !!mine.made && !!again && !!twice,
+        hides: hidden[3] === 0,
+        "on the board in 3D": lie === 2 && !!there && there !== "stage",
+        "removed, it ends": !!ends && !!clear,
+        "on a sheet": /Notes/.test(notes?.text) && !!notes.stage && notes.stage !== "stage" && !!back,
+        "on that one only": !from || !!elsewhere,
+      },
+      { card, low, high, dot, hidden, lie, there, notes, from },
+    );
+    await close(bob);
+  }
+
+  if (runs("G11")) {
+    const r = await run(alice, "crowd");
+    const left = (await cards(alice)).map((c) => c.text[0]).join("");
+    step("G11 too much", { "the oldest goes": left === "BC" && r.gone?.join() === "a", refused: /^bad-request.*100,?000/.test(r.much) && /^bad-request/.test(r.bad) }, { r, left });
+    while (await alice.page.locator(".plugin-layer").count()) await alice.page.locator(".plugin-layer button").last().click();
+    await close(alice);
+    await until(async () => !(await alive(alice)), 5000);
+  }
+
+  /** What plugins found, as a panel lists it. */
+  const rows = (p, panel = "#drc-panel") =>
+    ev(p, (panel) => [...document.querySelectorAll(`${panel} .erc-row`)].filter((r) => r.querySelector(".erc-by")).map((r) => ({ text: r.innerText.replace(/\s+/g, " ").trim(), excluded: r.classList.contains("erc-excluded") })), panel);
+  const some = (p, n, panel, ms = 20000) => until(async () => (await rows(p, panel)).length === n && rows(p, panel), ms);
+  const gone = (p) => until(async () => !(await alive(p)), 5000);
+
+  if (runs("G12")) {
+    await start(alice, "check");
+    const found = await some(alice, 2);
+    const shown = await alice.page.locator("#drc-panel").isVisible();
+    const status = await alice.page.locator("#drc-panel .erc-status").innerText();
+    await alice.page.screenshot({ path: join(out, "findings.png") });
+    const row = alice.page.locator("#drc-panel .erc-row", { hasText: "Too hot" });
+    await ev(alice, () => window.sharedcopper.collab.select([]));
+    await row.locator(".erc-go").click();
+    const selected = await until(() => ev(alice, () => window.sharedcopper.collab.tool.selection.length > 0), 5000);
+    await row.locator(".drc-more").click();
+    const menu = await alice.page.locator(".popup-menu").innerText();
+    await alice.page.locator('.popup-menu [data-label="Exclude this violation"]').click();
+    const excluded = await until(async () => (await rows(alice)).some((r) => r.excluded && /Too hot/.test(r.text)), 8000);
+    await gone(alice);
+    await settled(alice, bob);
+    await start(bob, "check");
+    const his = await until(async () => (await rows(bob)).some((r) => r.excluded && /Too hot/.test(r.text)), 20000);
+    // (The same plugin, still running, finds two things and then one)
+    await start(alice, "told");
+    await start(alice, "check");
+    await sleep(1500);
+    const again = (await rows(alice)).length;
+    await start(alice, "check");
+    const fewer = await some(alice, 1);
+    const saved = await ev(alice, async () => (await window.sharedcopper.client.request("sharedcopper.pcbdrc.v1.SaveReport", { format: "text" })).text);
+    const i = await run(alice, "inject");
+    const injected = await rows(alice);
+    step(
+      "G12 what it finds",
+      {
+        "in the panel": !!found && found.some((r) => /Too hot.*91 °C; at most 85 °C/.test(r.text)) && found.every((r) => /Found by Test Plugin/.test(r.text)) && shown,
+        "before any DRC": /2 from plugins/.test(status),
+        "goes to its item": !!selected,
+        "no severity of KiCad's": /Exclude this/.test(menu) && !/Change severity/.test(menu),
+        "excluded, for everyone": !!excluded && !!his,
+        replaced: again === 2 && !!fewer,
+        "in the saved report": /Too hot/.test(saved),
+        "KiCad's command": !!i.marker && injected.some((r) => /From KiCad's API/.test(r.text)),
+      },
+      { found, status, menu, again, fewer, i, injected, saved: saved?.slice(0, 600) },
+    );
+    await close(alice);
+    await close(bob);
+    await gone(alice);
+    await gone(bob);
+  }
+
+  if (runs("G13")) {
+    await ev(alice, (script) => {
+      const action = (identifier, name, scope) => ({ identifier, name, description: name, scopes: [scope] });
+      window.sharedcopper.plugins.ours.push({
+        manifest: { identifier: "test.checks", name: "Test Checks", description: "", runtime: "web", main: "main.js", permissions: ["design:read"], actions: [action("check", "Check", "pcb"), action("checkSheet", "Check Sheet", "schematic")], checks: ["check", "checkSheet"] },
+        allowed: ["design:read"],
+        script: async () => script,
+      });
+      window.windows = 0;
+      new MutationObserver((l) => (window.windows += l.flatMap((m) => [...m.addedNodes]).filter((n) => n.classList?.contains("plugin-panel")).length)).observe(document.body, { childList: true, subtree: true });
+    }, script);
+    if (!(await alice.page.locator("#drc-panel").isVisible())) await alice.page.click("#drc");
+    await alice.page.locator("#drc-panel button", { hasText: "Run DRC" }).click();
+    const by = async (panel) => (await rows(alice, panel)).filter((r) => /Found by Test Checks/.test(r.text));
+    const found = await until(async () => (await by()).length === 2, 90000);
+    const status = await until(async () => {
+      const t = await alice.page.locator("#drc-panel .erc-status").innerText();
+      return /revision/.test(t) && t;
+    }, 10000);
+    await show(alice, "sch");
+    await ev(alice, () => window.sharedcopper.project.ercPanel.show());
+    await alice.page.locator("#sch-erc button", { hasText: "Run ERC" }).click();
+    const sheet = await until(async () => (await by("#sch-erc")).length === 1 && by("#sch-erc"), 60000);
+    await alice.page.screenshot({ path: join(out, "findings-sheet.png") });
+    const windows = await ev(alice, () => window.windows);
+    const ends = await until(async () => !(await alive(alice, "test.checks")), 5000);
+    step("G13 it checks with DRC and ERC", { board: !!found && /error/.test(status || ""), schematic: /No datasheet/.test(sheet?.[0]?.text), "without a window": windows === 0, ends: !!ends }, { status, sheet, windows });
+    await show(alice, "board");
   }
 
   step("no page errors", { none: !pageErrors.length }, { pageErrors });

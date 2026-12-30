@@ -16,7 +16,8 @@
  * exclusion's sort key), "code" (eeschema's settings key, e.g. "pin_not_connected"), "title",
  * "description", "severity": "error"|"warning", "excluded", "comment", "sheet" (sheet path),
  * "sheetName", "page", "x", "y" (nm), "items": [{"kiid", "description", "sheet"}], "marker" (the
- * marker's IPC-API protobuf, base64)}]}, violations sorted by severity, sheet, position and key.
+ * marker's IPC-API protobuf, base64)}]}, violations sorted by severity, sheet, position and key. What a plugin
+ * found (SchErcFindings()) is among them as on a board (pcb_drc.h), with "by", the plugin's name.
  */
 
 #ifndef SHAREDCOPPER_SCH_ERC_H
@@ -45,6 +46,10 @@ std::string SchErcRun( int aSch, const std::string& aOptsJson );
 
 /// The markers on the sheets now, as the report (after an exclusion changed or ops applied).
 std::string SchErcReport( int aSch );
+
+/// What a plugin found, as PcbDrcFindings() (pcb_drc.h); a finding can have a "sheet" (sheet path) and two items at most.
+/// Without a sheet it is on its first item's, or else on the root.
+std::string SchErcFindings( int aSch, const std::string& aJson );
 
 /// Show a report's markers (a server job's) in place of the ones there: the report as shown.
 std::string SchErcShow( int aSch, const std::string& aReportJson );

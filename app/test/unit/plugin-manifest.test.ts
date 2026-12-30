@@ -28,7 +28,15 @@ describe("plugin.json", () => {
       main: "main.js",
       permissions: ["design:read", "net:parts.example.com"],
       actions: [{ identifier: "price", name: "Price Board", description: "Price it", scopes: ["pcb"] }],
+      checks: [],
     });
+  });
+
+  test("its checks are some of its actions", () => {
+    const own = (checks?: unknown) => plugin({ sharedcopper: { main: "main.js", checks } });
+    const r = readManifest(own(["price", "price"]));
+    expect(r.ok && r.manifest.checks).toEqual(["price"]);
+    for (const checks of ["price", ["cost"], [null], {}]) expect(error(own(checks))).toContain('"checks" must be some of the actions');
   });
 
   test("without permissions it asks for none, and one asked for twice counts once", () => {

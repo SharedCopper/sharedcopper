@@ -25,9 +25,11 @@ import { DocumentType, type DocumentSpecifier } from "./messages/common/types/ba
 import { KiCadObjectType as Type } from "./messages/common/types/enums_pb";
 import * as schCommands from "./messages/schematic/schematic_commands_pb";
 import * as sch from "./messages/schematic/schematic_types_pb";
-import { ask, Refused } from "./port";
+import type { At, Document, Finding, LayerContent, LayerShow } from "./layers";
+import { ask, on, Refused } from "./port";
 
 export { Refused };
+export type * from "./layers";
 
 /** The kinds of items there are, by what KiCad calls them. */
 const KINDS = [
@@ -120,6 +122,8 @@ export const is = <M extends Item>(item: Item, kind: GenMessage<M>): item is M =
 export const distance = (nm: number | bigint) => ({ valueNm: BigInt(typeof nm === "number" ? Math.round(nm) : nm) });
 /** A point, nanometers. */
 export const point = (xNm: number | bigint, yNm: number | bigint) => ({ xNm: distance(xNm).valueNm, yNm: distance(yNm).valueNm });
+/** A message's point, as a layer or a finding has it. */
+export const at = (p: { xNm: bigint; yNm: bigint } | undefined): At => [Number(p?.xNm ?? 0), Number(p?.yNm ?? 0)];
 
 /**
  * Send any of KiCad's messages that plugins may use, and get its answer. Throws Refused: "busy" while the person moves
@@ -187,15 +191,72 @@ type Named<Name extends Item["$typeName"]> = { [N in Name]: Extract<Item, { $typ
 /** An item as update() takes it. */
 export type Changed<Name extends Item["$typeName"]> = Loose<Named<Name>> & { $typeName: Name };
 
+/** Something drawn over the design. */
+export interface Layer {
+  /** Draw this instead. */
+  update(content: LayerContent): Promise<void>;
+  close(): Promise<void>;
+}
+
+/** By their ids: what to do when the person removes one. */
+const layers = new Map<string, (() => void) | undefined>();
+on.set("layer.closed", (body) => {
+  const { layer } = body as { layer: string };
+  const closed = layers.get(layer);
+  layers.delete(layer);
+  closed?.();
+});
+const watching = new Set<{ kind: Document; heard: () => void }>();
+on.set("design.changed", (body) => {
+  for (const w of [...watching]) if (w.kind === (body as { document: Document }).document) w.heard();
+});
+
 /** An open board or schematic. */
 export class Design {
   /** What KiCad's messages call it. */
   readonly document: DocumentSpecifier;
   protected readonly header: { document: DocumentSpecifier };
+  private readonly kind: Document;
 
   constructor(document: DocumentSpecifier) {
     this.document = document;
     this.header = { document };
+    this.kind = document.type === DocumentType.DOCTYPE_PCB ? "board" : "schematic";
+  }
+
+  /**
+   * Draw a layer over the design (in place of this plugin's one with the same @a id), on the canvas and, for a board, in
+   * the 3D view. It stays until it's closed, or the person removes it (@a onClose). The plugin runs as long as it has one.
+   */
+  async layer(id: string, name: string, content: LayerContent, onClose?: () => void): Promise<Layer> {
+    const show = async (c: LayerContent) => {
+      await ask("layer.show", { ...c, layer: id, name, document: this.kind } satisfies LayerShow);
+    };
+    layers.set(id, onClose);
+    await show(content);
+    return {
+      // (One that the person removed doesn't come back by itself)
+      update: async (c) => (layers.has(id) ? show(c) : undefined),
+      close: async () => {
+        if (layers.delete(id)) await ask("layer.close", { layer: id });
+      },
+    };
+  }
+
+  /**
+   * What is wrong with the design now, in place of what this plugin reported before. It's in the rules checker's list with
+   * KiCad's own violations, where the person can go to it or exclude it.
+   */
+  async report(findings: Finding[]) {
+    await ask("findings.show", { document: this.kind, findings });
+  }
+
+  /** @a heard: the person, or somebody else, has changed the design. What it returns ends that. */
+  onChange(heard: () => void) {
+    const w = { kind: this.kind, heard };
+    watching.add(w);
+    ask("design.watch").catch((e) => console.error(e));
+    return () => void watching.delete(w);
   }
 
   /** Its items of the kinds given. */

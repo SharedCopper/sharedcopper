@@ -1,6 +1,6 @@
 # Roadmap push: build everything that's approved and not built
 
-Status (2026-12-29): **M12 d is on `master`. M12 e to P2 (items 2 to 11) are written, reviewed, and pass on this machine; one gate for all of them is running on the build host** (`all4`). P5 is written and reviewed too, with a gate of its own to come. B8 (together) is written and reviewed, with a gate to come. **M18 is next** ([m18-plugins.md](m18-plugins.md)): Cameron said "Probably" to its sandbox, so it is built on the branch and shown before it merges. After the gates: the history crash. Branch `t3/sharedcopper-build-out-the-rest-of-the`, with M12 d alone on `m12d`; each increment merges to `master` on its own.
+Status (2026-12-29): **M12 d is on `master`. M12 e to P2 (items 2 to 11) are written, reviewed, and pass on this machine; one gate for all of them is running on the build host** (`all4`). P5 is written and reviewed too, with a gate of its own to come. B8 (together) is written and reviewed, with a gate to come. **M18 is next** ([m18-plugins.md](m18-plugins.md)): Cameron said "Probably" to its sandbox, so it is built on the branch and shown before it merges; its steps a to d (the box, panels and the calculator, the design API, layers and findings) are there. After the gates: the history crash. Branch `t3/sharedcopper-build-out-the-rest-of-the`, with M12 d alone on `m12d`; each increment merges to `master` on its own.
 
 ## Goal
 

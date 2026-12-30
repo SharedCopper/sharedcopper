@@ -10,6 +10,7 @@
 #include "capture.h"
 #include "collab.h"
 #include "harness.h"
+#include "pcb_drc.h"
 #include "zones.h"
 
 #include <optional>
@@ -128,6 +129,7 @@ public:
             AddPluginCommands<GetItemsById, HitTest, GetBoundingBox, GetPadShapeAsPolygon,
                               CheckPadstackPresenceOnLayers>( all, PLUGIN_COMMAND::READ_ITEMS );
             AddPluginCommands<CreateItems, UpdateItems, DeleteItems, FlipItems, RefillZones>( all, PLUGIN_COMMAND::WRITE );
+            AddPluginCommands<InjectDrcError>( all, PLUGIN_COMMAND::FINDING );
             AddPluginCommands<GetSelection, ClearSelection, AddToSelection, RemoveFromSelection>(
                     all, PLUGIN_COMMAND::SELECTION );
             return all;
@@ -163,6 +165,49 @@ public:
                            wxS( "Plugin" ) );
         aOps = std::move( r["ops"] );
         return std::move( *result );
+    }
+
+    /// KiCad's handler adds the marker as an edit; here it goes where the page's own plugins put what they find
+    API_RESULT Finding( ApiRequest& aRequest, json aFindings ) override
+    {
+        InjectDrcError    ask;
+        ApiResponseStatus e;
+        e.set_status( ApiStatusCode::AS_BAD_REQUEST );
+
+        if( !aRequest.message().UnpackTo( &ask ) )
+        {
+            e.set_error_message( "could not unpack the message" );
+            return tl::unexpected( e );
+        }
+
+        if( auto valid = Validate( ask.board() ); !valid )
+            return tl::unexpected( valid.error() );
+
+        json items = json::array();
+
+        for( const auto& id : ask.items() )
+            items.push_back( id.value() );
+
+        aFindings["findings"] = { { { "severity", ask.severity() == DRS_WARNING ? "warning" : "error" },
+                                    { "title", ask.message() },
+                                    { "x", ask.position().x_nm() },
+                                    { "y", ask.position().y_nm() },
+                                    { "items", items } } };
+        const json r = json::parse( PcbDrcFindings( m_handle, aFindings.dump() ) );
+
+        if( !r.contains( "added" ) || r["added"].empty() )
+        {
+            e.set_error_message( r.value( "error", "the violation could not be added" ) );
+            return tl::unexpected( e );
+        }
+
+        InjectDrcErrorResponse response;
+        response.mutable_marker()->set_value( r["added"][0].get<std::string>() );
+
+        ApiResponse done;
+        done.mutable_status()->set_status( ApiStatusCode::AS_OK );
+        done.mutable_message()->PackFrom( response );
+        return done;
     }
 
     json Apply( const json& aOps ) override { return json::parse( CollabApply( m_handle, aOps.dump(), true ) ); }

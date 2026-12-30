@@ -13,6 +13,7 @@ import type { StandardView } from "./camera";
 import { ViewCube } from "./cube";
 import { sentence, type ModelPlace } from "./model-source";
 import { Models, RETRY_MS } from "./models";
+import type { PaintSheets } from "../plugins/layers";
 import { fromScene, Peers3D, type Peer3D } from "./peers";
 import { saveBlob } from "../save-blob";
 import { copyPng, RenderDialog } from "./render-dialog";
@@ -49,6 +50,8 @@ export interface Pane3DOptions {
   onPick(footprint: SceneFootprint | null, add: boolean): void;
   /** The others who have the board open. */
   peers(): Iterable<Peer3D>;
+  /** What plugins have on the board. */
+  sheets(): PaintSheets | null;
   /** The pointer is over this point of the board or of a part, nm (z: above the board's middle); null: over neither. */
   onPoint(at: { x: number; y: number; z: number } | null): void;
   /** The pointer is over a part. */
@@ -64,6 +67,8 @@ const VIEW_KEYS: Record<string, [plain: StandardView, shifted: StandardView]> = 
 
 export class Pane3D {
   private view: Board3D | null = null;
+  private sheetsDue = 0;
+  private hasSheets = false;
   private peers: Peers3D | null = null;
   private readonly models: Models;
   private readonly shown: Shown;
@@ -227,6 +232,7 @@ export class Pane3D {
     this.view?.run(on);
     if (!on) return;
     this.peersChanged();
+    this.sheetsChanged();
     void this.load();
   }
 
@@ -240,6 +246,18 @@ export class Pane3D {
   /** The others moved, came, or left. */
   peersChanged() {
     if (this.visible) this.peers?.update(this.opts.peers());
+  }
+
+  /** What plugins have on the board changed. Several changes in one frame are one. */
+  sheetsChanged() {
+    if (!this.visible || !this.view?.where) return;
+    this.sheetsDue ||= requestAnimationFrame(() => {
+      this.sheetsDue = 0;
+      const where = this.view?.where;
+      const paint = this.opts.sheets();
+      if (where && (paint || this.hasSheets)) this.view!.setSheets(paint?.(where) ?? { front: null, back: null });
+      this.hasSheets = !!paint;
+    });
   }
 
   /** The project's files changed. */
@@ -274,6 +292,7 @@ export class Pane3D {
       }
       view.select(this.selected);
       this.peersChanged();
+      this.sheetsChanged();
       this.at = version;
       this.message.hidden = !scene.head.outline;
       this.message.classList.toggle("is-warning", !!scene.head.outline);

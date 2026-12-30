@@ -6,23 +6,24 @@
 // sheets (core-harness/src/sch_erc.h); a server job's markers are shown the same way. The list is
 // grouped by severity (errors, warnings, excluded), each violation goes to its marker (showing its
 // sheet), and excluding one (with a comment) or including it again is an edit of the project's
-// exclusions everyone gets and can undo. A result older than the document is marked stale. What the server finds by
-// itself while people work is in the list too (collab/auto-check.ts).
+// exclusions everyone gets and can undo. A result older than the document is marked stale. What plugins find is in the
+// list too, as on the board (collab/drc-panel.ts).
 
 import type { CoreClient } from "../client";
 import { type CheckSource, CommentEditor, checkStatus, refill, replaces } from "../collab/auto-check";
 import type { CollabSession } from "../collab/session";
+import { foundBy } from "../collab/drc-panel";
 import type { ErcViolation } from "../collab/protocol";
 import { iconSvg } from "../icons";
-import type { SchErcReport } from "../protocol";
+import type { PluginFindings, SchErcReport } from "../protocol";
 import { helpLink } from "../help";
 import { reveal } from "../phone-panes";
 
 export interface ErcPanelHost {
   /** Show a violation's marker: its sheet, centred and zoomed in on it. */
   goTo(v: ErcViolation): Promise<void>;
-  /** Bring the libraries that the schematic names into the core. */
-  libraries(): Promise<void>;
+  /** Run the plugins that check schematics. */
+  checks(): Promise<unknown>;
   onMessage(text: string): void;
 }
 
@@ -163,6 +164,7 @@ export class ErcPanel {
       if (!r.ok) throw new Error(r.error ?? "ERC failed");
       this.report = r;
       this.source = { seq, where: "page" };
+      await this.checks();
     } catch (e) {
       this.ui.onMessage(`ERC failed: ${String(e)}`);
     } finally {
@@ -200,12 +202,29 @@ export class ErcPanel {
   async showServer(wanted = () => true) {
     const erc = this.session.erc;
     if (!erc) return;
-    const r = await this.session.exclusive(async () => (wanted() ? this.core.request("sharedcopper.scherc.v1.Show", { report: { violations: erc.violations } }) : null));
-    if (!r) return;
-    if (!erc.auto) this.waiting = false;
+    const r = await this.session.exclusive(() => this.core.request("sharedcopper.scherc.v1.Show", { report: { violations: erc.violations } }));
+    const asked = this.waiting;
+    this.waiting = false;
     this.report = r;
-    this.source = { seq: erc.seq, where: "server", ...(erc.auto ? { auto: true } : {}) };
+    this.source = { seq: erc.seq, where: "server" };
+    if (asked) await this.checks();
     this.render();
+  }
+
+  private async checks() {
+    this.render();
+    this.status.textContent = "Running plugins\u2026";
+    await this.ui.checks();
+  }
+
+  /** What a plugin found. @a show: open the panel for it. */
+  async found(findings: PluginFindings, show: boolean) {
+    if (!this.report && this.session.erc) await this.showServer();
+    const r = await this.session.exclusive(() => this.core.request("sharedcopper.scherc.v1.Findings", findings));
+    if (!r.ok) throw new Error(r.error ?? "The findings couldn't be shown");
+    this.report = r;
+    if (show && !this.visible && r.violations.some((v) => v.by)) await this.show();
+    else this.render();
   }
 
   /** The markers again (an exclusion changed, by anyone). */
@@ -240,7 +259,9 @@ export class ErcPanel {
     }
     if (this.running) return;
     if (!r || !this.source) {
-      this.status.textContent = this.session.checking ? "Checking…" : this.session.erc ? `Last server ERC: version ${this.session.erc.seq}.` : "Not run yet.";
+      const found = r?.violations.filter((v) => v.by).length;
+      const plugins = found ? ` ${found} from plugins.` : "";
+      this.status.textContent = (this.session.erc ? `The server's last ERC was at revision ${this.session.erc.seq}.` : "Not run yet.") + plugins;
       return;
     }
     const counts = `${r.errors} error${r.errors === 1 ? "" : "s"}, ${r.warnings} warning${r.warnings === 1 ? "" : "s"}, ${r.excluded} excluded`;
@@ -300,6 +321,7 @@ export class ErcPanel {
     where.className = "erc-where";
     where.textContent = `${v.sheetName}${v.page ? ` (page ${v.page})` : ""}${v.items[0]?.description ? ` · ${v.items[0].description}` : ""}`;
     go.append(t, d, where);
+    if (v.by) go.append(foundBy(v.by));
     go.addEventListener("click", () => void this.ui.goTo(v));
     li.append(go);
     if (v.excluded && v.comment) {

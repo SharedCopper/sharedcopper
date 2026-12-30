@@ -7,12 +7,13 @@
 // Schematic Parity, Ignored Tests) filtered by severity; a violation goes to its marker and selects its items, and
 // its menu is the dialog's: exclude (with a comment) or include again, one violation or all of a custom rule's,
 // and the check's severity. Exclusions and severities are the project's settings: an edit everyone gets and can
-// undo. The server also checks by itself while people work; those results come quietly (auto-check.ts). A result older than
-// the document is marked outdated.
+// undo. A result older than the document is marked outdated. What plugins find is among the violations, with their names;
+// those that check boards run after DRC.
 
 import type { CoreClient } from "../client";
 import { helpLink } from "../help";
 import { iconSvg } from "../icons";
+import type { PluginFindings } from "../protocol";
 import type { DrcViolation, PcbDrcReport } from "./protocol";
 import { type CheckSource, CommentEditor, checkStatus, refill, replaces } from "./auto-check";
 import { Switch } from "./controls";
@@ -31,11 +32,21 @@ export interface DrcPanelHost {
   boardSetup(page: "board-severities" | "design-rules"): void;
   /** The violation's resolution report (BOARD_INSPECTION_TOOL::InspectDRCError). */
   inspect(v: DrcViolation): void;
+  /** Run the plugins that check boards. */
+  checks(): Promise<unknown>;
   onMessage(text: string): void;
 }
 
 /** Which violations have the Inspect entry, and its label (BOARD_INSPECTION_TOOL::InspectDRCErrorMenuText). */
 const INSPECT_LABELS = { clearance: "Clearance Resolution", constraints: "Constraints Resolution" } as const;
+
+/** Which plugin found it, in a violation's row. */
+export function foundBy(plugin: string) {
+  const by = document.createElement("span");
+  by.className = "erc-where erc-by";
+  by.textContent = `Found by ${plugin}`;
+  return by;
+}
 
 type Tab = "violations" | "unconnected" | "footprints" | "ignored";
 type Severity = "error" | "warning" | "excluded";
@@ -276,6 +287,7 @@ export class DrcPanel {
       this.last = { ok: true };
       // (a parity test that could not run says why on its tab)
       if (r.rulesError) this.ui.onMessage("DRC could not run: error in custom rules.");
+      await this.checks();
     } catch (e) {
       this.last = { ok: false, error: String(e) };
       this.ui.onMessage(e instanceof Error ? e.message : String(e));
@@ -314,14 +326,34 @@ export class DrcPanel {
   async showServer(wanted = () => true) {
     const drc = this.session.drc;
     if (!drc?.report) return;
-    const r = await this.session.exclusive(async () => (wanted() ? this.core.request("sharedcopper.pcbdrc.v1.Show", { report: drc.report! }) : null));
-    if (!r) return;
-    if (!drc.auto) this.waiting = false;
+    const r = await this.session.exclusive(() => this.core.request("sharedcopper.pcbdrc.v1.Show", { report: drc.report! }));
+    const asked = this.waiting;
+    this.waiting = false;
     if (!r.ok) return;
-    // (Whether the parity tests ran isn't in the markers)
-    this.report = { ...r, parity: drc.report.parity, parityError: drc.report.parityError };
-    this.source = { seq: drc.seq, where: "server", ...(drc.auto ? { auto: true } : {}) };
+    this.report = r;
+    this.source = { seq: drc.seq, where: "server" };
+    // (Only where the person asked for it: on the others' pages theirs would start by themselves)
+    if (asked) await this.checks();
     this.render();
+  }
+
+  private async checks() {
+    this.render();
+    this.status.textContent = "Running plugins\u2026";
+    await this.ui.checks();
+  }
+
+  /** What a plugin found, or null where it has said so already (KiCad's own command does). @a show: open the panel for it. */
+  async found(findings: PluginFindings | null, show: boolean) {
+    // (A server's report from before this page opened comes first: they are beside it)
+    if (!this.report && this.session.drc?.report) await this.showServer();
+    const r = await this.session.exclusive(() => (findings ? this.core.request("sharedcopper.pcbdrc.v1.Findings", findings) : this.core.request("sharedcopper.pcbdrc.v1.Report", {})));
+    if (!r.ok) throw new Error(r.error ?? "The findings couldn't be shown");
+    this.report = { ...r, parity: this.report?.parity, parityError: this.report?.parityError };
+    if (show && !this.visible && r.violations.some((v) => v.by)) {
+      this.tab = "violations";
+      await this.show();
+    } else this.render();
   }
 
   /** The markers again (an exclusion or a severity changed, by anyone). */
@@ -395,7 +427,9 @@ export class DrcPanel {
     }
     if (this.running) return;
     if (!r || !this.source) {
-      this.status.textContent = this.session.checking ? "Checking…" : this.session.drc ? `Last server DRC: version ${this.session.drc.seq}.` : "Not run yet.";
+      const found = r?.violations.filter((v) => v.by).length;
+      const plugins = found ? ` ${found} from plugins.` : "";
+      this.status.textContent = (this.session.drc ? `Last server DRC: revision ${this.session.drc.seq}.` : "Not run yet.") + plugins;
       this.status.classList.remove("stale");
       return;
     }
@@ -529,7 +563,8 @@ export class DrcPanel {
         ];
     const inspect = this.inspectCodes[v.code];
     if (inspect) items.push("separator", { id: "inspect", label: INSPECT_LABELS[inspect] });
-    if (v.code) {
+    // (A plugin's have no severity in the project's settings)
+    if (v.code && !v.by) {
       items.push("separator");
       items.push(
         v.severity === "warning"
@@ -597,6 +632,7 @@ export class DrcPanel {
       w.textContent = i.description ?? "(item no longer on the board)";
       go.append(w);
     }
+    if (v.by) go.append(foundBy(v.by));
     go.addEventListener("click", () => void this.ui.goTo(v));
     const more = this.menuButton(`Actions for ${v.title}`, (at, button) =>
       this.menu.open({

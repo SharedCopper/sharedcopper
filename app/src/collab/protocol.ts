@@ -145,6 +145,8 @@ export interface DrcViolation {
   layer: string;
   /** The custom rule it violates, or "". */
   rule: string;
+  /** The plugin that found it. */
+  by?: string;
   items: { kiid: string; description?: string }[];
   /** The marker's IPC-API protobuf (base64): how another copy shows it. */
   marker: string;
@@ -182,6 +184,8 @@ export interface ErcViolation {
   severity: "error" | "warning";
   excluded: boolean;
   comment: string;
+  /** The plugin that found it. */
+  by?: string;
   /** The sheet it is on (sheet path), its name and page. */
   sheet: string;
   sheetName: string;

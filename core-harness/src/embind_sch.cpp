@@ -454,6 +454,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_sch )
     emscripten::function( "schErcLibraryNeeds", &SHAREDCOPPER::SchErcLibraryNeeds );
     emscripten::function( "schErcRun", &SHAREDCOPPER::SchErcRun );
     emscripten::function( "schErcReport", &SHAREDCOPPER::SchErcReport );
+    emscripten::function( "schErcFindings", &SHAREDCOPPER::SchErcFindings );
     emscripten::function( "schErcShow", &SHAREDCOPPER::SchErcShow );
     emscripten::function( "schErcClear", &SHAREDCOPPER::SchErcClear );
     emscripten::function( "schErcExclude", &SHAREDCOPPER::SchErcExclude );

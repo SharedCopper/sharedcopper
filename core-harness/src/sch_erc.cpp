@@ -52,7 +52,9 @@
 #include <algorithm>
 #include <chrono>
 #include <functional>
+#include <map>
 #include <memory>
+#include <optional>
 #include <tuple>
 
 using json = nlohmann::json;
@@ -90,6 +92,22 @@ std::vector<std::pair<SCH_MARKER*, SCH_SCREEN*>> ercMarkers( SCHEMATIC& aSch )
     }
 
     return out;
+}
+
+
+/// The markers that are what a plugin found (as pcb_drc.cpp's)
+struct FINDING
+{
+    std::string plugin;
+    std::string name;
+    std::string title;
+};
+
+
+std::map<KIID, FINDING>& findings()
+{
+    static std::map<KIID, FINDING> s_all;
+    return s_all;
 }
 
 
@@ -135,6 +153,12 @@ json violationJson( SCHEMATIC& aSch, SCH_MARKER* aMarker, SCH_SCREEN* aScreen )
     v["x"] = (double) aMarker->GetPosition().x * 100;
     v["y"] = (double) aMarker->GetPosition().y * 100;
     v["items"] = json::array();
+
+    if( const auto it = findings().find( aMarker->m_Uuid ); it != findings().end() )
+    {
+        v["title"] = it->second.title;
+        v["by"] = it->second.name;
+    }
 
     for( const KIID& id : { item->GetMainItemID(), item->GetAuxItemID() } )
     {
@@ -211,7 +235,10 @@ void clearMarkers( int aSchHandle, SCHEMATIC& aSch )
         sel->ClearSelection( true );
 
     for( auto& [marker, screen] : ercMarkers( aSch ) )
+    {
         SHAREDCOPPER::SchViewerForgetItem( aSchHandle, marker );
+        findings().erase( marker->m_Uuid );
+    }
 
     SCH_SCREENS screens( aSch.Root() );
     screens.DeleteAllMarkers( MARKER_BASE::MARKER_ERC, true );
@@ -238,31 +265,9 @@ void removeMarkers( int aSchHandle, SCHEMATIC& aSch, const std::function<bool( c
     for( auto& [marker, screen] : gone )
     {
         SHAREDCOPPER::SchViewerForgetItem( aSchHandle, marker );
+        findings().erase( marker->m_Uuid );
         screen->DeleteItem( marker );
     }
-}
-
-
-/// Whether @a aMarker says something about one of @a aSheets, or about what is in it.
-bool isAboutSheets( const SCH_MARKER& aMarker, const std::set<const SCH_SHEET*>& aSheets )
-{
-    const auto item = std::dynamic_pointer_cast<ERC_ITEM>( aMarker.GetRCItem() );
-
-    const auto goesThrough = [&]( const SCH_SHEET_PATH& aPath )
-    {
-        for( unsigned i = 0; i < aPath.size(); ++i )
-        {
-            if( aSheets.contains( aPath.at( i ) ) )
-                return true;
-        }
-
-        return false;
-    };
-
-    return item
-           && ( ( item->IsSheetSpecific() && goesThrough( item->GetSpecificSheetPath() ) )
-                || ( item->MainItemHasSheetPath() && goesThrough( item->GetMainItemSheetPath() ) )
-                || ( item->AuxItemHasSheetPath() && goesThrough( item->GetAuxItemSheetPath() ) ) );
 }
 
 
@@ -470,6 +475,101 @@ std::string SHAREDCOPPER::SchErcReport( int aSch )
 }
 
 
+std::string SHAREDCOPPER::SchErcFindings( int aSch, const std::string& aJson )
+{
+    SCHEMATIC* sch = GetSchematic( aSch );
+    json       in = json::parse( aJson, nullptr, false );
+
+    if( !sch || !in.is_object() )
+        return R"({"ok":false,"error":"bad findings"})";
+
+    const std::string plugin = in.value( "plugin", "" );
+
+    if( !in.value( "add", false ) )
+    {
+        removeMarkers( aSch, *sch,
+                       [&]( const SCH_MARKER& aMarker )
+                       {
+                           const auto it = findings().find( aMarker.m_Uuid );
+                           return it != findings().end() && it->second.plugin == plugin;
+                       } );
+    }
+
+    SCH_SHEET_LIST sheets = sch->Hierarchy();
+    json           added = json::array();
+
+    for( const json& f : in.value( "findings", json::array() ) )
+    {
+        std::vector<KIID>       ids;
+        std::optional<VECTOR2I> at;
+        SCH_SHEET_PATH          sheet;
+        const std::string       wanted = f.value( "sheet", "" );
+
+        // (The core's schematic counts in 100 nm)
+        if( f.contains( "x" ) && f.contains( "y" ) )
+            at = VECTOR2I( KiROUND( f["x"].get<double>() / 100 ), KiROUND( f["y"].get<double>() / 100 ) );
+
+        for( const json& id : f.value( "items", json::array() ) )
+        {
+            const wxString text = wxString::FromUTF8( id.get<std::string>() );
+
+            if( !KIID::SniffTest( text ) || ids.size() == 2 )
+                continue;
+
+            ids.emplace_back( text );
+
+            SCH_SHEET_PATH path;
+            SCH_ITEM*      item = sheets.ResolveItem( ids.back(), &path, true );
+
+            if( item && sheet.empty() )
+                sheet = path;
+
+            if( item && !at )
+                at = item->GetPosition();
+        }
+
+        std::shared_ptr<ERC_ITEM> item =
+                ERC_ITEM::Create( f.value( "severity", "" ) == "warning" ? ERCE_GENERIC_WARNING : ERCE_GENERIC_ERROR );
+
+        if( !wanted.empty() )
+        {
+            sheet = SCH_SHEET_PATH();
+
+            for( const SCH_SHEET_PATH& path : sheets )
+            {
+                if( utf8( path.Path().AsString() ) == wanted )
+                    sheet = path;
+            }
+
+            if( !sheet.empty() )
+                item->SetSheetSpecificPath( sheet );
+        }
+
+        if( !at || ( sheet.empty() && ( !wanted.empty() || !ids.empty() ) ) )
+            continue;
+
+        const std::string title = f.value( "title", "" );
+        const std::string detail = f.value( "detail", "" );
+        item->SetErrorMessage( wxString::FromUTF8( detail.empty() ? title : title + " (" + detail + ")" ) );
+
+        if( !ids.empty() )
+            item->SetItems( ids );
+
+        SCH_MARKER* marker = new SCH_MARKER( item, *at );
+        findings()[marker->m_Uuid] = { plugin, in.value( "name", "" ), title };
+        added.push_back( utf8( marker->m_Uuid.AsString() ) );
+        ( sheet.empty() ? sch->RootScreen() : sheet.LastScreen() )->Append( marker );
+    }
+
+    applyExclusionsToMarkers( *sch );
+    SchViewerAfterEdit( aSch, {} );
+
+    json r = report( *sch );
+    r["added"] = std::move( added );
+    return r.dump();
+}
+
+
 std::string SHAREDCOPPER::SchErcShow( int aSch, const std::string& aReportJson )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
@@ -478,7 +578,11 @@ std::string SHAREDCOPPER::SchErcShow( int aSch, const std::string& aReportJson )
     if( !sch || !in.is_object() )
         return R"({"ok":false,"error":"bad report"})";
 
-    clearMarkers( aSch, *sch );
+    removeMarkers( aSch, *sch,
+                   []( const SCH_MARKER& aMarker )
+                   {
+                       return !findings().contains( aMarker.m_Uuid );
+                   } );
     SCH_SHEET_LIST sheets = sch->Hierarchy();
 
     for( const json& v : in.value( "violations", json::array() ) )

@@ -111,12 +111,24 @@ The numbers are first guesses, all in one table in the code. A first-party plugi
 - **The page doesn't read the messages.** `design.request` carries bytes both ways. The core says beside the answer what changed, what to select, and whether the request may be for the project's other document (the one on screen is asked first).
 - **An edit goes through the person's session**, with the plugin's name (`via`) beside theirs in the history: "Teardrop Helper · Ana". Their undo takes it back.
 - **While the person drags something**, or a dialog previews on the board, a plugin's writes wait, for 10 s at most, and then it's told `busy` (KiCad's `AS_BUSY`). Reads go on, except within an open commit.
-- **Review:** where agents' edits wait for review, the core holds all that the plugin writes, in or out of a commit, and the plugin sees it done. After 1.5 s without a write, and when the plugin ends, that is one proposal, with the commits' messages as its note. The panel is called "Proposals" now, since it isn't only agents' any more. On a schematic, such a plugin may not write, as an agent may not: there are no proposals for schematics yet.
+- **Review:** where agents' edits wait for review, the core holds all that the plugin writes, in or out of a commit, and the plugin sees it done. After 1.5 s without a write, and when the plugin ends, that is one proposal, with the commits' messages as its note. The panel is called "Proposals" now, since it isn't only agents' any more. On a schematic, such a plugin may not write, as an agent may not: there are no proposals for schematics yet. The setting is read again with each action and every half minute, since a plugin with a layer may run for hours; what is held when it is turned off becomes a last proposal.
 - **Very many changes:** after 5,000 items the person is asked in the plugin's window whether it may go on, and again after 5,000 more. It's asked before the next request, so one large edit isn't cut in half.
 - **Areas that others reserved don't stop a plugin**, as they don't stop an agent: they're about what a person has selected.
 - **The TypeScript package** has `@sharedcopper/plugin/design`: `board()` and `schematic()`, items by kind, `create`, `update`, `remove`, `select`, and `edit(message, change)`, which is dropped when `change` throws. `request()` sends any other of KiCad's messages. The messages are generated from KiCad's `.proto` files (`bun run messages`) and aren't in git; `scripts/plugins/messages.sh` refreshes the `.proto` files after a KiCad update.
 - **How long it takes** (this machine, the unoptimized core): 5,000 tracks in one request 0.3 s; 200 requests of one track each within a commit 2.3 to 3.7 s, and the commit's end 0.05 s. A plugin should send many items in one request.
 - **Size:** the handlers add 2 MB to the unoptimized core module (60 to 62 MB). To measure with the gate's optimized build.
+
+## Layers and findings (step d): what was decided, 2026-12-30
+
+- **A layer is data, as a panel is:** paths, circles, texts, and fields (a value for each cell of a grid, for heat maps), in KiCad's coordinates, in our tones, a color, or a value on the layer's scale. The app checks it (`marks.ts`) and draws it (`paint.ts`), so it stays sharp and in place at any zoom, and a pan costs the plugin nothing.
+- **It lies under what the person selects and draws**, and over the board. One set of colors serves every scale; it gets lighter all the way up, so it also reads without telling red from green.
+- **Each layer has a card in the canvas's corner** with its name, its plugin, and its scale, to hide or remove it. That way nobody has to wonder where a drawing came from. Hiding is the person's, so the plugin isn't told of it; it is told when its layer is removed.
+- **In 3D the layers lie on the board**: one transparent picture for each side, up to 2,048 pixels long. A layer is on both sides unless it names one.
+- **A schematic's layer belongs to one sheet**, the one on screen when it was made, unless it names another.
+- **A plugin with a layer keeps running** after its window is gone, and ends when its last layer does.
+- **`onChange` tells it that the design changed**, 250 ms after the last edit, without its own edits. A simulation can follow the board that way. It says only that something changed; the plugin reads what it needs.
+- **What a plugin finds are KiCad's own generic markers** (`DRCE_GENERIC_*`, `ERCE_GENERIC_*`), so excluding, going to, saving in a report, and KiCad's `InjectDrcError` need nothing new. They are in the DRC and ERC panels with "Found by" and the plugin's name, and have none of the severity menu, which is about KiCad's own checks. Findings replace the last ones of the same plugin. They are only on this person's page, as a DRC run in the browser is; an exclusion is the project's and holds for everyone who runs the plugin.
+- **`checks` in the manifest** names the actions that run along with DRC or ERC, by their scope, without a window. That is only for plugins that the person turned on.
 
 ## The manifest
 
@@ -132,6 +144,8 @@ It is KiCad's own `plugin.json` (`api/schemas/api.v1.schema.json` there), so KiC
   "sharedcopper": { "main": "main.js", "permissions": ["design:read", "net:parts.example.com"] }
 }
 ```
+
+`checks` beside them (optional) names the actions that also run with DRC or ERC.
 
 A `net:` permission names one public host: no wildcard, port, or address. Requests are HTTPS, without cookies or a referrer, and don't follow a redirect, which could lead to another host.
 
@@ -152,7 +166,7 @@ Some plugins can't run in a browser: those with native code, those that start ot
 - [x] a. The box, the port, the permission check, and the limits (`app/src/plugins/`, `app/public/plugin-box.html`), with plugins written to break out in three browsers (`app/test/plugins.mjs`, gate step `plugins`)
 - [x] b. Commands, panels, plots, and kept data; the TypeScript package (`plugins/api`); the PCB Calculator on it (`plugins/calculator`). Tests: `app/test/plugin-panel.mjs`, `app/test/calculator-engine.mjs`, and three unit test files. Reviewed with Gemini, nearly all of it taken; the guide's page is `docs/guide/pcb-calculator.md`. Progress comes with the first plugin that needs it (the simulator)
 - [x] c. The design API: KiCad's handlers in the core, commits as ops, and the review setting. Tests: `core-harness/test/plugin-smoke.mjs` (gate step `plugin-smoke`) and `app/test/plugin-design.mjs` (in the step `plugins`)
-- [ ] d. Layers over the canvas and the 3D view; checks that land in the violations panels
+- [x] d. Layers over the canvas and the 3D view; checks that land in the violations panels. Tests: `plugin-smoke`, G10 to G13 of `app/test/plugin-design.mjs`, and `app/test/unit/plugin-marks.test.ts`
 - [ ] e. Installing from a file, the Plugins page, and a project's plugins
 - [ ] f. Python: Pyodide in the box, `kicad-python` unchanged, tried on real plugins from KiCad's catalog
 - [ ] g. The simulator (M15)

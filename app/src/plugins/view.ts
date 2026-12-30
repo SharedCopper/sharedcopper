@@ -5,66 +5,17 @@
 // reason, for the person who writes the plugin.
 
 import type { PanelShow, View } from "../../../plugins/api/src/views";
+import { above0, bool, isObject, list, may, num, nums, object, one, orNull, text, wrong, type Check, type Json, type Shape } from "./check";
 
 /** A panel's limits. */
 const MOST = { views: 2000, depth: 8, rows: 2000, cells: 20_000, points: 20_000, shapes: 2000, options: 1000 };
-
-type Check<T> = (v: unknown, at: string) => T;
-type Json = Record<string, unknown>;
-type Shape = Record<string, Check<unknown>>;
-
-const wrong = (at: string, what: string): never => {
-  throw new Error(`${at} ${what}`);
-};
-const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
-
-const text =
-  (most: number): Check<string> =>
-  (v, at) =>
-    typeof v !== "string" ? wrong(at, "must be a text") : v.length > most ? wrong(at, `is longer than ${most} characters`) : v;
-const num: Check<number> = (v, at) => (typeof v === "number" && Number.isFinite(v) ? v : wrong(at, "must be a number"));
-const above0: Check<number> = (v, at) => (num(v, at) > 0 ? (v as number) : wrong(at, "must be above 0"));
-const bool: Check<boolean> = (v, at) => (typeof v === "boolean" ? v : wrong(at, "must be true or false"));
-const may =
-  <T>(c: Check<T>): Check<T | undefined> =>
-  (v, at) =>
-    v === undefined || v === null ? undefined : c(v, at);
-const orNull =
-  <T>(c: Check<T>): Check<T | null> =>
-  (v, at) =>
-    v === undefined || v === null ? null : c(v, at);
-const one =
-  (...of: string[]): Check<string> =>
-  (v, at) =>
-    of.includes(v as string) ? (v as string) : wrong(at, `must be one of ${of.join(", ")}`);
-const list =
-  <T>(c: Check<T>, most: number): Check<T[]> =>
-  (v, at) =>
-    !Array.isArray(v) ? wrong(at, "must be a list") : v.length > most ? wrong(at, `has more than ${most}`) : v.map((x, i) => c(x, `${at}[${i}]`));
-/** So many numbers. */
-const nums =
-  (n: number): Check<number[]> =>
-  (v, at) => {
-    const l = list(num, n)(v, at);
-    return l.length === n ? l : wrong(at, `must have ${n} numbers`);
-  };
-const object =
-  (shape: Shape): Check<Json> =>
-  (v, at) => {
-    if (!isObject(v)) return wrong(at, "must be an object");
-    const r: Json = {};
-    for (const [k, check] of Object.entries(shape)) {
-      const got = check(Object.hasOwn(v, k) ? v[k] : undefined, `${at}.${k}`);
-      if (got !== undefined) r[k] = got;
-    }
-    return r;
-  };
 
 const LABEL = text(200);
 const ID = text(200);
 const UNIT = may(text(20));
 const HINT = may(text(500));
-const TONE = may(one("note", "good", "warning", "error"));
+export const TONES = ["note", "good", "warning", "error"];
+const TONE = may(one(...TONES));
 const shown: Shape = {
   value: (v, at) => (typeof v === "string" ? text(1000)(v, at) : orNull(num)(v, at)),
   unit: UNIT,

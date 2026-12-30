@@ -19,6 +19,8 @@ export class Overlay {
   private readonly view: OverlaidView;
   private readonly session: Pick<CollabSession, "peers">;
   private queued = false;
+  /** What is under all the rest (plugins' layers). */
+  readonly under: ((ctx: CanvasRenderingContext2D) => void)[] = [];
   /** Local tool graphics (zone outline in progress, corner handles), drawn last. */
   readonly painters: ((ctx: CanvasRenderingContext2D) => void)[] = [];
   /** DRC markers a history operation left (B1b), drawn ringed over the rest. */
@@ -62,6 +64,7 @@ export class Overlay {
     ctx.clearRect(0, 0, r.width, r.height);
     const k = this.view.cssPerNm();
     if (!k) return;
+    for (const paint of this.under) paint(ctx);
 
     const box = (b: [number, number, number, number], dx = 0, dy = 0) => {
       const p = this.view.worldToCss(b[0] + dx, b[1] + dy), q = this.view.worldToCss(b[0] + b[2] + dx, b[1] + dy);

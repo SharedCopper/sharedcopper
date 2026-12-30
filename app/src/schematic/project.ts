@@ -131,6 +131,8 @@ export async function openProject(opts: {
   /** The dock's History section. */
   history: HistoryDock;
   status(text: string): void;
+  /** Run the plugins that check schematics. */
+  checks(): Promise<unknown>;
   /** The project is gone: the page's notice ("This project was deleted"). */
   deleted(text: string): void;
   describe(text: string): void;
@@ -440,14 +442,7 @@ export async function openProject(opts: {
       if (v.sheet && pane.sheet(v.sheet) && pane.current?.path !== v.sheet) await pane.showSheet(v.sheet);
       await pane.setViewport({ cx: v.x, cy: v.y, nmPerCssPixel: 12700 });
     },
-    libraries: async () => {
-      await libraries.ready();
-      const { symbols: parts = [], footprints = [] } = await client.request("sharedcopper.scherc.v1.Libraries", {});
-      // One the server doesn't have stays missing: ERC reports its parts
-      const fetched = (list: LibraryNeed[], from: SymbolLibrary | FootprintLibrary) =>
-        list.filter((l) => l.official && !l.available).map((l) => from.fetch(l.official!).catch(() => undefined));
-      await Promise.all([...fetched(parts, symbols), ...fetched(footprints, footprintLibrary)]);
-    },
+    checks: opts.checks,
     onMessage: opts.status,
   });
   // pcbnew's Update PCB from Schematic and eeschema's Update Schematic from PCB

@@ -160,6 +160,7 @@ interface KiCadCore extends CanvasCore {
   pcbDrcRun(board: number, sch: number, optsJson: string): string;
   pcbDrcReport(board: number): string;
   pcbDrcShow(board: number, json: string): string;
+  pcbDrcFindings(board: number, json: string): string;
   pcbDrcClear(board: number): void;
   pcbDrcExclude(board: number, json: string): string;
   pcbDrcSaveReport(board: number, json: string): string;
@@ -535,6 +536,7 @@ interface KiCadCore extends CanvasCore {
   schErcRun(sch: number, optsJson: string): string;
   schErcReport(sch: number): string;
   schErcShow(sch: number, json: string): string;
+  schErcFindings(sch: number, json: string): string;
   schErcClear(sch: number): void;
   schErcExclude(sch: number, json: string): string;
 }
@@ -1596,6 +1598,9 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   "sharedcopper.scherc.v1.Show"({ report }) {
     return schEdit((c, s) => c.schErcShow(s, JSON.stringify(report)));
   },
+  "sharedcopper.scherc.v1.Findings"(found) {
+    return schEdit((c, s) => c.schErcFindings(s, JSON.stringify(found)));
+  },
   "sharedcopper.scherc.v1.Clear"() {
     need().schErcClear(needSch());
     if (surfaces.sch.viewer) scheduleFrame(surfaces.sch, true);
@@ -1794,6 +1799,9 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   },
   "sharedcopper.pcbdrc.v1.Show"({ report }) {
     return edit((c, b) => c.pcbDrcShow(b, JSON.stringify(report)));
+  },
+  "sharedcopper.pcbdrc.v1.Findings"(found) {
+    return edit((c, b) => c.pcbDrcFindings(b, JSON.stringify(found)));
   },
   "sharedcopper.pcbdrc.v1.Clear"() {
     need().pcbDrcClear(needBoard());
