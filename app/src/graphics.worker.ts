@@ -7,6 +7,7 @@
 
 import { startImporter, type GraphicsPreview, type ImporterModule } from "./convert-formats";
 import { fetchFontIndex, fontFetcher } from "./fonts";
+import { moduleMemory, SMALL_MB } from "./module-memory";
 
 export type GraphicsRequest =
   | { id: number; op: "info" | "import"; name: string; data: Uint8Array; settings: string; base: string }
@@ -27,6 +28,7 @@ function load(base: string) {
     ]);
     const m = await mod.default({
       ...fontFetcher(fontsUrl),
+      ...moduleMemory(SMALL_MB),
       print: () => {},
       printErr: (t: string) => console.debug(`[importer] ${t}`),
     });

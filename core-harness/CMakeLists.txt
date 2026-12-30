@@ -445,6 +445,8 @@ if( EMSCRIPTEN )
         "-sPTHREAD_POOL_SIZE=(globalThis.navigator?.hardwareConcurrency??4)+4"
         -sPTHREAD_POOL_SIZE_STRICT=2
         -sMALLOC=mimalloc
+        # Emscripten's own list, and wasmMemory: the browser hands in the memory (app/src/module-memory.ts)
+        -sINCOMING_MODULE_JS_API=ENVIRONMENT,arguments,canvas,dynamicLibraries,elementPointerLock,instantiateWasm,locateFile,monitorRunDependencies,noExitRuntime,noInitialRun,onAbort,onExit,onRuntimeInitialized,postRun,preInit,preRun,print,printErr,setStatus,statusMessage,stderr,stdin,stdout,thisProgram,wasm,websocket,wasmMemory
         --emit-symbol-map
         -Wl,--error-limit=0
         )

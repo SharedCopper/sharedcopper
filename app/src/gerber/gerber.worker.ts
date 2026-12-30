@@ -9,6 +9,7 @@
 import { fetchFontIndex, fontFetcher, installFontIndex } from "../fonts";
 import { Frames, newCanvas, type CanvasCore } from "../frames";
 import type { CameraOp, Envelope, Events, Notifications, RequestOf, RequestType, ResponseOf } from "../protocol";
+import { moduleMemory, SMALL_MB } from "../module-memory";
 import { fetchWasm } from "../wasm-fetch";
 import type { GerberOptions, GerberRequests } from "./types";
 
@@ -95,7 +96,7 @@ const handlers: { [T in Handled]: (p: RequestOf<T>) => Promise<ResponseOf<T>> | 
     const wasm = wasmUrl ? fetchWasm(wasmUrl, (p) => emit("sharedcopper.core.v1.LoadProgress", p)) : null;
     const mod = (await import(/* @vite-ignore */ coreUrl)) as { default: (arg?: object) => Promise<GerberCore> };
     const [c, fontIndex] = await Promise.all([
-      Promise.race([mod.default({ ...(fontsUrl ? fontFetcher(fontsUrl) : {}), ...wasm?.options }), ...(wasm ? [wasm.failed] : [])]),
+      Promise.race([mod.default({ ...(fontsUrl ? fontFetcher(fontsUrl) : {}), ...moduleMemory(SMALL_MB), ...wasm?.options }), ...(wasm ? [wasm.failed] : [])]),
       fontsUrl ? fetchFontIndex(fontsUrl) : null,
     ]);
     const moduleMs = performance.now() - t;

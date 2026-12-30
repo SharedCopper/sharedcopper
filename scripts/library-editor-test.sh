@@ -5,7 +5,8 @@
 # KiCad's own libraries, phone width. Nothing opens on any screen.
 #
 #   [ONLY=<regex of steps>] scripts/library-editor-test.sh [cairo|webgpu ...]    (default: cairo)
-# Output: build/library-editor-test/<renderer>/ (results-<renderer>.json, screenshots, the clone, the data dir)
+# BROWSERS="firefox webkit" runs it in those instead of Chromium (browsers-test.sh).
+# Output: build/library-editor-test/<renderer>/, <browser>-<renderer>/ for another browser (results-<renderer>.json, screenshots, the clone, the data dir)
 set -euo pipefail
 . "$(dirname "$0")/lib/common.sh"
 EDITOR_TEST=${EDITOR_TEST:-library-editor} # (footprint-editor-test.sh, library-loop-test.sh, org-libraries-test.sh, and drawing-sheet-test.sh run theirs)
@@ -25,13 +26,15 @@ if [ "$EDITOR_TEST" = library-editor ]; then
   log "library documents"
   in_image playwright node --test "$ROOT/server/test/library-docs-test.ts" >&2 || status=1
 fi
-# The renderers at the same time: each container has a server, a data dir, and a network of its own
+# All at the same time: each container has a server, a data dir, and a network of its own
 pids=()
-for r in "${renderers[@]}"; do
-  log "$EDITOR_TEST test ($r)"
+for b in ${BROWSERS:-chromium}; do for r in "${renderers[@]}"; do
+  o=$r
+  [ "$b" = chromium ] || o=$b-$r
+  log "$EDITOR_TEST test ($o)"
   in_image playwright node "$ROOT/app/test/$EDITOR_TEST.mjs" --server "$ROOT/server/src/main.ts" \
     --core "$CORE" --fonts "$FONTS" --symlib "$SYMLIB" --fplib "$FPLIB" \
-    --app "$ROOT/app/dist" --demos "$DEMOS" --out "$BUILD/$EDITOR_TEST-test/$r" --renderer "$r" --only "${ONLY:-}" & pids+=($!)
-done
+    --app "$ROOT/app/dist" --demos "$DEMOS" --out "$BUILD/$EDITOR_TEST-test/$o" --renderer "$r" --browser "$b" --only "${ONLY:-}" & pids+=($!)
+done; done
 for pid in "${pids[@]}"; do wait "$pid" || status=1; done
 exit $status

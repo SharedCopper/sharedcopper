@@ -10,6 +10,7 @@ import { fetchFontIndex, fontFetcher, installFontIndex } from "./fonts";
 import type { GerberRequests } from "./gerber/types";
 import { Frames, newCanvas, type CanvasCore, type CanvasState } from "./frames";
 import { isDrawingSheet } from "./project-files";
+import { CORE_MB, moduleMemory } from "./module-memory";
 import { fetchWasm } from "./wasm-fetch";
 import type { LayerPreset } from "./layer-presets";
 import type {
@@ -817,7 +818,7 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
     // The pinned fonts' files come only when a text first uses one (fonts.ts)
     const [c, fontIndex] = await Promise.all([
       // (A failed download never settles the module's own promise)
-      Promise.race([mod.default({ ...(fontsUrl ? fontFetcher(fontsUrl) : {}), ...wasm?.options }), ...(wasm ? [wasm.failed] : [])]),
+      Promise.race([mod.default({ ...(fontsUrl ? fontFetcher(fontsUrl) : {}), ...moduleMemory(CORE_MB), ...wasm?.options }), ...(wasm ? [wasm.failed] : [])]),
       fontsUrl ? fetchFontIndex(fontsUrl) : null,
     ]);
     const moduleMs = performance.now() - t;

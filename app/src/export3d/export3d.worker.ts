@@ -5,6 +5,7 @@
 
 import { fetchFontIndex, fontFetcher, installFontIndex } from "../fonts";
 import type { DownloadProgress } from "../protocol";
+import { CORE_MB, moduleMemory } from "../module-memory";
 import { fetchWasm } from "../wasm-fetch";
 import { export3d, prepareCore, type Core3D, type Export3DJob, type Export3DProgress, type Exported3D, type FetchedModel } from "./make";
 
@@ -30,7 +31,7 @@ async function load(base: string): Promise<Core3D> {
     fetchFontIndex(fonts),
   ]);
   const said = (text: string) => console.debug(`[export 3D] ${text}`);
-  const c = await Promise.race([mod.default({ ...fontFetcher(fonts), ...wasm.options, print: said, printErr: said }), wasm.failed]);
+  const c = await Promise.race([mod.default({ ...fontFetcher(fonts), ...moduleMemory(CORE_MB), ...wasm.options, print: said, printErr: said }), wasm.failed]);
   prepareCore(c, Math.min(8, navigator.hardwareConcurrency || 4), Date.now());
   installFontIndex(c, index);
   c.init("{}");

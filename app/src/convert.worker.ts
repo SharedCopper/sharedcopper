@@ -6,6 +6,7 @@
 
 import { convertWith, type ImporterModule, type ImportReply, type SourceFile } from "./convert-formats";
 import { fetchFontIndex, fontFetcher } from "./fonts";
+import { moduleMemory, SMALL_MB } from "./module-memory";
 
 export interface ConvertRequest {
   files: SourceFile[];
@@ -35,6 +36,7 @@ self.onmessage = async (e: MessageEvent<ConvertRequest>) => {
     ]);
     const importer = await mod.default({
       ...fontFetcher(fontsUrl),
+      ...moduleMemory(SMALL_MB),
       print: () => {},
       printErr: (t: string) => console.debug(`[importer] ${t}`),
     });
