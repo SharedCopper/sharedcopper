@@ -6,8 +6,9 @@
   scroll-margin-top: 6px;
 }
 
+/* (Never so little that its content is gone: then the dock scrolls) */
 .proposals-panel:not(.collapsed) {
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   min-height: 0;
   max-height: 45%;
   display: flex;

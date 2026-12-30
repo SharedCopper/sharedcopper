@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* The History panel (right dock) and the bar over a version shown from it (history-panel.ts). */
 
+/* (Never so little that its content is gone: then the dock scrolls) */
 .history-panel:not(.collapsed) {
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   min-height: 0;
   max-height: 40%;
   display: flex;
