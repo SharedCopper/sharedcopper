@@ -1,7 +1,15 @@
 #!/usr/bin/env bash
-# The box that plugins run in (app/test/plugins.mjs), with plugins written to break out of it, in Chromium, Firefox, and
-# WebKit, Safari's engine. The server and the pages are the library editor's test's.
+# Plugins, in Chromium, Firefox, and WebKit, Safari's engine: the box they run in, with plugins written to break out of it
+# (app/test/plugins.mjs), and their panels, with the PCB Calculator (plugin-panel.mjs). And the calculator's engine against
+# the values KiCad's tests expect (calculator-engine.mjs). The server and the pages are the library editor's test's.
 #
 #   [ONLY=<regex of steps>] scripts/plugins-test.sh [chromium|firefox|webkit ...]    (default: all three)
-# Output: build/plugins-test/<browser>/
-BROWSERS="${*:-chromium firefox webkit}" EDITOR_TEST=plugins exec bash "$(dirname "$0")/library-editor-test.sh" cairo
+# Output: build/plugins-test/<browser>/, build/plugin-panel-test/<browser>/
+set -euo pipefail
+. "$(dirname "$0")/lib/common.sh"
+status=0
+in_image playwright node "$ROOT/app/test/calculator-engine.mjs" --wasm "$BUILD/wasm/kicad/extra/core-harness/kicad-web-calc.wasm" || status=1
+for test in plugins plugin-panel; do
+  BROWSERS="${*:-chromium firefox webkit}" EDITOR_TEST=$test bash "$(dirname "$0")/library-editor-test.sh" cairo || status=1
+done
+exit $status

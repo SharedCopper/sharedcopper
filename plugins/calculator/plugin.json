@@ -1,0 +1,15 @@
+{
+  "identifier": "com.sharedcopper.calculator",
+  "name": "PCB Calculator",
+  "description": "Transmission lines, track and via sizes, spacing, resistors, and other numbers a board needs.",
+  "runtime": { "type": "web" },
+  "sharedcopper": { "main": "main.js", "permissions": [] },
+  "actions": [
+    {
+      "identifier": "calculator",
+      "name": "PCB Calculator",
+      "description": "Open the calculator.",
+      "scopes": ["pcb", "schematic"]
+    }
+  ]
+}

@@ -2,6 +2,7 @@
 import { defineConfig } from "vite";
 import { guidePlugin } from "./guide-plugin";
 import { iconPlugin } from "./icon-plugin";
+import { pluginBundles } from "./plugin-bundles";
 import { pointerPlugin } from "./pointer-plugin";
 
 // The core uses SharedArrayBuffer (pthreads), which needs a cross-origin isolated page.
@@ -13,9 +14,10 @@ const isolation = {
 
 export default defineConfig({
   // The user guide's pages (../docs/guide/*.md) are modules (guide-plugin.ts), and so are the tool pointers' images
-  // (pointer-plugin.ts); the HTML's icons are drawn from src/icons.ts (icon-plugin.ts)
-  plugins: [guidePlugin(), iconPlugin(), pointerPlugin()],
-  server: { headers: isolation, fs: { allow: [".", "../docs/guide"] } },
+  // (pointer-plugin.ts); the HTML's icons are drawn from src/icons.ts (icon-plugin.ts); ../plugins has the plugins that
+  // come with the app (plugin-bundles.ts)
+  plugins: [guidePlugin(), iconPlugin(), pointerPlugin(), pluginBundles({ calculator: { "calc.wasm": "/core/kicad-web-calc.wasm" } })],
+  server: { headers: isolation, fs: { allow: [".", "../docs/guide", "../plugins"] } },
   preview: { headers: isolation },
   worker: { format: "es" },
   build: {

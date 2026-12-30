@@ -1,0 +1,755 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later
+ *
+ * A plugin's window (panel.ts) and what can be in it (draw.ts, drawing.ts, plot.ts).
+ */
+
+.plugin-panel {
+  /* What a sketch's shapes are made of */
+  --ink-ink: var(--text);
+  --ink-muted: var(--muted);
+  --ink-copper: #c8743a;
+  --ink-copper2: #e2a878;
+  --ink-substrate: #d9ddb9;
+  --ink-mask: #4f9e6b;
+  --ink-metal: #a9b1bd;
+  --ink-paper: var(--panel-elev);
+  --ink-accent: var(--accent);
+  /* A plot's lines: in this order neighbors are told apart, also without red or green */
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --series-3: #00b894;
+  --series-4: #f2a600;
+  --series-5: #ee7fac;
+  --series-6: #008a17;
+  --series-7: #6a4ce2;
+  --series-8: #ec4647;
+  position: fixed;
+  display: flex;
+  flex-direction: column;
+  container-type: inline-size;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+  overflow: hidden;
+  outline: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  .plugin-panel {
+    --ink-copper: #c97a45;
+    --ink-copper2: #8f5a38;
+    --ink-substrate: #4b5140;
+    --ink-mask: #3f8a5a;
+    --ink-metal: #7d8796;
+    --series-1: #338ced;
+    --series-2: #e76624;
+    --series-3: #00a888;
+    --series-4: #d28e05;
+    --series-5: #e24d8b;
+    --series-6: #0aac23;
+    --series-7: #9887ef;
+    --series-8: #eb6263;
+  }
+}
+
+.plugin-panel [hidden] {
+  display: none !important;
+}
+
+.plugin-panel > header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 8px 7px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  cursor: move;
+  user-select: none;
+  touch-action: none;
+}
+
+.plugin-panel-names {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.plugin-panel h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plugin-panel-from {
+  flex: none;
+  padding: 0 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 16px;
+}
+
+.plugin-panel-message {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  color: var(--muted);
+}
+
+/* (Most start before anyone would read it) */
+.plugin-panel[data-state="starting"] .plugin-panel-message {
+  animation: plugin-panel-late 0s 400ms both;
+}
+
+@keyframes plugin-panel-late {
+  from {
+    visibility: hidden;
+  }
+}
+
+.plugin-panel[data-state="ended"] .plugin-panel-message {
+  color: var(--text);
+  background: color-mix(in srgb, var(--danger) 12%, var(--panel));
+}
+
+.plugin-panel[data-state="ended"] .plugin-panel-body {
+  opacity: 0.45;
+}
+
+.plugin-panel-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 14px;
+  outline: none;
+}
+
+/* Pages have a list at the side that stays: they fill the window, and each scrolls by itself */
+.plugin-panel-body:has(> .pv-stack > .pv-pages:only-child) {
+  padding: 0;
+  overflow: hidden;
+}
+
+.plugin-panel-body > .pv-stack:has(> .pv-pages:only-child),
+.plugin-panel-body > .pv-stack > .pv-pages:only-child {
+  height: 100%;
+}
+
+.plugin-panel-size {
+  position: absolute;
+  touch-action: none;
+}
+
+.plugin-panel-size[data-edge="e"] {
+  inset: 40px 0 12px auto;
+  width: 5px;
+  cursor: ew-resize;
+}
+
+.plugin-panel-size[data-edge="s"] {
+  inset: auto 12px 0 0;
+  height: 5px;
+  cursor: ns-resize;
+}
+
+.plugin-panel-size[data-edge="se"] {
+  inset: auto 0 0 auto;
+  width: 14px;
+  height: 14px;
+  cursor: nwse-resize;
+}
+
+/* The same screens as phone-panes.ts's PHONE */
+@media (max-width: 760px), (max-height: 500px) and (max-width: 1000px) {
+  .plugin-panel {
+    inset: 0 !important;
+    width: auto !important;
+    height: auto !important;
+    border: 0;
+    border-radius: 0;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+
+  .plugin-panel > header {
+    cursor: default;
+  }
+
+  .plugin-panel-size {
+    display: none;
+  }
+}
+
+/* ---- What is in it */
+
+.pv-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.pv-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: 14px 24px;
+  align-items: start;
+}
+
+.pv-text {
+  margin: 0;
+  max-width: 72ch;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.pv-text[data-tone="note"] {
+  color: var(--muted);
+}
+
+.pv-text[data-tone="good"],
+.pv-text[data-tone="warning"],
+.pv-text[data-tone="error"] {
+  padding: 6px 10px;
+  border-left: 3px solid var(--tone);
+  border-radius: 0 6px 6px 0;
+  background: color-mix(in srgb, var(--tone) 10%, var(--panel));
+}
+
+.plugin-panel [data-tone="good"] {
+  --tone: var(--ok);
+}
+
+.plugin-panel [data-tone="warning"] {
+  --tone: var(--warn);
+}
+
+.plugin-panel [data-tone="error"] {
+  --tone: var(--danger);
+}
+
+.pv-group {
+  min-width: 0;
+}
+
+.pv-group > h4 {
+  margin: 0 0 7px;
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--muted);
+}
+
+.pv-stack > .pv-group:not(:first-child) {
+  margin-top: 8px;
+}
+
+/* Pages: the list, and the page */
+.pv-pages {
+  display: grid;
+  grid-template-columns: 176px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+}
+
+.pv-nav {
+  overflow: auto;
+  padding: 8px;
+  border-right: 1px solid var(--border-subtle);
+  background: var(--panel-elev);
+}
+
+.pv-nav-group + .pv-nav-group {
+  margin-top: 10px;
+}
+
+.pv-nav-title {
+  padding: 2px 8px 4px;
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--muted);
+}
+
+.pv-nav button {
+  display: block;
+  width: 100%;
+  padding: 4px 8px;
+  border: 0;
+  background: none;
+  text-align: left;
+  white-space: normal;
+}
+
+.pv-nav button:hover {
+  background: var(--hover);
+}
+
+.pv-nav button[aria-current="page"] {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-weight: 600;
+}
+
+.pv-nav-menu {
+  display: none;
+}
+
+.pv-page {
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 14px 16px 18px;
+}
+
+@container (max-width: 560px) {
+  .pv-pages {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .pv-nav {
+    display: none;
+  }
+
+  .pv-nav-menu {
+    display: flex;
+    margin: 10px 14px 0;
+    font-weight: 600;
+  }
+}
+
+/* Fields: the name, and what it holds beside it */
+.pv-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 148px);
+  align-items: center;
+  gap: 2px 10px;
+  min-width: 0;
+}
+
+.pv-field > label,
+.pv-label {
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.pv-control {
+  display: flex;
+  min-width: 0;
+}
+
+.pv-field input {
+  flex: 1 1 0;
+  min-width: 0;
+  width: 0;
+  height: 27px;
+  padding: 3px 7px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+.pv-field input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.pv-field input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.pv-field input:not(:last-child):has(+ button:not([hidden])),
+.pv-field input:has(~ button:not([hidden])) {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.pv-field.is-computed input {
+  background: transparent;
+  border-color: var(--border-subtle);
+  font-weight: 600;
+}
+
+.pv-unit,
+.pv-presets {
+  flex: none;
+  height: 27px;
+  padding: 0 7px;
+  border-left: 0;
+  border-radius: 0;
+  color: var(--muted);
+}
+
+.pv-unit {
+  min-width: 38px;
+}
+
+.pv-unit:disabled {
+  opacity: 1;
+}
+
+.pv-presets {
+  display: grid;
+  place-items: center;
+  padding: 0 4px;
+}
+
+.pv-control > button:last-child,
+.pv-control > .pv-unit:has(+ [hidden]) {
+  border-radius: 0 6px 6px 0;
+}
+
+.pv-control > .segmented,
+.pv-control > .props-menu-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.pv-control > .props-menu-btn {
+  display: block;
+  text-align: left;
+}
+
+/* Beside its name where both have room, else under it */
+.pv-choice.is-inline {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+
+.pv-choice.is-inline > .pv-label {
+  overflow-wrap: normal;
+}
+
+.pv-choice.is-inline .segmented button {
+  flex: 1 1 auto;
+  padding: 4px 10px;
+  white-space: nowrap;
+}
+
+.pv-note {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.pv-note:empty {
+  display: none;
+}
+
+.pv-note.is-problem {
+  color: var(--danger);
+}
+
+.pv-button {
+  align-self: flex-start;
+}
+
+/* Values to read */
+.pv-results {
+  display: grid;
+}
+
+.pv-result {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 12px;
+  padding: 1px 0;
+}
+
+.pv-result + .pv-result {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.pv-value {
+  position: relative;
+  padding: 3px 6px;
+  margin-right: -6px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.pv-value .unit {
+  font-weight: 400;
+}
+
+.pv-value:disabled {
+  opacity: 1;
+  color: var(--muted);
+}
+
+.pv-value[data-said] {
+  color: transparent;
+}
+
+.pv-value[data-said] .unit {
+  color: transparent;
+}
+
+.pv-value[data-said]::after {
+  content: attr(data-said);
+  position: absolute;
+  inset: 3px 6px 3px auto;
+  color: var(--ok);
+  white-space: nowrap;
+}
+
+.pv-result[data-tone="good"] .pv-value,
+.pv-result[data-tone="warning"] .pv-value,
+.pv-result[data-tone="error"] .pv-value {
+  color: var(--tone);
+}
+
+.pv-table {
+  max-height: 420px;
+  overflow: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+}
+
+.pv-table table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.pv-table th,
+.pv-table td {
+  padding: 4px 9px;
+  border-bottom: 1px solid var(--border-subtle);
+  text-align: start;
+  font-weight: 400;
+}
+
+.pv-table tbody tr:last-child > * {
+  border-bottom: 0;
+}
+
+.pv-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--panel-elev);
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.pv-table tbody th {
+  font-weight: 600;
+}
+
+.pv-table [data-align="center"] {
+  text-align: center;
+}
+
+.pv-table [data-align="end"] {
+  text-align: end;
+}
+
+.pv-table td[data-tone] {
+  color: var(--tone, var(--muted));
+  background: color-mix(in srgb, var(--tone, transparent) 12%, transparent);
+}
+
+.pv-table tr[data-row] {
+  cursor: pointer;
+}
+
+.pv-table tr[data-row]:hover {
+  background: var(--hover);
+}
+
+.pv-table tr[data-picked],
+.pv-table tr[aria-selected="true"] {
+  background: var(--accent-soft);
+}
+
+.pv-table:focus-visible,
+.pv-table tr:focus-visible,
+.pv-plot-stage:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* A sketch */
+.pv-drawing {
+  width: 100%;
+  max-width: 420px;
+  max-height: 260px;
+  margin: 0 auto;
+}
+
+.pv-drawing svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.pv-drawing text {
+  font-family: inherit;
+}
+
+/* A plot */
+.pv-plot {
+  margin: 4px 0 0;
+  min-width: 0;
+}
+
+.pv-plot-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.pv-plot figcaption {
+  font-weight: 600;
+}
+
+.pv-plot-table {
+  padding: 2px 8px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.pv-plot-table[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.pv-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  margin-top: 3px;
+  color: var(--muted);
+}
+
+.pv-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pv-key {
+  display: inline-block;
+  flex: none;
+  width: 14px;
+  height: 2px;
+  border-radius: 1px;
+}
+
+.pv-plot-stage {
+  position: relative;
+  height: 220px;
+  border-radius: 6px;
+}
+
+.pv-plot-stage svg {
+  display: block;
+}
+
+.pv-plot-stage text {
+  fill: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pv-plot-stage .pv-mark {
+  fill: var(--text);
+  font-weight: 600;
+  paint-order: stroke;
+  stroke: var(--panel);
+  stroke-width: 3px;
+}
+
+.pv-grid {
+  stroke: var(--border-subtle);
+}
+
+.pv-line {
+  fill: none;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.pv-dot {
+  stroke: var(--panel);
+  stroke-width: 2;
+}
+
+.pv-cross line {
+  stroke: var(--muted);
+  stroke-width: 1;
+}
+
+.pv-plot-tip {
+  position: absolute;
+  top: 6px;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+  pointer-events: none;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.pv-plot-tip div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pv-plot-tip span,
+.pv-plot-x {
+  color: var(--muted);
+}
+
+/* A finger needs more room */
+@media (pointer: coarse) {
+  .pv-field input,
+  .pv-unit,
+  .pv-presets {
+    height: 36px;
+  }
+
+  /* (Under 16 pixels, Safari zooms into a field) */
+  .pv-field input {
+    font-size: 16px;
+  }
+
+  .pv-presets {
+    padding: 0 9px;
+  }
+
+  .pv-value {
+    padding-block: 7px;
+  }
+
+  .pv-choice .segmented button {
+    padding-block: 8px;
+  }
+}

@@ -70,6 +70,7 @@ import { Views, type ViewMode } from "./views";
 import type { ViewState } from "./viewstate";
 import type { Export3DDialog } from "./export3d/dialog";
 import type { Pane3D } from "./view3d/pane";
+import { Plugins } from "./plugins/plugins";
 import type { SceneFootprint } from "./view3d/scene";
 import { tapText } from "./fingers";
 import { PHONE, PhonePanes } from "./phone-panes";
@@ -935,8 +936,8 @@ window.addEventListener(
     }
     if (views.active !== "3d" || e.key === "?") return;
     const at = e.target as HTMLElement | null;
-    // (A menu's keys, and those that move within a control the page's switch still has the focus of)
-    if (at?.closest?.(".popup-menu") || (e.key.startsWith("Arrow") && at?.closest?.("[role=radiogroup]"))) return;
+    // (A menu's keys, a plugin's panel's, and those that move within a control the page's switch still has the focus of)
+    if (at?.closest?.(".popup-menu, .plugin-panel") || (e.key.startsWith("Arrow") && at?.closest?.("[role=radiogroup]"))) return;
     if (pane3d?.key(e)) e.preventDefault();
     // The canvas's own tools stay out of it; what is about the selection or the page goes through
     else if (e.ctrlKey || e.metaKey || e.altKey || ["Escape", "Delete", "Tab", "Enter", " ", "e"].includes(e.key)) return;
@@ -992,6 +993,10 @@ stage.addEventListener("drop", (e) => {
 let project: Awaited<ReturnType<typeof openProject>> | null = null;
 /** The name this page goes by (the history's author of what it does over HTTP). */
 let pageUser = "";
+const plugins = new Plugins(
+  () => signedInMe?.user?.id ?? "",
+  (text) => status(text),
+);
 /** The live board's session, and the page's project (for feedback's details). */
 let boardSession: CollabSession | null = null;
 let feedbackProject: ProjectInfo | null = null;
@@ -1415,6 +1420,7 @@ function openDocMenu() {
       [
         ...areas.menu(),
       ],
+      plugins.menu(views.active === "sch" ? "schematic" : "pcb"),
       [
         ...(shareDialog ? [{ id: "share", label: "Share & access…" }] : []),
         ...(repoInfo?.projects.length ? [{ id: "project-files", label: "Project Files" }] : []),
@@ -1436,6 +1442,7 @@ function openDocMenu() {
       done();
       if (id === "board-setup") void boardSetup?.show();
       else if (id.startsWith("area:")) void areas.choose(id);
+      else if (id.startsWith("plugin:")) plugins.choose(id);
       else if (id === "page-settings") void pageSettings?.open();
       else if (id === "find") boardFind?.show();
       else if (id === "net-inspector") void netInspector?.show();
@@ -1645,4 +1652,4 @@ loadMe().then(
   (e) => console.error("feedback: who is signed in is unknown:", e),
 );
 
-installTestHooks({ client, ready, openUrl, getView: () => view, get3d: () => pane3d, getExport3d: () => export3d, views, themes });
+installTestHooks({ client, ready, openUrl, getView: () => view, get3d: () => pane3d, getExport3d: () => export3d, views, themes, plugins });

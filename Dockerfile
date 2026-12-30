@@ -7,7 +7,8 @@
 #   toolchain   pinned emsdk + host tools, naga and the WebGPU bindings (base image, as docker/emsdk.Dockerfile)
 #   deps        wasm32 dependencies (scripts/wasm/deps.sh)                 ~7 min at 24 threads
 #   kicad-libs  KiCad at kicad.lock + patches/kicad, every library, no harness   the long one
-#   core        + core-harness: kicad-web-core, -board, -import, -gerber, -models and -core-mcad (.mjs/.wasm)
+#   core        + core-harness: kicad-web-core, -board, -import, -gerber, -models and -core-mcad (.mjs/.wasm), and the
+#               calculators' formulas (kicad-web-calc.wasm)
 #   fonts       the pinned font set (scripts/fonts.sh)
 #   web         the web app (Vite), typechecks of app and server
 #   server-deps the server's runtime packages (ws, fflate, drizzle-orm, @octokit/auth-app)
@@ -74,6 +75,9 @@ RUN --mount=type=cache,id=sharedcopper-ccache-wasm,target=/ccache \
  && for m in kicad-web-core kicad-web-board kicad-web-import kicad-web-gerber kicad-web-models kicad-web-core-mcad; do \
       cp build/wasm/kicad/extra/core-harness/$m.mjs build/wasm/kicad/extra/core-harness/$m.wasm /out/core/ || exit 1; \
     done
+# The PCB Calculator's formulas (plugins/calculator): some seconds, and none of the libraries
+COPY scripts/wasm/calc.sh scripts/wasm/calc.sh
+RUN bash scripts/wasm/calc.sh /out/core/kicad-web-calc.wasm
 
 # ---- jre: the Java runtime Freerouting runs on (copied into the runtime below)
 FROM ${TEMURIN_IMAGE} AS jre
@@ -133,6 +137,7 @@ RUN cd app && bun install --frozen-lockfile
 COPY server/package.json server/bun.lock server/
 RUN cd server && bun install --frozen-lockfile
 COPY app app
+COPY plugins plugins
 COPY docs/guide docs/guide
 COPY server server
 RUN cd app && bun run build \

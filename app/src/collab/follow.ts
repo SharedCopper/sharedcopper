@@ -150,7 +150,7 @@ export class Follow {
     window.addEventListener(
       "keydown",
       (e) => {
-        if (e.key !== "Escape" || !this.tab_ || (e.target as HTMLElement | null)?.closest?.("dialog, .popup-menu")) return;
+        if (e.key !== "Escape" || !this.tab_ || (e.target as HTMLElement | null)?.closest?.("dialog, .popup-menu, .plugin-panel")) return;
         e.stopImmediatePropagation();
         this.stop();
       },

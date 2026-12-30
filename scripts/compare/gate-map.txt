@@ -46,6 +46,7 @@ scripts/compare/gate-map.txt -> none
 scripts/compare/gate-steps.py -> all
 .dockerignore -> all
 scripts/lib/** -> all
+scripts/wasm/calc.sh -> plugins image
 scripts/wasm/** -> all
 scripts/native/** -> all
 scripts/inputs/** -> all
@@ -304,6 +305,11 @@ app/src/collab/unsent.ts -> offline
 app/src/collab/connection.ts -> offline
 app/src/collab/loss-card.ts -> offline
 app/src/plugins/** -> plugins
+plugins/** -> plugins
+app/plugin-bundles.ts -> plugins
+core-harness/calc/** -> plugins image
+app/test/plugin-panel.mjs -> plugins
+app/test/calculator-engine.mjs -> plugins
 app/public/plugin-box.html -> plugins
 app/src/touch.ts -> touch
 app/src/touch-bar.ts -> touch

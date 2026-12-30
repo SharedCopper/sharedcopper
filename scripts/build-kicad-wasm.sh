@@ -18,4 +18,6 @@ if grep -q "retrieving port" "$LOGS/kicad-$action.log"; then
   grep "retrieving port" "$LOGS/kicad-$action.log" >&2
   exit 1
 fi
+# The PCB Calculator's module, beside the core's (some seconds)
+[ "$status" != 0 ] || [ "$action" != build ] || in_image emsdk bash scripts/wasm/calc.sh
 exit "$status"

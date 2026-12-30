@@ -16,6 +16,8 @@ cp "$core/kicad-web-import.mjs" "$core/kicad-web-import.wasm" "$pub/core/"
 cp "$core/kicad-web-gerber.mjs" "$core/kicad-web-gerber.wasm" "$pub/core/"
 # the core with OpenCASCADE, which Export 3D loads
 cp "$core/kicad-web-core-mcad.mjs" "$core/kicad-web-core-mcad.wasm" "$pub/core/"
+# the PCB Calculator's formulas (scripts/wasm/calc.sh)
+cp "$core/kicad-web-calc.wasm" "$pub/core/"
 FONTS=$(bash "$ROOT/scripts/fonts.sh" | tail -1)
 cp "$FONTS"/*.ttf "$pub/fonts/"
 # their index, as the server makes it with its core (a page fetches a font's file only when a text uses it)

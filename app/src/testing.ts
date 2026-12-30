@@ -16,6 +16,7 @@ import type { ThemeController } from "./theme";
 import type { BoardView } from "./view";
 import type { Export3DDialog } from "./export3d/dialog";
 import type { Pane3D } from "./view3d/pane";
+import type { Plugins } from "./plugins/plugins";
 import type { Views } from "./views";
 
 interface Hooks {
@@ -28,6 +29,7 @@ interface Hooks {
   get3d?(): Pane3D | null;
   getExport3d?(): Export3DDialog | null;
   views?: Views;
+  plugins?: Plugins;
 }
 
 const NM_PER_INCH = 25.4e6;

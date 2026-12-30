@@ -85,6 +85,27 @@ The numbers are first guesses, all in one table in the code. A first-party plugi
 - **A small TypeScript package** wraps both. `kicad-python` runs on the same port, with a replacement for the one module that opens a socket.
 - **The seam** is the port. A plugin on a server later speaks the same messages over a WebSocket, so nothing above the port changes.
 
+## Panels and the calculator (step b): what was decided
+
+- **Where a plugin's actions are:** in a group of their own in the document's **More actions** menu, on the board and the schematic. There is no command palette in the app, and a new one would need a yes, so the "command palette" above waits for that. The library pages have no such menu.
+- **The plugin sends its whole panel as data each time**, and the app checks it, draws it with its own controls once a frame, and keeps the focus and what is being typed. An input has a number, and a panel says which input it has seen, so an answer that is late doesn't put an older value back in the field.
+- **The heading always names the plugin**, so a plugin can't pass for the app. A panel that isn't right is refused, and the one before it stays.
+- **Units belong to the app:** the plugin counts in one unit, and the person picks the one that is shown. It is remembered for each panel and field. A bare number that was typed right before stays as it is when the unit changes ("3", then cm, is 3 cm); any other is converted.
+- **Keys typed in a panel never reach the editors.** The editors listen on the window before anything else, so each of those listeners leaves `.plugin-panel` alone. The test has something selected on the board and on the schematic, and presses Delete in the panel.
+- **A plugin that is stuck:** whatever the app gives it to do comes with a `ping`. No answer for 2 s, and its panels say that it's busy, with **Stop**. One that answers again goes on.
+- **`package.read`** gives a plugin the files of its own package. The calculator's formulas are such a file: KiCad's own sources as a small WebAssembly module (`core-harness/calc`, `scripts/wasm/calc.sh`; 304 KB, 103 KB compressed), which loads with the calculator and not before.
+- **The calculator has no Calculate buttons.** Every page follows what is typed, and any linked field drives the others. The transmission lines solve for a size with **Find**, and check the size that was found (within 1 %).
+- **Different from KiCad on purpose:** galvanic corrosion shows one metal against all others and not a 39 by 39 matrix; the color code works both ways; a regulator's highest and lowest output are relative to the typical one (KiCad divides by the highest); the regulator list is each person's own, and KiCad's file of them isn't read.
+
+## The design API (step c): how it goes
+
+**Finding (2026-12-29): KiCad's own handlers run in our core.** `api_handler_board.cpp`, `api_handler_pcb.cpp`, and `api_handler_sch.cpp` compile unchanged for WebAssembly. Linked against the core, they miss 9 functions that only a KiCad window or an API server's tasks would call (stubs, as for the other sources), and two small ones of `DRC_RULE_LOADER`. They reach the document through a context object, and they get their commit from a virtual function. So a subclass gives them our open board or schematic and the commit that records ops. Nothing is written again.
+
+- **What a plugin sends is KiCad's envelope** (`ApiRequest` and `ApiResponse`, as bytes), so `kicad-python` needs no translation later.
+- **A list says which commands pass**, as `read` or `write`; everything else is answered with KiCad's `AS_UNHANDLED`. Not on it: whatever saves, opens, closes, or reverts a document, runs an action or a job, or needs a window. The core checks the list itself, on the type it is about to run, and is told whether this plugin may write.
+- **An open commit isn't held on the document.** KiCad changes the items at once and waits for `EndCommit`, but here others' edits arrive meanwhile, and one of them may delete what the commit has in its hands. So the writes between `BeginCommit` and `EndCommit` are kept as a list. Each is tried on the document in a commit that is taken back, for its answer; a read within the commit is made the same way, on top of the list. `EndCommit` runs the list in one commit, which gives one group of ops and one undo step.
+- What no longer applies when the commit lands (an item that somebody deleted) is left out, and the answer says which.
+
 ## The manifest
 
 It is KiCad's own `plugin.json` (`api/schemas/api.v1.schema.json` there), so KiCad's plugins need no second one. Ours have the runtime `web`, and what they need under a key of our own:
@@ -117,7 +138,7 @@ Some plugins can't run in a browser: those with native code, those that start ot
 ## Steps
 
 - [x] a. The box, the port, the permission check, and the limits (`app/src/plugins/`, `app/public/plugin-box.html`), with plugins written to break out in three browsers (`app/test/plugins.mjs`, gate step `plugins`)
-- [ ] b. Commands, panels, plots, progress, and kept data; the TypeScript package; the PCB Calculator on it
+- [x] b. Commands, panels, plots, and kept data; the TypeScript package (`plugins/api`); the PCB Calculator on it (`plugins/calculator`). Tests: `app/test/plugin-panel.mjs`, `app/test/calculator-engine.mjs`, and three unit test files. Progress comes with the first plugin that needs it (the simulator)
 - [ ] c. The design API: KiCad's handlers in the core, commits as ops, and the review setting
 - [ ] d. Layers over the canvas and the 3D view; checks that land in the violations panels
 - [ ] e. Installing from a file, the Plugins page, and a project's plugins

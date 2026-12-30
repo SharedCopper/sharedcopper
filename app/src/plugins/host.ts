@@ -46,6 +46,8 @@ export interface HostOptions {
   onProblem?(text: string): void;
   /** It ended; @a why: a sentence for the person, or null when the app ended it. */
   onEnd?(why: string | null): void;
+  /** It answers nothing, because its code is busy (@a quiet), or does again. */
+  onQuiet?(quiet: boolean): void;
   /** Is it on screen, so that it may take its time? */
   visible?(): boolean;
 }
@@ -83,6 +85,8 @@ export class PluginHost {
   /** The app's calls of it that have no answer yet. */
   private readonly asked = new Map<number, { resolve(p: { body: unknown; data?: Uint8Array }): void; reject(e: Error): void; timer: ReturnType<typeof setTimeout> }>();
   private nextId = 1;
+  /** The app waits for a sign of life: until the time is up, and after it. */
+  private pulse: { timer: ReturnType<typeof setTimeout>; id: number; quiet: boolean } | null = null;
   /** Messages in the second that began then. */
   private second = { began: 0, messages: 0 };
   private readonly ending = new AbortController();
@@ -125,6 +129,8 @@ export class PluginHost {
     this.waiting = [];
     const gone = new Error(why ?? `${this.manifest.name} was stopped`);
     this.ending.abort(gone);
+    clearTimeout(this.pulse?.timer);
+    this.pulse = null;
     for (const a of this.asked.values()) {
       clearTimeout(a.timer);
       a.reject(gone);
@@ -147,12 +153,30 @@ export class PluginHost {
         }, LIMITS.answerMs);
       this.asked.set(id, { resolve, reject, timer: wait() });
       this.send({ t: "call", id, method, body: body === undefined ? undefined : JSON.stringify(body), data });
+      this.listen();
     });
   }
 
   /** Tell it something. */
   event(method: string, body?: unknown) {
-    if (this.alive) this.send({ t: "event", method, body: body === undefined ? undefined : JSON.stringify(body) });
+    if (!this.alive) return;
+    this.send({ t: "event", method, body: body === undefined ? undefined : JSON.stringify(body) });
+    this.listen();
+  }
+
+  /** It was given something to do: is it still able to answer? (Every call has an answer, also one it doesn't know.) */
+  private listen() {
+    if (this.pulse) return;
+    const pulse = { id: this.nextId++, quiet: false, timer: setTimeout(() => ((pulse.quiet = true), this.o.onQuiet?.(true)), LIMITS.quietMs) };
+    this.pulse = pulse;
+    this.send({ t: "call", id: pulse.id, method: "ping" });
+  }
+
+  private alife() {
+    const { timer, quiet } = this.pulse!;
+    clearTimeout(timer);
+    this.pulse = null;
+    if (quiet) this.o.onQuiet?.(false);
   }
 
   private send(m: Message) {
@@ -186,6 +210,7 @@ export class PluginHost {
   }
 
   private answered(id: number, m: { body?: string; data?: Uint8Array; error?: { code: string; message: string } }) {
+    if (id === this.pulse?.id) return this.alife();
     const a = this.asked.get(id);
     if (!a) return;
     this.asked.delete(id);

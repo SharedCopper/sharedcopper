@@ -8,6 +8,8 @@ export const LIMITS = {
   startMs: 10_000,
   /** Working on a call without an answer while nothing of it is on screen, ms. */
   answerMs: 60_000,
+  /** Not a sign of life for this long: the person is told, and can stop it, ms. */
+  quietMs: 2_000,
   /** Calls of the app at once; those that wait; more are refused. */
   callsAtOnce: 4,
   callsWaiting: 200,
@@ -17,4 +19,8 @@ export const LIMITS = {
   messagesPerSecond: 5_000,
   /** One request to a host that it may send to, ms. */
   requestMs: 60_000,
+  /** Its panels at once. */
+  panels: 8,
+  /** What it keeps in the browser for a person, bytes (a text's characters count as two). */
+  keptBytes: 1024 * 1024,
 };

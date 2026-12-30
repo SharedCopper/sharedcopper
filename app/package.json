@@ -15,6 +15,7 @@
     "@resvg/resvg-js": "^2.6.2",
     "@types/three": "^0.188.0",
     "marked": "^18.4.1",
+    "rolldown": "~1.2.18",
     "typescript": "^7.0.2",
     "vite": "^8.3.8"
   },
