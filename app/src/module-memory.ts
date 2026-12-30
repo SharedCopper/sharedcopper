@@ -27,5 +27,5 @@ export function moduleMemory(
       if (!(e instanceof RangeError)) throw e;
     }
   }
-  throw new Error("This browser has too little memory free. Close other tabs or apps, then reload the page.");
+  throw new Error("This browser is low on memory. Close other tabs or apps, then reload the page.");
 }

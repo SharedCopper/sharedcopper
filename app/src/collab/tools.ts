@@ -920,7 +920,7 @@ export class SelectMoveTool implements ToolHandler {
     if (this.drag || this.rdrag || this.kbd) return null;
     const t = await this.clipboard.read(text);
     if (!/^\s*\((kicad_pcb|footprint)/.test(t)) {
-      this.callbacks.onMessage?.("Nothing to paste here. Copy items from a board or a footprint first.");
+      this.callbacks.onMessage?.("Nothing to paste here. Copy items from a board or footprint first.");
       return null;
     }
     // (while the clipboard was read)

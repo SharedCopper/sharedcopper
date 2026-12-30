@@ -65,7 +65,7 @@ import type { Export3DDialog } from "./export3d/dialog";
 import type { Pane3D } from "./view3d/pane";
 import type { SceneFootprint } from "./view3d/scene";
 import { tapText } from "./fingers";
-import { PhonePanes } from "./phone-panes";
+import { PHONE, PhonePanes } from "./phone-panes";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const statusEl = $("status");
@@ -99,6 +99,15 @@ const panes = new PhonePanes(
   ],
   null,
 );
+{
+  // On a phone the schematic's tools share the row of the page's own (style.css, "The canvas and one panel")
+  const tools = $("sch-draw");
+  const strip = toolbar.querySelector(".toolbar-strip")!;
+  const phone = matchMedia(PHONE);
+  const place = () => (phone.matches ? strip.prepend(tools) : $("sch-canvas").before(tools));
+  phone.addEventListener("change", place);
+  place();
+}
 /** The status bar's coordinates: X/Y, dx/dy/dist from the local origin, r/θ when polar is on. */
 const coords = new CursorReadout($("cursor"), $<HTMLButtonElement>("polar-toggle"));
 

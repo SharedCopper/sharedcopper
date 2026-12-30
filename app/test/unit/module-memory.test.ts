@@ -23,7 +23,7 @@ test("a browser that refuses 4 GB is asked for less", () => {
 });
 
 test("with no room at all it says so, and another failure stays itself", () => {
-  expect(() => moduleMemory(CORE_MB, refusesOver(100, []))).toThrow("too little memory free");
+  expect(() => moduleMemory(CORE_MB, refusesOver(100, []))).toThrow("low on memory");
   expect(() =>
     moduleMemory(CORE_MB, () => {
       throw new TypeError("shared memory is off");

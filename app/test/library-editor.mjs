@@ -1652,10 +1652,17 @@ try {
     const phone = await openLibrary("Alice", { url: `${site.libraryUrl}?symbol=${dual}`, context: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } });
     const fit = await ev(phone, () => {
       const canvas = document.getElementById("canvas").getBoundingClientRect();
-      const cut = [...document.querySelectorAll("header button, header a, #part-new, #part-filter, #canvas-bar button, #canvas-draw button, #canvas-tools button, #part-paste, #part-info button")]
+      const cut = [...document.querySelectorAll("header button, header a, #part-new, #part-filter, #part-paste, #part-info button")]
         .filter((e) => e.offsetParent && (e.getBoundingClientRect().right > innerWidth + 1 || e.getBoundingClientRect().left < -1))
         .map((e) => e.id || e.textContent);
-      return { scroll: document.documentElement.scrollWidth, width: innerWidth, canvas: [canvas.width, canvas.height], cut };
+      // The tools are one row that scrolls: its last button comes into view
+      const bar = document.querySelector(".lib-canvas-bar");
+      const height = bar.getBoundingClientRect().height;
+      bar.scrollLeft = bar.scrollWidth;
+      const ends = [...bar.querySelectorAll("button")].filter((e) => e.offsetParent).map((e) => e.getBoundingClientRect().right);
+      cut.push(...(Math.max(...ends) > innerWidth + 1 ? ["the last tool"] : []), ...(height > 60 ? [`tools ${height}px high`] : []));
+      bar.scrollLeft = 0;
+      return { scroll: document.documentElement.scrollWidth, width: innerWidth, canvas: [canvas.width, canvas.height], bar: height, cut };
     });
     await phone.page.screenshot({ path: join(out, "phone.png"), fullPage: true });
     const pane = (name) => phone.page.locator(`.pane-tabs button:text-is("${name}")`).tap();

@@ -1949,15 +1949,15 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     if (historyReadOnly || watchOnly || picker.picking) return null;
     if (toolName === "place") return [...inHand(["rotate", "flip"]), CANCEL];
     if (toolName === "route") {
-      const layer: TouchButton = { icon: "layers", label: "Switch Layer", does: "+" };
-      if (!route.routing) return [layer, { icon: "check", label: "Done", does: () => setTool("select") }];
+      const layer: TouchButton = { icon: "layers", label: "Switch Layer", short: "Layer", does: "+" };
+      if (!route.routing) return [layer, { icon: "check", label: "Done", short: "Done", does: () => setTool("select") }];
       return [
-        { icon: "check", label: "Finish Route", does: "End" },
-        { icon: "undo", label: "Undo Last Segment", does: "Backspace" },
-        { icon: "via", label: "Place Via", does: "v" },
+        { icon: "check", label: "Finish Route", short: "Finish", does: "End" },
+        { icon: "undo", label: "Undo Last Segment", short: "Undo", does: "Backspace" },
+        { icon: "via", label: "Place Via", short: "Via", does: "v" },
         layer,
-        { icon: "swap", label: "Flip Track Posture", does: "/" },
-        CANCEL,
+        { icon: "swap", label: "Flip Track Posture", short: "Bend", does: "/" },
+        { ...CANCEL, short: "Cancel" },
       ];
     }
     if (toolName !== "select") return null;

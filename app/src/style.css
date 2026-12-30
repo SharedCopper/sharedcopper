@@ -971,6 +971,7 @@ body:not(.collab) .inspector {
 }
 
 .route-layer-pair button {
+  justify-content: flex-start;
   min-width: 0;
   padding: 3px 6px;
   font-size: 11.5px;
@@ -1585,6 +1586,23 @@ body:not(.collab) .inspector {
   height: 20px;
 }
 
+/* A tool's own buttons say what they do */
+.touch-bar .icon-btn:has(.touch-label) {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  width: 54px;
+  height: 46px;
+  padding: 2px;
+}
+
+.touch-label {
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1;
+}
+
 /* (A tool's card is at the bottom) */
 .stage:has(.sch-draw-hint:not([hidden])) .touch-bar,
 .lib-stage:has(.sch-draw-hint:not([hidden])) .touch-bar {
@@ -2105,7 +2123,7 @@ body.project:not(.showing-board):not(.showing-sch) .right-dock {
 
 .sch-info-row {
   display: grid;
-  grid-template-columns: 74px 1fr;
+  grid-template-columns: 92px 1fr;
   gap: 6px;
 }
 
@@ -3358,8 +3376,18 @@ dialog::backdrop {
   display: none;
 }
 
-.pane-bar {
+.pane-bar,
+.popover-section.phone-only {
   display: none;
+}
+
+/* A finger has no keys, and the bar would show behind the menu */
+.fingers :is(.popup-menu kbd, .key-note) {
+  display: none;
+}
+
+body:has(.popup-menu:not([hidden])) .touch-bar {
+  visibility: hidden;
 }
 
 /* ---- The canvas and one panel ---- */
@@ -3451,6 +3479,7 @@ dialog::backdrop {
     font-size: 12.5px;
     font-weight: 600;
     white-space: nowrap;
+    transition: none;
     -webkit-tap-highlight-color: transparent;
   }
 
@@ -3515,6 +3544,33 @@ dialog::backdrop {
     max-width: none;
   }
 
+  /* The schematic's tools come first in it (phone-panes.ts puts them there) */
+  .toolbar-strip > .sch-draw {
+    min-height: 0;
+    padding: 0;
+    overflow: visible;
+    background: none;
+    border: 0;
+  }
+
+  body:not(.showing-sch) .toolbar-strip > .sch-draw {
+    display: none;
+  }
+
+  /* (Room for what's selected and what's going on: the link is in Settings) */
+  #polar-toggle,
+  .statusbar:has(> #polar-toggle) > .status-source {
+    display: none;
+  }
+
+  .popover-section.phone-only {
+    display: block;
+  }
+
+  .popover-section.phone-only a {
+    color: var(--muted);
+  }
+
   /* (The row would cut it off) */
   .settings-popover {
     position: fixed;
@@ -3526,6 +3582,28 @@ dialog::backdrop {
 
   .cursor-readout {
     min-width: 0;
+  }
+}
+
+/* On its side a phone has little height: the layers' buttons are beside the list */
+@media (max-height: 500px) and (max-width: 1000px) {
+  .pane-tabs {
+    padding-block: 0 2px;
+  }
+
+  .with-panes #layers-panel {
+    display: grid;
+    grid-template: auto 1fr / auto minmax(0, 1fr);
+    align-items: start;
+    gap: 6px 20px;
+  }
+
+  .with-panes #layers-panel > .layers-list {
+    grid-area: 1 / 2 / 3 / 3;
+  }
+
+  .with-panes #layers-panel > .layer-tools {
+    grid-area: 2 / 1;
   }
 }
 

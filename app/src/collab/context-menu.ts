@@ -273,7 +273,7 @@ export class BoardContextMenu {
         ...commands.move,
         { id: "rot-ccw", label: `Rotate ${rotationAngle()}° CCW`, key: "R", icon: "rotateCcw", disabled: item.locked },
         { id: "rot-cw", label: `Rotate ${rotationAngle()}° CW`, key: "Shift+R", accel: "", icon: "rotateCw", disabled: item.locked },
-        { id: "flip", label: "Flip / Change Side", key: "F", icon: "flip", disabled: item.locked },
+        { id: "flip", label: "Flip to Other Side", key: "F", icon: "flip", disabled: item.locked },
         ...commands.transform,
       );
     }
@@ -404,7 +404,7 @@ export class BoardContextMenu {
       ...commands.move,
       { id: "rot-ccw", label: `Rotate ${rotationAngle()}° CCW`, key: "R", icon: "rotateCcw" },
       { id: "rot-cw", label: `Rotate ${rotationAngle()}° CW`, key: "Shift+R", accel: "", icon: "rotateCw" },
-      { id: "flip", label: "Flip / Change Side", key: "F", icon: "flip" },
+      { id: "flip", label: "Flip to Other Side", key: "F", icon: "flip" },
       ...commands.transform,
     ];
     if (top.length) {

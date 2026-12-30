@@ -31,7 +31,7 @@ export class TextClipboard {
         .then((t) => (t === null ? undefined : navigator.clipboard.writeText(t)))
         .catch(() => {
           this.withinPage = true;
-          this.message("Copied within this page only: the browser blocked clipboard access");
+          this.message("Copied in this tab only. The browser blocked clipboard access.");
         });
     try {
       if (navigator.clipboard?.write && typeof ClipboardItem !== "undefined") {

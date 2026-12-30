@@ -53,7 +53,7 @@ const barOf = (p, stage) => ev(p, (s) => [...document.querySelectorAll(`${s} .to
 const pressBar = async (p, stage, name) => {
   await p.page.locator(`${stage} .touch-bar button[aria-label="${name}"]`).tap();
 };
-const SELECTED = (turns) => `Select More, ${turns}, Duplicate, Delete, More, Clear Selection`;
+const SELECTED = (turns) => `Select More, ${turns}, Duplicate, Delete, More Actions, Clear Selection`;
 /** @a lifted: which fingers, with their ids; none for all of them. */
 const up = (p, ...lifted) => send(p, "touchEnd", lifted);
 const between = (a, b, f) => ({ x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f });
@@ -253,7 +253,7 @@ try {
       const ring = await mark(p, "#stage");
       await shot(p, "f5-held");
       await up(p);
-      const menu = await p.page.getByRole("menuitem", { name: "Flip / Change Side" }).waitFor({ timeout: 5000 }).then(() => true, () => false);
+      const menu = await p.page.getByRole("menuitem", { name: "Flip to Other Side" }).waitFor({ timeout: 5000 }).then(() => true, () => false);
       await shot(p, "f5-menu");
       await p.page.keyboard.press("Escape");
       await sleep(200);
@@ -396,6 +396,15 @@ try {
       await select([part.kiid]);
       await shot(p, "e1-bar");
       const i0 = await info(part.kiid);
+      // A finger that stays on a button sees its name, and doesn't press it
+      const rotate = await p.page.locator('#stage .touch-bar button[aria-label="Rotate"]').boundingBox();
+      await send(p, "touchStart", [{ x: rotate.x + rotate.width / 2, y: rotate.y + rotate.height / 2 }]);
+      await sleep(700);
+      const held = await p.page.locator("#stage .tooltip:visible").allTextContents();
+      await shot(p, "e1-name");
+      await up(p);
+      await sleep(300);
+      const named = { held, orientation: (await info(part.kiid)).orientation, left: await p.page.locator("#stage .tooltip:visible").count() };
       await press("Rotate");
       const i1 = await info(part.kiid);
       await press("Flip to Other Side");
@@ -406,8 +415,8 @@ try {
       for (let i = 0; i < 3; i++) await undo();
       const i4 = await info(part.kiid);
       await select([part.kiid]);
-      await press("More");
-      const menu = await p.page.getByRole("menuitem", { name: "Flip / Change Side" }).waitFor({ timeout: 5000 }).then(() => true, () => false);
+      await press("More Actions");
+      const menu = await p.page.getByRole("menuitem", { name: "Flip to Other Side" }).waitFor({ timeout: 5000 }).then(() => true, () => false);
       await shot(p, "e1-more");
       await p.page.keyboard.press("Escape");
       await sleep(200);
@@ -417,13 +426,14 @@ try {
       step("E1 the edit bar turns, flips, and deletes what is selected, and has its menu", {
         notBefore: none === "",
         buttons: shown === SELECTED("Rotate, Flip to Other Side"),
+        named: named.held.join() === "Rotate" && named.orientation === i0.orientation && named.left === 0,
         rotates: Math.abs((((i1.orientation - i0.orientation) % 360) + 360) % 360 - 90) < 0.01,
         flips: i2.layer !== i1.layer,
         deletes: !i3 && after === "",
         undone: i4?.orientation === i0.orientation && i4?.layer === i0.layer,
         menu: menu && kept.length === 1,
         clears: cleared.selection.length === 0 && cleared.bar === "",
-      }, { none, shown, i0: i0.orientation, i1: i1.orientation, l1: i1.layer, l2: i2.layer, i3: !!i3, after, menu, kept, cleared });
+      }, { none, shown, named, i0: i0.orientation, i1: i1.orientation, l1: i1.layer, l2: i2.layer, i3: !!i3, after, menu, kept, cleared });
     }
 
     // Two parts far enough apart to tap each
@@ -649,7 +659,7 @@ try {
     await pressBar(p, "#sch-canvas", "Rotate");
     await until(async () => (await seq()) > s2, 5000);
     const s3 = await seq();
-    await pressBar(p, "#sch-canvas", "More");
+    await pressBar(p, "#sch-canvas", "More Actions");
     const menu = await p.page.getByRole("menuitem", { name: "Mirror Vertically" }).waitFor({ timeout: 5000 }).then(() => true, () => false);
     await shot(p, "e5-more");
     await p.page.keyboard.press("Escape");
@@ -856,7 +866,7 @@ try {
       await down(p, { x: 200, y: stage.y + 40 });
       await glideless(p, { x: 200, y: stage.y + 40 }, { x: 210, y: stage.y + 70 });
       await up(p);
-      await pressBar(p, "#stage", "More");
+      await pressBar(p, "#stage", "More Actions");
       await p.page.getByRole("menuitem", { name: /^Properties/ }).first().tap();
       await sleep(400);
       const inspector = await screen();

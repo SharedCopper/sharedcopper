@@ -6,11 +6,15 @@
 
 import { iconSvg, type IconName } from "./icons";
 import { fingers } from "./fingers";
+import { h } from "./pages/ui";
 import { selectMore } from "./touch";
+import { attachTooltip } from "./tooltip";
 
 export interface TouchButton {
   icon: IconName;
   label: string;
+  /** Shown under the icon: for what an icon alone doesn't say. */
+  short?: string;
   /** The key it presses ("Ctrl+d", "End"), or what it does. */
   does: string | (() => unknown);
   /** For a switch: whether it's on. */
@@ -40,7 +44,7 @@ export function forSelection(turns: Turn[], menu: () => unknown): TouchButton[] 
     ...inHand(turns),
     { icon: "duplicate", label: "Duplicate", does: "Ctrl+d" },
     { icon: "trash", label: "Delete", does: "Delete", danger: true },
-    { icon: "more", label: "More", does: menu },
+    { icon: "more", label: "More Actions", does: menu },
     { icon: "close", label: "Clear Selection", does: "Escape" },
   ];
 }
@@ -57,10 +61,11 @@ export class TouchBar {
   private readonly el = document.createElement("div");
   private shown = "";
   private buttons: TouchButton[] = [];
+  private readonly tips: HTMLElement[] = [];
 
   /** @a state: what the bar has now, null for nothing. Call refresh() after anything it's read from changes. */
   constructor(
-    host: HTMLElement,
+    private readonly host: HTMLElement,
     private readonly state: () => TouchButton[] | null,
   ) {
     this.el.className = "touch-bar";
@@ -80,6 +85,7 @@ export class TouchBar {
     if (now === this.shown) return;
     this.shown = now;
     this.el.hidden = !buttons.length;
+    for (const tip of this.tips.splice(0)) tip.remove();
     this.el.replaceChildren(...buttons.map((b, i) => this.button(b, i)));
   }
 
@@ -91,6 +97,8 @@ export class TouchBar {
     el.classList.toggle("danger-hover", !!b.danger);
     if (b.on !== undefined) el.setAttribute("aria-pressed", String(b.on));
     el.innerHTML = iconSvg(b.icon);
+    if (b.short) el.append(h("span", { className: "touch-label", "aria-hidden": "true", text: b.short }));
+    this.tips.push(attachTooltip(el, b.label, this.host, "above"));
     el.addEventListener("click", () => {
       // (What it does may have changed under the same label)
       const { does } = this.buttons[i] ?? b;
