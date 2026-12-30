@@ -4,7 +4,7 @@
 // people on this project alone, adding someone by handle (here, or to the whole organization), and invite links; for one
 // of those people, their role and leaving.
 
-import type { OrgPage, OrgRole, RepoShare } from "../account-types";
+import type { OrgPage, OrgRole, RepoShare, SignInMethods } from "../account-types";
 import type { RepoInfo } from "../repo-urls";
 import { api, confirmInline, h, time } from "../pages/ui";
 import { Segmented } from "./controls";
@@ -19,7 +19,7 @@ const roleName = (role: OrgRole) => role[0].toUpperCase() + role.slice(1);
 
 export const loadShare = (repo: RepoInfo) => api<RepoShare>(shareApi(repo, "members"));
 
-const title = (text: string) => h("div", { className: "share-section-title", text });
+const title = (text: string) => h("h4", { className: "share-section-title", text });
 
 function statusLine() {
   const el = h("div", { className: "share-status", role: "status" });
@@ -40,7 +40,7 @@ function roles<R extends OrgRole>(label: string, value: R, owner: boolean, chang
 }
 
 /** What its owners have: the people on this project, adding one, and its invite links. */
-export function peopleSections(repo: RepoInfo, orgPage: OrgPage | null, first: RepoShare, copyRow: (label: string, value: string, aria: string) => HTMLElement): HTMLElement[] {
+export function peopleSections(repo: RepoInfo, orgPage: OrgPage | null, first: RepoShare, copyRow: (label: string, value: string, aria: string) => HTMLElement, signup?: SignInMethods["signup"]): HTMLElement[] {
   let share = first;
   const people = h("ul", { className: "share-list" });
   const status = statusLine();
@@ -71,7 +71,7 @@ export function peopleSections(repo: RepoInfo, orgPage: OrgPage | null, first: R
             handle.focus();
           },
         });
-        return h("li", { "data-handle": m.handle }, h("span", { className: "share-who" }, h("strong", { text: m.name.replace(/ /g, " ") }), m.handle ? h("span", { className: "share-note", text: `@${m.handle}` }) : null), h("span", { className: "share-row-end" }, role.el, remove));
+        return h("li", { "data-handle": m.handle }, h("span", { className: "share-who" }, h("strong", { text: m.name.replace(/ /g, "\u00a0") }), m.handle ? h("span", { className: "share-note", text: `@${m.handle}` }) : null), h("span", { className: "share-row-end" }, role.el, remove));
       }),
     );
     people.hidden = !share.members.length;
@@ -93,6 +93,7 @@ export function peopleSections(repo: RepoInfo, orgPage: OrgPage | null, first: R
     scope,
     (s) => {
       scope = s;
+      scopeNote.textContent = scopeSays();
       if (scope === "project" && role === "owner") role = "editor";
       const next = roles<OrgRole>("Role", role, scope === "org", (r) => (role = r));
       roleControl.el.replaceWith(next.el);
@@ -100,6 +101,8 @@ export function peopleSections(repo: RepoInfo, orgPage: OrgPage | null, first: R
       add.textContent = scope === "org" ? "Invite" : "Add";
     },
   );
+  const scopeSays = () => (scope === "org" ? `Invites them to everything in ${orgPage!.org.name}. They accept on their home page.` : "Added right away. They see only this project.");
+  const scopeNote = h("p", { className: "share-note", text: scopeSays() });
   const add = h("button", { type: "submit", className: "primary-btn", text: "Add" });
   const addForm = h(
     "form",
@@ -131,6 +134,7 @@ export function peopleSections(repo: RepoInfo, orgPage: OrgPage | null, first: R
     },
     h("div", { className: "share-invite-row" }, handle, roleControl.el, add),
     intoOrg ? h("div", { className: "share-choice" }, h("span", { className: "share-vis-label", text: "They can open" }), scopeControl.el) : null,
+    scopeNote,
   );
 
   // ---- Invite links
@@ -140,7 +144,7 @@ export function peopleSections(repo: RepoInfo, orgPage: OrgPage | null, first: R
     links.replaceChildren(
       ...share.links.map((l) => {
         const used = l.maxUses === null ? `${l.uses} joined` : `${l.uses} of ${l.maxUses} joined`;
-        const until = l.expiresAt === null ? ["doesn't expire"] : [l.expiresAt > Date.now() ? "expires " : "expired ", time(l.expiresAt)];
+        const until = l.maxUses !== null && l.uses >= l.maxUses ? ["used up"] : l.expiresAt === null ? ["doesn't expire"] : [l.expiresAt > Date.now() ? "expires " : "expired ", time(l.expiresAt)];
         const act = l.open ? "Revoke" : "Remove";
         const drop = async () => {
           share = await api<RepoShare>(shareApi(repo, `links/${encodeURIComponent(l.id)}`), { method: "DELETE" });
@@ -152,7 +156,15 @@ export function peopleSections(repo: RepoInfo, orgPage: OrgPage | null, first: R
         const button = h("button", { type: "button", text: act, "aria-label": `${act} the ${l.role} link, ${used}` });
         // (Nothing is lost with a dead one)
         if (l.open) confirmInline(button, { prompt: "Revoke this link? Nobody else can join with it.", confirm: "Revoke", run: drop });
-        else button.addEventListener("click", () => void drop().catch((e: Error) => linkStatus.set(`Not removed: ${e.message}`, true)));
+        else {
+          button.addEventListener("click", () => {
+            button.disabled = true;
+            drop().catch((e: Error) => {
+              button.disabled = false;
+              linkStatus.set(`Not removed: ${e.message}`, true);
+            });
+          });
+        }
         return h("li", { "data-link": l.id, className: l.open ? "" : "off" }, h("span", { className: "share-who" }, h("strong", { text: `${roleName(l.role)} link` }), h("span", { className: "share-note" }, `${used} · `, ...until)), h("span", { className: "share-row-end" }, button));
       }),
     );
@@ -174,10 +186,10 @@ export function peopleSections(repo: RepoInfo, orgPage: OrgPage | null, first: R
         share = r;
         made.dataset.link = r.link;
         const row = copyRow("New link", `${location.origin}${r.path}`, "Copy the invite link");
-        made.replaceChildren(row, h("p", { className: "share-note", text: "Copy it now: it isn't shown again." }));
+        made.replaceChildren(row);
         made.hidden = false;
         showLinks();
-        linkStatus.set("");
+        linkStatus.set("Link created. Copy it now: it isn't shown again.");
         row.querySelector("button")!.focus();
       } catch (e) {
         linkStatus.set(`Link not created: ${(e as Error).message}`, true);
@@ -194,21 +206,21 @@ export function peopleSections(repo: RepoInfo, orgPage: OrgPage | null, first: R
     h(
       "div",
       { className: "share-section", id: "share-links" },
-      title("Invite link"),
-      h("p", { className: "share-note", text: "Whoever opens the link and signs in joins this project, and nothing else." }),
-      choice("They join as", roles<RepoRole>("They join as", linkRole, false, (r) => (linkRole = r))),
+      title("Invite links"),
+      h("p", { className: "share-note", text: `Anyone with a SharedCopper account who opens a link can join this project, and nothing else.${signup === "invite" ? " Someone new needs a sign-up invite from a server admin first." : ""}` }),
+      links,
+      choice("Role", roles<RepoRole>("The link's role", linkRole, false, (r) => (linkRole = r))),
       choice(
-        "Expires after",
-        new Segmented<Days>("Expires after", [["1", "1 day"], ["7", "7 days"], ["30", "30 days"], ["never", "Never"]], days, (v) => (days = v)),
+        "Expires",
+        new Segmented<Days>("When the link expires", [["1", "1 day"], ["7", "7 days"], ["30", "30 days"], ["never", "Never"]], days, (v) => (days = v)),
       ),
       choice(
-        "People who can join",
-        new Segmented<Uses>("People who can join", [["1", "1"], ["5", "5"], ["25", "25"], ["any", "No limit"]], uses, (v) => (uses = v)),
+        "Max people",
+        new Segmented<Uses>("How many people can join with it", [["1", "1"], ["5", "5"], ["25", "25"], ["any", "No limit"]], uses, (v) => (uses = v)),
       ),
       h("div", { className: "share-create" }, create),
       made,
       linkStatus.el,
-      links,
     ),
   ];
 }

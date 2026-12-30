@@ -277,6 +277,7 @@ function loadFailed(text: string) {
 /** The page's document is gone ("This board was deleted"): say so, with a link back to the list, for good. */
 function deletedNotice(text: string) {
   loadFailed(text);
+  shareDialog?.close();
   $("status-back").hidden = false;
   $<HTMLButtonElement>("doc-menu-btn").hidden = true;
 }

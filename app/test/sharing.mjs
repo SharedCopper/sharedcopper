@@ -53,16 +53,16 @@ try {
   }
   async function share(p) {
     await p.page.click("#share-btn");
-    await p.page.waitForSelector(`${DIALOG} .share-people-bar`, { timeout: 30000 });
+    await p.page.waitForFunction((d) => document.querySelector(d)?.open && !/Loading/.test(document.querySelector(`${d} .share-body`).innerText), DIALOG, { timeout: 30000 });
   }
   const segment = (p, group, label) => p.page.click(`${DIALOG} [role=radiogroup][aria-label="${group}"] button:text-is("${label}")`);
   const said = (p, section, re) => until(async () => re.test(await p.page.innerText(`${section} > .share-status, ${section} .share-status`)), 15000);
   const list = (p, section) => ev(p, (s) => [...document.querySelectorAll(`${s} .share-list li`)].map((li) => li.innerText.replace(/\s+/g, " ").trim()), section);
   /** A link made in @a p's dialog: its address. */
   async function link(p, { role, days, people }) {
-    await segment(p, "They join as", role);
-    await segment(p, "Expires after", days);
-    await segment(p, "People who can join", people);
+    await segment(p, "The link's role", role);
+    await segment(p, "When the link expires", days);
+    await segment(p, "How many people can join with it", people);
     const before = await p.page.locator("#share-links .share-list li").count();
     await p.page.click('#share-links button:text-is("Create Link")');
     await until(async () => (await p.page.locator("#share-links .share-list li").count()) > before, 15000);
@@ -77,7 +77,7 @@ try {
   if (runs("S1")) {
     await a.page.fill("#share-people form input", "nobody-here");
     await a.page.keyboard.press("Enter");
-    const unknown = await said(a, "#share-people", /Not added: Nobody has the handle nobody-here/);
+    const unknown = await said(a, "#share-people", /Not added: Nobody has the handle @nobody-here/);
     await a.page.fill("#share-people form input", "@cara");
     await a.page.click('#share-people button:text-is("Add")');
     const added = await said(a, "#share-people", /Added @cara as viewer/);
@@ -106,11 +106,15 @@ try {
     const focus = await ev(a, () => document.activeElement?.getAttribute("aria-label"));
     await a.page.locator("#share-links").scrollIntoViewIfNeeded();
     await shot(a, "s2-link");
+    await a.page.click('#share-links button[aria-label^="Revoke"]');
+    await a.page.keyboard.press("Escape");
+    const escaped = await ev(a, () => document.getElementById("share-dialog").open && !document.querySelector("#share-links .confirm"));
     const answer = await (await fetch(`${repoApi}/-/members`, { headers: { cookie: testSession("Alice").cookie } })).text();
     step("S2 an invite link, shown once, and listed with its role, its use, and its end", {
       address: once.startsWith(`${base}/join/`) && once.length > `${base}/join/`.length + 20,
       listed: links.length === 1 && /^Viewer link 0 of 1 joined · expires \w+ \d+/.test(links[0]),
       focus: focus === "Copy the invite link",
+      escaped,
       secret: !answer.includes(once.split("/").at(-1)),
     }, { once, links, focus });
   }
@@ -124,10 +128,13 @@ try {
     await shot(p, "s3-signed-out");
     await p.page.click("#join-sign-in");
     await p.page.waitForURL((u) => u.pathname === "/login");
+    await p.page.waitForSelector("#page .notice");
+    const login = await p.page.innerText("#page");
     step("S3 signed out: who invites to what, and a sign-in that comes back", {
-      says: /complex_hierarchy/.test(text) && /Alice invites you to the project complex_hierarchy in Bench, as a viewer/.test(text.replace(/\s+/g, " ")),
+      says: /complex_hierarchy/.test(text) && /Alice invited you to join complex_hierarchy in Bench as a viewer: you can view and download/.test(text.replace(/\s+/g, " ")),
       back: new URL(p.page.url()).searchParams.get("next") === new URL(once).pathname,
       nothing: (await list(a, "#share-links"))[0].includes("0 of 1"),
+      newcomer: /ask a server admin for a sign-up invite/.test(text) && /Sign in to join the project you were invited to/.test(login),
     }, { text, url: p.page.url() });
     await ctx.close();
   }
@@ -152,7 +159,7 @@ try {
     await again.page.close();
     const c = watch("Cara", await (await viewer(cara)).newPage());
     await c.page.goto(once);
-    await c.page.waitForSelector("#page .notice");
+    await c.page.waitForSelector("#page .notice + p a");
     const text = await c.page.innerText("#page");
     await shot(c, "s5-used-up");
     step("S5 again: straight to the project; used up for the next person", { straight, says: /This link doesn't work/.test(text) && /used up/.test(text), cara: (await reads(cara)) === 404 }, { text });
@@ -182,7 +189,8 @@ try {
     const stopped = await until(async () => !(await ev(d, () => window.sharedcopper?.collab?.session?.connected ?? false).catch(() => false)), 60000);
     await d.page.waitForTimeout(1500);
     await shot(d, "s6-removed");
-    step("S6 an open page follows: an editor's now, and then no longer connected", { hidden, edits, stopped, reads: (await reads(dora)) === 404 }, { text: (await d.page.innerText("body")).slice(0, 600) });
+    const closed = await ev(d, () => !document.getElementById("share-dialog").open);
+    step("S6 an open page follows: an editor's now, and then no longer connected", { hidden, edits, stopped, closed, reads: (await reads(dora)) === 404 }, { text: (await d.page.innerText("body")).slice(0, 600) });
 
     await fetch(`${repoApi}/-/members/dora`, { method: "PUT", headers: { cookie: testSession("Alice").cookie, "content-type": "application/json" }, body: JSON.stringify({ role: "viewer" }) });
     await d.page.goto(`${base}${project.url}?renderer=${renderer}`);
@@ -204,6 +212,7 @@ try {
     await share(a);
     await a.page.waitForSelector("#share-links li");
     const listed = await list(a, "#share-links");
+    await shot(a, "s8-links");
     await a.page.click('#share-links button[aria-label^="Revoke"]');
     await a.page.click('#share-links .confirm button:text-is("Revoke")');
     const revoked = await said(a, "#share-links", /Link revoked/);
@@ -212,7 +221,7 @@ try {
     await x.page.waitForSelector("#page .notice");
     const text = await x.page.innerText("#page");
     step("S8 a revoked link doesn't work, and who joined stays", {
-      listed: listed.some((l) => /^Editor link 1 joined · doesn't expire/.test(l)),
+      listed: listed.some((l) => /^Viewer link 1 of 1 joined · used up/.test(l)) && listed.some((l) => /^Editor link 1 joined · doesn't expire/.test(l)),
       revoked,
       says: /This link doesn't work/.test(text),
       stays: (await reads(cara)) === 200,
@@ -225,7 +234,7 @@ try {
     const p = await open(await viewer(ed), "Ed");
     await share(p);
     await p.page.waitForTimeout(500);
-    step("S9 an editor isn't shown who else it's shared with", { sections: (await p.page.locator("#share-people, #share-links, #share-mine").count()) === 0 });
+    step("S9 an editor isn't shown who else it's shared with", { settings: !(await p.page.isVisible(`${DIALOG} .share-foot-link`)), sections: (await p.page.locator("#share-people, #share-links, #share-mine").count()) === 0 });
     await p.ctx.close();
   }
 

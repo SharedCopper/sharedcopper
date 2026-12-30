@@ -115,11 +115,13 @@ export class Segmented<T extends string> {
   disable(v: T, disabled: boolean) {
     const b = this.buttons.get(v);
     if (b) b.disabled = disabled;
+    this.sync();
   }
 
   private sync() {
     // (None chosen, as when several items differ: Tab still gets to the first)
-    const at = this.buttons.has(this.value) ? this.value : this.options[0]?.[0];
+    // (Nor can a disabled one be where Tab gets to)
+    const at = this.buttons.get(this.value)?.disabled === false ? this.value : this.options.find(([v]) => !this.buttons.get(v)!.disabled)?.[0];
     for (const [v, b] of this.buttons) {
       b.setAttribute("aria-checked", String(v === this.value));
       b.tabIndex = v === at ? 0 : -1;

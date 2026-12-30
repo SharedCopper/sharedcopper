@@ -1,6 +1,6 @@
 # Roadmap push: build everything that's approved and not built
 
-Status (2026-12-29): **M12 d to f and M13 a to g are written and pass on this machine; their gates on the build host are open** (M12 d's is half done). M14 and M17 are written, reviewed, and pass here too. M16 is written and reviewed. Next is item 9, being written (9a below). After the gates: the history crash. Branch `t3/sharedcopper-build-out-the-rest-of-the`, with M12 d alone on `m12d`; each increment merges to `master` on its own.
+Status (2026-12-29): **M12 d is on `master`. M12 e to P2 (items 2 to 11) are written, reviewed, and pass on this machine; one gate for all of them is running on the build host** (`all3`). P5 is being written. After the gates: the history crash. Branch `t3/sharedcopper-build-out-the-rest-of-the`, with M12 d alone on `m12d`; each increment merges to `master` on its own.
 
 ## Goal
 
@@ -21,7 +21,7 @@ This file says what is left, in what order, and what the code showed. The detail
 
 Checked against the code on 2026-12-28.
 
-1. **M12 d: library browsers, Save as copy, Edit in Library, the footprint chooser for symbols.** Written; its gate is half done. Steps below.
+1. **M12 d: library browsers, Save as copy, Edit in Library, the footprint chooser for symbols.** Merged.
 2. **M12 e: design blocks.** Written, with the groups they sit on. Steps below.
 3. **M12 f: organizations' libraries.** Written. Steps below.
 4. **Issues that people using the site meet** ([ISSUES.md](../ISSUES.md)): the phone-width header, contrast, the focus outline, and the wall of library warnings in a first DRC are written. Left: the page crash in the history test, which happens only in the Linux test container (four runs on Windows were fine). The test now prints the crash's code.
@@ -29,10 +29,10 @@ Checked against the code on 2026-12-28.
 6. **M14: the Gerber viewer.** Written; the gate is left. Steps below.
 7. **M17: imports.** Written; the gate is left. Steps below.
 8. **M16: utilities.** Written; the gate is left. The PCB Calculator goes on M18.
-9. **KiCad's own tools that no milestone names.** For example: shapes, text boxes, tables, images, align and lock on sheets; barcodes, unroute, swap, fillet, and shape editing on boards. They come with "parity" and are cheap, since the code is KiCad's. The list is in the private checklist (`Tier: core`, `SC: gap`); read the code first, since some of its lines are stale (Zone Manager, courtyards, and board Cleanup Graphics exist).
-10. **P6: project lifecycle.** A new empty project, rename, move, and delete exist. Left: duplicate, a file browser, and adding or removing single files.
-11. **P2: sharing.** Public and private repositories, organization and folder roles, and inviting someone by handle exist. Left: invite links to a project (expiry, uses, list, revoke). The comment role goes with B2.
-12. **P5: browsers and devices.** Nothing in the canvas handles touch gestures yet. Safari and Firefox haven't been tried on a real machine.
+9. **KiCad's own tools that no milestone names.** Written; the gate is left. For example: shapes, text boxes, tables, images, align and lock on sheets; barcodes, unroute, swap, fillet, and shape editing on boards. They come with "parity" and are cheap, since the code is KiCad's. The list is in the private checklist (`Tier: core`, `SC: gap`); read the code first, since some of its lines are stale (Zone Manager, courtyards, and board Cleanup Graphics exist).
+10. **P6: project lifecycle.** Written; the gate is left.
+11. **P2: sharing.** Written; the gate is left. The comment role goes with B2.
+12. **P5: browsers and devices.** Being written, steps below.
 13. **M18: plugins.** The design of the sandbox and its limits needs Cameron's yes: write the design before it is next in line. Then M15 (the simulator) and M16's calculator as first-party plugins.
 14. **B track without "needs yes":** B6 continuous checks, B8 follow mode, soft locks, and offline editing, B9 remote compute, B10 more suggesters, and what's left of B1 (the schematic's History panel, per-item history, branching) and B3 (merging a push that isn't on the tip).
 
@@ -434,8 +434,30 @@ Pin and gate swaps belong to the router's thread.
 
 - [x] Server: tables, access, routes (`repo-share.ts`), checks in `access-test`
 - [x] The Share dialog (`share-people.ts`) and the link's page (`pages/join.ts`), guide, a browser test (`sharing`)
-- [ ] Gemini review
+- [x] Gemini review: the people first and the addresses last, a newcomer on an invite-only server told what they need, plainer errors, the dialog closes when access ends
 - [ ] The gate, merge
+
+## P5: touch, Safari and Firefox, load time
+
+### Steps
+
+- [ ] a. Look around and select by touch, on the board, the schematic, the libraries, the Gerbers, and the drawing sheet
+- [ ] b. Edit by touch: buttons on the screen for what needs a key (Cancel, Finish, Rotate, Flip), and adding to a selection
+- [ ] c. Safari and Firefox: the suites with Playwright's WebKit and Firefox. Safari has no COEP `credentialless`
+- [ ] d. Load time and size: eeschema's frames, modules loaded when needed, the phase 0 benchmark again
+- [ ] Guide, Gemini review, the gate, merge
+
+### Decisions
+
+- **One place reads the fingers**: `app/src/touch.ts`, for `BoardView` (board, schematic, libraries, Gerbers) and `SheetView` (the drawing sheet). A mouse or a pen keeps its path. The 3D viewer has its own already.
+- **Two fingers always move and zoom the view**, also in the middle of a tool or an edit, about the middle of the fingers. When one is lifted the other goes on moving the view.
+- **With the Select tool, a drag moves the view**, unless it starts on something selected: that moves the item. A tap is a click. So nothing moves that wasn't picked first, whatever Left drag is set to.
+- **Holding a finger still** for 450 ms opens the context menu when it's lifted, and draws a selection box when it moves on instead.
+- **With a drawing tool, a drag aims**: the preview follows a crosshair above the finger, which the finger would hide otherwise, and lifting it clicks there. A tap clicks where it is. The same goes for something that follows the pointer after Move, Paste, or Duplicate.
+- Tools with a drag of their own (Measure, Renumber Pads) keep it.
+- **A double tap** is a double click. Where there is no tool it zooms in.
+- **A finger reaches further than a mouse**: KiCad finds items within 5 device pixels, less than 2 CSS pixels on a phone. The reach is 5 CSS pixels for a mouse and 16 for a finger, in the core (`KIGFX::PointerReach()`), so clicks, handles, and the choice among several items agree.
+- The view glides on after a flick.
 
 ## Findings
 

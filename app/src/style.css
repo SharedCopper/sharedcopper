@@ -6267,6 +6267,7 @@ a.help-btn:focus-visible {
 
 .share-head-title h3 {
   margin: 0;
+  outline: none;
   font-size: 14.5px;
   font-weight: 650;
 }
@@ -6280,7 +6281,7 @@ a.help-btn:focus-visible {
   display: grid;
   gap: 14px;
   padding: 14px 16px;
-  max-height: min(72vh, 520px);
+  max-height: min(82dvh, 680px);
   overflow-y: auto;
 }
 
@@ -6295,6 +6296,7 @@ a.help-btn:focus-visible {
 }
 
 .share-section-title {
+  margin: 0;
   font-size: 11px;
   font-weight: 650;
   text-transform: uppercase;
@@ -6304,6 +6306,8 @@ a.help-btn:focus-visible {
 
 .share-row {
   display: grid;
+  grid-template-columns: 7.5em minmax(0, 1fr);
+  align-items: center;
   gap: 4px;
 }
 
@@ -6406,15 +6410,27 @@ a.help-btn:focus-visible {
   gap: 4px 12px;
 }
 
+.share-dialog .segmented {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .share-dialog .segmented button {
   flex-basis: auto;
+  min-width: 0;
   padding: 4px 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .share-create {
   display: flex;
   justify-content: flex-end;
+}
+
+.signin .provider + .small {
+  margin-top: 10px;
 }
 
 .share-made {
@@ -6475,11 +6491,16 @@ a.help-btn:focus-visible {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+  margin-left: auto;
 }
 
 .share-row-end:has(.confirm) {
   flex-basis: 100%;
   justify-content: flex-end;
+}
+
+.share-row-end:has(.confirm) .segmented {
+  display: none;
 }
 
 .share-dialog .confirm {
@@ -6525,6 +6546,28 @@ a.help-btn:focus-visible {
   min-width: 0;
 }
 
+@media (max-width: 600px) {
+  .share-body {
+    max-height: calc(100dvh - 160px);
+  }
+
+  .share-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .share-dialog .segmented button {
+    min-height: 32px;
+  }
+
+  .share-invite-row input {
+    flex-basis: 100%;
+  }
+
+  .share-invite-row .primary-btn {
+    margin-left: auto;
+  }
+}
+
 .share-note {
   margin: 0;
   font-size: 12px;
@@ -6546,8 +6589,9 @@ a.help-btn:focus-visible {
 
 .share-foot {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 10px;
   padding: 10px 16px;
   border-top: 1px solid var(--border-subtle);
@@ -6557,6 +6601,7 @@ a.help-btn:focus-visible {
 
 .share-foot-link {
   display: inline-flex;
+  margin-right: auto;
   align-items: center;
   gap: 6px;
   color: var(--muted);

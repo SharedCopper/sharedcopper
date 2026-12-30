@@ -55,7 +55,7 @@ export async function repoShare(
   const [what, id] = path;
   if ((what !== "members" && what !== "links") || path.length > 2) return false;
   const answer = async (extra: object = {}, status = 200) => json(res, status, { ...extra, ...(await shareOf(d.accounts, repo)) }, cacheHeaders("private"));
-  if (!viewer) throw bad(401, "sign in first");
+  if (!viewer) throw bad(401, "Sign in first.");
   const admin = atLeast(level, "admin");
 
   if (what === "members" && id !== undefined) {
@@ -64,9 +64,9 @@ export async function repoShare(
     const who = await d.accounts.userByHandle(handle);
     const leaving = req.method === "DELETE" && who?.id === viewer.userId;
     if (!admin && !leaving) throw bad(403, "Only an owner can change who this project is shared with.");
-    if (!who) throw bad(404, `Nobody has the handle ${handle} here. They need an account first.`);
+    if (!who) throw bad(404, `Nobody has the handle @${handle} here. They need an account first.`);
     if (req.method === "DELETE") {
-      if (!(await d.accounts.removeRepoMember(repo.id, who.id))) throw bad(404, `${handle} isn't one of this project's own members.`);
+      if (!(await d.accounts.removeRepoMember(repo.id, who.id))) throw bad(404, `@${handle} isn't one of this project's own members.`);
     } else await d.accounts.setRepoMember(repo.id, who.id, roleOf((await readJson(req)).role));
     await d.accessChanged({ userId: who.id });
     if (admin) await answer();
@@ -100,7 +100,7 @@ export async function joinRepo(d: AccountsHttp, req: IncomingMessage, res: Serve
   const reading = req.method === "GET" || req.method === "HEAD";
   if (!reading && req.method !== "POST") throw bad(405, "method not allowed");
   const found = await d.accounts.repoLinkOf(code);
-  if (!found) throw bad(404, "This link doesn't work anymore. Ask whoever sent it for a new one.");
+  if (!found) throw bad(404, "It was revoked, or it was never a link here. Ask whoever sent it for a new one.");
   const { link, repo, by } = found;
   const viewer = await d.auth.requestViewer(req);
   const path = (await d.accounts.repoNames([repo.id])).get(repo.id);

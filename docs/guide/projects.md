@@ -309,6 +309,6 @@ Deleting a board, project, or repository requires **Owner** access in its organi
   confirm with **Delete** followed by the repository's URL name (for example, **Delete my-board**).
 
 Open collaborator tabs immediately stop editing and show a notice (`This board was deleted. An admin can restore it.`
-or the equivalent for a project) with an **All boards** link.
+or the equivalent for a project) with an **All repositories** link.
 
 Deleted items go to the server's trash rather than being erased; ask your server administrator to restore one.

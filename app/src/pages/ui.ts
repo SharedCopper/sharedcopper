@@ -319,7 +319,13 @@ export function askInline(el: HTMLElement, back: HTMLElement, o: Confirm & { pro
     back.focus();
   };
   no.addEventListener("click", close);
-  box.addEventListener("keydown", (e) => e.key === "Escape" && close());
+  box.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    // (Only the question goes, not the dialog it is in)
+    e.preventDefault();
+    e.stopPropagation();
+    if (!no.disabled) close();
+  });
   yes.addEventListener("click", async () => {
     yes.disabled = no.disabled = true;
     err.textContent = "";

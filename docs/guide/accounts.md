@@ -120,11 +120,12 @@ whichever is higher:
 
 - **Viewer**: read access. Open boards and schematics in read-only mode (edits and server jobs are disabled), browse
   history, download files, run exports, and `git fetch` or `git clone`.
-- **Editor**: read and write access. Edit live boards and schematics, run DRC and autoroute, upload new repositories
-  into the organization, import files with **Update Files…**, name versions, and `git push`. An organization's editors
-  can also change its [libraries](libraries.md).
+- **Editor**: read and write access. Edit live boards and schematics, run DRC and autoroute, import files with
+  **Update Files…**, name versions, and `git push`. An organization's editors can also upload new repositories into it
+  and change its [libraries](libraries.md); a folder's editors can upload into that folder.
 - **Owner**: everything an editor can do, plus managing organization members and roles, changing organization
-  settings, editing repository settings (`/<org>/<repo>/-/settings`), configuring Git mirrors, moving and transferring
+  settings, sharing single projects and managing their invite links, editing repository settings
+  (`/<org>/<repo>/-/settings`), configuring Git mirrors, moving and transferring
   repositories, deleting repositories, projects, or boards, and managing folders and their members. A folder's owner
   does these for what's inside the folder.
 
@@ -157,25 +158,34 @@ else of yours. Its owners do this in the editor: click **Share**.
 1. Under **People on this project**, enter their **Handle**.
 2. Choose **Viewer** or **Editor**, and click **Add**. The project is on their home page right away.
 
-If you own the organization, **All of** your organization next to **This project** sends an invitation to the whole
-organization instead.
+The **Viewer** and **Editor** buttons next to someone's name change their role at any time, and **Remove** takes their
+access away.
+
+If you own the organization, **They can open** has a second choice, **All of** your organization. With it you can choose
+**Owner** too, and **Add** becomes **Invite**: it sends an invitation to the whole organization, which they accept on
+their home page or in Settings.
 
 **To invite people with a link:**
 
-1. Under **Invite link**, choose what they join as, when the link expires, and how many people can join with it.
+1. Under **Invite links**, choose the **Role**, when the link **Expires**, and the **Max people** who can join with it.
 2. Click **Create Link**, then **Copy**. The link is shown only once. If you lose it, make another.
-3. Send it. Whoever opens it sees who invites them to what, signs in if needed, and clicks **Join project**.
+3. Send it. Whoever opens it sees who invited them and what they can do, signs in if needed, and clicks **Join
+   project**. Someone who has that access already goes straight to the project, and doesn't count as joining.
 
 Joining needs a SharedCopper account. On an invite-only server, someone new needs a sign-up invite from a server admin
 first.
 
-The dialog lists the project's links with how many people joined and when each expires. **Revoke** stops a link. People
-who already joined keep their access until you click **Remove** next to their name. Someone who loses access while the
-project is open can't change it anymore, and their page says so.
+The dialog lists the project's links with how many people joined and when each expires. **Revoke** stops a link, and
+**Remove** clears an expired or used-up one from the list. People who already joined keep their access until you click
+**Remove** next to their name. Someone who loses access while the project is open can't change it anymore, and their page
+says so.
 
-People you share a project with can't share it further, and don't see who else is on it. They can leave with **Share** →
-**Leave**. An editor of a project can also place parts from the organization's [libraries](libraries.md), but not change
-them.
+People you share a project with can't share it further, and don't see who else is on it. They can leave: **Share**, then
+**Leave** under **Your access**. An editor of a project can also place parts from the organization's
+[libraries](libraries.md), but not change them.
+
+**Copy Project Link** and the addresses under **Direct links** are for people who have access already: sending one gives
+nobody access.
 
 ## Repositories and visibility
 

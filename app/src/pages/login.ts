@@ -22,7 +22,7 @@ function nextPath(): string {
 }
 
 const ERRORS: Record<string, string> = {
-  invite_required: "You need an invite to create an account here. Open the invite link you were sent, then sign up. Already have an account? Sign in with the passkey or account you used before.",
+  invite_required: "You need a sign-up invite from a server admin to create an account here. Open that link, then sign up. A link to a project doesn't make an account. Already have an account? Sign in with the passkey or account you used before.",
   invite_invalid: "That invite link doesn't work anymore: it was used up or it expired. Ask whoever sent it for a new one.",
   setup_required: "The first account here needs the server's setup code. Open the setup link from the server's log, then create your account.",
   setup_invalid: "That setup link doesn't work: the code is wrong, or this server's first account already exists. Check the server's log for the current link.",
@@ -57,6 +57,8 @@ export async function loginPage(main: HTMLElement, me: Me) {
   if (code) main.append(h("p", { className: "notice error", role: "alert", text: ERRORS[code] ?? `Sign-in didn't finish (${code.replace(/_/g, " ")}). Try again.` }));
   if (forApp()) main.append(h("p", { className: "notice", text: "An app wants to connect to your SharedCopper account. Sign in, then allow or deny it." }));
 
+  if (next.startsWith("/join/")) main.append(h("p", { className: "notice", text: "Sign in to join the project you were invited to." }));
+
   const none = !m.passkey && !m.github && !m.google && !m.oidc.length;
   if (none) {
     main.append(card("Sign-in isn't set up", h("p", { text: "This server can't sign anyone in yet: its PUBLIC_URL isn't set (docs/deploy.md)." })));
@@ -73,7 +75,7 @@ export async function loginPage(main: HTMLElement, me: Me) {
       onclick: async () => {
         status.set(`Going to ${label}…`);
         try {
-          unwrap(await authClient.signIn.social({ provider: id, callbackURL: next, errorCallbackURL: "/login", newUserCallbackURL: next }));
+          unwrap(await authClient.signIn.social({ provider: id, callbackURL: next, errorCallbackURL: next === "/" ? "/login" : `/login?next=${encodeURIComponent(next)}`, newUserCallbackURL: next }));
         } catch (e) {
           status.set(`${label} sign-in didn't start: ${(e as Error).message}`, true);
         }
@@ -110,7 +112,7 @@ export async function loginPage(main: HTMLElement, me: Me) {
   if (!canSignUp) {
     const why = m.firstAccount
       ? card("New server?", h("p", { text: "This server has no accounts yet. The first one is its admin and needs the setup code: open the setup link the server printed in its log, then create your account here." }))
-      : card("New here?", h("p", { text: "This server is invite-only. Open your invite link to create an account." }));
+      : card("New here?", h("p", { text: "This server is invite-only. To create an account, open a sign-up invite link from a server admin. A link to a project doesn't make an account." }));
     main.append(signInCard, why, ...termsNote(me));
     return;
   }
