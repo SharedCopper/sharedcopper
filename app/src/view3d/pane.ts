@@ -155,7 +155,7 @@ export class Pane3D {
     panel.replaceChildren(
       this.projection.el,
       sub("Parts"),
-      ...list(["smd", "Surface mount"], ["tht", "Through hole"], ["other", "Other parts"], ["notInPos", "Not in position files"], ["dnp", "Do not populate"]),
+      ...list(["smd", "Surface mount"], ["tht", "Through hole"], ["other", "Other parts"], ["notInPos", "Not in position files"], ["dnp", "Do not populate"], ["missing", "Blocks for missing models"], ["boxes", "Model bounding boxes"]),
       sub("Board"),
       ...list(["board", "Board body"], ["mask", "Solder mask"], ["silk", "Silkscreen"], ["paste", "Solder paste"]),
       clip.el,
@@ -361,10 +361,10 @@ export class Pane3D {
     for (const m of s.missing) {
       const li = document.createElement("li");
       const parts = m.references.length > 6 ? `${m.references.slice(0, 5).join(", ")}, and ${m.references.length - 5} more` : m.references.join(", ");
-      li.append(
-        Object.assign(document.createElement("span"), { className: "missing-file", textContent: m.file.split(/[/\\]/).pop() ?? m.file }),
-        Object.assign(document.createElement("span"), { className: "missing-why", textContent: `${sentence(m.why)} For ${parts}.` }),
-      );
+      const file = Object.assign(document.createElement("button"), { type: "button", className: "missing-file", textContent: m.file.split(/[/\\]/).pop() ?? m.file });
+      file.addEventListener("click", () => this.view?.focus(m.ids));
+      attachTooltip(file, m.ids.length === 1 ? "Show the part" : "Show the parts", document.body);
+      li.append(file, Object.assign(document.createElement("span"), { className: "missing-why", textContent: `${sentence(m.why)} For ${parts}.` }));
       list.append(li);
     }
     this.missing.replaceChildren(title, list);

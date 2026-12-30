@@ -5,10 +5,13 @@
 
 import {
   AmbientLight,
+  Box3 as ThreeBox,
+  BoxGeometry,
   BufferAttribute,
   BufferGeometry,
   Color,
   DirectionalLight,
+  DoubleSide,
   Group,
   InstancedMesh,
   LineSegments,
@@ -58,11 +61,15 @@ export interface Shown {
   /** Parts marked Do Not Populate, and those kept out of the position files. */
   dnp: boolean;
   notInPos: boolean;
+  /** The box around each model (KiCad's Model Bounding Boxes). */
+  boxes: boolean;
+  /** A see-through block where a part's model couldn't be loaded. */
+  missing: boolean;
   /** Lines every so many millimeters (0: none). */
   grid: Grid;
 }
 
-export const SHOWN: Readonly<Shown> = { board: true, mask: true, silk: true, paste: false, tht: true, smd: true, other: true, dnp: false, notInPos: true, grid: 0 };
+export const SHOWN: Readonly<Shown> = { board: true, mask: true, silk: true, paste: false, tht: true, smd: true, other: true, dnp: false, notInPos: true, boxes: false, missing: true, grid: 0 };
 
 /** How loading the models went so far. */
 export interface ModelsState {
@@ -70,7 +77,7 @@ export interface ModelsState {
   total: number;
   done: number;
   /** The files that aren't shown: why, and the parts they are for. */
-  missing: { file: string; why: string; references: string[] }[];
+  missing: { file: string; why: string; references: string[]; ids: string[] }[];
   /** Some of them may be there later (the library couldn't be reached): retry() asks again. */
   retry: boolean;
 }
@@ -108,6 +115,12 @@ const TURN_MS = 380;
 const WHOLE = 0.95;
 
 const COPPER: Rgba = [0.75, 0.47, 0.25, 1];
+const BOXES = 0x35c46a;
+const MISSING = 0xf5a524;
+
+/** The corners of a box from its lowest one along its sides, and the pairs of them that its edges join. */
+const CORNERS = [0, 1, 2, 3, 4, 5, 6, 7];
+const EDGES = CORNERS.flatMap((a) => [1, 2, 4].filter((side) => !(a & side)).map((side) => [a, a | side] as const));
 
 /** Where one file's model goes, at one opacity. */
 interface ModelPlaces {
@@ -127,8 +140,15 @@ interface ModelGroup {
   footprints: number[];
   /** The mesh's own place in its file. */
   own: Matrix4[];
+  /** The box around all of the file, in the model's millimeters. */
+  box: ThreeBox;
   /** The footprint of each instance drawn now. */
   drawn: number[];
+}
+
+/** @a box's corners, at @a place. */
+function cornersOf({ min, max }: ThreeBox, place: Matrix4): Vec3[] {
+  return CORNERS.map((c) => new Vector3(c & 1 ? max.x : min.x, c & 2 ? max.y : min.y, c & 4 ? max.z : min.z).applyMatrix4(place).toArray());
 }
 
 const color = (c: Rgba) => new Color().setRGB(c[0], c[1], c[2], SRGBColorSpace);
@@ -157,6 +177,10 @@ export class Board3D {
   /** What the others who have the board open do (peers.ts). */
   private readonly others = new Group();
   private readonly gridGroup = new Group();
+  /** The boxes around the models, and the blocks in place of those that are missing; made again when stale. */
+  private readonly boxes = new Group();
+  private readonly blocks = new Group();
+  private overlaysStale = false;
   /** What Shown switches, by its name. */
   private readonly switched = new Map<string, Object3D[]>();
   private readonly models3d: ModelGroup[] = [];
@@ -206,7 +230,7 @@ export class Board3D {
     const key = new DirectionalLight(0xffffff, 3);
     key.position.set(-0.5, 0.9, 1);
     this.lights.add(key, key.target, new AmbientLight(0xffffff, 0.5));
-    this.scene.add(this.lights, this.boardGroup, this.partsGroup, this.marks, this.others, this.gridGroup);
+    this.scene.add(this.lights, this.boardGroup, this.partsGroup, this.marks, this.others, this.gridGroup, this.boxes, this.blocks);
 
     for (const c of [this.perspective, this.orthographic]) c.up.set(0, 0, 1);
     this.controls = new OrbitControls(this.camera, this.canvas);
@@ -258,6 +282,7 @@ export class Board3D {
   }
 
   private render() {
+    if (this.overlaysStale) this.overlays();
     this.clip();
     this.lights.quaternion.copy(this.camera.quaternion);
     this.scene.environmentRotation.setFromQuaternion(this.camera.quaternion);
@@ -666,21 +691,26 @@ export class Board3D {
           },
           (e: Error) => {
             if (this.generation !== generation) return;
-            const references = [...new Set(footprints.map((i) => this.data!.head.footprints[i].reference))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-            missing.push({ file, why: e.message, references });
+            const parts = footprints.map((i) => this.data!.head.footprints[i]);
+            const references = [...new Set(parts.map((f) => f.reference))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+            missing.push({ file, why: e.message, references, ids: [...new Set(parts.map((f) => f.id))] });
             if (e instanceof ModelProblem && e.retry) this.failed.push(model);
           },
         )
         .then(() => {
           state.done++;
-          if (this.generation === generation) say();
+          if (this.generation !== generation) return;
+          say();
+          if (state.done < state.total) return;
+          this.overlaysStale = true;
+          this.invalidate();
         })
         .catch((e: unknown) => console.error("3D view:", e));
     }
   }
 
   private addModel(meshes: Mesh[], opacity: number, places: Matrix4[], footprints: number[]) {
-    const group: ModelGroup = { meshes: [], places, footprints, own: [], drawn: [] };
+    const group: ModelGroup = { meshes: [], places, footprints, own: [], box: new ThreeBox(), drawn: [] };
     for (const m of meshes) {
       let material = m.material as MeshStandardMaterial;
       if (opacity < 1) {
@@ -695,22 +725,13 @@ export class Board3D {
       group.own.push(m.matrixWorld);
       this.partsGroup.add(mesh);
       m.geometry.computeBoundingBox();
+      group.box.union(m.geometry.boundingBox!.clone().applyMatrix4(m.matrixWorld));
     }
     this.models3d.push(group);
     this.fill(group);
     // Tall parts belong in the view when it is fitted
-    const box = new Vector3();
-    for (const [k, m] of group.meshes.entries()) {
-      const b = m.geometry.boundingBox!;
-      for (const place of places) {
-        const all = new Matrix4().multiplyMatrices(place, group.own[k]);
-        for (let c = 0; c < 8; c++) {
-          box.set(c & 1 ? b.max.x : b.min.x, c & 2 ? b.max.y : b.min.y, c & 4 ? b.max.z : b.min.z).applyMatrix4(all);
-          const p: Vec3 = [box.x, box.y, box.z];
-          this.growTo(p, p);
-        }
-      }
-    }
+    for (const place of places) for (const p of cornersOf(group.box, place)) this.growTo(p, p);
+    this.overlaysStale = true;
     if (footprints.some((i) => this.selected.has(this.data!.head.footprints[i].id))) this.mark();
     this.invalidate();
   }
@@ -753,6 +774,58 @@ export class Board3D {
     const { footprints } = this.data.head;
     for (const [mesh, i] of this.bodies) mesh.visible = this.partShown(footprints[i]);
     for (const g of this.models3d) this.fill(g);
+    this.overlaysStale = true;
+  }
+
+  /** The boxes around the models that are shown, and a block for each part that has nothing to show for its models. */
+  private overlays() {
+    this.overlaysStale = false;
+    for (const group of [this.boxes, this.blocks]) {
+      for (const o of group.children as Mesh[]) {
+        o.geometry.dispose();
+        (o.material as Material).dispose();
+      }
+      group.clear();
+    }
+    if (!this.data) return;
+    const { footprints, thickness } = this.data.head;
+    const lines = (boxes: Vec3[][], css: number, width: number) =>
+      new LineSegments2(
+        new LineSegmentsGeometry().setPositions(boxes.flatMap((corners) => EDGES.flatMap(([a, b]) => [...corners[a], ...corners[b]]))),
+        new LineMaterial({ color: css, linewidth: width, toneMapped: false }),
+      );
+
+    if (this.shown.boxes) {
+      const boxes = this.models3d.flatMap((g) => g.places.filter((_, i) => this.partShown(footprints[g.footprints[i]])).map((place) => cornersOf(g.box, place)));
+      if (boxes.length) this.boxes.add(lines(boxes, BOXES, 1.5));
+    }
+
+    if (!this.shown.missing || !this.missing.length) return;
+    const seen = new Set([...this.models3d.flatMap((g) => g.footprints), ...this.bodies.values()]);
+    const without = new Set(this.missing.flatMap((m) => m.ids));
+    const blocks = [...footprints.entries()]
+      .filter(([i, f]) => without.has(f.id) && !seen.has(i) && this.partShown(f))
+      .map(([, f]) => {
+        const [x, y, w, h] = f.box;
+        const m = new Matrix4().fromArray(f.matrix);
+        const side = f.back ? -1 : 1;
+        // (How tall it is, nobody knows: like a part of its size)
+        const tall = Math.min(Math.max(Math.min(w, h) / 2, 0.4), 4);
+        return CORNERS.map((c): Vec3 => {
+          const at = new Vector3(c & 1 ? x + w : x, c & 2 ? y + h : y, 0).applyMatrix4(m);
+          return [at.x, at.y, side * (thickness / 2 + 0.05 + (c & 4 ? tall : 0))];
+        });
+      });
+    if (!blocks.length) return;
+    const faces = new InstancedMesh(new BoxGeometry(), new MeshBasicMaterial({ color: MISSING, transparent: true, opacity: 0.22, depthWrite: false, side: DoubleSide, toneMapped: false }), blocks.length);
+    const from = new Matrix4().makeTranslation(0.5, 0.5, 0.5);
+    for (const [i, [o, a, b, , c]] of blocks.entries()) {
+      const at = new Vector3(...o);
+      const along = (p: Vec3) => new Vector3(...p).sub(at);
+      faces.setMatrixAt(i, new Matrix4().makeBasis(along(a), along(b), along(c)).setPosition(at).multiply(from));
+    }
+    faces.frustumCulled = false;
+    this.blocks.add(faces, lines(blocks, MISSING, 1.5));
   }
 
   private grid() {
@@ -1009,6 +1082,8 @@ export class Board3D {
       models: this.models3d.reduce((n, g) => n + g.drawn.length, 0),
       marks: this.marks.children.length,
       others: this.others.children.length,
+      boxes: this.boxes.children.length,
+      blocks: (this.blocks.children[0] as InstancedMesh | undefined)?.count ?? 0,
     };
   }
 
@@ -1017,13 +1092,13 @@ export class Board3D {
     return this.data?.head.footprints.find((f) => f.id === id) ?? null;
   }
 
-  /** A picture of the view as it is, at the canvas's own size: without the marks of what is selected and pointed at, or
-   *  the others'. */
+  /** A picture of the view as it is, at the canvas's own size: without the marks of what is selected and pointed at, the
+   *  others', or the blocks for missing models. */
   async picture(): Promise<Blob> {
-    this.marks.visible = this.others.visible = false;
+    this.marks.visible = this.others.visible = this.blocks.visible = false;
     this.render();
     const blob = new Promise<Blob>((done, fail) => this.canvas.toBlob((b) => (b ? done(b) : fail(new Error("the browser couldn't write the image"))), "image/png"));
-    this.marks.visible = this.others.visible = true;
+    this.marks.visible = this.others.visible = this.blocks.visible = true;
     this.render();
     return blob;
   }

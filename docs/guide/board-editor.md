@@ -81,8 +81,9 @@ the footprint or the board. [A part's 3D models](#a-parts-3d-models) can be chan
 a project, upload it with the project or with **Update Files…**, in the folder where the footprint looks for it, such as
 `${KIPRJMOD}/3d/`. STEP, IGES, VRML, and X3D files up to 50 MB work.
 
-If a model can't be shown, **Models not shown** in the panel gives the file, the reason, and the parts that use it. Your
-view and settings are saved for you alone.
+If a model can't be shown, a see-through block stands where the part is, and **Models not shown** in the panel gives the
+file, the reason, and the parts that use it. Click the file to see those parts. **Blocks for missing models** turns the
+blocks off, and **Model bounding boxes** draws the box around each model. Your view and settings are saved for you alone.
 
 ### A part's 3D models
 

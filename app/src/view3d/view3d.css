@@ -173,7 +173,21 @@
 }
 
 .missing-file {
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: start;
+  white-space: normal;
   overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.missing-file:hover {
+  color: var(--accent);
+  text-decoration: underline;
 }
 
 .missing-why {

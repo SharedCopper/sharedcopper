@@ -290,6 +290,38 @@ try {
   }
   await alice.page.screenshot({ path: join(out, "3d.png") });
 
+  // ---- D18
+  if (runs("D18")) {
+    const missing = models.length - there;
+    const parts = (name) => alice.page.getByRole("switch", { name, exact: true });
+    const at = async () => (await ev(alice, () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(window.v3.stats()))))));
+    const blocks = (await at()).blocks;
+    await alice.page.locator(".missing-file").first().click();
+    await alice.page.waitForTimeout(600);
+    const near = await ev(alice, () => window.v3.state().distance);
+    await alice.page.screenshot({ path: join(out, "blocks.png") });
+    await parts("Model bounding boxes").click();
+    const boxed = await at();
+    await key(alice, "Home");
+    const far = await ev(alice, () => window.v3.state().distance);
+    await alice.page.screenshot({ path: join(out, "boxes.png") });
+    await parts("Blocks for missing models").click();
+    await parts("Model bounding boxes").click();
+    const neither = await at();
+    await parts("Blocks for missing models").click();
+    const again = await at();
+    step(
+      "D18 a block in place of a missing model, and boxes around the others",
+      {
+        "a block for each part without its model": blocks === missing && missing > 0,
+        "its file in the panel goes to the parts": near < far * 0.6,
+        "boxes when asked for": stats.boxes === 0 && boxed.boxes === 1,
+        "both can be off": neither.boxes === 0 && neither.blocks === 0 && again.blocks === missing,
+      },
+      { missing, blocks, near, far, boxed, neither, again },
+    );
+  }
+
   // ---- D2
   if (runs("D2")) {
     const at = {};
