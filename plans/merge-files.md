@@ -18,8 +18,9 @@ Approved with B3 ([parity.md](parity.md), "merging instead of refusing"). It use
 
 - [x] 1. The import: `base` older than live merges (`merge.ts`, `projects.ts importNow`), `take`, the answer's conflicts; project file by JSON; tests in `merge-files-test.ts` (24 checks; part of the gate step `merge-copy`).
 - [x] 2. Git: a push made before live edits, and a diverged mirror whose commits change the project (`git.ts`, `git-source.ts`); `git-overlay-test.ts` 80/80 locally; still to run on the build host: the rest of `git-test.ts`, `git-overlay-test.ts`, `mirror-test.ts`.
-- [x] 3. Update Files…: "Made from", what newer edits are kept, and a choice per conflict; browser test C7 in `merge-copy.mjs`. What a browser downloaded is kept in a cookie the server sets with the download (exact, unlike a time the page could note); `GET /api/projects/<id>/bases` lists the choices.
-- [ ] 4. Guide (projects.md, git.md), `docs/deploy.md` (the API), copy review, gate.
+- [x] 3. Update Files…: "Based on", what newer edits are kept, and a choice per conflict; browser test C7 in `merge-copy.mjs`. What a browser downloaded is kept in a cookie the server sets with the download (exact, unlike a time the page could note); `GET /api/projects/<id>/bases` lists the choices.
+- [x] 4. Guide (projects.md, git.md), `docs/deploy.md` (the API), copy review.
+- [ ] 5. Gate: `merge-copy`, `project`, and the git, mirror, and import tests on the build host.
 
 ## Findings
 

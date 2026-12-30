@@ -269,14 +269,14 @@ export class UpdateFilesDialog {
     this.base = this.bases.get(label) ?? now;
     this.from.hidden = !this.bases.size;
     if (!this.combo || before !== [...this.bases.keys()].join("\n")) {
-      this.combo = new Combo("Made from", [CURRENT, ...this.bases.keys()], label, () => {
+      this.combo = new Combo("Based on", [CURRENT, ...this.bases.keys()], label, () => {
         const picked = this.combo!.get();
         if (!picked || picked === this.chosenBase) return;
         this.chosenBase = picked;
         this.take.clear();
         void this.check();
       });
-      this.from.replaceChildren(this.combo.el, this.note("The version you changed in KiCad. Edits made here since then stay."));
+      this.from.replaceChildren(this.combo.el, this.note("The version you started from in KiCad. Edits made here since then stay."));
     } else if (this.combo.get() !== label) this.combo.input.value = label;
   }
 
@@ -333,7 +333,7 @@ export class UpdateFilesDialog {
     this.preview.replaceChildren(
       ...planRows(p, this.chosen.map((c) => c.path || c.file.name), "Libraries and settings", renamed?.file.name),
       ...this.conflictRows(p),
-      ...(planChanges(p) ? [] : [planNote(p.conflicts ? "Nothing to update while each conflict keeps what's live." : "These files already match the project. Nothing to update.")]),
+      ...(planChanges(p) ? [] : [planNote(p.conflicts ? "Every conflict is set to Keep live. Nothing to update." : "These files already match the project. Nothing to update.")]),
     );
   }
 
@@ -366,7 +366,7 @@ export class UpdateFilesDialog {
       li.append(name, said, pick.el);
       list.append(li);
     }
-    box.append(title, planNote("Changed in your files and here."), list);
+    box.append(title, planNote("Changed in both your files and the live project."), list);
     return [box];
   }
 
@@ -420,7 +420,7 @@ export class UpdateFilesDialog {
     const made = [o.versions.schematic !== undefined ? `schematic version ${o.versions.schematic}` : "", o.versions.board !== undefined ? `PCB version ${o.versions.board}` : ""].filter(Boolean);
     const what = o.newBoard ? "Files updated: the project has a board now." : made.length ? `Files updated: ${made.join(" and ")}.` : o.libraries ? "Files updated: libraries, 3D models, or settings replaced." : "Files updated.";
     this.preview.replaceChildren(this.note(o.reloaded && !o.newBoard ? `${what} The page reloaded for the new settings.` : what, "dlg-question"));
-    if (o.kept) this.preview.append(planNote(`${plural(o.kept, "item")} changed here while you checked the files, and stayed as ${o.kept === 1 ? "it is" : "they are"}. To use your files' version, update again.`, true));
+    if (o.kept) this.preview.append(planNote(`${plural(o.kept, "item")} changed here while you reviewed the preview, so the live ${o.kept === 1 ? "edit was" : "edits were"} kept. Run Update Files again to use your files instead.`, true));
     this.next.replaceChildren();
     this.next.hidden = true;
     const schematic = o.versions.schematic !== undefined;

@@ -7,7 +7,7 @@
 //   C3  sent again: no changes to merge; a change made in the copy since is the only one the next time
 //   C4  "Merge from Original…": the copy gets what the original had more, and the two are the same after it
 //   C5  a conflict taken: "Use copy"
-//   C7  Update Files…: a sheet downloaded, changed on disk, and brought back while Bob edited it: "Made from" starts at the
+//   C7  Update Files…: a sheet downloaded, changed on disk, and brought back while Bob edited it: "Based on" starts at the
 //       download, Bob's newer edits stay, one value both set is a conflict with a choice; "Current version" undoes them
 //   C6  who can only view the original isn't offered to change it, and only a copy and its original merge
 // Usage: as library-editor.mjs
@@ -318,7 +318,7 @@ try {
       "C7 files made from an older version",
       {
         "from the download": /^Downloaded /.test(first?.from ?? "") && first.ready,
-        "only what the files changed": new RegExp(`Edits ${A}(?!\\d| and|,)`).test(first?.text ?? "") && /Keeps newer edits: versions? .* by Bob/.test(first.text),
+        "only what the files changed": new RegExp(`Edits ${A}(?!\\d| and|,)`).test(first?.text ?? "") && /Keeps edits made here: versions? .* by Bob/.test(first.text),
         "one conflict": /1 conflict/.test(first?.text ?? "") && first.text.includes(`${D}Changed here in version`),
         "the current version: Bob's undone": list(A, B, D).every((r) => current?.text.includes(r)) && !/conflict/.test(current.text),
         "and back": back?.text === first?.text,

@@ -516,7 +516,7 @@ try {
   const b3 = await bob2.set(footprints[2].kiid, { Value: "BOB-3" });
   const carol9 = head(c1);
   r = git(c1, ["push"]);
-  check("live edit to something else after the fetch: taken, naming the version it merged with", r.code === 0 && /SharedCopper: merged with the changes made since:/.test(r.err) && r.err.includes(`PCB version ${b3} by Bob`), r.err);
+  check("live edit to something else after the fetch: taken, naming the version it merged with", r.code === 0 && /SharedCopper: merged with changes made since your last pull:/.test(r.err) && r.err.includes(`PCB version ${b3} by Bob`), r.err);
   r = git(c1, ["pull", "--ff-only"]);
   const parents9 = gitOk(c1, ["log", "-1", "--format=%P"]).trim().split(" ");
   check(
@@ -540,7 +540,7 @@ try {
   r = git(c1, ["push"]);
   check(
     "live edit to the same symbol after the fetch: refused, naming the symbol and the version",
-    r.code !== 0 && /SharedCopper has newer changes to the same items:/.test(r.err) && r.err.includes(pushedRef) && r.err.includes(`schematic version ${s9} by Alice`) && /Run git pull, then push again/.test(r.err),
+    r.code !== 0 && /SharedCopper has newer changes to the same items:/.test(r.err) && r.err.includes(pushedRef) && r.err.includes(`schematic version ${s9} by Alice`) && /Run git pull, resolve any conflicts, and push again/.test(r.err),
     r.err,
   );
   check("live edit to the same symbol after the fetch: nothing imported, master as it was", (await getJson<unknown[]>(`/api/projects/${id}/imports`)).length === imports9 && remoteTip(url) === tip9);

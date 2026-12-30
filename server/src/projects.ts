@@ -1122,7 +1122,7 @@ export class ProjectStore {
       ...(targetSheets ? { sheets: [...new Set(targetSheets.map((s) => s.file))].sort() } : {}),
     };
     if (input.dryRun) return result;
-    if (result.conflicts && !input.take) throw new ImportError(409, `The files and the project both changed ${conflictNames(result.conflicts)} since the version the files were made from.`, { ...result });
+    if (result.conflicts && !input.take) throw new ImportError(409, `The files and the live project both changed ${conflictNames(result.conflicts)} since the version they were based on.`, { ...result });
     input.accept?.(result);
 
     // ---- Apply: the document groups (each checked above against the seq it is applied at), then the

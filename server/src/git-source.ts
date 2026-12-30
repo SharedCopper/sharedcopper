@@ -27,7 +27,6 @@ const TARGET_NAME = `KiCad ${GIT_TARGET}`;
 const utf8 = new TextEncoder();
 /** Where a version KiCad 10.0 can't hold is still available (the project list's download links). */
 const NATIVE = `Download it with "Zip (Nightly)" on the project list instead.`;
-const PULL = "Run git pull, then push again.";
 
 /** The 3D views (kicad-cli's `pcb render`): from above each side, turned to show the board's corner, without
  *  KiCad's floor and post-processing, on a transparent background. Angles are positive: kicad-cli's parser takes
@@ -495,6 +494,8 @@ export class ProjectGitSource implements GitProjectSource {
 
     let result: ImportResult;
     let newer: string[] = [];
+    // (Not a mirror's commits: nobody waits for an answer to those in a terminal)
+    const git = push.via === "git push";
     try {
       result = await this.projects.importFiles(id, {
         files: push.changed,
@@ -519,7 +520,7 @@ export class ProjectGitSource implements GitProjectSource {
           ...(conflicts.files ?? []).map((f) => `${f.path}: updated by ${f.by.author}`),
         ];
         const shown = lines.slice(0, 5).map((l) => `  ${l}`);
-        return { ...reject("SharedCopper has newer changes to the same items:", ...shown, ...(lines.length > 5 ? [`  ... and ${lines.length - 5} more`] : []), PULL), conflict: true };
+        return { ...reject("SharedCopper has newer changes to the same items:", ...shown, ...(lines.length > 5 ? [`  and ${lines.length - 5} more`] : []), ...(git ? ["Run git pull, resolve any conflicts, and push again."] : [])), conflict: true };
       }
       const lines = e.message.split("\n");
       return reject(...(lines[0].startsWith("SharedCopper") ? lines : [`SharedCopper can't import this push: ${e.message}${/[.?!]$/.test(e.message) ? "" : "."}`, "Fix the files, commit, and push again."]));
@@ -537,7 +538,7 @@ export class ProjectGitSource implements GitProjectSource {
       state: this.importedState(id, result.import!),
       lines: [
         `SharedCopper: imported ${sha}: ${listText(made)}.`,
-        ...(newer.length ? ["SharedCopper: merged with the changes made since:", ...newer.slice(0, 5).map((l) => `  ${l}`), ...(newer.length > 5 ? [`  ... and ${newer.length - 5} more`] : [])] : []),
+        ...(newer.length ? [git ? "SharedCopper: merged with changes made since your last pull:" : "SharedCopper: merged with changes made here since:", ...newer.slice(0, 5).map((l) => `  ${l}`), ...(newer.length > 5 ? [`  and ${newer.length - 5} more`] : []), ...(git ? ["Run git pull to update your local copy."] : [])] : []),
         ...result.warnings.map((w) => `  warning: ${w}`),
         ...others,
       ],

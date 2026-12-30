@@ -1147,7 +1147,7 @@ git push                                          # your commits, imported as ed
   (their edits appear in SharedCopper's next commit on top of yours).
 - **Refused pushes** explain the reason in git's output (`remote: ...`):
   - The push changes the same items as an edit made after your last pull (the output lists them with the version that
-    changed each): run `git pull` (or `git pull --rebase`), then push again.
+    changed each): run `git pull` (or `git pull --rebase`), resolve any conflicts, and push again.
   - Not a fast-forward (`git push --force`): pull, then push without `--force`.
   - A symlink or submodule in the KiCad project's files, a schematic file no sheet references, a second board, a
     deleted file the project still needs, or files KiCad cannot read or the import cannot express as edits (B3a's

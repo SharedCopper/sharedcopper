@@ -95,12 +95,12 @@ function willDo(summary: string) {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
-/** "Keeps newer edits: versions 13 to 15 by Bob and Alice". */
+/** "Keeps edits made here: versions 13–15 by Bob and Alice". */
 function keepsText(newer: DocImport["newer"]) {
   const seqs = newer.map((v) => v.seq);
   const [from, to] = [Math.min(...seqs), Math.max(...seqs)];
   const who = [...new Set(newer.map((v) => v.author ?? "someone"))];
-  return `Keeps newer edits: ${from === to ? `version ${from}` : `versions ${from} to ${to}`} by ${listRefs(who, 4)}`;
+  return `Keeps edits made here: ${from === to ? `version ${from}` : `versions ${from}–${to}`} by ${listRefs(who, 4)}`;
 }
 
 const FILE_VERB: Record<FileAction, string> = { added: "Add", replaced: "Replace", removed: "Remove", unchanged: "Keep" };
