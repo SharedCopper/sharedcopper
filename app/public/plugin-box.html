@@ -1,0 +1,33 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later
+
+  The box that a plugin runs in (src/plugins/box.ts, plans/m18-plugins.md): this page, in a sandboxed frame, so that it
+  has nobody's origin. It starts the plugin's Worker, which takes over the policy below: nothing gets out but through
+  the port that the app gives it. The server sends the same policy as a header (server/src/main.ts reads it from here).
+  No code of a plugin ever runs on this page itself. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' data:; worker-src data:" />
+    <title>Plugin</title>
+  </head>
+  <body>
+    <script>
+      let started = false;
+      addEventListener("message", (e) => {
+        if (e.source !== parent || started) return;
+        started = true;
+        const tell = (text) => parent.postMessage({ problem: String(text).slice(0, 500) }, "*");
+        try {
+          // (WebKit starts no Worker from a blob: here)
+          const worker = new Worker(e.data);
+          worker.onerror = (x) => tell(x.message || "The plugin's script couldn't be read");
+          worker.postMessage(null, [e.ports[0]]);
+        } catch (x) {
+          tell(x);
+        }
+      });
+      parent.postMessage({ ready: true }, "*");
+    </script>
+  </body>
+</html>

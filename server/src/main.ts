@@ -224,7 +224,7 @@ import { Auth, authSecret, oidcProviders, SetupCode, signInMethods, signupPolicy
 import { accountsRoute, cookie } from "./accounts-http.ts";
 import { FeedbackDb, feedbackRoute, FeedbackUpstream, peerReport, upstreamUrlFromEnv, type FeedbackHttp } from "./feedback.ts";
 import { supportRoute } from "./support.ts";
-import { bad, cacheHeaders, isolation, json, readBytes, readJson, sendFile, sendPage, types } from "./http.ts";
+import { bad, cacheHeaders, isolation, json, readBytes, readJson, sendFile, sendPage, sendPluginBox, types } from "./http.ts";
 import { folderAt, repoHeaders, repoRoute, repoUrls, type RepoHttp } from "./repo-http.ts";
 import { slugProblem } from "./slugs.ts";
 import { describeLimits, FsStorageMeter, Quotas, quotasPolicy } from "./quotas.ts";
@@ -2548,6 +2548,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     if (parts[0] === "gerbers" && parts.length === 1 && sendPage(req, res, appDir, "gerbers.html", "shell", cfg.publicUrl)) return;
     if (parts[0] === "docs" && parts.length <= 2 && sendPage(req, res, appDir, "docs.html", "shell", cfg.publicUrl)) return;
     if (parts[0] === "assets" && sendFile(req, res, appDir, parts.join("/"), "immutable")) return;
+    if (parts.length === 1 && parts[0] === "plugin-box.html") return sendPluginBox(req, res, appDir);
     if (sendFile(req, res, appDir, parts.join("/"), "shared")) return;
     if (accounts) {
       // The account pages (app/src/pages/): sign in, settings, an org's page (/<org>: the page asks

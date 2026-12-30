@@ -95,6 +95,23 @@ export function sendPage(req: IncomingMessage, res: ServerResponse, root: string
   return true;
 }
 
+/** What a plugin runs in, a page for a sandboxed frame (app/public/plugin-box.html): with the policy that's in it as a
+ *  header too, and for frames of this site only. (Firefox loads it into a frame without an origin only when any may.) */
+export function sendPluginBox(req: IncomingMessage, res: ServerResponse, root: string) {
+  const body = readFileSync(join(root, "plugin-box.html"));
+  const policy = /<meta http-equiv="Content-Security-Policy" content="([^"]+)"/.exec(body.toString())?.[1];
+  if (!policy) throw new Error("plugin-box.html has no Content-Security-Policy");
+  res.writeHead(200, {
+    ...isolation,
+    "Cross-Origin-Resource-Policy": "cross-origin",
+    "Content-Type": types[".html"],
+    ...cacheHeaders("shell"),
+    "Content-Security-Policy": `${policy}; frame-ancestors 'self'; sandbox allow-scripts`,
+    "Content-Length": String(body.length),
+  });
+  res.end(req.method === "HEAD" ? undefined : body);
+}
+
 /** Serve a file under root, preferring a precompressed .br/.gz sibling the client accepts. */
 export function sendFile(req: IncomingMessage, res: ServerResponse, root: string, rel: string, cache: "immutable" | "shared" | "shell" | "private") {
   const file = normalize(join(root, rel));
