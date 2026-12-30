@@ -10,7 +10,7 @@
 // replaced settings (their cores read them when they opened); the URL's #after-import=<n> brings this dialog back on its last step after the reload,
 // with import n from the project's import log.
 
-import { inDesignBlock, isLibraryFile, isModelFile } from "../libraries";
+import { inDesignBlock, isLibraryFile, isModelFile } from "../project-files";
 import { DialogShell } from "./dialog-shell";
 
 /** A dry run's or an import's answer (server/src/import.ts ImportResult), the parts shown here. */

@@ -5,7 +5,7 @@
 
 import { DialogShell } from "../collab/dialog-shell";
 import { LISTED, PartList, type ListedPart } from "../collab/part-list";
-import { isModelFile } from "../libraries";
+import { isModelFile } from "../project-files";
 import { api, h } from "../pages/ui";
 import type { FpBody, FpModel } from "../protocol";
 import { nameQuery, searchModels } from "./model-search";

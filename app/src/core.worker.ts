@@ -9,7 +9,7 @@
 import { fetchFontIndex, fontFetcher, installFontIndex } from "./fonts";
 import type { GerberRequests } from "./gerber/types";
 import { Frames, newCanvas, type CanvasCore, type CanvasState } from "./frames";
-import { isDrawingSheet } from "./libraries";
+import { isDrawingSheet } from "./project-files";
 import { fetchWasm } from "./wasm-fetch";
 import type { LayerPreset } from "./layer-presets";
 import type {

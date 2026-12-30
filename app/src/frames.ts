@@ -100,14 +100,18 @@ export class Frames<S extends CanvasState> {
   private gpu: GpuState | null = null;
   private gpuUnavailable: string | null = null;
   private nextCanvasKey = 1;
+  // (Fields, not parameter properties: scripts/ runs the worker's code in plain Node, which only strips types)
+  /** The module, once it has started. */
+  private readonly core: () => CanvasCore | null;
+  /** Every canvas there is now. */
+  private readonly canvases: () => S[];
+  private readonly emit: Emit;
 
-  constructor(
-    /** The module, once it has started. */
-    private readonly core: () => CanvasCore | null,
-    /** Every canvas there is now. */
-    private readonly canvases: () => S[],
-    private readonly emit: Emit,
-  ) {}
+  constructor(core: () => CanvasCore | null, canvases: () => S[], emit: Emit) {
+    this.core = core;
+    this.canvases = canvases;
+    this.emit = emit;
+  }
 
   private need(): CanvasCore {
     const c = this.core();

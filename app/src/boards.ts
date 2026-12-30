@@ -18,7 +18,7 @@ import type { InvitationForMe, Me, RepoList, RepoSummary } from "./account-types
 import type { RepoInfo } from "./repo-urls";
 import { helpUrl } from "./help";
 import { icon } from "./icons";
-import { inDesignBlock } from "./libraries";
+import { inDesignBlock } from "./project-files";
 import { accountMenu, loadMe, loginUrl } from "./pages/menu";
 import { canManageRepo, repoList } from "./pages/repo-list";
 import { TemplatePicker } from "./templates";
