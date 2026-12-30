@@ -350,8 +350,8 @@ try {
       inside = await ev(alice, () => !!document.querySelector("dialog[open] .area-question"));
       stays = (await dialog.count()) === 1;
       await shot(alice, "dialog");
+      // (It applies what the dialog holds)
       if (says) await anyway(alice);
-      await ok.click();
       applied = await until(async () => (await dialog.count()) === 0, 6000);
     }
     await settled(alice, bob);

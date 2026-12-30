@@ -1,6 +1,6 @@
 # Roadmap push: build everything that's approved and not built
 
-Status (2026-12-29): **M12 d is on `master`. M12 e to P2 (items 2 to 11) are written, reviewed, and pass on this machine; one gate for all of them is running on the build host** (`all4`). P5 is written and reviewed too, with a gate of its own to come. **M18's design waits for Cameron's yes** ([m18-plugins.md](m18-plugins.md)), so the B track goes on meanwhile, with follow mode (B8) first. After the gates: the history crash. Branch `t3/sharedcopper-build-out-the-rest-of-the`, with M12 d alone on `m12d`; each increment merges to `master` on its own.
+Status (2026-12-29): **M12 d is on `master`. M12 e to P2 (items 2 to 11) are written, reviewed, and pass on this machine; one gate for all of them is running on the build host** (`all4`). P5 is written and reviewed too, with a gate of its own to come. B8 (together) is written and reviewed, with a gate to come. **M18 is next** ([m18-plugins.md](m18-plugins.md)): Cameron said "Probably" to its sandbox, so it is built on the branch and shown before it merges. After the gates: the history crash. Branch `t3/sharedcopper-build-out-the-rest-of-the`, with M12 d alone on `m12d`; each increment merges to `master` on its own.
 
 ## Goal
 
@@ -33,7 +33,7 @@ Checked against the code on 2026-12-28.
 10. **P6: project lifecycle.** Written; the gate is left.
 11. **P2: sharing.** Written; the gate is left. The comment role goes with B2.
 12. **P5: browsers and devices.** Written; the gate and a measured first load are left. Steps below.
-13. **M18: plugins.** The design is written, and its sandbox was tried in three browsers: [m18-plugins.md](m18-plugins.md). **It waits for Cameron's yes** (four questions at its end). Then M15 (the simulator) and M16's calculator as first-party plugins.
+13. **M18: plugins.** The design is written, and its sandbox was tried in three browsers: [m18-plugins.md](m18-plugins.md). The questions are answered ("Probably" on the sandbox: it merges only after Cameron has seen it tested). Then M15 (the simulator) and M16's calculator as first-party plugins.
 14. **B track without "needs yes":** B6 continuous checks, B8 follow mode, soft locks, and offline editing, B9 remote compute, B10 more suggesters, and what's left of B1 (the schematic's History panel, per-item history, branching) and B3 (merging a push that isn't on the tip).
 
 Why M12 e and f come before M13: they build on the library documents while those are fresh.
@@ -426,9 +426,9 @@ Pin and gate swaps belong to the router's thread.
 - An editor of one project may read its organization's libraries, since the project uses them. A viewer may not.
 - The comment role comes with B2.
 
-### Open question for Cameron
+### Answered
 
-- On a server where sign-up is by invitation, should a project's invite link also let someone new make an account? Recommendation: no for now. Sign-up stays with the server's admins, so a link that gets around lets nobody new onto the server.
+- On a server where sign-up is by invitation, a project's invite link doesn't let someone new make an account (Cameron, 2026-12-29: "No"). Sign-up stays with the server's admins.
 
 ### Steps
 
@@ -479,7 +479,8 @@ Pin and gate swaps belong to the router's thread.
 - [x] a. Follow mode (`app/src/collab/follow.ts`, `app/test/follow.mjs`, gate step `follow`), in every editor
 - [x] b. Offline: edits made offline survive a closed or crashed tab (`app/src/collab/unsent.ts`, `app/test/offline.mjs`, gate step `offline`), and an edit that others got in the way of is made again on the document as it is (`collabRedo()` in the core)
 - [x] c. Soft locks: an area that somebody reserves, and whatever somebody is moving (`app/src/collab/areas.ts`, `app/test/areas.mjs`, gate step `areas`)
-- [ ] Guide (`docs/guide/together.md`, begun), Gemini review, the gate, merge
+- [x] Guide (`docs/guide/together.md`), Gemini review
+- [ ] The gate, merge
 
 ### Decisions
 
@@ -496,6 +497,7 @@ Pin and gate swaps belong to the router's thread.
 
 ## Findings
 
+- **Board Setup dropped what was typed while Apply was under way**, silently: the panel took its whole draft as applied. That was the test that failed a different step each run. It is on the site today; fixed on this branch.
 - **An offline edit near a teardrop was refused whole** when somebody else had touched the same part: both had replaced the teardrop, and the second removal found nothing. Zone fills were resent as they were on the old board. It is on the site today; fixed on this branch by making such edits again.
 - **A flick on a busy phone didn't glide**, as its speed came from when the page heard of the finger's moves, not from when they happened (`touch` F1 under load).
 

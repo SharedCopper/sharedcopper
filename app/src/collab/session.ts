@@ -635,6 +635,8 @@ export class CollabSession {
 
   /** A local edit stands, but pcbnew warns about it (EditResult.notice). */
   onNotice: ((text: string) => void) | null = null;
+  /** Edits made without a connection couldn't be saved. */
+  onLost: ((text: string) => void) | null = null;
 
   onChange(l: Listener) {
     this.listeners.add(l);
@@ -1270,7 +1272,7 @@ export class CollabSession {
     const waiting = await store.waiting();
     if (!waiting) return;
     if (this.readOnly) {
-      this.onNotice?.(`${edits(waiting)} you made here couldn't be saved: you can only view this now.`);
+      this.onLost?.(`${edits(waiting)} you made here couldn't be saved: you can only view this now.`);
       return;
     }
     await this.run(async () => {
@@ -1282,7 +1284,7 @@ export class CollabSession {
       if (known?.t !== "known") throw new Error("the server didn't say which of the edits made earlier it has");
       this.dropKept([...known.accepted, ...known.foreign]);
       if (known.foreign.length)
-        this.onNotice?.(`${edits(known.foreign.length)} from last time couldn't be added: this was replaced on the server since.`);
+        this.onLost?.(`${edits(known.foreign.length)} from last time couldn't be saved: the document was replaced on the server.`);
       const rest = groups.filter((g) => !known.accepted.includes(g.gid) && !known.foreign.includes(g.gid));
       if (!rest.length) return;
       this.expect(rest, true);
@@ -1361,10 +1363,8 @@ export class CollabSession {
     this.returning = null;
     const saved = r.count - r.failed.length;
     const when = r.earlier ? "from last time" : "made offline";
-    const texts = [];
-    if (saved && (r.earlier || r.failed.length)) texts.push(`Saved ${edits(saved)} ${when}.`);
-    if (r.failed.length) texts.push(`${edits(r.failed.length)} ${when} couldn't be added: ${r.failed[0]}`);
-    if (texts.length) this.onNotice?.(texts.join(" "));
+    if (saved && (r.earlier || r.failed.length)) this.onNotice?.(`Saved ${edits(saved)} ${when}.`);
+    if (r.failed.length) this.onLost?.(`${edits(r.failed.length)} ${when} couldn't be saved: ${r.failed[0]}`);
   }
 
   /** Send @a msg and wait for its answer; null when none comes. */

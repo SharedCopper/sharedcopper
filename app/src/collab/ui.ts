@@ -92,6 +92,7 @@ import { RouteTool } from "./route";
 import { mountRotationAngle, rotationAngle } from "./rotation";
 import { SelectionPanel } from "./selection-panel";
 import { colorFor, resolveName } from "./identity";
+import { showConnection } from "./connection";
 import { CollabSession } from "./session";
 import type { ModelsForm } from "../models3d/models-form";
 import { keepEdits } from "./unsent";
@@ -289,6 +290,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   const name = await resolveName(params);
   const session = new CollabSession(page.client, { doc, name, color: params.get("color") || colorFor(name) });
   session.onNotice = (text) => page.status(text);
+  showConnection(session);
   PageLibraries.of(page.client).follow(session);
   const wsUrl = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/collab`;
 
@@ -1587,9 +1589,6 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       `${session.connected ? "Connected" : session.deleted ? "Deleted" : session.revoked !== null ? "No access" : `Reconnecting${session.lastError ? ` (${session.lastError})` : ""}`} · ${doc} · rev ${session.serverSeq}` +
       (session.readOnly && !session.ended ? " · view only" : "") +
       (pending ? ` · ${pending} ${session.connected ? "syncing" : "waiting to sync"}` : "");
-    const connDot = $("conn-dot");
-    connDot.classList.toggle("live", session.connected);
-    connDot.classList.toggle("offline", !session.connected);
 
     const fj = session.fillJob;
     $("zone-job").textContent = !fj
@@ -2258,17 +2257,20 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       e.preventDefault();
       // pcbnew: Properties on a pad opens its Pad Properties dialog, on a text, field, text box or table its
       // text dialog
-      const only = tool.selectedItems.length === 1 ? tool.selectedItems[0] : null;
-      if (only?.class === "PAD") void padDialog.open(only.kiid);
-      else if (only && TEXT_CLASSES.has(only.class)) void textDialog.open(only.kiid);
-      else if (only && DIMENSION_CLASSES.has(only.class)) void dimensionDialog.open(only.kiid);
-      else if (only?.class === REFERENCE_IMAGE_CLASS) void imageDialog.open(only.kiid);
-      else if (only?.class === BARCODE_CLASS) void barcodeDialog.open(only.kiid);
-      else if (only && BOARD_TABLE_CLASSES.has(only.class)) void boardTableDialog.open(only.kiid);
-      // a via stitch's, or one of its vias': Via Stitching Properties
-      else if (only?.stitch) void viaStitchDialog.open(only.stitch.kiid);
-      else if (only?.class === "ZONE") void openZoneProperties(only.kiid);
-      else inspector.focusPrimary();
+      // (Right after a click, once what it selected is known)
+      void tool.targets().then((items) => {
+        const only = items.length === 1 ? items[0] : null;
+        if (only?.class === "PAD") void padDialog.open(only.kiid);
+        else if (only && TEXT_CLASSES.has(only.class)) void textDialog.open(only.kiid);
+        else if (only && DIMENSION_CLASSES.has(only.class)) void dimensionDialog.open(only.kiid);
+        else if (only?.class === REFERENCE_IMAGE_CLASS) void imageDialog.open(only.kiid);
+        else if (only?.class === BARCODE_CLASS) void barcodeDialog.open(only.kiid);
+        else if (only && BOARD_TABLE_CLASSES.has(only.class)) void boardTableDialog.open(only.kiid);
+        // a via stitch's, or one of its vias': Via Stitching Properties
+        else if (only?.stitch) void viaStitchDialog.open(only.stitch.kiid);
+        else if (only?.class === "ZONE") void openZoneProperties(only.kiid);
+        else inspector.focusPrimary();
+      });
     } else if (k === "l" && !mod && !e.shiftKey && toolName === "select") {
       e.preventDefault();
       void tool.toggleLock();

@@ -13,6 +13,7 @@
 // page with edits that wait asks first (keepEdits()).
 
 import { currentAccount } from "../account";
+import { showLoss } from "./loss-card";
 import type { CollabSession, PendingGroup, UnsentStore } from "./session";
 
 const DB = "sharedcopper-unsent";
@@ -148,6 +149,7 @@ class BrowserUnsent implements UnsentStore {
  * document is in the core: what was left goes on top of it.
  */
 export async function keepEdits(session: CollabSession) {
+  session.onLost = showLoss;
   addEventListener("beforeunload", (e) => {
     if (session.losable) e.preventDefault();
   });

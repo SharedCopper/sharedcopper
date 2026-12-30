@@ -628,6 +628,7 @@ async function open() {
   $("placeholder").hidden = true;
   document.body.classList.remove("lib-loading");
   status("Ready");
+  session.onNotice = status;
   void keepEdits(session);
   // For the browser tests (app/test/drawing-sheet.mjs)
   Object.assign(window, { sharedcopperSheet: { client, session, view, tools, panel, pointer, importDialog, refresh, idle: async () => { while (working.size) await Promise.allSettled(working); }, painted: () => painted, showPage: (first: boolean) => which.set(first ? "first" : "other", true) } });

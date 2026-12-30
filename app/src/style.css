@@ -217,6 +217,28 @@ a.brand {
   background: var(--warn);
 }
 
+/* (Over the canvas: in the toolbar it would push the rest to a second row) */
+.conn-text {
+  position: absolute;
+  bottom: 8px;
+  left: 50%;
+  z-index: 29;
+  transform: translateX(-50%);
+  padding: 4px 10px;
+  border: 1px solid var(--warn);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.conn-text:empty {
+  display: none;
+}
+
 .peers-avatars {
   display: inline-flex;
   align-items: center;
@@ -262,6 +284,12 @@ button.peer-avatar[aria-pressed="true"] {
     height: 26px;
     font-size: 12px;
   }
+
+  .peers-more {
+    min-width: 28px;
+    min-height: 28px;
+    font-size: 12px;
+  }
 }
 
 /* Reserving an area (collab/areas.ts): the drag that draws it, and the question before a change in somebody's */
@@ -295,9 +323,53 @@ button.peer-avatar[aria-pressed="true"] {
   flex: none;
 }
 
-/* (In sight however far the dialog is scrolled) */
+/* (By the dialog's buttons, and in sight however far it is scrolled) */
 dialog > .area-question {
-  position: fixed;
+  position: sticky;
+  top: auto;
+  bottom: 0;
+  left: auto;
+  transform: none;
+  justify-content: space-between;
+  max-width: none;
+  margin-top: 10px;
+}
+
+/* Lost work (collab/loss-card.ts) */
+.loss-cards {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  z-index: 32;
+  transform: translateX(-50%);
+  display: grid;
+  gap: 6px;
+  width: max-content;
+  max-width: min(460px, calc(100% - 16px));
+}
+
+.loss-cards:empty {
+  display: none;
+}
+
+.loss-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 6px 8px 12px;
+  border: 1px solid var(--warn);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+
+.loss-card button {
+  flex: none;
+  margin-left: auto;
+  padding: 3px;
+  border: 0;
+  background: none;
 }
 
 /* Following somebody (collab/follow.ts): their color around the canvases, and who it is */
@@ -346,6 +418,13 @@ dialog > .area-question {
 
 .follow-stop:hover:not(:disabled) {
   background: rgb(0 0 0 / 0.2);
+}
+
+@media (pointer: coarse) {
+  .follow-stop,
+  .loss-card button {
+    padding: 8px;
+  }
 }
 
 /* ---- Buttons & Controls ---- */

@@ -1,6 +1,6 @@
 # M18: plugins
 
-Status (2026-12-29): **a design, not approved yet.** The roadmap ([parity.md](parity.md), M18) wants Cameron's yes on the sandbox and the limits before anything is built. The questions are at the end. The browser's side of the sandbox was tried in Chromium, Firefox, and WebKit (findings below); nothing else exists.
+Status (2026-12-29): **being built, on the branch only.** Cameron answered the questions at the end: "Probably" on the sandbox, yes on the rest. So step a is built and tested first, and **nothing of M18 goes to `master` until Cameron has seen the sandbox's tests and said yes to it.** The browser's side of the sandbox was tried in Chromium, Firefox, and WebKit (findings below).
 
 ## Goal
 
@@ -108,12 +108,12 @@ Some plugins can't run in a browser: those with native code, those that start ot
 
 The calculator needs only a and b, and the simulator a to c, so both come early.
 
-## Questions for Cameron
+## Questions for Cameron, and the answers (2026-12-29, 10:06 PM PST)
 
-1. **Is this box right?** Recommendation: yes. Code in a Worker in a sandboxed frame, no network by default, panels as data.
-2. **Who may run plugins nobody has checked?** Recommendation: anyone, for themselves only, after a plain warning. A project can suggest a plugin, but never turns it on for somebody.
-3. **May a plugin send a design to a host the person agreed to?** Recommendation: yes, one named host at a time. Without it, no plugin can price a board or fetch a part.
-4. **Server runs:** leave them out until something needs them? Recommendation: yes.
+1. **Is this box right?** Recommendation: yes. Code in a Worker in a sandboxed frame, no network by default, panels as data. **Answer: "Probably".** Asked again with the tested sandbox, before anything of it merges.
+2. **Who may run plugins nobody has checked?** Recommendation: anyone, for themselves only, after a plain warning. A project can suggest a plugin, but never turns it on for somebody. **Answer: "Sure".**
+3. **May a plugin send a design to a host the person agreed to?** Recommendation: yes, one named host at a time. Without it, no plugin can price a board or fetch a part. **Answer: "Yes".**
+4. **Server runs:** leave them out until something needs them? Recommendation: yes. **Answer: "Ok".**
 
 ## Don't
 

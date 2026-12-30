@@ -750,10 +750,10 @@ export class PadDialog {
     });
     this.last = { ok: r.ok, error: r.error, errors, warnings };
     if (!r.ok) {
-      this.errors = errors.length ? errors : [r.error ? `Could not update pad properties: ${r.error}` : "Could not update pad properties."];
+      this.errors = errors;
       this.warnings = warnings;
       this.render();
-      this.shell.error.textContent = "Fix the errors above before applying.";
+      this.shell.error.textContent = errors.length ? "Fix the errors above before applying." : (r.error ?? "The pad's properties couldn't be changed.");
       return false;
     }
     this.deps.status(warnings.length ? `Pad properties changed. ${warnings.join(" ")}` : "Pad properties changed.");

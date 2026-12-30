@@ -340,7 +340,10 @@ async function openLibrary<Row extends PartRow>(lib: LibraryPage<Row>, own: Retu
   $("placeholder").hidden = true;
   document.body.classList.remove("lib-loading");
   status(there ? "Ready" : wanted ? `${wanted} isn't in this library.` : `No library named ${params.get("library")} was found.`);
-  if (session) void keepEdits(session);
+  if (session) {
+    session.onNotice = status;
+    void keepEdits(session);
+  }
   // For the browser tests (app/test/library-editor.mjs)
   Object.assign(window, { sharedcopperLibrary: { client, session, editor, view, browser, ...tools.test } });
 }

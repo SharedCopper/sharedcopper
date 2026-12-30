@@ -33,7 +33,7 @@ export function people(session: CollabSession, canvas: Omit<FollowPlace, "id" | 
     shows: () => true,
     active: () => "doc",
     reveal: () => {},
-    gone: (name) => status(`${name} left`),
+    say: status,
   });
   follow.add({ id: "doc", session, host: $("canvas"), ...canvas });
   return follow;

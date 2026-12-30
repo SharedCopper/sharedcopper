@@ -174,7 +174,7 @@ try {
     const chain = (await caughtUp(alice, bob)) && (await caughtUp(cara, bob));
     const before = await seen(bob);
     await follow(bob, "Alice");
-    const says = await until(async () => (await chip(bob)) === "Alice follows you", 4000);
+    const says = await until(async () => (await chip(bob)) === "You and Alice follow each other", 4000);
     await sleep(600);
     const calm = (await still(bob)) && (await still(alice)) && Math.abs((await seen(bob)).nm / before.nm - 1) < 0.01;
     step("W5 a follower's follower sees the first one's view, and two who follow each other stand still", { chain, says, calm }, { bob: await seen(bob), alice: await seen(alice), before });
@@ -188,7 +188,7 @@ try {
     const told = await until(async () => (await chip(alice)) === "Bob is in the 3D view", 20000);
     const stays = (await mode(alice)) === "board";
     await bob.ctx.close();
-    const left = await until(async () => !(await chip(alice)) && (await alice.page.textContent("#status")) === "Bob left", 8000);
+    const left = await until(async () => !(await chip(alice)) && (await alice.page.textContent("#status")) === "Bob left, so you stopped following", 8000);
     const gone = await until(async () => (await face(alice, "Bob").count()) === 0, 5000);
     step("W6 Bob in 3D, then gone", { told, stays, left, gone }, { status: await alice.page.textContent("#status") });
   }

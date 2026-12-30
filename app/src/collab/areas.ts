@@ -153,15 +153,19 @@ export class Areas {
     return [
       { id: "area:draw", label: "Reserve an Area", disabled: !can },
       { id: "area:selection", label: "Reserve Around Selection", disabled: !can || !place.selected() },
-      ...(this.own.size ? [{ id: "area:release", label: "Release My Area" }] : []),
+      ...(place && this.own.has(place) ? [{ id: "area:release", label: "Release My Area" }] : []),
     ];
   }
 
   /** One of menu()'s was chosen. */
   async choose(id: string) {
     const place = this.here;
-    if (id === "area:release") return this.release();
     if (!place) return;
+    if (id === "area:release") {
+      this.release(place);
+      this.d.status("Area released");
+      return;
+    }
     if (id === "area:draw") return this.draw(place);
     const boxes = (await place.targets()).map((t) => t.box);
     if (!boxes.length) return;
@@ -242,7 +246,7 @@ export class Areas {
   private reserveHere(place: AreaPlace, box: Box) {
     const sheet = place.sheet?.();
     this.reserve(place, { ...(sheet ? { sheet } : {}), box });
-    this.d.status("Others are now asked before they change anything in your area");
+    this.d.status("Area reserved. Others are asked before they change anything in it.");
   }
 
   private reserve(place: AreaPlace, area: Area) {
@@ -252,19 +256,17 @@ export class Areas {
     place.overlay.draw();
   }
 
-  private release() {
-    for (const place of this.own.keys()) {
-      sessionStorage.removeItem(this.keyOf(place));
-      place.session.presence({ area: null });
-      place.overlay.draw();
-    }
-    this.own.clear();
+  private release(place: AreaPlace) {
+    this.own.delete(place);
+    sessionStorage.removeItem(this.keyOf(place));
+    place.session.presence({ area: null });
+    place.overlay.draw();
   }
 
   /** Somebody came, went, or did something. */
   private changed(place: AreaPlace) {
     const { peers, readOnly } = place.session;
-    if (readOnly && this.own.has(place)) this.release();
+    if (readOnly && this.own.has(place)) this.release(place);
     for (const p of peers.values()) {
       const area = p.presence.area ? `${p.presence.area.sheet ?? ""} ${p.presence.area.box}` : "";
       const id = `${place.id} ${p.clientId}`;
@@ -272,7 +274,9 @@ export class Areas {
       if (was === area) continue;
       this.seen.set(id, area);
       // (Not one that was there before this page)
-      if (area && was !== undefined && !this.d.mine(p)) this.d.status(`${p.name} reserved an area`);
+      if (!area || was === undefined || this.d.mine(p)) continue;
+      const where = place !== this.here ? (place.id === "board" ? " on the board" : " in the schematic") : p.presence.area?.sheet !== place.sheet?.() ? " on another sheet" : "";
+      this.d.status(`${p.name} reserved an area${where}`);
     }
     // What was asked about is over
     if (this.question?.place === place) {
@@ -315,7 +319,10 @@ export class Areas {
     go.addEventListener("click", () => {
       this.allowed.add(by.key);
       this.closeQuestion();
-      if (dialog || !ops) this.d.status(by.what === "area" ? `Try again: you can now change what's in ${by.name}'s area` : "Try again: you can now change this too");
+      // (A dialog's own button does it again, with what the dialog holds now)
+      const again = dialog?.querySelector<HTMLButtonElement>(".dlg-actions .primary-btn:not(:disabled)");
+      if (again) again.click();
+      else if (dialog || !ops) this.d.status(by.what === "area" ? `Try again. ${by.name}'s area won't stop you now.` : "Try again. You can take it now.");
       else void this.anyway(place, ops);
     });
     el.append(text, go);
@@ -328,7 +335,7 @@ export class Areas {
 
   private async anyway(place: AreaPlace, ops: CapturedOp[]) {
     const r = await place.session.anyway(ops);
-    if (!r.ok) this.d.status(`The change couldn't be made: ${r.error}`);
+    if (!r.ok) this.d.status(`Couldn't make the change: ${r.error}`);
     await place.refresh();
   }
 
@@ -361,7 +368,7 @@ export class Areas {
     ctx.save();
     ctx.setLineDash([]);
     ctx.fillStyle = color;
-    ctx.globalAlpha = 0.12;
+    ctx.globalAlpha = 0.16;
     ctx.fillRect(x, y, w, h);
     // (A dark edge under it: a board has every color)
     ctx.globalAlpha = 0.45;
@@ -371,9 +378,10 @@ export class Areas {
     ctx.globalAlpha = 1;
     ctx.strokeStyle = color;
     ctx.lineWidth = 2;
+    ctx.setLineDash([10, 5]);
     ctx.strokeRect(x, y, w, h);
     // Its name on top of it, or in it while its corner is out of sight
-    ctx.font = "12px system-ui, sans-serif";
+    ctx.font = "600 12px system-ui, sans-serif";
     const tw = ctx.measureText(name).width + 10;
     const tx = Math.max(x - 1, Math.min(0, x + w - tw));
     const ty = y >= 18 ? y - 18 : Math.max(0, y);

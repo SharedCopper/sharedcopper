@@ -19,6 +19,7 @@ import { RENDERER_KEY, savedRenderer, startCore } from "./core-start";
 import { installTestHooks } from "./testing";
 import { shownKey } from "./shortcut-key";
 import { PopupMenu, type MenuItem } from "./collab/menu";
+import { showConnection } from "./collab/connection";
 import { DocumentDeletedError } from "./collab/session";
 import { DeleteDialog, type DeleteTarget } from "./collab/delete-doc";
 import type { BoardSetupPanel } from "./collab/board-setup";
@@ -1065,16 +1066,8 @@ async function showProject(info: ProjectInfo, user: string, board: BoardSide | n
     refresh: () => tools.refresh(),
     sheet: () => pane.current?.path,
   });
-  if (!board) {
-    // (With a board, its session's render() keeps the dot)
-    const online = () => {
-      $("conn-dot").classList.toggle("live", session.connected);
-      $("conn-dot").classList.toggle("offline", !session.connected);
-    };
-    online();
-    session.onChange(online);
-    $("presence-pill").hidden = false;
-  }
+  showConnection(session);
+  if (!board) $("presence-pill").hidden = false;
   // (Board Setup's net classes and text variables are the schematic's too: its Apply updates both)
   if (board) boardSetup?.setSchematic(project.session);
   // (and the schematic follows the pins an autoroute swaps)
@@ -1151,7 +1144,7 @@ const people = (session: CollabSession) =>
     shows: (id) => id !== "doc" && views.shows(id),
     active: () => views.active,
     reveal: (id) => id !== "doc" && views.set(id, false),
-    gone: (name) => status(`${name} left`),
+    say: status,
     mine: areas,
   }));
 views.onChange(() => follow?.viewChanged());

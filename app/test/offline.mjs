@@ -31,6 +31,9 @@ async function open(name, ctx) {
     addEventListener("DOMContentLoaded", () => {
       const el = document.getElementById("status");
       if (el) new MutationObserver(() => window.said(el.textContent)).observe(el, { childList: true, characterData: true, subtree: true });
+      // (What is lost is on a card over the canvas)
+      const cards = (list) => list.flatMap((m) => [...m.addedNodes]).flatMap((n) => (n instanceof Element ? [...(n.matches(".loss-card") ? [n] : n.querySelectorAll(".loss-card"))] : []));
+      new MutationObserver((list) => cards(list).forEach((c) => window.said(c.textContent))).observe(document.body, { childList: true, subtree: true });
     }),
   );
   await p.page.goto(`${base}${site.projectUrl}?name=${name}&renderer=${renderer}&view=board`);
@@ -158,7 +161,12 @@ try {
       if (how === "a closed tab") await back();
       else await offline(alice, false);
       const when = how === "a closed tab" ? "from last time" : "made offline";
-      const told = await says(alice, `Saved 1 edit ${when}. 1 edit ${when} couldn't be added: what it changed was deleted.`);
+      const told = (await says(alice, `Saved 1 edit ${when}.`)) && (await says(alice, `1 edit ${when} couldn't be saved: what it changed was deleted.`));
+      const card = alice.page.locator(".loss-card");
+      const shown = (await card.count()) === 1;
+      await shot(alice, "loss");
+      await card.getByRole("button", { name: "Close this message" }).click();
+      const closes = (await card.count()) === 0;
       await settled(alice);
       const both = await until(async () => {
         const i = await info(bob, part);
@@ -185,7 +193,7 @@ try {
       }, 10000);
       step(
         `O3 what others did meanwhile stays, with ${how}`,
-        { two, told, both, copies, "fills up to date": fresh.ok && fresh.changed === 0, undone, "still the same": await same(), "nothing kept any more": await keeps(alice, 0) },
+        { two, told, "a card says what is lost": shown, "until it is closed": closes, both, copies, "fills up to date": fresh.ok && fresh.changed === 0, undone, "still the same": await same(), "nothing kept any more": await keeps(alice, 0) },
         { said: alice.said.slice(-6), fresh },
       );
     }
@@ -231,6 +239,8 @@ try {
     await setValue(alice, F2, "LATER");
     const url = await ev(alice, () => location.pathname);
     await keeps(alice, 2);
+    const waits = await until(async () => (await alice.page.locator("#conn-text").textContent()) === "Offline · 2 edits waiting", 4000);
+    await shot(alice, "waiting");
     const home = watch("Alice", await hers.newPage());
     await home.page.goto(base);
     await home.page.waitForSelector("#account-slot, .account-menu, header");
@@ -243,12 +253,12 @@ try {
     const text = await row.locator(".invitation-text").innerText();
     const href = await row.locator("a").getAttribute("href");
     await shot(home, "home");
-    await row.getByRole("button", { name: "Discard…" }).click();
-    const asks = (await row.getByRole("button", { name: "Discard 2 edits" }).count()) === 1;
+    await row.getByRole("button", { name: "Discard", exact: true }).click();
+    const asks = (await row.innerText()).includes("Discard 2 edits permanently? This can't be undone.") && (await row.getByRole("button", { name: "Keep" }).evaluate((b) => b === document.activeElement));
     await shot(home, "home-discard");
-    await row.getByRole("button", { name: "Keep" }).click();
+    await home.page.keyboard.press("Escape");
     const offers = (await row.locator("a").count()) === 1 && (await kept(home)) === 2;
-    await row.getByRole("button", { name: "Discard…" }).click();
+    await row.getByRole("button", { name: "Discard", exact: true }).click();
     await row.getByRole("button", { name: "Discard 2 edits" }).click();
     const emptied = await until(async () => (await row.count()) === 0 && !(await home.page.locator("#waiting").isVisible()) && (await kept(home)) === 0, 5000);
     await home.page.close();
@@ -256,7 +266,7 @@ try {
     await sleep(500);
     step(
       "O6 the home page lists what waits",
-      { "not while its tab is open": whileOpen === 0, says: text.includes("complex_hierarchy has 2 edits that aren't saved yet."), href: href.startsWith(url), asks, offers, emptied, "nothing came": (await info(alice, F2)).x === was.x },
+      { "the page says so": waits, "not while its tab is open": whileOpen === 0, says: text.includes("complex_hierarchy has 2 edits that aren't saved yet."), href: href.startsWith(url), asks, offers, emptied, "nothing came": (await info(alice, F2)).x === was.x },
       { text, href, url },
     );
   }
@@ -349,7 +359,7 @@ try {
     });
     await closed();
     await back();
-    const told = await says(alice, "1 edit from last time couldn't be added: this was replaced on the server since.");
+    const told = await says(alice, "1 edit from last time couldn't be saved: the document was replaced on the server.");
     step("O9 edits of another history of the document", { told, dropped: await keeps(alice, 0), untouched: (await info(bob, F2)).y === was.y });
   }
 

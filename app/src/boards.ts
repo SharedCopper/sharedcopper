@@ -156,6 +156,8 @@ function showWaiting(list: WaitingEdits[]) {
   box.replaceChildren(
     ...list.map((w) => {
       const n = w.edits === 1 ? "1 edit" : `${w.edits} edits`;
+      const them = w.edits === 1 ? "it" : "them";
+      const what = h("div", { className: "muted small" });
       const error = h("span", { className: "row-error", role: "alert" });
       const actions = h("div", { className: "invitation-actions" });
       const ask = () => {
@@ -169,17 +171,25 @@ function showWaiting(list: WaitingEdits[]) {
                 row.remove();
                 box.hidden = !box.childElementCount;
               },
-              (e) => (error.textContent = `Couldn't discard them: ${(e as Error).message}`),
+              (e) => (error.textContent = `Couldn't discard ${them}: ${(e as Error).message}`),
             ),
         });
-        actions.replaceChildren(yes, h("button", { type: "button", className: "small", text: "Keep", onclick: offer }));
-        yes.focus();
+        const keep = h("button", { type: "button", className: "small", text: "Keep", onclick: offer });
+        what.textContent = `Discard ${n} permanently? This can't be undone.`;
+        actions.replaceChildren(yes, keep);
+        actions.onkeydown = (e) => void (e.key === "Escape" && offer());
+        keep.focus();
       };
-      const offer = () =>
+      const offer = () => {
+        const back = actions.contains(document.activeElement);
+        what.textContent = `You made ${them} in this browser without a connection.`;
+        actions.onkeydown = null;
         actions.replaceChildren(
           h("a", { className: "btn primary small", href: w.url, text: "Open and save" }),
-          h("button", { type: "button", className: "small", text: "Discard…", onclick: ask }),
+          h("button", { type: "button", className: "small", text: "Discard", onclick: ask }),
         );
+        if (back) actions.querySelector("button")!.focus();
+      };
       const row = h(
         "div",
         { className: "notice invitation" },
@@ -187,7 +197,7 @@ function showWaiting(list: WaitingEdits[]) {
           "div",
           { className: "invitation-text" },
           h("div", {}, h("strong", { text: w.title }), ` has ${n} that ${w.edits === 1 ? "isn't" : "aren't"} saved yet.`),
-          h("div", { className: "muted small", text: `You made ${w.edits === 1 ? "it" : "them"} in this browser without a connection.` }),
+          what,
         ),
         actions,
         error,
@@ -335,7 +345,23 @@ async function account() {
   const signedIn = !!me?.user;
   const can = me?.user ? intoTargets(me) : [];
   if (me?.user) invitations(me.invitations);
-  if (!newRepoPage) waitingEdits(me?.user?.id ?? "").then(showWaiting, (e) => console.warn("Edits kept in this browser:", e));
+  if (!newRepoPage) {
+    let shown = "";
+    const look = () =>
+      waitingEdits(me?.user?.id ?? "").then(
+        (list) => {
+          const key = JSON.stringify(list);
+          if (key !== shown) showWaiting(list);
+          shown = key;
+        },
+        (e) => console.warn("Edits kept in this browser:", e),
+      );
+    void look();
+    // (The page this one was opened from may be on its way out still)
+    setTimeout(look, 1500);
+    // (What another tab left when it closed is there once the user is back here)
+    window.addEventListener("focus", look);
+  }
   if (newRepoPage) {
     if (!signedIn) return location.replace(loginUrl());
     document.title = "New repository · SharedCopper";

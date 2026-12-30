@@ -37,8 +37,8 @@ export interface FollowDeps {
   active(): FollowPlace["id"] | "3d";
   /** Show this canvas. */
   reveal(id: FollowPlace["id"]): void;
-  /** They left the page. */
-  gone(name: string): void;
+  /** The page's status line. */
+  say(text: string): void;
   /** What a click on this user's own circle offers (areas.ts). */
   mine?: { menu(): MenuEntry[]; choose(id: string): unknown };
 }
@@ -112,6 +112,8 @@ export class Follow {
   private readonly told = new Map<FollowPlace, string>();
   private readonly still = matchMedia("(prefers-reduced-motion: reduce)");
   private drawnPeople = "";
+  /** Who follows this page. */
+  private followers = new Set<string>();
   private tips: HTMLElement[] = [];
   private readonly narrow = matchMedia("(max-width: 760px)");
   private readonly menu = new PopupMenu(document.body);
@@ -129,6 +131,7 @@ export class Follow {
     stop.setAttribute("aria-label", "Stop following");
     stop.append(icon("close"));
     stop.addEventListener("click", () => this.stop());
+    attachTooltip(stop, "Stop following (Esc)", document.body);
     chip.append(this.label, stop);
     this.frame.append(chip);
     d.stages.append(this.frame);
@@ -232,19 +235,26 @@ export class Follow {
     if (this.tab_) {
       const p = people.get(this.tab_);
       if (!p) {
-        this.d.gone(this.name);
         this.stop();
+        this.d.say(`${this.name} left, so you stopped following`);
         return;
       }
       this.catchUp(p, people);
     }
+    const followers = [...people.values()].filter((p) => p.follows === this.tab);
+    for (const p of followers) if (!this.followers.has(p.tab)) this.d.say(`${p.name} is following you`);
+    this.followers = new Set(followers.map((p) => p.tab));
     this.draw([...people.values()]);
   }
 
   private catchUp(p: Person, people: Map<string, Person>) {
     const leader = leaderOf(p.tab, this.tab, (t) => people.get(t)?.follows);
     const at = leader ? people.get(leader) : undefined;
-    const says = !leader ? `${p.name} follows you` : at?.on === "3d" ? `${p.name} is in the 3D view` : `Following ${p.name}`;
+    const says =
+      p.follows === this.tab ? `You and ${p.name} follow each other`
+      : !leader ? `${p.name} and others follow each other`
+      : at?.on === "3d" ? `${at.name} is in the 3D view`
+      : `Following ${p.name}`;
     if (this.label.textContent !== says) this.label.textContent = says;
     if (!at) return;
     const on = this.places.find((x) => x.id === at.on);
@@ -321,7 +331,7 @@ export class Follow {
     };
     const mine = avatar(offers ? "button" : "span", me.name, me.color);
     mine.setAttribute("aria-label", `${me.name} (you)`);
-    tooltip(mine, `${me.name} (you)`);
+    tooltip(mine, offers ? "You: reserve an area" : `${me.name} (you)`);
     if (mine instanceof HTMLButtonElement) {
       mine.type = "button";
       mine.dataset.tab = "me";
@@ -368,7 +378,7 @@ export class Follow {
       n.textContent = `+${more.length}`;
       n.dataset.tab = "more";
       n.setAttribute("aria-haspopup", "menu");
-      n.setAttribute("aria-label", `${more.length} more`);
+      n.setAttribute("aria-label", `${more.length} more ${more.length === 1 ? "person" : "people"} here`);
       n.addEventListener("click", () => {
         const b = n.getBoundingClientRect();
         this.menu.open({
