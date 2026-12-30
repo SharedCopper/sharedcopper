@@ -6,6 +6,8 @@ Status (2026-12-28): **M12 d is being built.** Branch `t3/sharedcopper-build-out
 
 Cameron, 2026-12-28: "can we start a new one to push forward and not be settled until we've implemented all the things we want to implement". So this work goes on, one increment after another, until nothing in the scope is unbuilt. The scope is [parity.md](parity.md)'s ("Roadmap after M9", the P track, and the B track), whose decisions already approve every parity item (M10 to M18, P2, P5, P6). Items marked **needs yes** there aren't approved.
 
+**Added by Cameron, 2026-12-30: keys for the side bars' controls** ([keyboard-shortcuts.md](keyboard-shortcuts.md)). One key toggles or cycles each switch and choice, the key is shown faintly on the control, a key press highlights what it changed, and keys can be changed. Approved; build it when its turn comes. It takes the place of "customizable shortcuts" in item 9d4.
+
 This file says what is left, in what order, and what the code showed. The details of an item stay in its own plan.
 
 ## Decisions (don't re-ask)
