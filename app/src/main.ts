@@ -54,6 +54,7 @@ import { setFeedbackPage, type Box, type FeedbackSurface } from "./feedback/hook
 import { editorFeedbackButton } from "./feedback/button";
 import type { FeedbackPick } from "./feedback-types";
 import type { CollabSession } from "./collab/session";
+import { Areas } from "./collab/areas";
 import { Follow } from "./collab/follow";
 import { loadMe } from "./pages/menu";
 import { fitToolbar } from "./toolbar-fit";
@@ -1052,6 +1053,18 @@ async function showProject(info: ProjectInfo, user: string, board: BoardSide | n
     sheet: () => ({ sheet: pane.current?.path }),
     showSheet: (path) => pane.showSheet(path, { remember: false }),
   });
+  const { tools } = project;
+  areas.add({
+    id: "sch",
+    session,
+    host: $("sch-canvas"),
+    overlay: project.overlay,
+    view: pane.view,
+    selected: () => tools.selection.length > 0,
+    targets: () => tools.boxes.map((box, i) => ({ ids: [tools.selection[i]], box })),
+    refresh: () => tools.refresh(),
+    sheet: () => pane.current?.path,
+  });
   if (!board) {
     // (With a board, its session's render() keeps the dot)
     const online = () => {
@@ -1115,6 +1128,18 @@ boardSelectionListeners.push((items) => {
   pane3d?.select(selected3d);
 });
 
+/** What somebody keeps to themselves on the board and the sheets. */
+const areas = new Areas({
+  me: {
+    get color() {
+      return (boardSession ?? project?.session)?.color ?? "";
+    },
+  },
+  mine: (peer) => !!peer.userId && peer.userId === signedInMe?.user?.id,
+  active: () => views.active,
+  status,
+});
+
 /** Who is here, and whose view this page follows: once a document is open. */
 let follow: Follow | null = null;
 const people = (session: CollabSession) =>
@@ -1127,6 +1152,7 @@ const people = (session: CollabSession) =>
     active: () => views.active,
     reveal: (id) => id !== "doc" && views.set(id, false),
     gone: (name) => status(`${name} left`),
+    mine: areas,
   }));
 views.onChange(() => follow?.viewChanged());
 
@@ -1154,6 +1180,16 @@ async function startBoard(projectInfo: ProjectInfo | null) {
     host: stage,
     viewport: () => api.view.viewport(),
     setViewport: (vp) => api.view.showViewport(vp),
+  });
+  areas.add({
+    id: "board",
+    session: api.session,
+    host: stage,
+    overlay: api.overlay,
+    view: api.view,
+    selected: () => api.tool.selection.length > 0,
+    targets: async () => (await api.tool.targets()).map((i) => ({ ids: i.parent ? [i.kiid, i.parent] : [i.kiid], box: i.bbox })),
+    refresh: () => api.tool.refresh(),
   });
   $("presence-pill").hidden = false;
   api.session.onChange(() => {
@@ -1338,6 +1374,9 @@ function openDocMenu() {
           : []),
       ],
       [
+        ...areas.menu(),
+      ],
+      [
         ...(shareDialog ? [{ id: "share", label: "Share & access…" }] : []),
         ...(repoInfo?.projects.length ? [{ id: "project-files", label: "Project Files" }] : []),
         ...(repoInfo ? [{ id: "repo-settings", label: "Repository settings" }] : []),
@@ -1355,6 +1394,7 @@ function openDocMenu() {
     onChoose: (id) => {
       done();
       if (id === "board-setup") void boardSetup?.show();
+      else if (id.startsWith("area:")) void areas.choose(id);
       else if (id === "page-settings") void pageSettings?.open();
       else if (id === "find") boardFind?.show();
       else if (id === "net-inspector") void netInspector?.show();

@@ -240,6 +240,9 @@ export function exclusiveBoth<T>(a: CollabSession, b: CollabSession, fn: () => P
   return acrossDocuments(() => a.exclusive(() => b.exclusive(fn)));
 }
 
+/** See CollabSession.guard. */
+export type Held = (ops: CapturedOp[] | null) => string | null;
+
 export class CollabSession {
   readonly clientId = uid();
   readonly doc: string;
@@ -284,6 +287,13 @@ export class CollabSession {
   /** This page may only watch (the repo's viewer, or signed out on a public repo): the server refuses its edits.
    *  It changes while connected (a role changed). */
   readOnly = false;
+  /**
+   * What others keep to themselves (areas.ts), asked before each change to the document. Its answer, null when they keep
+   * nothing, says once the change is made (its ops; null: a drag that begins) why it can't stand, or null.
+   */
+  guard: ((at?: { x: number; y: number }) => Promise<Held | null>) | null = null;
+  /** The same for the drag in progress, unless its beginning was asked about. */
+  private dragHeld: Held | null = null;
   /** The server build this page started with. */
   private revision: string | null = null;
   peers = new Map<string, RemotePeer>();
@@ -741,10 +751,27 @@ export class CollabSession {
     return r.ops;
   }
 
-  /** Run a core edit that returns captured ops, and commit them (its result as the core gave it). @a opts.refill: see refill(). */
-  edit<R extends EditResult>(fn: () => Promise<R>, opts: { refill?: string[] | false } = {}): Promise<R> {
+  /** Take back what somebody keeps to themselves: @a r, refused then. */
+  private async heed<R extends EditResult>(held: Held | null | undefined, r: R): Promise<R> {
+    const why = r.ok && r.ops.length ? held?.(r.ops) : null;
+    if (!why) return r;
+    const undone = await this.takeBack(r.ops);
+    return { ...r, ok: false, ops: [], error: undone.ok ? why : `${why} The change could not be taken back. Reload the page.` };
+  }
+
+  /** Make an edit that the guard refused after all, on the document as it is now. */
+  anyway(ops: CapturedOp[]) {
+    return this.edit(() => this.madeAgain(ops), { refill: false });
+  }
+
+  /**
+   * Run a core edit that returns captured ops, and commit them (its result as the core gave it). @a opts.refill: see
+   * refill(). @a opts.at: it changes what is selected, or else what is at this point (for the guard).
+   */
+  edit<R extends EditResult>(fn: () => Promise<R>, opts: { refill?: string[] | false; at?: { x: number; y: number } } = {}): Promise<R> {
     return this.run(async () => {
-      const r = await fn();
+      const held = await this.guard?.(opts.at);
+      const r = await this.heed(held, await fn());
       if (r.ok) r.ops = await this.refill(r.ops, opts.refill);
       if (r.ok) this.commitLocal(r.ops, "edit", r.source);
       else this.note(`edit refused: ${r.error}`);
@@ -755,10 +782,21 @@ export class CollabSession {
     });
   }
 
-  /** A drag holds back server ops (applied when it ends) so the dragged items stay put. */
-  beginDrag(fn: () => Promise<{ ok: boolean; error?: string }>) {
+  /**
+   * A drag holds back server ops (applied when it ends) so the dragged items stay put. @a letGo: ends it in the core, for
+   * a drag of what somebody keeps to themselves (it doesn't begin then; without this it's taken back when it ends).
+   */
+  beginDrag(fn: () => Promise<{ ok: boolean; error?: string }>, letGo?: () => Promise<unknown>) {
     return this.run(async () => {
-      const r = await fn();
+      let r = await fn();
+      // (Asked now: the beginning may select what is under the pointer)
+      const held = r.ok ? await this.guard?.() : null;
+      this.dragHeld = letGo ? null : (held ?? null);
+      const why = letGo ? held?.(null) : null;
+      if (why) {
+        await letGo!();
+        r = { ok: false, error: why };
+      }
       if (r.ok) this.dragging = true;
       else this.note(`drag refused: ${r.error}`);
       return r;
@@ -767,9 +805,11 @@ export class CollabSession {
 
   endDrag(fn: () => Promise<EditResult | Record<string, never>>, origin: "edit" | "retract" = "edit") {
     return this.run(async () => {
-      const r = await fn();
+      let r = await fn();
       // (KiCad asks something first: the move goes on)
       if ("question" in r && r.question) return r;
+      if ("ops" in r) r = await this.heed(this.dragHeld, r as EditResult);
+      this.dragHeld = null;
       this.dragging = false;
       if ("ops" in r && r.ok && origin === "edit") r.ops = await this.refill(r.ops);
       if ("ops" in r && r.ok) this.commitLocal(r.ops, origin);

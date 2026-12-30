@@ -85,6 +85,8 @@ export interface PresenceState {
   drag?: { kiids: string[]; bbox: [number, number, number, number]; dx: number; dy: number } | null;
   /** A zone outline being drawn: corners so far plus the leader to the pointer, nm. */
   polygon?: { layerName: string; points: [number, number][]; leader: [number, number][] } | null;
+  /** The area they keep to themselves (areas.ts): a box [x, y, w, h] in nm; a schematic's is on one sheet (KIID path). */
+  area?: { sheet?: string; box: [number, number, number, number] } | null;
   /** A graphic shape being drawn (pcbnew's drawing tools): its outline as polylines, nm. */
   shape?: { layerName: string; lines: [number, number][][] } | null;
   /** A route or router drag in progress: the router's preview (heads and shoved items), nm. */

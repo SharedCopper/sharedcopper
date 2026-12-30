@@ -264,6 +264,42 @@ button.peer-avatar[aria-pressed="true"] {
   }
 }
 
+/* Reserving an area (collab/areas.ts): the drag that draws it, and the question before a change in somebody's */
+.area-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.area-question {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  z-index: 31;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100% - 16px);
+  padding: 6px 6px 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+
+.area-question button {
+  flex: none;
+}
+
+/* (In sight however far the dialog is scrolled) */
+dialog > .area-question {
+  position: fixed;
+}
+
 /* Following somebody (collab/follow.ts): their color around the canvases, and who it is */
 .follow-frame {
   position: absolute;

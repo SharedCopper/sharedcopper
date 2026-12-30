@@ -19,6 +19,21 @@ where it is.
 - In 3D, everyone keeps their own view.
 - When more people are here than fit, click the number after the circles to choose from the others.
 
+## Reserve an area
+
+Working on a part of the board, or of a sheet, that nobody else should touch for now? Click your own circle, choose
+**Reserve an Area**, and drag across it. Or select what you're working on and choose **Reserve Around Selection**.
+Everyone sees the area in your color, with your name on it.
+
+It's a request, not a lock. When someone moves, changes, or deletes something in your area, SharedCopper tells them whose
+area it is and leaves everything as it was. They can still click **Edit Anyway**, which lets them into that area until you
+release it or reserve another. New items can be added there without asking.
+
+- To end it, click your circle again and choose **Release My Area**. It also ends when you close the tab.
+- You can have one area on the board, and one in the schematic.
+- While someone is moving something, others can't pick it up either, wherever it is, unless they click **Edit Anyway**.
+- Refilling zones and other commands for the whole board or project don't stop at an area.
+
 ## Work without a connection
 
 If the connection drops, keep working. Your edits wait in the browser, and are saved as soon as you're back online.

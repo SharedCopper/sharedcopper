@@ -478,7 +478,7 @@ Pin and gate swaps belong to the router's thread.
 
 - [x] a. Follow mode (`app/src/collab/follow.ts`, `app/test/follow.mjs`, gate step `follow`), in every editor
 - [x] b. Offline: edits made offline survive a closed or crashed tab (`app/src/collab/unsent.ts`, `app/test/offline.mjs`, gate step `offline`), and an edit that others got in the way of is made again on the document as it is (`collabRedo()` in the core)
-- [ ] c. Soft locks: a region or a selection that somebody works on
+- [x] c. Soft locks: an area that somebody reserves, and whatever somebody is moving (`app/src/collab/areas.ts`, `app/test/areas.mjs`, gate step `areas`)
 - [ ] Guide (`docs/guide/together.md`, begun), Gemini review, the gate, merge
 
 ### Decisions
@@ -489,6 +489,9 @@ Pin and gate swaps belong to the router's thread.
 - **Two people who follow each other stand still.** Otherwise each view would grow to hold the other's, without end.
 - In the 3D view nobody is followed: the follower is told, and keeps the board.
 - **What waits is sent without asking**, on top of what others did, as this page's own edits: undo takes them back. The home page lists documents with waiting edits, as nobody else can see that they exist.
+- **A reserved area asks, it doesn't lock.** A change in it is taken back with one button to make it after all (Edit Anyway), so nobody has to wait for somebody who left a tab open. The server doesn't check areas: they are presence, and end with the page.
+- **An item is in an area when its middle is.** Only changes to what is selected (or under the pointer) are asked about, not new items, nor commands for the whole document.
+- **A move doesn't begin** on what somebody keeps; other drags (a track with the router, a corner) spring back when they end, with the same button.
 - **Opening a document offline isn't part of this.** It needs the app and the document kept in the browser (a service worker). A tab that is open goes on working.
 
 ## Findings

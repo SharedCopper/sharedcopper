@@ -78,7 +78,7 @@ try {
 
   if (runs("W1")) {
     const people = (p) => ev(p, () => [...document.querySelectorAll("#peers-avatars > *")].map((e) => `${e.tagName} ${e.getAttribute("aria-label")}`));
-    const both = await until(async () => (await people(alice)).join() === "SPAN Alice (you),BUTTON Follow Bob", 8000);
+    const both = await until(async () => (await people(alice)).join() === "BUTTON Alice (you),BUTTON Follow Bob", 8000);
     await face(alice, "Bob").hover();
     const tip = await until(() => ev(alice, () => [...document.querySelectorAll(".tooltip:not([hidden])")].some((t) => t.textContent === "Follow Bob")), 3000);
     // Bob's pointer moving about doesn't take the button away from under Alice's
@@ -282,7 +282,7 @@ try {
     const others = [];
     for (const name of ["Hal", "Ian", "Jo"]) others.push(await open(name));
     const more = phone.page.locator("#peers-avatars .peers-more");
-    await until(async () => (await more.count()) && (await phone.page.locator("#peers-avatars button").count()) === 3, 10000);
+    await until(async () => (await more.count()) && (await phone.page.locator("#peers-avatars button").count()) === 4, 10000);
     const count = await more.textContent();
     await more.tap();
     const names = await phone.page.locator(".popup-menu [role=menuitem]").allTextContents();

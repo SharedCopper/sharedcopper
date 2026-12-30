@@ -868,6 +868,7 @@ export async function openProject(opts: {
   const api = {
     pane,
     project,
+    overlay,
     /** The schematic's collaboration session (sch:<project id>). */
     session,
     /** Every sheet file as this page's core saves it now. */

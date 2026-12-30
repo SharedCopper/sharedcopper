@@ -1203,7 +1203,7 @@ export class SelectMoveTool implements ToolHandler {
         const begun = await this.core.request("sharedcopper.edit.v1.DragBegin", { kiids, aim: { x: start.x, y: start.y, ...how } });
         if (begun.bbox) d.box = begun.bbox;
         return begun;
-      });
+      }, () => this.core.request("sharedcopper.edit.v1.DragCancel", {}));
       if (r.ok) {
         this.dragTo(d);
         return true;
@@ -1259,6 +1259,12 @@ export class SelectMoveTool implements ToolHandler {
       })
       .then((r) => r.ok);
     this.rdrag = { began, moves, hover };
+  }
+
+  /** What is selected, once its boxes are known. */
+  async targets(): Promise<ItemInfo[]> {
+    await this.published;
+    return this.selectedItems;
   }
 
   /** Mirror the core's selection: presence (boxes for collaborators) and the page's panels. */

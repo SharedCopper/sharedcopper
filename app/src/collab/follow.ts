@@ -6,7 +6,7 @@
 // schematic, so a person is known by their page (`tab`), not by a session's client.
 
 import { icon } from "../icons";
-import { PopupMenu } from "./menu";
+import { PopupMenu, type MenuEntry } from "./menu";
 import { attachTooltip } from "../tooltip";
 import type { Viewport } from "../view";
 import type { PresenceState } from "./protocol";
@@ -39,6 +39,8 @@ export interface FollowDeps {
   reveal(id: FollowPlace["id"]): void;
   /** They left the page. */
   gone(name: string): void;
+  /** What a click on this user's own circle offers (areas.ts). */
+  mine?: { menu(): MenuEntry[]; choose(id: string): unknown };
 }
 
 /** Somebody else's page. */
@@ -301,7 +303,8 @@ export class Follow {
   private draw(others: Person[]) {
     const followable = (p: Person) => Object.keys(p.seen).length > 0 || p.on === "3d";
     const room = this.narrow.matches ? SHOWN_NARROW : SHOWN;
-    const key = JSON.stringify([room, this.tab_, others.map((p) => [p.tab, p.name, p.color, followable(p), p.follows === this.tab])]);
+    const offers = !!this.d.mine?.menu().length;
+    const key = JSON.stringify([room, offers, this.tab_, others.map((p) => [p.tab, p.name, p.color, followable(p), p.follows === this.tab])]);
     if (key === this.drawnPeople) return;
     this.drawnPeople = key;
     const { avatars, list, me } = this.d;
@@ -316,10 +319,24 @@ export class Follow {
       a.textContent = (name.trim()[0] || "?").toUpperCase();
       return a;
     };
-    const mine = avatar("span", me.name, me.color);
-    mine.setAttribute("role", "img");
+    const mine = avatar(offers ? "button" : "span", me.name, me.color);
     mine.setAttribute("aria-label", `${me.name} (you)`);
     tooltip(mine, `${me.name} (you)`);
+    if (mine instanceof HTMLButtonElement) {
+      mine.type = "button";
+      mine.dataset.tab = "me";
+      mine.setAttribute("aria-haspopup", "menu");
+      mine.addEventListener("click", () => {
+        const b = mine.getBoundingClientRect();
+        this.menu.open({
+          at: { x: b.left, y: b.bottom + 4 },
+          label: `${me.name} (you)`,
+          returnFocus: mine,
+          items: this.d.mine!.menu(),
+          onChoose: (id) => void this.d.mine!.choose(id),
+        });
+      });
+    } else mine.setAttribute("role", "img");
     const shown = others.slice(0, room);
     // (The one followed stays in sight)
     const followed = others.find((p) => p.tab === this.tab_);

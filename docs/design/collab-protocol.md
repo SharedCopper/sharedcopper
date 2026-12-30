@@ -194,6 +194,11 @@ dashed box where the items will land (the items themselves move only on commit).
 shoved, which the others draw in the sender's colour until the route is committed. Joiners get the
 current presence in `welcome`.
 
+Someone's reserved area (`area: {sheet?, box} | null`) is presence too, so it lasts as long as their
+page. Only the pages act on it (`app/src/collab/areas.ts`, `CollabSession.guard`): a change to what
+is selected in it, or to what someone is dragging, is taken back with its inverse ops before it is
+committed, and made again if the user says so. The server applies any edit it is sent.
+
 ## Interactive tools (M4)
 
 Routing and router drags run in the sender's core like a drag: the client holds incoming server

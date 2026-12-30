@@ -511,7 +511,7 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
         for (const m of r.messages ?? []) this.events.onMessage?.(m);
         if (!r.ok && begin && r.error) this.events.onMessage?.(r.error);
         return { ok: r.ok, error: r.error };
-      })
+      }, what === "place" ? undefined : () => this.core.request("sharedcopper.schedit.v1.MoveCancel", {}))
       .then((r) => {
         resolveBegan(r.ok);
         if (this.moving?.began !== began) return;
@@ -956,7 +956,7 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
       this.publish(r);
       if (!r.ok && r.error) this.events.onMessage?.(r.error);
       return r;
-    });
+    }, { at: this.pointer });
   }
 
   // ---- Internals
