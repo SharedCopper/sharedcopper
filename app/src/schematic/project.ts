@@ -58,7 +58,7 @@ import { OutlinesDialog } from "../collab/outlines-dialog";
 import { LibraryTablesDialog } from "../collab/library-tables-dialog";
 import { PageLibraries, type LibraryPages } from "../libraries";
 import type { ProjectFiles } from "../account-types";
-import { isDrawingSheet, isLibraryFile, isModelFile, isSimulationFile } from "../project-files";
+import { isDrawingSheet, isLibraryFile, isModelFile, isSimulationFile, isWorkbook } from "../project-files";
 import { offerPlaced, openedFrom } from "../placed";
 import { SymbolChooser, SymbolLibrary } from "./symbol-chooser";
 import { symbolsPlaced } from "./symbols-placed";
@@ -134,12 +134,16 @@ export async function openProject(opts: {
   status(text: string): void;
   /** Run the plugins that check schematics. */
   checks(): Promise<unknown>;
+  /** What the plugins do with one selected symbol. */
+  symbolActions: InspectorActions["plugins"];
   /** The project is gone: the page's notice ("This project was deleted"). */
   deleted(text: string): void;
   describe(text: string): void;
   onRenderer(info: RendererInfo): void;
   /** An import changed the project's own 3D models. */
   onModelFiles?(): void;
+  /** Simulation models or simulations of the project's have changed. */
+  onSimulationFiles?(): void;
   /** The canvas moved, or another sheet is shown. */
   onViewChange?(): void;
   /** The project's drawing sheets (null: this page is outside a repo). */
@@ -158,7 +162,7 @@ export async function openProject(opts: {
   // something needs them), the sheets as
   // the schematic document holds them now (the welcome), the rest as uploaded
   opts.status(`Loading schematic for ${project.name}…`);
-  const wanted = project.files.filter((f) => f.kind !== "board" && f.kind !== "schematic" && f.kind !== "model" && f.kind !== "simulation");
+  const wanted = project.files.filter((f) => f.kind !== "board" && f.kind !== "schematic" && f.kind !== "model" && f.kind !== "simulation" && !isWorkbook(f.path));
   const files: Record<string, ArrayBuffer> = {};
   await Promise.all(
     wanted.map(async (f) => {
@@ -183,15 +187,16 @@ export async function openProject(opts: {
   const libraries = PageLibraries.of(client);
   let modelImport = 0;
   const libraryFiles = (change: { import: number; files: string[]; by: string }) => {
-    const simulation = (f: string) => isSimulationFile(f) || project.files.some((p) => p.path === f && p.kind === "simulation");
+    const simulation = (f: string) => isSimulationFile(f) || isWorkbook(f) || project.files.some((p) => p.path === f && p.kind === "simulation");
     const parts = change.files.filter((f) => !isModelFile(f) && !simulation(f));
     if (!parts.every(isLibraryFile)) return null;
     const who = change.by || "Someone";
     if (parts.length < change.files.length && change.import > modelImport) {
       modelImport = change.import;
-      const only3d = !change.files.some(simulation);
+      const what = !change.files.some(simulation) ? "3D models" : change.files.every(isWorkbook) ? "simulations" : change.files.every(simulation) ? "simulation models" : "3D and simulation models";
       if (change.files.some(isModelFile)) opts.onModelFiles?.();
-      if (!parts.length) opts.status(`${who} updated the project's ${only3d ? "3D models" : change.files.every(simulation) ? "simulation models" : "3D and simulation models"}`);
+      if (change.files.some(simulation)) opts.onSimulationFiles?.();
+      if (!parts.length) opts.status(`${who} updated the project's ${what}`);
     }
     if (!parts.length) return Promise.resolve();
     return libraries.projectFilesChanged(project.id, { ...change, files: parts }).then(() => opts.status(`${who} updated the project's ${parts.every(isDrawingSheet) ? "drawing sheets" : "libraries"}`));
@@ -373,6 +378,7 @@ export async function openProject(opts: {
   if (shown.hiddenPins || shown.hiddenFields) void client.request("sharedcopper.viewer.v1.Configure", { surface: "sch", ...shown });
   const viewMenu = new PopupMenu(document.body);
   const selectionRuns: InspectorActions = {
+    plugins: opts.symbolActions,
     swap: (kind) => tools.swap(kind),
     toggleAttribute: (name) => tools.toggleAttribute(name),
     align: (command) => tools.command(command, null),

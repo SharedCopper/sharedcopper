@@ -287,6 +287,9 @@ Select items on the canvas and use the controls in the **Selection** group of th
   group; with one symbol selected, use the same switches in its properties (labeled **Exclude From …**). Each toggle is
   one undoable edit.
 
+- **Simulation model**: with one symbol selected, **Simulation Model…** in its properties sets what the part is in the
+  [simulator](simulator.md).
+
 ## Design Variants
 
 Click **Design Variants** in the schematic toolbar to manage KiCad 10 design variants:

@@ -1033,6 +1033,17 @@ const designs: Designs = {
     return info.settings.agentReview === "review" || info.agentReviewInherited.length > 0;
   },
   modelFile: async (file) => (feedbackProject ? (await import("./plugins/model-files")).modelFile(feedbackProject.id, file) : null),
+  modelFiles: async () => (feedbackProject ? (await import("./plugins/model-files")).modelFiles(feedbackProject.id) : []),
+  addModelFile: async (name, data) => {
+    if (!feedbackProject) throw new Error("This page has no project to add a file to");
+    await (await import("./plugins/model-files")).addModelFile(feedbackProject.id, name, data);
+  },
+  saveWorkbook: async (name, text, was) => {
+    if (!feedbackProject) throw new Error("This page has no project to save it in");
+    const to = name || `${feedbackProject.name}.wbk`;
+    await (await import("./plugins/model-files")).saveWorkbook(feedbackProject.id, to, text, was);
+    return to;
+  },
   on3d: (paint) => {
     sheets3d = paint;
     pane3d?.sheetsChanged();
@@ -1117,9 +1128,11 @@ async function showProject(info: ProjectInfo, user: string, board: BoardSide | n
     history: historyDock,
     status,
     checks: () => plugins.check("schematic"),
+    symbolActions: () => plugins.forSymbol(),
     deleted: deletedNotice,
     describe: (text) => ($("pick").textContent = text),
     onModelFiles: () => pane3d?.filesChanged(),
+    onSimulationFiles: () => plugins.simulationsChanged(),
     onViewChange: () => follow?.viewChanged(),
     projectSheets,
     openSheet: params.get("sheet"),

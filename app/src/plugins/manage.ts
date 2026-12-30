@@ -20,8 +20,8 @@ export function mayDo(permissions: Permission[]): string[] {
   const to = hosts(permissions);
   return [
     ...(has("design:write") ? ["Read and change the project you run it in"] : has("design:read") ? ["Read the project you run it in"] : []),
-    ...(to.length ? [`Send data to ${both.format(to)}, and get data from there`] : []),
-    ...(has("files") ? ["Open files that you choose, and save files"] : []),
+    ...(to.length ? [`Send data to ${both.format(to)}, and receive data from there`] : []),
+    ...(has("files") ? ["Open files you choose, and download files to your computer"] : []),
     ...(has("clipboard") ? ["Copy to your clipboard"] : []),
   ];
 }
@@ -29,10 +29,10 @@ export function mayDo(permissions: Permission[]): string[] {
 /** What follows from them, in a sentence each. */
 function meaning({ manifest: { permissions } }: Listed): string[] {
   const to = hosts(permissions);
-  const reads = permissions.includes("design:read") || permissions.includes("design:write");
+  const sends = [...(permissions.includes("design:read") || permissions.includes("design:write") ? ["your design"] : []), ...(permissions.includes("files") ? ["the files you open with it"] : [])];
   return [
-    ...(reads && to.length ? [`So it can send your design to ${both.format(to)}.`] : []),
-    ...(permissions.includes("design:write") ? ["Its changes show your name and its name in the history, and you can undo them."] : []),
+    ...(sends.length && to.length ? [`This means it can send ${both.format(sends)} to ${both.format(to)}.`] : []),
+    ...(permissions.includes("design:write") ? ["Its changes to the board and schematic show your name and the plugin's in the history, and you can undo them."] : []),
   ];
 }
 
@@ -54,19 +54,19 @@ export class PluginsView {
 
   constructor(private readonly list: PluginList) {
     const picker = (folder: boolean) => {
-      const input = h("input", { type: "file", hidden: true, accept: folder ? null : ".zip", webkitdirectory: folder, "aria-label": folder ? "Choose a plugin's folder" : "Choose a plugin's zip" });
+      const input = h("input", { type: "file", hidden: true, accept: folder ? null : ".zip", webkitdirectory: folder, "aria-label": folder ? "Choose a plugin folder" : "Choose a plugin zip file" });
       input.addEventListener("change", () => {
         const files = [...(input.files ?? [])].map((file) => ({ file, path: file.webkitRelativePath || file.name }));
         input.value = "";
         if (files.length) void this.install(files);
       });
-      const text = folder ? "Choose a folder…" : "Choose a zip…";
+      const text = folder ? "Choose folder…" : "Choose zip file…";
       return [h("button", { type: "button", text, onclick: () => input.click() }), input];
     };
     const install = h(
       "section",
       { className: "plugins-install", "aria-label": "Install a plugin" },
-      h("div", {}, h("b", { text: "Install a plugin" }), h("p", { text: "Drop its zip or folder here, or choose it. It stays in this browser, for you alone." })),
+      h("div", {}, h("b", { text: "Install a plugin" }), h("p", { text: "Drop a plugin zip file or folder here, or choose one. It stays in this browser, for you only." })),
       h("div", { className: "plugins-install-buttons" }, ...picker(false), ...picker(true)),
     );
     this.el.append(this.rows, install, this.status);
@@ -115,14 +115,14 @@ export class PluginsView {
       try {
         pkg = await readPackage(await Promise.all(files.map(async ({ file, path }) => ({ path, data: new Uint8Array(await file.arrayBuffer()) }))));
       } catch (e) {
-        throw new Error(`Not installed. ${(e as Error).message}`);
+        throw new Error(`Couldn't install: ${(e as Error).message}`);
       }
       const { name, identifier } = pkg.manifest;
-      const had = this.list.all.some((p) => p.from === "own" && p.key === identifier);
+      const had = this.list.all.find((p) => p.from === "own" && p.key === identifier);
       const p = await this.list.install(pkg);
-      if (p.on) return `${name} is updated`;
+      if (p.on) return `${name} updated.`;
       this.ask(p);
-      return had ? `${name} is updated. Look at what it may do, and turn it on again` : `${name} is installed, and off until you turn it on`;
+      return had?.on ? `${name} updated, and turned off because it asks for more than before. Review that to turn it on again.` : `${name} ${had ? "updated" : "installed"}. Review what it can do to turn it on.`;
     });
   }
 
@@ -157,12 +157,12 @@ export class PluginsView {
     const can = mayDo(permissions);
     const sw = h("button", { type: "button", role: "switch", className: "plugin-switch", "aria-checked": String(p.on), "aria-label": name, "data-control": "switch" }, h("span", { "aria-hidden": "true" }));
     sw.addEventListener("click", () => {
-      if (p.on) return void this.does(async () => (await this.list.turn(p, false), `${name} is off`));
+      if (p.on) return void this.does(async () => (await this.list.turn(p, false), `${name} turned off.`));
       // (What comes with the app is checked)
       if (p.from === "ours") return void this.turnOn(p);
       this.ask(asks ? null : p);
     });
-    const note = p.stopped && !p.on ? "Turned off, because the page stopped while it ran." : p.changed ? "It was changed since you turned it on, so it's off until you do again." : "";
+    const note = p.stopped && !p.on ? "Turned off because the tab closed unexpectedly while it was running." : p.changed ? "Updated in this project since you turned it on. Review it to turn it on again." : "";
     return h(
       "li",
       { className: `plugin-row${p.on ? " is-on" : ""}`, "data-key": p.key },
@@ -170,7 +170,7 @@ export class PluginsView {
         "div",
         { className: "plugin-row-top" },
         h("span", { className: "plugin-row-icon", "aria-hidden": "true" }, icon("plugin")),
-        h("div", { className: "plugin-row-text" }, h("b", { text: name }), h("p", { text: description }), note ? h("p", { className: "plugin-row-note", text: note }) : null, asks ? null : h("p", { className: "plugin-row-may", text: can.length ? `It can: ${can.map(low).join("; ")}.` : "It can't see your designs, your files, or your account." })),
+        h("div", { className: "plugin-row-text" }, h("b", { text: name }), h("p", { text: description }), note ? h("p", { className: "plugin-row-note", text: note }) : null, asks ? null : h("p", { className: "plugin-row-may", text: can.length ? `It can: ${can.map(low).join("; ")}.` : "It can't access your designs, files, or account, or the network." })),
         sw,
       ),
       asks ? this.question(p, can) : null,
@@ -183,10 +183,10 @@ export class PluginsView {
     return h(
       "div",
       { className: "plugin-ask", role: "group", "aria-label": `Turn on ${name}?` },
-      h("p", { text: can.length ? `${name} will be able to:` : `${name} asks for nothing: it can't see your designs, your files, or your account.` }),
+      h("p", { text: can.length ? `${name} will be able to:` : `${name} asks for no permissions. It can't access your designs, files, or account, or the network.` }),
       can.length ? h("ul", {}, ...can.map((text) => h("li", { text }))) : null,
       ...meaning(p).map((text) => h("p", { text })),
-      h("p", { className: "plugin-ask-warning" }, icon("warning"), h("span", { text: `Nobody at SharedCopper has checked it. Turn it on only if you trust ${p.from === "project" ? "the people in this project" : "where you got it"}.` })),
+      h("p", { className: "plugin-ask-warning" }, icon("warning"), h("span", { text: `SharedCopper hasn't reviewed this plugin. Turn it on only if you trust ${p.from === "project" ? "it and the people who edit this project" : "where you got it"}.` })),
       h(
         "div",
         { className: "plugin-ask-buttons" },
@@ -200,7 +200,7 @@ export class PluginsView {
     this.asks = null;
     return this.does(async () => {
       await this.list.turn(p, true);
-      return `${p.manifest.name} is on`;
+      return `${p.manifest.name} turned on.`;
     });
   }
 
@@ -227,15 +227,15 @@ export class PluginsView {
       if (there?.version !== p.version)
         button(
           "offer",
-          there ? "Update it in this project…" : "Add to this project…",
-          `Everyone in this project ${there ? "gets this version offered instead" : "will be offered it"}. Each person turns it on for themselves.`,
+          there ? "Update in this project…" : "Add to this project…",
+          there ? `Update ${name} in this project for everyone? Those who use it will need to turn it on again.` : `Add ${name} to this project? Everyone in the project will see it in Plugins, and turns it on for themselves.`,
           there ? "Update" : "Add",
-          async () => (await this.list.offerToProject(p), `${name} is in this project now`),
+          async () => (await this.list.offerToProject(p), `${name} ${there ? "updated in" : "added to"} this project.`),
         );
     }
-    if (p.from === "own") button("remove", "Remove…", `Remove ${name}, and what it keeps in this browser?`, "Remove", async () => (await this.list.remove(p), `${name} is removed`));
+    if (p.from === "own") button("remove", "Remove…", `Remove ${name} and its saved data from this browser?`, "Remove", async () => (await this.list.remove(p), `${name} removed.`));
     if (p.from === "project" && project?.write)
-      button("take", "Remove from this project…", `Remove ${name} from this project for everyone?`, "Remove", async () => (await this.list.takeFromProject(p), `${name} is no longer in this project`));
+      button("take", "Remove from this project…", `Remove ${name} from this project for everyone?`, "Remove", async () => (await this.list.takeFromProject(p), `${name} removed from this project.`));
     return buttons.length ? h("div", { className: "plugin-row-actions" }, ...buttons) : null;
   }
 }

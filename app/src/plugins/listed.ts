@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// A plugin's list to pick from (view.ts, "list"): a press turns an item on or off. Its field finds items by what is in
-// their names, without the plugin hearing of it.
+// A plugin's list to pick from (view.ts, "list"): a press turns an item on or off, or (where only one is picked) picks it.
+// Its field finds items by what is in their names, without the plugin hearing of it.
 
 import type { ListView } from "../../../plugins/api/src/views";
 import { icon } from "../icons";
@@ -16,7 +16,7 @@ type Item = ListView["groups"][number]["items"][number];
 export class Listed implements Drawn<ListView> {
   private readonly find = h("input", { type: "text", autocomplete: "off", spellcheck: "false", placeholder: "Find" });
   private readonly field = h("div", { className: "pv-find" }, icon("search"), this.find);
-  private readonly box = h("div", { className: "pv-list-box", role: "listbox", "aria-multiselectable": "true" });
+  private readonly box = h("div", { className: "pv-list-box", role: "listbox" });
   private readonly nothing = h("p", { className: "pv-list-empty" });
   readonly el = h("div", { className: "pv-list" }, this.field, this.nothing, this.box);
   private v: ListView | null = null;
@@ -37,7 +37,8 @@ export class Listed implements Drawn<ListView> {
     });
     this.box.addEventListener("click", (e) => {
       const row = (e.target as Element).closest<HTMLElement>("[data-value]");
-      if (row) this.pick(row.dataset.value!);
+      if (row && (e.target as Element).closest(".pv-remove")) this.remove(row.dataset.value!);
+      else if (row) this.pick(row.dataset.value!);
     });
     this.box.addEventListener("keydown", (e) => {
       const { shown } = this;
@@ -45,6 +46,7 @@ export class Listed implements Drawn<ListView> {
       if (at < 0) return;
       const to = { ArrowDown: at + 1, ArrowUp: at - 1, PageDown: at + 10, PageUp: at - 10, Home: 0, End: shown.length - 1 }[e.key];
       if (e.key === " " || e.key === "Enter") this.pick(shown[at].dataset.value!);
+      else if (e.key === "Delete") this.remove(shown[at].dataset.value!);
       else if (to === -1 && !this.field.hidden) this.find.focus();
       else if (to !== undefined) this.focus(shown[Math.min(shown.length - 1, Math.max(0, to))]);
       else return;
@@ -66,9 +68,20 @@ export class Listed implements Drawn<ListView> {
 
   private pick(value: string) {
     const { el, item } = this.rows.get(value)!;
-    const picked = !(this.meant.get(value)?.picked ?? !!item.picked);
-    this.meant.set(value, { picked, n: this.room.input(this.v!.id, "pick", value) });
+    const picked = this.v!.one || !(this.meant.get(value)?.picked ?? !!item.picked);
+    const n = this.room.input(this.v!.id, "pick", value);
+    if (this.v!.one) {
+      for (const [other, row] of this.rows) {
+        this.meant.set(other, { picked: false, n });
+        row.el.setAttribute("aria-selected", "false");
+      }
+    }
+    this.meant.set(value, { picked, n });
     el.setAttribute("aria-selected", String(picked));
+  }
+
+  private remove(value: string) {
+    if (this.rows.get(value)!.item.removable) this.room.input(this.v!.id, "remove", value);
   }
 
   private filter() {
@@ -82,15 +95,17 @@ export class Listed implements Drawn<ListView> {
     }
     const any = this.rows.size > 0;
     this.nothing.hidden = shown.length > 0;
-    this.nothing.textContent = any ? "Nothing has this in its name" : (this.v?.empty ?? "");
+    this.nothing.textContent = any ? "No matches." : (this.v?.empty ?? "");
   }
 
   update(v: ListView) {
     const was = this.v;
     this.v = v;
     this.box.setAttribute("aria-label", v.label);
+    this.box.setAttribute("aria-multiselectable", String(!v.one));
+    this.el.classList.toggle("is-one", !!v.one);
     this.find.setAttribute("aria-label", `Find in ${v.label}`);
-    const what = (l: ListView) => JSON.stringify(l.groups.map((g) => [g.label, g.items.map((i) => [i.value, i.label, i.note])]));
+    const what = (l: ListView) => JSON.stringify(l.groups.map((g) => [g.label, g.items.map((i) => [i.value, i.label, i.note, i.removable])]));
     if (!was || what(was) !== what(v)) this.build(v);
     for (const item of v.groups.flatMap((g) => g.items)) {
       const row = this.rows.get(item.value);
@@ -124,7 +139,10 @@ export class Listed implements Drawn<ListView> {
               h("i", { className: "pv-list-key" }),
               h("span", { className: "pv-list-name", text: item.label }),
               item.note ? h("span", { className: "pv-list-note", text: item.note }) : null,
+              // (With the keyboard, Delete does it)
+              item.removable ? h("button", { type: "button", className: "pv-remove", tabindex: "-1", "aria-label": `Remove ${item.label}` }, icon("close")) : null,
             );
+            if (item.removable) el.setAttribute("aria-keyshortcuts", "Delete");
             this.rows.set(item.value, { el, item });
             return el;
           }),

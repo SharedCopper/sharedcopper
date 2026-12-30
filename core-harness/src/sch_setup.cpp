@@ -35,6 +35,7 @@
 #include <sch_sheet_path.h>
 #include <schematic.h>
 #include <schematic_settings.h>
+#include <sim/spice_settings.h>
 #include <schematic_text_var_adapter.h>
 #include <settings/json_settings.h>
 #include <settings/parameters.h>
@@ -57,6 +58,7 @@ enum class OWNER
 {
     SCHEMATIC_SETTINGS, ///< nested at "schematic" in the project file
     ERC_SETTINGS,       ///< nested at "erc"
+    NGSPICE_SETTINGS,   ///< nested at "ngspice" in the schematic's settings
     PROJECT_FILE,       ///< the project file's own parameters
     SHARED,             ///< a piece the board has too (project_pieces.h)
     SCHEMATIC_DATA,     ///< kept in the root sheet file (net chains, embedded files)
@@ -108,6 +110,8 @@ const std::vector<PIECE>& pieces()
           SHAREDCOPPER::ProjectPiecePaths( SHAREDCOPPER::TEXT_VARIABLES_KIID ) },
         { SHAREDCOPPER::EMBEDDED_FILES_KIID, "EMBEDDED_FILES", OWNER::SCHEMATIC_DATA, { "embedded_fonts", "files" } },
         { SHAREDCOPPER::SCH_PAGE_KIID, "PAGE_SETTINGS", OWNER::PAGES, { "sheets", "drawing_sheet" } },
+        { SHAREDCOPPER::SIMULATION_KIID, "SIMULATION", OWNER::NGSPICE_SETTINGS,
+          { "workbook_filename", "model_mode", "options", "fix_include_paths" } },
     };
     return all;
 }
@@ -143,6 +147,7 @@ JSON_SETTINGS& ownerOf( SCHEMATIC& aSch, OWNER aOwner )
     {
     case OWNER::SCHEMATIC_SETTINGS: return aSch.Settings();
     case OWNER::ERC_SETTINGS: return aSch.ErcSettings();
+    case OWNER::NGSPICE_SETTINGS: return *aSch.Settings().m_NgspiceSettings;
     default: return aSch.Project().GetProjectFile();
     }
 }
@@ -154,6 +159,7 @@ JSON_SETTINGS* defaultsOf( OWNER aOwner )
 {
     static SCHEMATIC_SETTINGS* sch = nullptr;
     static ERC_SETTINGS*       erc = nullptr;
+    static NGSPICE_SETTINGS*   ngspice = nullptr;
 
     switch( aOwner )
     {
@@ -174,6 +180,15 @@ JSON_SETTINGS* defaultsOf( OWNER aOwner )
         }
 
         return erc;
+
+    case OWNER::NGSPICE_SETTINGS:
+        if( !ngspice )
+        {
+            ngspice = new NGSPICE_SETTINGS( nullptr, "" );
+            ngspice->ResetToDefaults();
+        }
+
+        return ngspice;
 
     default: return nullptr;
     }
@@ -701,6 +716,34 @@ std::string check( const PIECE& aPiece, const json& aState, std::string* aInvali
                     *aInvalid = ( ptr / name / key ).to_string();
                     return std::string( "A net chain's " ) + ( key[0] == 'n' ? "net class is a name." : "colour is a CSS colour." );
                 }
+            }
+        }
+    }
+    else if( kiid == SHAREDCOPPER::SIMULATION_KIID )
+    {
+        const json workbook = aState.value( "workbook_filename", json( "" ) );
+        const json options = aState.value( "options", json::object() );
+
+        // (It lies in the project: a path from elsewhere would name a file on somebody's computer)
+        if( !workbook.is_string() || workbook.get<std::string>().find_first_of( "\\:\r\n" ) != std::string::npos
+            || workbook.get<std::string>().starts_with( "/" ) || ( "/" + workbook.get<std::string>() + "/" ).find( "/../" ) != std::string::npos )
+        {
+            *aInvalid = "/workbook_filename";
+            return "A workbook is a file in the project.";
+        }
+
+        if( !options.is_object() )
+        {
+            *aInvalid = "/options";
+            return "The simulator's options are names and values.";
+        }
+
+        for( const auto& [name, value] : options.items() )
+        {
+            if( !value.is_string() || !NGSPICE_SETTINGS::NormalizeOption( name, wx( value.get<std::string>() ) ) )
+            {
+                *aInvalid = ( json::json_pointer( "/options" ) / name ).to_string();
+                return "This isn't a value for the option.";
             }
         }
     }

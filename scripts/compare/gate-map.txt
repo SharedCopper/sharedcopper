@@ -247,7 +247,8 @@ core-harness/src/plugin_*.* -> plugin-smoke plugins
 core-harness/test/plugin-smoke.mjs -> plugin-smoke
 plugins/api/proto/** -> plugin-smoke plugins
 plugins/*.* -> plugin-smoke plugins image
-core-harness/src/sch_simulation.* -> simulator-smoke plugins
+core-harness/src/sch_simulation* -> simulator-smoke plugins
+core-harness/src/sch_model_files.h -> simulator-smoke plugins sch-collab
 core-harness/spice/** -> simulator-smoke plugins image
 core-harness/test/spice-smoke.mjs -> simulator-smoke
 core-harness/test/simulation-* -> simulator-smoke

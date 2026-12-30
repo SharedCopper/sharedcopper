@@ -291,6 +291,18 @@
   overflow-wrap: anywhere;
 }
 
+.pv-text.is-code {
+  max-width: none;
+  max-height: 180px;
+  padding: 7px 9px;
+  overflow: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  font: 11.5px/1.5 ui-monospace, "Cascadia Mono", Menlo, monospace;
+  white-space: pre;
+  overflow-wrap: normal;
+}
+
 .pv-text[data-tone="note"] {
   color: var(--muted);
 }
@@ -475,6 +487,20 @@
   padding: 10px 12px;
 }
 
+.pv-bar ~ .pv-bar {
+  padding-top: 0;
+}
+
+/* The buttons that end a window stay in sight, below what is moved */
+.plugin-panel-body > .pv-stack:not(:has(> .pv-split)) > .pv-bar:last-child {
+  position: sticky;
+  bottom: -14px;
+  z-index: 1;
+  margin: 0 -14px -14px;
+  padding: 10px 14px 14px;
+  background: var(--panel);
+}
+
 .pv-bar > .pv-field {
   display: flex;
   flex-wrap: wrap;
@@ -506,6 +532,81 @@
 
 .pv-bar > .pv-button {
   align-self: center;
+}
+
+.pv-bar > .pv-button.is-small + .pv-button.is-small {
+  margin-left: -10px;
+}
+
+/* Values in a row: each with its name before it */
+.pv-bar > .pv-results {
+  display: contents;
+}
+
+.pv-bar > .pv-results > .pv-result {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 27px;
+  padding: 0 4px 0 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+}
+
+.pv-bar > .pv-results .pv-value {
+  margin-right: 0;
+}
+
+/* A slider: its name, the track, and the value */
+.pv-field.pv-slider {
+  display: grid;
+  grid-template-columns: auto minmax(90px, 1fr) 84px;
+  gap: 4px 10px;
+}
+
+.pv-slider > label {
+  overflow-wrap: normal;
+}
+
+.pv-slider .slider-track {
+  margin: 0 6px;
+}
+
+.pv-slider input,
+.pv-bar .pv-slider input {
+  width: 100%;
+}
+
+.pv-slider-mark {
+  position: absolute;
+  top: 3px;
+  width: 2px;
+  height: 11px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--muted);
+}
+
+.pv-slider .slider-thumb[aria-disabled="true"] {
+  opacity: 0.4;
+}
+
+.pv-bar > .pv-slider {
+  flex: 1 1 260px;
+}
+
+/* (In columns, a bar is one of the things beside each other) */
+.pv-columns > .pv-bar {
+  flex-wrap: nowrap;
+  gap: 6px;
+  padding: 0;
+}
+
+.pv-columns:has(> .pv-bar > .pv-slider) {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr));
+  gap: 4px 28px;
+  max-height: 34%;
+  overflow: auto;
 }
 
 .pv-progress {
@@ -551,8 +652,26 @@
   min-height: 0;
 }
 
-.pv-side > .pv-list:only-child {
-  height: 100%;
+.pv-side:has(> .pv-list) {
+  display: flex;
+  flex-direction: column;
+}
+
+.pv-side > .pv-list {
+  flex: 1 1 auto;
+}
+
+.pv-side > .pv-list ~ * {
+  flex: none;
+  margin-top: 8px;
+}
+
+.pv-side .pv-field:has(input[placeholder]) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.pv-side .pv-bar {
+  padding: 8px 0 0;
 }
 
 .pv-find {
@@ -637,6 +756,15 @@
   background-origin: border-box;
 }
 
+/* (One of them: a row that is picked says so by itself) */
+.pv-list.is-one .pv-list-key {
+  display: none;
+}
+
+.pv-list.is-one .pv-list-item[aria-selected="true"] {
+  background: var(--accent-soft);
+}
+
 .pv-list-item[aria-selected="true"] > .pv-list-name {
   font-weight: 600;
 }
@@ -650,6 +778,55 @@
   margin-left: auto;
   color: var(--muted);
   font-size: 11.5px;
+}
+
+/* Takes a row out: there where the row is pointed at, and always on a touch screen */
+.pv-remove {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--muted);
+  opacity: 0;
+}
+
+.pv-remove[hidden] {
+  display: none;
+}
+
+.pv-remove svg {
+  width: 11px;
+  height: 11px;
+}
+
+.pv-list-item:is(:hover, :focus-visible) > .pv-remove,
+.pv-result:hover > .pv-remove,
+.pv-remove:focus-visible {
+  opacity: 1;
+}
+
+.pv-remove:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+@media (hover: none) {
+  .pv-remove {
+    opacity: 1;
+  }
+}
+
+.pv-list-note + .pv-remove {
+  margin-left: 0;
+}
+
+.pv-list-name + .pv-remove {
+  margin-left: auto;
 }
 
 .pv-list-empty {
@@ -692,6 +869,31 @@
   font-variant-numeric: tabular-nums;
 }
 
+.pv-field.is-long {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.pv-field textarea {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text);
+  font: 11.5px/1.5 ui-monospace, "Cascadia Mono", Menlo, monospace;
+  resize: vertical;
+}
+
+.pv-after {
+  flex: none;
+  align-self: center;
+  min-width: 22px;
+  padding-left: 6px;
+  color: var(--muted);
+}
+
+.pv-field textarea:focus-visible,
 .pv-field input:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -1px;
@@ -799,6 +1001,18 @@
   height: 14px;
 }
 
+.pv-button.is-small {
+  padding: 5px;
+  border-color: transparent;
+  background: none;
+  color: var(--muted);
+}
+
+.pv-button.is-small:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
 .pv-button[aria-pressed="true"] {
   background: var(--accent-soft);
   color: var(--accent-strong);
@@ -815,6 +1029,11 @@
   align-items: baseline;
   gap: 12px;
   padding: 1px 0;
+}
+
+.pv-result:has(> .pv-remove:not([hidden])) {
+  grid-template-columns: minmax(0, 1fr) auto 20px;
+  align-items: center;
 }
 
 .pv-result + .pv-result {
@@ -1279,6 +1498,10 @@
   .pv-find input {
     height: 36px;
     font-size: 16px;
+  }
+
+  .pv-slider-mark {
+    top: 8px;
   }
 
   .pv-chart-remove {

@@ -53,7 +53,8 @@ const open: PluginPanel[] = [];
 let under: PluginPanel | null = null;
 
 /** Where an editor's page has its canvases; null: this page has none, or is a phone's, where one thing has the screen. */
-const roomForBoth = () => (matchMedia(PHONE).matches ? null : document.getElementById("stages"));
+const roomForBoth = () => (matchMedia(PHONE).matches ? null : stages());
+const stages = () => document.getElementById("stages");
 
 export class PluginPanel {
   readonly el: HTMLElement;
@@ -73,13 +74,27 @@ export class PluginPanel {
   private drawn = false;
   /** Shows what the person is asked; it stays until they answer. */
   private question: (() => void) | null = null;
-  private readonly fit = () => (under === this ? this.share() : this.place(this.el.getBoundingClientRect()));
+  private readonly fit = () => {
+    const room = roomForBoth();
+    if (under === this && !room) {
+      // (Too narrow for both now: it has the screen, until there is room again)
+      this.setUnder(false);
+      this.narrowed = true;
+      this.moves.under.hidden = true;
+    } else if (this.narrowed && room) {
+      this.narrowed = false;
+      if (under) this.moves.under.hidden = false;
+      else this.setUnder(true);
+    } else if (under === this) this.share();
+    else this.place(this.el.getBoundingClientRect());
+  };
+  private narrowed = false;
   /** For one that is used with the design: to be a window, or under it. */
   private readonly moves = {
-    window: h("button", { type: "button", className: "icon-btn", "aria-label": "Move to a window", hidden: true }, icon("toWindow")),
-    under: h("button", { type: "button", className: "icon-btn", "aria-label": "Move under the design", hidden: true }, icon("toUnder")),
+    window: h("button", { type: "button", className: "icon-btn", "aria-label": "Float over the design", hidden: true }, icon("toWindow")),
+    under: h("button", { type: "button", className: "icon-btn", "aria-label": "Dock under the design", hidden: true }, icon("toUnder")),
   };
-  private readonly edge = h("div", { className: "plugin-panel-edge", role: "separator", tabindex: "0", "aria-orientation": "horizontal", "aria-label": "Height" });
+  private readonly edge = h("div", { className: "plugin-panel-edge", role: "separator", tabindex: "0", "aria-orientation": "horizontal", "aria-label": "Panel height" });
 
   constructor(o: PanelOptions) {
     this.o = o;
@@ -163,8 +178,8 @@ export class PluginPanel {
   private draw(p: PanelShow) {
     this.room.seen = p.seen;
     this.title.textContent = p.title;
-    // (One that names its panel as itself is named once)
-    this.from.textContent = p.title === this.o.plugin.name ? "Plugin" : this.o.plugin.name;
+    // (Always said to be a plugin's, whatever it calls itself. One that names its panel as itself is named once)
+    this.from.textContent = p.title === this.o.plugin.name ? "Plugin" : `Plugin · ${this.o.plugin.name}`;
     this.items.update(p.items);
     if (this.drawn) return;
     this.drawn = true;
@@ -261,7 +276,7 @@ export class PluginPanel {
   private setUnder(on: boolean) {
     if (on && under && under !== this) under.setUnder(false);
     const focused = this.el.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null;
-    const both = roomForBoth();
+    const both = stages();
     under = on ? this : null;
     this.el.classList.toggle("is-under", on);
     this.el.setAttribute("role", on ? "region" : "dialog");

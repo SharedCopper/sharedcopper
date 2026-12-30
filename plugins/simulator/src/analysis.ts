@@ -73,9 +73,9 @@ export function writeNumber(v: number): string {
   return `${Number((v / scale).toPrecision(12))}${suffix}`;
 }
 
-const ANALYSIS = /^\.(tran|ac|dc|op|noise|sp|tf|pz|sens|disto|pss)\b/i;
+export const ANALYSIS = /^\.(tran|ac|dc|op|noise|sp|tf|pz|sens|disto|pss)\b/i;
 /** What of a workbook's commands says what to record, and isn't the analysis's. */
-const KICAD = /^\.(kicad|save|probe)\b/i;
+export const KICAD = /^\.(kicad|save|probe)\b/i;
 
 /** @a text, one or more commands, in the fields of @a s; false: there is no analysis in it. */
 export function parse(text: string, s: Setup): boolean {
@@ -141,8 +141,8 @@ function read(command: string, s: Setup): Kind | null {
 export function problems(s: Setup): Record<string, string> {
   const p: Record<string, string> = {};
   const above0 = (key: string, v: number | null) => {
-    if (v === null) p[key] = "Needed";
-    else if (!(v > 0)) p[key] = "Must be above 0";
+    if (v === null) p[key] = "Required";
+    else if (!(v > 0)) p[key] = "Must be greater than 0";
   };
   const { tran, ac, dc, noise } = s;
   if (s.kind === "tran") {
@@ -155,23 +155,23 @@ export function problems(s: Setup): Record<string, string> {
     if (ac.points === null || !(ac.points >= 1)) p.points = "Must be 1 or more";
     above0("from", ac.from);
     above0("to", ac.to);
-    if (!p.from && !p.to && ac.to! < ac.from!) p.to = "Must be above the first";
+    if (!p.from && !p.to && ac.to! < ac.from!) p.to = "Must be greater than From";
   }
   if (s.kind === "dc") {
     const sweep = (from: number | null, to: number | null, step: number | null, n: string) => {
-      if (from === null) p[`from${n}`] = "Needed";
-      if (to === null) p[`to${n}`] = "Needed";
-      if (!step) p[`step${n}`] = "Needed";
+      if (from === null) p[`from${n}`] = "Required";
+      if (to === null) p[`to${n}`] = "Required";
+      if (!step) p[`step${n}`] = "Required";
     };
-    if (!dc.source) p.source = "Needed";
+    if (!dc.source) p.source = "Required";
     sweep(dc.from, dc.to, dc.step, "");
     if (dc.second) sweep(dc.from2, dc.to2, dc.step2, "2");
   }
   if (s.kind === "noise") {
-    if (!noise.output) p.output = "Needed";
-    if (!noise.source) p.source = "Needed";
+    if (!noise.output) p.output = "Required";
+    if (!noise.source) p.source = "Required";
   }
-  if (s.kind === "other" && !ANALYSIS.test(s.other.trim())) p.other = "Must be an analysis, such as .tran 1u 10m";
+  if (s.kind === "other" && !ANALYSIS.test(s.other.trim())) p.other = "Must be an analysis, such as .tf V(out) V1";
   return p;
 }
 

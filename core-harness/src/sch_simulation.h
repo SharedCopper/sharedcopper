@@ -11,6 +11,8 @@
 
 #include <string>
 
+class SCHEMATIC;
+
 namespace SHAREDCOPPER
 {
 /**
@@ -25,10 +27,32 @@ namespace SHAREDCOPPER
  * "command" (the sheets' own simulation commands, a line each), "compatibility" (KiCad's setting: "user", "ngspice",
  * "pspice", "ltspice", "ltpspice", or "hspice"), "workbook" (its file in the project, or ""),
  * "nets": [{"name" (KiCad's), "node"}], "items": [{"reference", "name" (the device in the netlist), "type",
- * "pins": [{"number", "node", "current"?}]}], "problems": [{"severity", "text"}]}. "current" is what the pin's current is
- * called: "I(R1)".
+ * "pins": [{"number", "node", "position"?, "current"?}], "tuner"?: {"param", "label", "unit", "value", "command", "range"?}}],
+ * "places": [{"sheet", "at", "net" | "reference" and "pin"}], "problems": [{"severity", "text"}]}. "current" is what the
+ * pin's current is called: "I(R1)". "tuner": the value that KiCad's tuner changes, and the simulator's command to change
+ * it, which wants the new value after it ("alter @r1="); "range": where it can only be between two numbers.
  */
 std::string SchSimulationCircuit( int aSch, const std::string& aOptionsJson );
+
+/**
+ * A part's simulation model, as KiCad's Simulation Model Editor has it, with what a person has chosen there: nothing is
+ * changed, and the reply says what the symbol's fields would be. (sch_simulation_model.cpp; circuit.ts has the types.)
+ *
+ * @a aRequestJson: {"reference" | "symbol", "sheet"?, "absent"?: as above, "edit"?: {"source"?: "value" (what its value
+ * says, with no model of its own), "builtin", or "library", "type"?, "library"?, "name"?, "params"?: {name: text},
+ * "pins"?: {number: the model pin's place or null}, "inValue"?, "code"?: of a raw SPICE element, "ibis"?: {"pin"?,
+ * "model"?, "differential"?}}}.
+ *
+ * {"ok": true, "wants"} as above, or the model: what is chosen now and what else there is ("devices", "types", "names",
+ * "params", "pins", "modelPins"), its SPICE code, "compatibility", and "fields": {name: text, or null for one that goes}.
+ */
+std::string SchSimulationModel( int aSch, const std::string& aRequestJson );
+
+/// The dialect that the project's models are written in, as "compatibility" above has it.
+const char* SchSimulationCompatibility( const SCHEMATIC& aSch );
+
+/// What the simulator takes @a aText for, a number as KiCad reads it ("4.7k") or as SPICE does ("1UF"); NaN: it isn't one.
+double SimulatedNumber( const std::string& aText );
 } // namespace SHAREDCOPPER
 
 #endif

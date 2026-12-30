@@ -38,7 +38,10 @@ export interface SetupDeps {
   onMessage(text: string): void;
 }
 
-const PAGES: [SchSetupPage, string][] = [
+/** (The simulator has its settings itself) */
+type Page = Exclude<SchSetupPage, "simulation">;
+
+const PAGES: [Page, string][] = [
   ["sch-formatting", "Formatting"],
   ["annotation", "Annotation"],
   ["field-templates", "Field Name Templates"],
@@ -160,7 +163,7 @@ export class SchematicSetupPanel extends SetupPanel<SchSetupPage> {
 
   protected fill(page: SchSetupPage): HTMLElement[] {
     const board = !!this.deps.board;
-    const fill: Record<SchSetupPage, () => HTMLElement[]> = {
+    const fill: Record<Page, () => HTMLElement[]> = {
       "sch-formatting": () => this.formatting(),
       annotation: () => this.annotation(),
       "field-templates": () => this.fieldTemplates(),
@@ -177,7 +180,7 @@ export class SchematicSetupPanel extends SetupPanel<SchSetupPage> {
       "text-variables": () => this.textVariablesPage(board ? " The board uses the same variables." : ""),
       "embedded-files": () => this.embeddedPage("schematic"),
     };
-    return fill[page]();
+    return fill[page as Page]();
   }
 
   /** PANEL_TEMPLATE_FIELDNAMES' question about a name with white space around it (inline). */

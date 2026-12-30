@@ -352,6 +352,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_sch )
     emscripten::function( "schFree", &schFree );
     emscripten::function( "schPluginRequest", &schPluginRequest );
     emscripten::function( "schSimulationCircuit", &SHAREDCOPPER::SchSimulationCircuit );
+    emscripten::function( "schSimulationModel", &SHAREDCOPPER::SchSimulationModel );
     emscripten::function( "schSheets", &SHAREDCOPPER::SchSheets );
     emscripten::function( "schFindSymbols", &SHAREDCOPPER::SchFindSymbols );
     emscripten::function( "schNetSheets", &SHAREDCOPPER::SchNetSheets );

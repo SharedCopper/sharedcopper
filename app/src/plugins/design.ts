@@ -11,10 +11,12 @@ import type { CoreClient } from "../client";
 import type { Document } from "../../../plugins/api/src/layers";
 import type { CollabSession } from "../collab/session";
 import type { Picking } from "../schematic/place-picker";
-import type { Circuit, CircuitOptions } from "../../../plugins/api/src/circuit";
+import type { Circuit, CircuitOptions, ModelEdit, PartModel, PartOf } from "../../../plugins/api/src/circuit";
 import type { PluginAnswer, PluginFindings, WantedFile } from "../protocol";
+import { bool, isObject, may, object, one, orNull, text, wrong, type Check } from "./check";
 import { Refusal } from "./host";
 import type { LayerPlace, PaintSheets } from "./layers";
+import { isSimulationFile } from "../project-files";
 import { LIMITS } from "./limits";
 import { readFindings } from "./marks";
 
@@ -40,6 +42,11 @@ export interface Designs {
   on3d(paint: PaintSheets | null): void;
   /** A file of the project's, or of KiCad's own beside its symbol libraries; null: there is none. */
   modelFile(file: WantedFile): Promise<ArrayBuffer | null>;
+  /** The files of the project's that have simulation models, and one more. */
+  modelFiles(): Promise<string[]>;
+  addModelFile(name: string, data: Uint8Array<ArrayBuffer>): Promise<void>;
+  /** Save the simulator's workbook, where it still is @a was; gives its name (@a name "": it had none). */
+  saveWorkbook(name: string, text: string, was: string): Promise<string>;
   /** Hears when the canvases on screen are others. */
   onView(heard: () => void): void;
   say(text: string): void;
@@ -61,10 +68,57 @@ const CHANGED_AFTER_MS = 250;
 function readOptions(body: unknown): CircuitOptions {
   const o = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
   const { command, voltages, currents, power, events } = o;
-  if (command !== undefined && (typeof command !== "string" || command.length > 1000)) throw new Refusal("bad-request", '"command" must be a text of up to 1000 characters');
+  if (command !== undefined && (typeof command !== "string" || command.length > 1000)) throw new Refusal("bad-request", '"command" must be text of up to 1000 characters');
   for (const [key, value] of Object.entries({ voltages, currents, power, events }))
     if (value !== undefined && typeof value !== "boolean") throw new Refusal("bad-request", `"${key}" must be true or false`);
   return JSON.parse(JSON.stringify({ command, voltages, currents, power, events })) as CircuitOptions;
+}
+
+/** KiCad's dialects, by its numbers for them (NGSPICE_COMPATIBILITY_MODE). */
+const COMPATIBILITY = ["user", "ngspice", "pspice", "ltspice", "ltpspice", "hspice"] as const;
+const WORKBOOK = text(4 << 20);
+const simulation = object({ workbook: may(WORKBOOK), was: may(WORKBOOK), compatibility: may(one(...COMPATIBILITY)) });
+
+/** What a plugin changes of a project's simulations. */
+function readSimulation(body: unknown) {
+  try {
+    const read = simulation(body, "simulation") as { workbook?: string; was?: string; compatibility?: (typeof COMPATIBILITY)[number] };
+    if (read.workbook !== undefined && !isObject(JSON.parse(read.workbook))) wrong("workbook", "must be a workbook");
+    return read;
+  } catch (e) {
+    throw new Refusal("bad-request", (e as Error).message);
+  }
+}
+
+/** An object with names of a person's, and @a value for each. */
+const named =
+  <T>(value: Check<T>): Check<Record<string, T>> =>
+  (v, at) =>
+    isObject(v) && Object.keys(v).length <= 10_000 ? Object.fromEntries(Object.entries(v).map(([k, x]) => [text(200)(k, at), value(x, `${at}.${k}`)])) : wrong(at, "must be an object");
+const pin: Check<number> = (v, at) => (Number.isInteger(v) && (v as number) >= 0 ? (v as number) : wrong(at, "must be a pin's place"));
+const modelEdit = object({
+  source: may(one("value", "builtin", "library")),
+  type: may(text(100)),
+  library: may(text(1000)),
+  name: may(text(1000)),
+  params: may(named(text(10_000))),
+  pins: may(named(orNull(pin))),
+  inValue: may(bool),
+  code: may(text(100_000)),
+  ibis: may(object({ pin: may(text(200)), model: may(text(1000)), differential: may(bool) })),
+});
+const partOf = object({ reference: may(text(200)), symbol: may(text(100)), sheet: may(text(5000)) });
+
+/** What a plugin asks of a part's model. */
+function readModelEdit(body: unknown): { part: PartOf; edit: ModelEdit } {
+  try {
+    const { part, edit } = isObject(body) ? body : ({} as Record<string, unknown>);
+    const of = partOf(part, "part");
+    if (!of.reference && !of.symbol) wrong("part", "must have a reference, or a symbol");
+    return { part: of as PartOf, edit: modelEdit(edit ?? {}, "edit") };
+  } catch (e) {
+    throw new Refusal("bad-request", (e as Error).message);
+  }
 }
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -87,7 +141,7 @@ export class DesignAccess {
   private counted = 0;
   private readonly name: string;
   /** The documents that it's told about when they change. */
-  private readonly watched = new Map<CollabSession, { own: number; at: number; timer: ReturnType<typeof setTimeout> | undefined; stop(): void }>();
+  private readonly watched = new Map<CollabSession, { own: number; asking: number; at: number; timer: ReturnType<typeof setTimeout> | undefined; stop(): void }>();
   private tell: ((document: Document) => void) | null = null;
   /** The person asked for what it does now: what it finds then is shown to them. */
   private asked = false;
@@ -110,22 +164,30 @@ export class DesignAccess {
     this.watchOpen();
   }
 
+  /** Files that the schematic is simulated with have changed. */
+  filesChanged() {
+    this.tell?.("schematic");
+  }
+
   private watchOpen() {
     if (!this.tell) return;
     for (const { kind, session } of this.page.open()) {
       if (this.watched.has(session)) continue;
       // (An edit's own number, once the server has given it one, is the one it was waiting for: the sum stays)
       const version = () => session.serverSeq + session.pendingCount;
-      const w = { own: 0, at: version(), timer: undefined as ReturnType<typeof setTimeout> | undefined, stop: () => {} };
-      const stop = session.onChange(() => {
+      const w = { own: 0, asking: 0, at: version(), timer: undefined as ReturnType<typeof setTimeout> | undefined, stop: () => {} };
+      const later = () => {
         w.timer ??= setTimeout(() => {
           w.timer = undefined;
+          // (Whether an edit that is being made is its own shows when it's done)
+          if (w.asking) return later();
           const at = version() - w.own;
           if (at === w.at) return;
           w.at = at;
           this.tell?.(kind);
         }, CHANGED_AFTER_MS);
-      });
+      };
+      const stop = session.onChange(later);
       w.stop = () => {
         stop();
         clearTimeout(w.timer);
@@ -171,9 +233,56 @@ export class DesignAccess {
   }
 
   /** The schematic as a circuit for a simulator, with the model files that it names, as they are in the project now. */
-  async circuit(body: unknown): Promise<Circuit> {
-    const { session } = this.document("schematic");
+  circuit(body: unknown): Promise<Circuit> {
     const options = readOptions(body);
+    return this.withModels((absent, files) => this.page.core.request("sharedcopper.sim.v1.Circuit", { options: { ...options, absent }, files }, Object.values(files)));
+  }
+
+  /** The simulation model of a part, as it would be with another choice. */
+  model(body: unknown): Promise<PartModel> {
+    const { part, edit } = readModelEdit(body);
+    return this.withModels((absent, files) => this.page.core.request("sharedcopper.sim.v1.Model", { options: { ...part, edit, absent }, files }, Object.values(files)));
+  }
+
+  /** The project's model files. */
+  modelFiles = () => this.page.modelFiles();
+
+  /** Add one, for the person who runs the plugin. */
+  async addModelFile(name: string, data: Uint8Array | undefined) {
+    if (!/^[^\\/:*?"<>|\0-\x1f]{1,200}$/.test(name) || !isSimulationFile(name)) throw new Refusal("bad-request", `${name.slice(0, 200)} isn't a simulation model file that KiCad reads`);
+    if (!data?.length) throw new Refusal("bad-request", "The file is empty");
+    if (this.document("schematic").session.readOnly) throw new Refusal("not-allowed", "you can only view this design");
+    if (await this.page.reviewed()) throw new Refusal("not-allowed", "this project requires review for edits, which adding a file doesn't support yet. Add it in Project Files");
+    await this.page.addModelFile(name, new Uint8Array(data)).catch((e: Error) => {
+      throw new Refusal("failed", e.message);
+    });
+  }
+
+  /** Change what the project has for its simulations: the workbook, or the dialect that its models are written in. */
+  async setSimulation(body: unknown) {
+    const { workbook, was, compatibility } = readSimulation(body);
+    const { session } = this.document("schematic");
+    if (session.readOnly) throw new Refusal("not-allowed", "you can only view this design");
+    if (await this.page.reviewed()) throw new Refusal("not-allowed", "this project requires review for edits, which saving simulations doesn't support yet");
+    const { core } = this.page;
+    const { pages } = await session.exclusive(() => core.request("sharedcopper.schsetup.v1.Get", {}));
+    const name = String(pages.simulation.workbook_filename ?? "");
+    const changes: Record<string, unknown> = {};
+    if (workbook !== undefined) {
+      const to = await this.page.saveWorkbook(name, workbook, was ?? "").catch((e: Error) => {
+        throw new Refusal("failed", e.message);
+      });
+      if (to !== name) changes["/workbook_filename"] = to;
+    }
+    if (compatibility !== undefined) changes["/model_mode"] = COMPATIBILITY.indexOf(compatibility);
+    if (!Object.keys(changes).length) return;
+    const r = await session.edit(() => core.request("sharedcopper.schsetup.v1.Set", { kiid: "simulation", changes }));
+    if (!r.ok) throw new Refusal("failed", r.error ?? "Couldn't change the project's settings");
+  }
+
+  /** What @a run gives of the schematic, once the core has the model files that it wants. */
+  private async withModels<T extends { wants?: undefined }>(run: (absent: string[], files: Record<string, ArrayBuffer>) => Promise<T | { wants: WantedFile[] }>): Promise<T> {
+    const { session } = this.document("schematic");
     const absent = new Set<string>();
     let wants = [...this.models.values()];
     for (;;) {
@@ -187,7 +296,7 @@ export class DesignAccess {
           else this.models.delete(w.path);
         }),
       );
-      const r = await session.exclusive(() => this.page.core.request("sharedcopper.sim.v1.Circuit", { options: { ...options, absent: [...absent] }, files }, Object.values(files)));
+      const r = await session.exclusive(() => run([...absent], files));
       if (!r.wants) return r;
       wants = r.wants;
     }
@@ -220,7 +329,7 @@ export class DesignAccess {
   private async ask(design: OpenDesign, request: Uint8Array, signal: AbortSignal): Promise<PluginAnswer> {
     const { session } = design;
     const review = await this.review();
-    const why = session.readOnly ? "the person who runs this plugin may only view this design" : review && design.kind === "schematic" ? "edits to this project wait for review, and a schematic's can't yet" : undefined;
+    const why = session.readOnly ? "you can only view this design" : review && design.kind === "schematic" ? "this project requires review for edits, which schematics don't support yet" : undefined;
     const run = (moving: boolean) => {
       signal.throwIfAborted();
       return this.page.core.request("sharedcopper.plugin.v1.Request", {
@@ -231,14 +340,20 @@ export class DesignAccess {
     };
     this.used = true;
     const until = performance.now() + MOVING_MS;
-    let answer = await session.pluginRequest(this.name, run);
-    while (answer.moving && performance.now() < until) {
-      await pause(LOOK_AGAIN_MS);
+    const watched = this.watched.get(session);
+    if (watched) watched.asking++;
+    let answer;
+    try {
       answer = await session.pluginRequest(this.name, run);
+      while (answer.moving && performance.now() < until) {
+        await pause(LOOK_AGAIN_MS);
+        answer = await session.pluginRequest(this.name, run);
+      }
+    } finally {
+      if (watched) watched.asking--;
     }
     if (answer.open) this.open.add(session);
     else this.open.delete(session);
-    const watched = this.watched.get(session);
     if (watched && answer.ops.length) watched.own++;
     this.changed += answer.ops.length;
     if (answer.held !== undefined) {
@@ -274,9 +389,9 @@ export class DesignAccess {
         body: JSON.stringify({ via: this.name, note: messages.join("\n") || undefined, ops }),
       });
       if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `HTTP ${res.status}`);
-      this.page.say(`${this.name}'s changes are waiting for review in Proposals`);
+      this.page.say(`Changes from ${this.name} are waiting for review in Proposals`);
     } catch (e) {
-      this.page.say(`Couldn't propose ${this.name}'s changes: ${(e as Error).message}`);
+      this.page.say(`Couldn't send the changes from ${this.name} for review: ${(e as Error).message}`);
     }
   }
 

@@ -4,8 +4,7 @@
 // Files (pages/files.ts): the server's answer to POST /api/projects/<id>/files (a dry run, or the change itself) as lines
 // to read, and the files of a drop.
 
-import type { PlanConflict } from "./protocol";
-import { inDesignBlock, isLibraryFile, isModelFile } from "../project-files";
+import { inDesignBlock, isLibraryFile, isModelFile, isWorkbook } from "../project-files";
 
 /** One document's part of an answer (server/src/import.ts ImportResult), the parts shown. */
 interface DocImport {
@@ -114,7 +113,7 @@ export const addsBoard = (files: { kind: string; action: string }[]) => files.so
 
 /** Whether it changes a file open pages' cores read as they opened: not libraries or models, nor what isn't KiCad's. */
 const planSettings = (p: ImportAnswer) =>
-  p.files.some((f) => f.action !== "unchanged" && f.kind !== "other" && f.kind !== "simulation" && f.kind !== "board" && !isLibraryFile(f.path) && !isModelFile(f.path));
+  p.files.some((f) => f.action !== "unchanged" && f.kind !== "other" && f.kind !== "simulation" && f.kind !== "board" && !isLibraryFile(f.path) && !isModelFile(f.path) && !isWorkbook(f.path));
 
 /** Whether open pages reload for it. */
 export const planReloads = (p: ImportAnswer) => addsBoard(p.files) || planSettings(p);

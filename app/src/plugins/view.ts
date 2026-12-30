@@ -11,7 +11,7 @@ import { above0, bool, isObject, list, may, num, nums, object, one, orNull, text
 const MOST = { views: 2000, depth: 8, rows: 2000, cells: 20_000, points: 20_000, listed: 10_000, shapes: 2000, options: 1000 };
 
 const LABEL = text(200);
-const ID = text(200);
+const ID = text(1000);
 const UNIT = may(text(20));
 const HINT = may(text(500));
 export const TONES = ["note", "good", "warning", "error"];
@@ -66,7 +66,7 @@ class Reader {
   }
 
   private readonly kinds: Record<View["type"], (depth: number) => Shape> = {
-    text: () => ({ text: text(4000), tone: TONE }),
+    text: () => ({ text: text(4000), tone: TONE, code: may(bool) }),
     group: (depth) => ({ title: may(LABEL), items: this.items(depth) }),
     columns: (depth) => ({ items: this.items(depth) }),
     pages: (depth) => ({
@@ -89,11 +89,12 @@ class Reader {
       note: HINT,
       problem: HINT,
     }),
-    entry: () => ({ id: this.id, label: LABEL, value: text(4000), placeholder: may(LABEL), presets: may(list(LABEL, 1000)), problem: HINT }),
-    choice: () => ({ id: this.id, label: LABEL, value: ID, options: list(object({ value: ID, label: LABEL }), MOST.options), quiet: may(bool) }),
+    slider: () => ({ id: this.id, label: LABEL, value: num, from: num, to: num, log: may(bool), steps: may(list(num, 2000)), unit: UNIT, mark: may(num), disabled: may(bool) }),
+    entry: () => ({ id: this.id, label: LABEL, value: text(4000), placeholder: may(LABEL), presets: may(list(LABEL, 1000)), unit: UNIT, lines: may(above0), focus: may(bool), note: HINT, problem: HINT }),
+    choice: () => ({ id: this.id, label: LABEL, value: ID, options: list(object({ value: ID, label: LABEL }), MOST.options), quiet: may(bool), menu: may(bool) }),
     switch: () => ({ id: this.id, label: LABEL, value: bool }),
-    button: () => ({ id: this.id, label: LABEL, primary: may(bool), disabled: may(bool), icon: may(one("play", "stop", "probe")), pressed: may(bool) }),
-    results: () => ({ rows: list(object({ label: LABEL, ...shown }), 200) }),
+    button: () => ({ id: this.id, label: LABEL, primary: may(bool), disabled: may(bool), icon: may(one("play", "stop", "probe", "tune", "symbol", "measure", "plus", "close")), small: may(bool), pressed: may(bool) }),
+    results: () => ({ id: may(this.id), rows: list(object({ label: LABEL, ...shown, removes: may(ID) }), 200) }),
     table: () => ({
       label: LABEL,
       id: may(this.id),
@@ -111,14 +112,15 @@ class Reader {
       id: this.id,
       label: LABEL,
       x: object({ ...axes, from: may(num), to: may(num) }),
-      charts: list(object({ y: axis, lines: list(object({ id: ID, label: LABEL, x: ID, y: ID, color: may(color), dashed: may(bool) }), 50) }), 8),
+      charts: list(object({ y: axis, lines: list(object({ id: ID, label: LABEL, x: ID, y: ID, color: may(color), dashed: may(bool), faint: may(bool) }), 50) }), 8),
       removable: may(bool),
       empty: HINT,
     }),
     list: () => ({
       id: this.id,
       label: LABEL,
-      groups: list(object({ label: may(LABEL), items: this.counted(list(object({ value: ID, label: LABEL, note: may(LABEL), picked: may(bool), color: may(color) }), MOST.listed), "listed") }), 50),
+      one: may(bool),
+      groups: list(object({ label: may(LABEL), items: this.counted(list(object({ value: ID, label: LABEL, note: may(LABEL), picked: may(bool), color: may(color), removable: may(bool) }), MOST.listed), "listed") }), 50),
       empty: HINT,
     }),
     split: (depth) => ({ side: this.items(depth), items: this.items(depth) }),

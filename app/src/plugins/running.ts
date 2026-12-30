@@ -25,7 +25,7 @@ const PANEL_MS = 200;
 const fields = (body: unknown) => (typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {});
 const wanted = (body: unknown, key: string, most: number) => {
   const v = fields(body)[key];
-  if (typeof v !== "string" || !v || v.length > most) throw new Refusal("bad-request", `"${key}" must be a text of up to ${most} characters`);
+  if (typeof v !== "string" || !v || v.length > most) throw new Refusal("bad-request", `"${key}" must be text of up to ${most} characters`);
   return v;
 };
 const free = () => null;
@@ -48,7 +48,7 @@ export class Running {
   /** The window that is there until its first panel comes. */
   private first: PluginPanel | null;
   private readonly host: Promise<PluginHost>;
-  private readonly design: DesignAccess;
+  readonly design: DesignAccess;
   private readonly layers: Layers;
   private readonly curves = new Curves();
   private readonly owner: { name: string; gone(layer: string): void };
@@ -132,7 +132,7 @@ export class Running {
         needs: free,
         run: (body, data) => {
           const { from = 0 } = fields(body);
-          if (!data || data.byteLength % 8 || data.byteOffset % 8) throw new Refusal("bad-request", "The data must be numbers of 64 bits");
+          if (!data || data.byteLength % 8 || data.byteOffset % 8) throw new Refusal("bad-request", "The data must be 64-bit floating-point numbers");
           try {
             this.curves.set(wanted(body, "name", 200), from as number, new Float64Array(data.buffer as ArrayBuffer, data.byteOffset, data.byteLength / 8));
           } catch (e) {
@@ -182,6 +182,10 @@ export class Running {
       "findings.show": { needs: read, run: (body) => this.design.found(body).then(() => void (this.elsewhere = true)) },
       "design.request": { needs: read, run: async (_, data, signal) => ({ data: await this.design.request(data, signal) }) },
       "design.circuit": { needs: read, run: async (body) => ({ body: JSON.stringify(await this.design.circuit(body)) }) },
+      "design.model": { needs: read, run: async (body) => ({ body: JSON.stringify(await this.design.model(body)) }) },
+      "design.modelFiles": { needs: read, run: async () => ({ body: JSON.stringify(await this.design.modelFiles()) }) },
+      "design.addModelFile": { needs: () => "design:write", run: (body, data) => this.design.addModelFile(wanted(body, "name", 200), data) },
+      "design.setSimulation": { needs: () => "design:write", run: (body) => this.design.setSimulation(body) },
       "pick.start": { needs: read, run: (body) => this.pick(wanted(body, "hint", 200)) },
       "pick.name": {
         needs: read,
@@ -244,7 +248,7 @@ export class Running {
         resolve(yes);
         if (!yes) this.end(`${this.plugin.manifest.name} was stopped`);
       };
-      panel.ask(`${this.plugin.manifest.name} has changed ${changed.toLocaleString()} items. Let it continue?`, (yes) => this.question?.(yes));
+      panel.ask(`${this.plugin.manifest.name} has changed ${changed.toLocaleString()} items so far. Let it continue? If you stop it, those changes stay.`, (yes) => this.question?.(yes));
     });
   }
 
@@ -288,7 +292,7 @@ export class Running {
     }
     let panel = this.panels.get(p.panel);
     if (!panel) {
-      if (this.panels.size >= LIMITS.panels) throw new Refusal("bad-request", `A plugin can have ${LIMITS.panels} panels open`);
+      if (this.panels.size >= LIMITS.panels) throw new Refusal("bad-request", `A plugin can have at most ${LIMITS.panels} panels open`);
       panel = this.first ?? this.window();
       this.first = null;
       this.panels.set(p.panel, panel);

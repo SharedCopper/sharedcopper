@@ -1,6 +1,6 @@
 # M15: the simulator
 
-Status (2026-12-30): being built, on the branch only, as step g of [M18](m18-plugins.md): it is a first-party plugin, so it can't go to `master` before the plugin sandbox does.
+Status (2026-12-30): written, reviewed, and tested on this machine (Chromium and Firefox), on the branch only, as step g of [M18](m18-plugins.md): it is a first-party plugin, so it can't go to `master` before the plugin sandbox does.
 
 ## Goal
 
@@ -21,10 +21,10 @@ Someone simulates the circuit they have open, in the browser, and sees the curve
 | g2 | The circuit from the core; projects keep their model files | Done |
 | g3 | The window: what to run, Run and Stop, signals, and plots | Done |
 | g4 | Click a wire, a pin, or a part to plot it; the operating point on the sheets | Done |
-| g5 | Tuning: a slider for a part's value, with the curves following | Next |
-| g6 | A part's simulation model: KiCad's Simulation Model Editor | |
-| g7 | KiCad's workbooks (`.wbk`), read and written; measurements and signals of one's own | |
-| g8 | The guide's page, and the review of all its text | |
+| g5 | Tuning: a slider for a part's value, with the curves following | Done |
+| g6 | A part's simulation model: KiCad's Simulation Model Editor | Done |
+| g7 | KiCad's workbooks (`.wbk`), read and written; measurements and signals of one's own | Done (2026-12-30) |
+| g8 | The guide's page, and the review of all its text | Done (2026-12-30) |
 
 ## The engine (g1)
 
@@ -59,6 +59,34 @@ Someone simulates the circuit they have open, in the browser, and sees the curve
 - **The operating point is a layer on each sheet:** each net's voltage at its longest wire, and each part's current at a pin. Where two texts would overlap, one waits until the sheet is zoomed in. It goes when the schematic changes.
 - **The simulator starts under the schematic**, not over it, since it is used together with it. It can be made a window, and what was chosen last stays.
 - The API got what this needed, for every plugin: `Schematic.pick()`, `places` in a circuit, and `below` for a panel.
+
+## Workbooks, signals of one's own, and measurements (g7)
+
+- **The project's workbook is what the window opens with**, every analysis of it, each with its own signals, measurements, and results. What the person changes stays in their browser until **Save to project**. If somebody else saves meanwhile, a window without changes follows at once, and one with changes says so and leaves the choice to the person.
+- **What a workbook has beyond that stays**: KiCad's colors, legends, cursors, formats of measurements, and tabs that aren't an analysis here (a Fourier transform). A curve that KiCad knows keeps its entry.
+- **Signals of one's own are expressions** with the names of the window (`V(out)-V(in)`) and are saved with KiCad's (`V(/out)-V(/in)`). ngspice works them out once a run ends (`let`), so all its functions are there.
+- **Measurements** are ngspice's `meas`, on the same vectors. An AC sweep's are taken of the size of a signal. They are worked out again with each run, also while a value is tuned.
+- The dialect of the model files (`model_mode`) is in the model window, where a file is chosen. A new project has KiCad's default, PSpice and LTspice.
+- The core has the project's simulator settings as a piece of Schematic Setup's data (`simulation`), so a change of them is an edit like any other, and undone like one.
+- The API got what this needed, for every plugin: `Schematic.setSimulation()`, items and results that can be taken out, Enter in a text field, a field that gets the keyboard, and `design.changed` when the project's simulation files change.
+
+## Tuning (g5)
+
+- **The curves follow the slider while it is dragged.** The circuit is kept, and each new value is one ngspice command (`alter @r1=`), so nothing is read from the sheets again. One run is under way at a time, and the next takes the latest value.
+- **The sheets' own curves stay behind, faint,** so it is clear what a turn changed.
+- **Nothing is written until Keep**, which is one edit by the person, through KiCad's API, with undo and (where the project has it) review like any other.
+- Values can be held to E12, E24, or E96. A typed value past the end of the track moves the end.
+- What can be turned is KiCad's list (`SIM_MODEL::GetTunerParam()`). The smoke test sends every part's own value and checks that no curve moves, on all the demos and KiCad's test schematics.
+- The API got what this needed: the `slider` view, `faint` lines, and `Schematic.model()` and `setModel()`.
+
+## A part's model (g6)
+
+- `schSimulationModel()` (`core-harness/src/sch_simulation_model.cpp`) does what KiCad's Simulation Model Editor does, without its window and in one step: the page says what the person has chosen by now (`ModelEdit`), and gets all there is to choose from then, the SPICE code, and the fields that would change. The plugin keeps no knowledge of models of its own.
+- **Only what somebody changed is written.** KiCad's dialog writes a part's pins and parameters anew each time it is closed with OK. Here a part that is opened and left alone keeps its fields, and where the value alone says it ("10k"), another value is written there. The smoke test checks it for every part of the demos and the tests.
+- A part of several units has its model in all of them, so all are written, on whatever sheets they are.
+- **Where to find it:** "Simulation Model…" among a selected symbol's actions (its properties and the right-click menu), and Model in the simulator, which picks a part on the sheets.
+- A model file is added there, too. It never takes the place of another file, and where edits wait for review it can't be added yet: Project Files is the place then.
+- The API got what this needed: actions for one selected symbol (`symbol` in the manifest), `Schematic.modelFiles()` and `addModelFile()`, a list that has one item picked, and text fields with a unit or several lines.
 
 ## Don't
 

@@ -14,18 +14,18 @@
 // What a plugin changes is an edit by the person who runs it, with the plugin's name beside theirs. Where the project has
 // such edits reviewed, the plugin sees its changes, and everyone else sees a proposal.
 
-import { create, createRegistry, fromBinary, toBinary, type DescMessage, type MessageInitShape, type MessageShape } from "@bufbuild/protobuf";
+import { clone, create, createRegistry, fromBinary, toBinary, type DescMessage, type MessageInitShape, type MessageShape } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { anyPack, anyUnpack, EmptySchema, type Any } from "@bufbuild/protobuf/wkt";
 import * as boardCommands from "./messages/board/board_commands_pb";
 import * as pcb from "./messages/board/board_types_pb";
 import * as editor from "./messages/common/commands/editor_commands_pb";
 import { ApiRequestSchema, ApiResponseSchema, ApiStatusCode } from "./messages/common/envelope_pb";
-import { DocumentType, type DocumentSpecifier } from "./messages/common/types/base_types_pb";
+import { DocumentSpecifierSchema, DocumentType, SheetPathSchema, type DocumentSpecifier } from "./messages/common/types/base_types_pb";
 import { KiCadObjectType as Type } from "./messages/common/types/enums_pb";
 import * as schCommands from "./messages/schematic/schematic_commands_pb";
 import * as sch from "./messages/schematic/schematic_types_pb";
-import type { Circuit, CircuitOptions } from "./circuit";
+import type { Circuit, CircuitOptions, ModelEdit, PartModel, PartOf } from "./circuit";
 import type { PickOptions, Picked } from "./picks";
 import type { At, Document, Finding, LayerContent, LayerShow } from "./layers";
 import { ask, on, Refused } from "./port";
@@ -228,6 +228,24 @@ on.set("pick.ended", () => {
   was?.onEnd?.();
 });
 
+/** @a symbol with other texts in its fields (null: without that one); a field that it doesn't have is a hidden one. With
+ *  @a variant they are that design variant's own. */
+function withFields(symbol: sch.SchematicSymbolInstance, fields: Record<string, string | null>, variant: string): sch.SchematicSymbolInstance {
+  const other = clone(sch.SchematicSymbolInstanceSchema, symbol);
+  for (const [name, text] of Object.entries(fields)) {
+    const field = name === "Value" ? other.valueField : other.userFields.find((f) => f.name === name);
+    if (field && variant) {
+      other.variants ??= create(sch.SchematicSymbolVariantsSchema);
+      let own = other.variants.variants.find((v) => v.name === variant);
+      if (!own) other.variants.variants.push((own = create(sch.SchematicSymbolVariantSchema, { name: variant, attributes: other.attributes })));
+      own.fields[name] = text ?? "";
+    } else if (text === null) other.userFields = other.userFields.filter((f) => f !== field);
+    else if (field) field.text!.text = text;
+    else other.userFields.push(create(sch.SchematicFieldSchema, { name, text: { ...other.valueField!.text!, text }, visible: false, allowAutoPlace: true }));
+  }
+  return other;
+}
+
 /** An open board or schematic. */
 export class Design {
   /** What KiCad's messages call it. */
@@ -376,6 +394,49 @@ export class Schematic extends Design {
   /** It as a circuit for a simulator: KiCad's SPICE netlist, and the model files that it includes. */
   async circuit(options: CircuitOptions = {}): Promise<Circuit> {
     return JSON.parse((await ask("design.circuit", options)).body!) as Circuit;
+  }
+
+  /** The simulation model of a part, as it would be with @a edit: nothing is changed. */
+  async model(part: PartOf, edit: ModelEdit = {}): Promise<PartModel> {
+    return JSON.parse((await ask("design.model", { part, edit })).body!) as PartModel;
+  }
+
+  /** The project's files that have simulation models, as a part names them. */
+  async modelFiles(): Promise<string[]> {
+    return JSON.parse((await ask("design.modelFiles")).body!) as string[];
+  }
+
+  /** Add a model file to the project. It takes the place of no other one. */
+  async addModelFile(name: string, data: Uint8Array) {
+    await ask("design.addModelFile", { name }, data);
+  }
+
+  /** Change what the project has for its simulations. `workbook`: KiCad's workbook (JSON), which has to be @a was still;
+   *  `compatibility`: the dialect that its models are written in. */
+  async setSimulation(change: { workbook?: string; was?: string; compatibility?: Circuit["compatibility"] }) {
+    await ask("design.setSimulation", change);
+  }
+
+  /** Give the part @a model (from model()), as one edit. */
+  async setModel(model: PartModel) {
+    const { fields, reference, symbols, variant } = model;
+    if (!fields) throw new Refused("failed", `${reference} can't have this model yet`);
+    if (!Object.keys(fields).length) return;
+    await this.edit(`Change the simulation model of ${reference}`, async () => {
+      for (const { symbol, sheet } of symbols) {
+        // (Each sheet has its own place in the header)
+        const on = this.onSheet(sheet);
+        const [item] = await on.find([symbol]);
+        if (!item || !is(item, sch.SchematicSymbolInstanceSchema)) throw new Refused("failed", `${reference} isn't on the sheets any more`);
+        await on.update([withFields(item, fields, variant)]);
+      }
+    });
+  }
+
+  /** The schematic, with what is found or changed on the sheet with that path. */
+  private onSheet(path: string): Schematic {
+    const sheetPath = create(SheetPathSchema, { path: path.split("/").filter(Boolean).map((value) => ({ value })) });
+    return new Schematic(create(DocumentSpecifierSchema, { ...this.document, identifier: { case: "sheetPath", value: sheetPath } }));
   }
 
   /** Let the person pick places on the sheets, as many as they want, until they end it, or what this returns does. */

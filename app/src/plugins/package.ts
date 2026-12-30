@@ -19,7 +19,7 @@ export interface PluginPackage {
 }
 
 const MB = 1024 * 1024;
-const TOO_LARGE = `A plugin can have ${LIMITS.packageBytes / MB} MB at most`;
+const TOO_LARGE = `A plugin can have at most ${LIMITS.packageBytes / MB} MB unpacked`;
 /** What systems leave in folders and zips. */
 const isJunk = (path: string) => path.split("/").some((s) => s.startsWith(".") || s === "__MACOSX" || s === "Thumbs.db" || s === "desktop.ini");
 
@@ -37,20 +37,20 @@ export async function readPackage(files: { path: string; data: Bytes }[]): Promi
   let all = files;
   const [zip] = files;
   if (files.length === 1 && /\.zip$/i.test(zip.path)) {
-    if (zip.data.length > LIMITS.zipBytes) throw new Error(`A plugin's zip can have ${LIMITS.zipBytes / MB} MB at most`);
+    if (zip.data.length > LIMITS.zipBytes) throw new Error(`A plugin's zip file can have at most ${LIMITS.zipBytes / MB} MB`);
     all = (await unzip(zip.data, LIMITS.packageBytes, TOO_LARGE)).map(({ name, data }) => ({ path: name, data }));
   }
   all = all.filter((f) => !isJunk(f.path));
   // (In KiCad's own packages it's in "plugins", and a zip of a folder has that folder)
   const depth = (path: string) => path.split("/").length;
   const at = all.map((f) => f.path).filter((p) => /(^|\/)plugin\.json$/.test(p)).sort((a, b) => depth(a) - depth(b))[0];
-  if (at === undefined) throw new Error("There is no plugin.json in it, so it isn't a plugin");
+  if (at === undefined) throw new Error("There is no plugin.json in the package");
   const root = at.slice(0, -"plugin.json".length);
   const own: Files = new Map(all.filter((f) => f.path.startsWith(root)).map((f) => [f.path.slice(root.length), f.data]));
   if ([...own.values()].reduce((n, d) => n + d.length, 0) > LIMITS.packageBytes) throw new Error(TOO_LARGE);
-  if (own.size > LIMITS.packageFiles) throw new Error(`A plugin can have ${LIMITS.packageFiles.toLocaleString("en-US")} files at most`);
+  if (own.size > LIMITS.packageFiles) throw new Error(`A plugin can have at most ${LIMITS.packageFiles.toLocaleString("en-US")} files`);
   const m = readManifest(new TextDecoder().decode(own.get("plugin.json")));
   if (!m.ok) throw new Error(m.error);
-  if (!own.has(m.manifest.main)) throw new Error(`plugin.json names ${m.manifest.main}, which isn't there`);
+  if (!own.has(m.manifest.main)) throw new Error(`"${m.manifest.main}", the script that plugin.json names, isn't in the package`);
   return { manifest: m.manifest, files: own, version: await versionOf(own) };
 }

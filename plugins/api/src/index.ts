@@ -20,7 +20,7 @@
 // A panel is a function that says what it holds now. It is asked again after everything a person does in it.
 
 import { ask, listen, on, send, type Message } from "./port";
-import { VERSION, type BarView, type ButtonView, type ChartView, type ChoiceView, type ColumnsView, type DrawingView, type EntryView, type GroupView, type ListView, type NumberView, type PagesView, type PanelInput, type PanelShow, type PlotView, type ProgressView, type ResultsView, type SplitView, type SwitchView, type TableView, type TextView, type Tone, type View } from "./views";
+import { VERSION, type BarView, type ButtonView, type ChartView, type ChoiceView, type ColumnsView, type DrawingView, type EntryView, type GroupView, type ListView, type NumberView, type PagesView, type PanelInput, type PanelShow, type PlotView, type ProgressView, type ResultsView, type SliderView, type SplitView, type SwitchView, type TableView, type TextView, type Tone, type View } from "./views";
 
 export * from "./views";
 
@@ -39,20 +39,25 @@ function plain(o: object) {
 }
 
 export const text = (text: string, tone?: Tone) => built("text", { text, tone } satisfies Omit<TextView, "type">);
+export const code = (text: string) => built("text", { text, code: true } satisfies Omit<TextView, "type">);
 export const group = (title: string | undefined, items: Items) => built("group", { title, items } satisfies Omit<GroupView, "type" | "items"> & { items: Items });
 export const columns = (items: Items) => built("columns", { items } satisfies Omit<ColumnsView, "type" | "items"> & { items: Items });
 export const pages = (o: With<PagesView, { items: Items; onChange(value: string): void }>) => built("pages", { ...plain(o), items: o.items }, { change: o.onChange as Handler });
 export const number = (o: With<NumberView, { onChange?(value: number | null): void }>) => built("number", plain(o), { change: o.onChange as Handler });
-export const entry = (o: With<EntryView, { onChange(value: string): void; onPick?(preset: number): void }>) => built("entry", plain(o), { change: o.onChange as Handler, pick: o.onPick as Handler });
+/** `onChange` hears of the values on the way, and `onDone` of the one that it is left at. */
+export const slider = (o: With<SliderView, { onChange(value: number): void; onDone(value: number): void }>) => built("slider", plain(o), { change: o.onChange as Handler, done: o.onDone as Handler });
+/** `onEnter`: the person pressed Enter in it. */
+export const entry = (o: With<EntryView, { onChange(value: string): void; onPick?(preset: number): void; onEnter?(value: string): void }>) =>
+  built("entry", plain(o), { change: o.onChange as Handler, pick: o.onPick as Handler, done: o.onEnter as Handler });
 export const choice = <T extends string>(o: Omit<With<ChoiceView, unknown>, "value" | "options"> & { value: T; options: { value: T; label: string }[]; onChange(value: T): void }) =>
   built("choice", plain(o), { change: o.onChange as unknown as Handler });
 export const toggle = (o: With<SwitchView, { onChange(value: boolean): void }>) => built("switch", plain(o), { change: o.onChange as Handler });
 export const button = (o: With<ButtonView, { onPress(): void }>) => built("button", plain(o), { press: o.onPress as Handler });
-export const results = (rows: ResultsView["rows"]) => built("results", { rows });
+export const results = (rows: ResultsView["rows"], onRemove?: (which: string) => void) => built("results", { rows, ...(onRemove ? { label: "results" } : {}) }, onRemove && { remove: onRemove as Handler });
 export const table = (o: With<TableView, { onPick?(row: number): void }>) => built("table", plain(o), o.onPick && { pick: o.onPick as Handler });
 export const plot = (o: Omit<PlotView, "type">) => built("plot", o);
 export const chart = (o: With<ChartView, { onRemove?(line: string): void }>) => built("chart", { id: "chart", ...plain(o), removable: !!o.onRemove }, { remove: o.onRemove as Handler });
-export const list = (o: With<ListView, { onPick(value: string): void }>) => built("list", plain(o), { pick: o.onPick as Handler });
+export const list = (o: With<ListView, { onPick(value: string): void; onRemove?(value: string): void }>) => built("list", plain(o), { pick: o.onPick as Handler, remove: o.onRemove as Handler });
 export const split = (side: Items, items: Items) => built("split", { side, items } satisfies Record<keyof Omit<SplitView, "type">, Items>);
 export const bar = (items: Items) => built("bar", { items } satisfies Record<keyof Omit<BarView, "type">, Items>);
 export const progress = (label: string, value: number | null) => built("progress", { label, value } satisfies Omit<ProgressView, "type">);
@@ -115,6 +120,21 @@ export interface App {
   save(name: string, data: Uint8Array | string): Promise<void>;
   /** Copy @a text. Needs the permission "clipboard". */
   copy(text: string): Promise<void>;
+  /** Send a request to a host that the plugin has the permission "net:<host>" for. The app sends it, without cookies, and
+   *  follows no redirect; the host has to allow it (CORS). */
+  fetch(url: string, options?: { method?: string; headers?: Record<string, string>; body?: Uint8Array | string }): Promise<Answer>;
+}
+
+/** What a host answered. */
+export interface Answer {
+  /** The HTTP status is 200 to 299. */
+  ok: boolean;
+  status: number;
+  /** By their names, in lower case. */
+  headers: Record<string, string>;
+  data: Uint8Array<ArrayBuffer>;
+  text(): string;
+  json<T>(): T;
 }
 
 interface Open {
@@ -203,6 +223,12 @@ const app: App = {
   },
   save: (name, data) => ask("file.save", { name }, typeof data === "string" ? new TextEncoder().encode(data) : data).then(() => undefined),
   copy: (text) => ask("clipboard.write", { text }).then(() => undefined),
+  async fetch(url, { method, headers, body: sent } = {}) {
+    const { body, data = new Uint8Array() } = await ask("net.fetch", { url, method, headers }, typeof sent === "string" ? new TextEncoder().encode(sent) : sent);
+    const { status, headers: got } = JSON.parse(body!) as { status: number; headers: Record<string, string> };
+    const text = () => new TextDecoder().decode(data);
+    return { ok: status >= 200 && status < 300, status, headers: got, data, text, json: () => JSON.parse(text()) };
+  },
 };
 
 /** What the plugin does for each of its actions (plugin.json, "actions"), by the action's entry point. */

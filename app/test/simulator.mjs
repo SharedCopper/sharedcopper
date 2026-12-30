@@ -9,7 +9,7 @@
 //   S5  a long run draws while it goes on, and Stop ends it; what there is stays
 //   S6  a value changed on the sheet: a quick run is done again by itself, and the zoom stays; a note changed: nothing is
 //   S7  an AC sweep: decibels and phase over a logarithmic axis, as the filter should be
-//   S8  the operating point: every value; a DC sweep, and noise
+//   S8  the operating point: every value; a DC sweep, and noise; a command that is typed, with the sheet's names
 //   S9  what can't run says why, in the sheet's names: no ground, a field left empty, a model without its file
 //   S10 a circuit with digital parts runs without its currents, and says so
 //   S11 closed and opened again: the analysis and the signals are as they were left
@@ -18,11 +18,20 @@
 //   S13 picked on the sheet: the pointer says what a click gives, a click shows it, and the next takes it back; Esc or a
 //       drawing tool ends it
 //   S14 the operating point's values are on the sheet, until they are turned off
+//   S16 values are turned: picked on the sheet or from the menu, dragged while the curves follow, typed, and stepped with
+//       the keys, and the curves are what those values give; kept, one is on the sheet, as one edit; turned off, the
+//       sheet's curves are back; on a phone, nothing is wider than the screen
+//   S17 a part's simulation model, from its properties: its value, a built-in model with its parameters and pins, and one
+//       from a file that is added there; each saved as one edit; and from the simulator, picked on the sheet
+//   S18 the model of a part on another sheet than the one on screen
+//   S19 the project's workbook: each of its analyses with its own signals; a signal of one's own; measurements; a new
+//       analysis; saved as KiCad reads it, and there for somebody else, who has the window open, at once; changed on both
+//       sides, it says so
 //   S15 it is under the sheet, as high as somebody makes it, or a window, as it was left
 // Usage: as library-editor.mjs
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { base, context, crashed, createDemo, engine, ev, finish, out, pageErrors, renderer, runs, site, sleep, step, until, watch } from "./library-harness.mjs";
+import { base, context, crashed, createDemo, engine, ev, fileOf, finish, out, pageErrors, renderer, runs, site, sleep, step, until, watch } from "./library-harness.mjs";
 
 const PANEL = ".plugin-panel";
 const native = JSON.parse(readFileSync(new URL("../../core-harness/test/simulation-expected.json", import.meta.url), "utf8"));
@@ -119,13 +128,31 @@ const sheetPlaces = (p) =>
     // (An earlier step may have gone to one part)
     project.pane.fit();
     await new Promise((resolve) => setTimeout(resolve, 300));
-    const { places } = await client.request("sharedcopper.sim.v1.Circuit", { options: {}, files: {} });
+    const ask = (absent) => client.request("sharedcopper.sim.v1.Circuit", { options: { absent }, files: {} });
+    const first = await ask([]);
+    const { places } = first.wants ? await ask(first.wants.map((w) => w.path)) : first;
     const r = document.getElementById("sch-canvas").getBoundingClientRect();
     return places.map((q) => {
       const c = project.pane.view.worldToCss(...q.at);
       return { ...q, x: r.x + c.x, y: r.y + c.y };
     });
   });
+/** Where the part @a ref is on the screen: in the middle of its pins. */
+const partAt = async (p, ref) => {
+  const pins = (await sheetPlaces(p)).filter((q) => q.reference === ref);
+  return ["x", "y"].map((k) => pins.reduce((n, q) => n + q[k], 0) / pins.length);
+};
+/** What the sheets say of a part's model: KiCad's own reading of its fields. */
+const modelOf = (p, reference) =>
+  ev(
+    p,
+    async (reference) => {
+      const ask = (absent) => window.sharedcopper.client.request("sharedcopper.sim.v1.Model", { options: { reference, absent }, files: {} });
+      const first = await ask([]);
+      return first.wants ? ask(first.wants.map((w) => w.path)) : first;
+    },
+    reference,
+  );
 const canvas = (p, nth = 0) => p.page.locator(`${PANEL} .pv-chart-canvas`).nth(nth).boundingBox();
 const cursorTable = (p) => ev(p, () => [...document.querySelectorAll(".pv-chart-between tbody tr")].map((r) => [...r.children].map((c) => c.textContent.replace(/\s/g, " "))));
 /** "4.27 ms" as a number. */
@@ -139,7 +166,7 @@ try {
     await createDemo("simulation/rectifier");
     const alice = await open("Alice");
     await simulator(alice);
-    const stop = await field(alice, "Stop at").inputValue();
+    const stop = await field(alice, "Stop time").inputValue();
     const first = { kind: await alice.page.locator(`${PANEL} .pv-bar .props-menu-btn`).first().innerText(), stop, step: await field(alice, "Step").inputValue(), picked: Object.keys(await picked(alice)) };
     await run(alice);
     const [mean, rms] = native["simulation/rectifier .tran 1u 10m"].voltages["/rect_out"];
@@ -300,7 +327,7 @@ try {
     }
 
     if (runs("S5")) {
-      await field(alice, "Stop at").fill("500 ms");
+      await field(alice, "Stop time").fill("500 ms");
       await button(alice, "Run").click();
       await until(async () => ((await curve(alice, "V(/rect_out)"))?.end ?? 0) > 0.011, 30000);
       const early = await curve(alice, "V(/rect_out)");
@@ -320,7 +347,7 @@ try {
         { grows: later.points > early.points, "not at its end": later.end < 0.5, "Stop ends it": took < 1000 && after.points === end.points, "what there is stays": (await inked(alice, 0, 1)) > 20 && progress > 0 },
         { early, later, progress, took, end },
       );
-      await field(alice, "Stop at").fill("10 ms");
+      await field(alice, "Stop time").fill("10 ms");
       await run(alice);
     }
 
@@ -358,7 +385,8 @@ try {
       const rows = await ev(alice, () => [...document.querySelectorAll(".plugin-panel .pv-result")].map((r) => r.innerText.replace(/\s+/g, " ").trim()));
       await shot(alice, "s8-op");
       await analysis(alice, "DC sweep");
-      const disabled = await button(alice, "Run").isDisabled();
+      await field(alice, "From").fill("");
+      const disabled = !!(await until(() => button(alice, "Run").isDisabled(), 3000));
       await alice.page.locator(`${PANEL} .pv-choice`, { hasText: "Source" }).locator("button").first().click();
       const v1 = alice.page.locator('.popup-menu [data-label="V1"], .segmented button:text-is("V1")').first();
       if (await v1.isVisible()) await v1.click();
@@ -377,24 +405,31 @@ try {
         await f.locator("button").first().click();
         await alice.page.locator(`.popup-menu [data-label="${option}"]`).click();
       };
-      await choose("At", "rect_out");
+      await choose("Output net", "rect_out");
       await sleep(200);
-      await choose("Input", "V1");
+      await choose("Input source", "V1");
       await sleep(200);
       await run(alice);
       const noise = await curve(alice, "onoise");
       const noiseCharts = await charts(alice);
       await shot(alice, "s8-noise");
+      await analysis(alice, "Custom command");
+      await alice.page.locator(PANEL).getByRole("textbox", { name: "Command", exact: true }).fill(".tf V(rect_out) V1");
+      await sleep(200);
+      await run(alice);
+      const single = await ev(alice, () => [...document.querySelectorAll(".plugin-panel .pv-result")].map((r) => r.innerText.replace(/\s+/g, " ").trim()));
+      await shot(alice, "s8-custom");
       step(
         "S8 operating point, DC sweep, noise",
         {
           "every value": rows.length === 13 && rows.some((r) => /^V\(signal_in\) 0 V$/.test(r)),
-          "nothing chosen, nothing run": disabled,
+          "a number missing, nothing to run": disabled,
           "the diode's knee": dc?.points === 41 && dc.most > 0.8 && dc.most < 2 && dc.least > -0.1 && dcCharts[0].y === "Voltage",
           noise: noise?.points > 20 && noise.most > 0 && noiseCharts.length === 1 && noiseCharts[0].lines.join() === "Output noise,Input noise",
+          "a transfer function": single.length === 3 && single.some((r) => /^Transfer function /.test(r)),
           "no trouble": !(await texts(alice, "error")).length,
         },
-        { rows, dc, dcCharts, noise, noiseCharts, errors: await texts(alice, "error") },
+        { rows, dc, dcCharts, noise, noiseCharts, single, errors: await texts(alice, "error") },
       );
     }
 
@@ -415,10 +450,10 @@ try {
     if (runs("S9")) {
       const project = (what, ...args) => ev(alice, ([what, args]) => window.sharedcopper.project[what](...args), [what, args]);
       await analysis(alice, "Transient");
-      await field(alice, "Stop at").fill("");
+      await field(alice, "Stop time").fill("");
       await sleep(200);
       const empty = { disabled: await button(alice, "Run").isDisabled(), note: await alice.page.locator(`${PANEL} .pv-bar .pv-note.is-problem`).allInnerTexts() };
-      await field(alice, "Stop at").fill("10 ms");
+      await field(alice, "Stop time").fill("10 ms");
       await sleep(200);
       const [{ uuid } = {}] = await project("findSymbols", ["#PWR01", "#PWR1", "#GND1", "#PWR02"]);
       if (uuid) await project("remove", [uuid]);
@@ -433,7 +468,7 @@ try {
       await run(alice);
       step(
         "S9 what can't run says why",
-        { "a field left empty": empty.disabled && empty.note.join().includes("Needed"), "no ground": /no ground/.test(none.join()), "and once it's there": !(await texts(alice, "error")).length && (await curve(alice, "V(/rect_out)"))?.points > 100 },
+        { "a field left empty": empty.disabled && empty.note.join().includes("Required"), "no ground": /no ground/.test(none.join()), "and once it's there": !(await texts(alice, "error")).length && (await curve(alice, "V(/rect_out)"))?.points > 100 },
         { empty, none, uuid, warned, there: await texts(alice, "note") },
       );
     }
@@ -507,12 +542,12 @@ try {
         );
       const there = await until(value, 3000);
       await shot(alice, "s14-sheet");
-      await button(alice, "On the sheets").click();
+      await button(alice, "Show on sheets").click();
       const off = await until(async () => !(await card.locator(":scope > *").count()) && !(await value()), 3000);
-      await button(alice, "On the sheets").click();
+      await button(alice, "Show on sheets").click();
       await until(async () => (await card.locator(":scope > *").count()) === 1);
       await card.locator('[aria-label^="Remove"]').first().click();
-      const removed = await until(async () => (await button(alice, "On the sheets").getAttribute("aria-pressed")) === "false", 3000);
+      const removed = await until(async () => (await button(alice, "Show on sheets").getAttribute("aria-pressed")) === "false", 3000);
       step("S14 the operating point on the sheet", { "a value at the net": !!there, "turned off": !!off, "removed on its card": !!removed });
       await analysis(alice, "Transient");
     }
@@ -526,14 +561,14 @@ try {
       await alice.page.mouse.move(edge.x + 300, edge.y - 77, { steps: 4 });
       await alice.page.mouse.up();
       const higher = await boxes();
-      await alice.page.locator('.plugin-panel [aria-label="Move to a window"]').click();
+      await alice.page.locator('.plugin-panel [aria-label="Float over the design"]').click();
       const free = await boxes();
       const role = await alice.page.locator(PANEL).getAttribute("role");
       await closePanel(alice);
       await until(async () => !(await alice.page.locator(PANEL).count()));
       await simulator(alice);
       const again = await boxes();
-      await alice.page.locator('.plugin-panel [aria-label="Move under the design"]').click();
+      await alice.page.locator('.plugin-panel [aria-label="Dock under the design"]').click();
       const back = await boxes();
       await shot(alice, "s15-under");
       step(
@@ -613,6 +648,380 @@ try {
     await p.page.context().close();
   }
 
+  if (runs("S16")) {
+    await createDemo("simulation/sallen_key");
+    const p = await open("Erin");
+    await simulator(p);
+    await run(p);
+    const slider = (ref) => p.page.locator(`${PANEL} .pv-slider`, { hasText: ref });
+    const thumb = (ref) => slider(ref).getByRole("slider");
+    const now = async (ref) => Number(await thumb(ref).getAttribute("aria-valuenow"));
+    /** How far the curve is from what a Sallen-Key filter with these parts gives, dB, up to 20 kHz (where the amplifier is ideal). */
+    const off = (r1, r2 = 1e3, c1 = 1e-7, c2 = 1e-7) =>
+      ev(
+        p,
+        ([r1, r2, c1, c2]) => {
+          const { all } = [...window.sharedcopper.plugins.running.values()][0].curves;
+          // (The last run may be the one behind the curves, with the sheet's values)
+          const runs = [...new Set([...all.keys()].map((k) => parseInt(k, 10)))].sort((a, b) => b - a).slice(0, 2);
+          return Math.min(
+            ...runs.map((run) => {
+              const [x, y] = [all.get(`${run}  x`), all.get(`${run} dB V(/lowpass)`)];
+              if (!x || !y || x.length !== y.length) return Infinity;
+              let most = 0;
+              for (let i = 0; i < x.length && x.values[i] < 2e4; i++) {
+                const w = 2 * Math.PI * x.values[i];
+                most = Math.max(most, Math.abs(y.values[i] + 20 * Math.log10(Math.hypot(1 - w * w * r1 * r2 * c1 * c2, w * c2 * (r1 + r2)))));
+              }
+              return most;
+            }),
+          );
+        },
+        [r1, r2, c1, c2],
+      );
+    const value = (ref) => ev(p, async (ref) => (await window.sharedcopper.client.request("sharedcopper.sim.v1.Model", { options: { reference: ref }, files: {} })).value, ref);
+    const sheets = await off(1e3);
+    await button(p, "Tune").click();
+    await p.page.waitForSelector(".pick-bar");
+    const pins = (await sheetPlaces(p)).filter((q) => q.reference === "R1");
+    const [x, y] = [(pins[0].x + pins[1].x) / 2, (pins[0].y + pins[1].y) / 2];
+    await p.page.mouse.move(x, y, { steps: 3 });
+    await sleep(400);
+    const named = await ev(p, () => document.querySelector(".pick-tip:not([hidden])")?.textContent ?? null);
+    await p.page.mouse.click(x, y);
+    await slider("R1").waitFor();
+    await p.page.keyboard.press("Escape");
+    // Dragged: the curves are the ones of the value under the finger before it is let go
+    const track = await slider("R1").locator(".slider-track").boundingBox();
+    const before = await lastRun(p);
+    await p.page.mouse.move(track.x + track.width / 2, track.y + track.height / 2);
+    await p.page.mouse.down();
+    await p.page.mouse.move(track.x + track.width * 0.8, track.y + track.height / 2, { steps: 10 });
+    const dragged = await until(async () => (await lastRun(p)) > before && (await off(await now("R1"))) < 0.2 && now("R1"), 8000);
+    const kept = await ev(p, () => new Set([...[...window.sharedcopper.plugins.running.values()][0].curves.all.keys()].map((k) => parseInt(k, 10))).size);
+    const legend = (await charts(p)).map((c) => c.lines.length);
+    await shot(p, "s16-drag");
+    await p.page.mouse.up();
+    // The keys: the next of the usual values; and typed, past the end of the track
+    await thumb("R1").press("ArrowRight");
+    const next = await now("R1");
+    const input = slider("R1").locator("input");
+    await input.fill("10k");
+    await input.press("Enter");
+    const typed = { fits: await until(async () => (await off(1e4)) < 0.2, 8000), most: await until(async () => (await thumb("R1").getAttribute("aria-valuemax")) === "20000", 3000), text: await input.inputValue() };
+    await input.fill("ten");
+    await input.press("Enter");
+    const wrong = await input.getAttribute("aria-invalid");
+    await input.press("Escape");
+    const untouched = await value("R1");
+    // Another one from the menu, and both at once
+    await p.page.locator(`${PANEL} .props-menu-btn`, { hasText: "Add a part" }).click();
+    await p.page.locator(".popup-menu [role^=menuitem]", { hasText: "C2" }).click();
+    await slider("C2").locator("input").fill("22n");
+    await slider("C2").locator("input").press("Enter");
+    const both = await until(async () => (await off(1e4, 1e3, 1e-7, 2.2e-8)) < 0.2, 8000);
+    await shot(p, "s16-two");
+    // Kept, it is on the sheet
+    await button(p, "Keep").first().click();
+    const written = await until(async () => (await value("R1")) === "10k" && "10k", 8000);
+    const after = await until(async () => (await off(1e4, 1e3, 1e-7, 2.2e-8)) < 0.2 && (await button(p, "Keep").first().isDisabled()), 8000);
+    // Turned off, the curves are the sheet's again; and an undo goes through to them
+    await button(p, "Tune").click();
+    const back = await until(async () => (await off(1e4)) < 0.2, 8000);
+    const gone = await until(async () => !(await p.page.locator(`${PANEL} .pv-slider`).count()), 3000);
+    await ev(p, () => window.sharedcopper.project.undo());
+    const undone = await until(async () => (await value("R1")) === "1k" && (await off(1e3)) < 0.2, 8000);
+    await button(p, "Tune").click();
+    const again = [await now("R1"), await now("C2")];
+    await p.page.setViewportSize({ width: 390, height: 800 });
+    await sleep(500);
+    const wide = await ev(p, () => Math.max(...[...document.querySelectorAll(".plugin-panel *")].filter((e) => e.checkVisibility()).map((e) => e.getBoundingClientRect().right)));
+    await shot(p, "s16-phone");
+    step(
+      "S16 values turned",
+      {
+        "the filter first": sheets < 0.2,
+        "its name on the sheet": /^R1\s+1 k\u03a9$/.test(named ?? ""),
+        "follows a drag": dragged > 1.4e3 && dragged < 1.7e3,
+        "the sheet's curves stay behind": kept >= 2 && legend.join() === "1,1",
+        "a key goes a step": next > dragged && [1.6e3, 1.8e3].includes(next),
+        typed: !!typed.fits && !!typed.most && typed.text.replace(/\s/g, " ") === "10 k\u03a9",
+        "what isn't a number": wrong === "true",
+        "the sheet is as it was": untouched === "1k",
+        "two at once": !!both,
+        "kept on the sheet": written === "10k" && !!after,
+        "off again": !!back && !!gone,
+        undone: !!undone,
+        "the parts are remembered": again.join() === "1000,1e-7",
+        "a phone": wide <= 391,
+        "no trouble": !(await texts(p, "error")).length,
+      },
+      { sheets, named, dragged, kept, legend, next, typed, wrong, written, again, wide, errors: await texts(p, "error"), notes: await texts(p, "warning") },
+    );
+    await p.page.context().close();
+  }
+
+  if (["S17", "S18"].some(runs)) {
+    const panel = (p) => p.page.locator(PANEL, { hasText: "Simulation model:" });
+    const saver = (p) => panel(p).getByRole("button", { name: "Save", exact: true });
+    const fieldOf = (p, label) => panel(p).locator(".pv-field", { hasText: label }).locator("input, textarea");
+    const menuOf = (p, label) => panel(p).locator(".pv-field", { has: p.page.getByText(label, { exact: true }) }).locator(".props-menu-btn");
+    const choose = async (p, label, item) => {
+      await menuOf(p, label).click();
+      await p.page.locator('.popup-menu [role^="menuitem"]').filter({ hasText: new RegExp(`^\\s*${item.replace(/[-+.]/g, "\\$&")}\\s*$`) }).first().click();
+    };
+    const from = (p, label) => panel(p).getByRole("radio", { name: label, exact: true }).click();
+    const edit = async (p, ref) => {
+      await p.page.mouse.click(...(await partAt(p, ref)));
+      await p.page.getByRole("button", { name: "Simulation Model…", exact: true }).click();
+      await panel(p).getByText("Model from").waitFor();
+    };
+    const save = async (p) => {
+      await until(async () => !(await saver(p).isDisabled()), 5000);
+      await saver(p).click();
+      return until(async () => !(await panel(p).count()), 8000);
+    };
+    const undo = (p) => ev(p, () => window.sharedcopper.project.undo());
+
+    if (runs("S17")) {
+      await createDemo("simulation/sallen_key");
+      const p = await open("Frank");
+      // Its value: what isn't one, and another number
+      await edit(p, "R1");
+      const unchanged = await saver(p).isDisabled();
+      const resistance = fieldOf(p, "Resistance");
+      await resistance.fill("ten");
+      const wrong = await until(async () => (await resistance.getAttribute("aria-invalid")) === "true" && (await saver(p).isDisabled()), 5000);
+      await resistance.fill("");
+      await resistance.pressSequentially("2.2 kΩ", { delay: 60 });
+      const typed = await resistance.inputValue();
+      await shot(p, "s17-value");
+      const saved = await save(p);
+      const value = await until(async () => (await modelOf(p, "R1")).value === "2.2k" && modelOf(p, "R1"), 5000);
+      await undo(p);
+      const undone = await until(async () => (await modelOf(p, "R1")).value === "1k", 5000);
+      // Built in: another kind of part, with its parameters, and its pins the other way around
+      await edit(p, "R2");
+      await from(p, "Built-in");
+      await choose(p, "Device", "Voltage Source");
+      await until(async () => (await menuOf(p, "Device").innerText()).includes("Voltage"), 5000);
+      await choose(p, "Type", "Sine");
+      await fieldOf(p, "Amplitude").fill("5");
+      await fieldOf(p, "Frequency").fill("10k");
+      await choose(p, "1", "-");
+      const swapped = await until(async () => (await menuOf(p, "2").innerText()).includes("+"), 5000);
+      await panel(p).getByRole("button", { name: "SPICE code", exact: true }).click();
+      const code = await panel(p).locator(".is-code").innerText({ timeout: 5000 });
+      await shot(p, "s17-builtin");
+      await save(p);
+      const sine = await until(async () => (await modelOf(p, "R2")).type === "V_SIN" && modelOf(p, "R2"), 5000);
+      const param = (m, name) => m?.params?.find((o) => o.name === name)?.value;
+      // A file that is added there, with more models than fit a menu
+      await edit(p, "R2");
+      await from(p, "File");
+      const models = Array.from({ length: 30 }, (_, i) => `.model D${i + 1}N D(IS=${i + 1}e-14 N=1.1)`).join("\n");
+      const [chooser] = await Promise.all([p.page.waitForEvent("filechooser"), choose(p, "File", "Add a file…")]);
+      await chooser.setFiles({ name: "diodes.lib", mimeType: "text/plain", buffer: Buffer.from(models) });
+      const items = panel(p).locator(".pv-list-item");
+      await items.first().waitFor({ timeout: 10000 });
+      const listed = await items.count();
+      await panel(p).locator(".pv-find input").fill("d17");
+      await panel(p).locator(".pv-list-item:not([hidden])").first().click();
+      const picked = await until(async () => (await panel(p).innerText()).includes("(is)") && panel(p).locator('.pv-list-item[aria-selected="true"]').allInnerTexts(), 5000);
+      await shot(p, "s17-file");
+      await save(p);
+      const library = await until(async () => (await modelOf(p, "R2")).library === "diodes.lib" && modelOf(p, "R2"), 5000);
+      const files = await ev(p, async (id) => (await (await fetch(`/api/projects/${id}/files`)).json()).files.map((f) => f.path), site.projectId);
+      await undo(p);
+      const oneEdit = await until(async () => (await modelOf(p, "R2")).type === "V_SIN", 5000);
+      // From the simulator, a part picked on the sheet; and on a phone
+      await simulator(p);
+      await button(p, "Model").click();
+      await p.page.waitForSelector(".pick-bar");
+      await p.page.mouse.click(...(await partAt(p, "U1")));
+      await panel(p).getByText("Model from").waitFor();
+      const amplifier = { file: await menuOf(p, "File").innerText(), picking: await p.page.locator(".pick-bar").count() };
+      const dialect = "SPICE dialect (all of the project's files)";
+      const was = (await menuOf(p, dialect).innerText()).trim();
+      await choose(p, dialect, "PSpice");
+      await p.page.setViewportSize({ width: 390, height: 800 });
+      await sleep(500);
+      const wide = await ev(p, () => Math.max(...[...document.querySelectorAll(".plugin-panel *")].filter((e) => e.checkVisibility()).map((e) => e.getBoundingClientRect().right)));
+      await shot(p, "s17-phone");
+      await save(p);
+      const written = await until(async () => (await modelOf(p, "U1")).compatibility === "pspice" && "pspice", 8000);
+      step(
+        "S17 a part's model",
+        {
+          "nothing to save yet": unchanged,
+          "what isn't a number": !!wrong,
+          "typed as it is": typed === "2.2 kΩ",
+          "its value": !!saved && value?.value === "2.2k" && value.source === "value",
+          undone: !!undone,
+          "a built-in model": param(sine, "ampl") === "5" && param(sine, "f") === "10k" && sine.source === "builtin",
+          "the pins change places": !!swapped && sine?.pins.map((o) => o.to).join() === "1,0",
+          "its code": /SIN\(.*5 10k/i.test(code),
+          "a file added": listed === 30 && files.includes("diodes.lib"),
+          "one of its models": picked?.length === 1 && library?.name === "D17N" && library.source === "library",
+          "one edit": !!oneEdit,
+          "the dialect of the files": was === "PSpice and LTspice" && !!written,
+          "from the simulator": /ad8051\.lib/.test(amplifier.file) && !amplifier.picking,
+          "a phone": wide <= 391,
+          "no trouble": !(await texts(p, "error")).length,
+        },
+        { typed, value: value?.value, sine: sine && { params: sine.params?.filter((o) => o.value), pins: sine.pins }, code, listed, picked, files, library: library && { name: library.name, problems: library.problems }, amplifier, dialect: { was, written, now: (await modelOf(p, "U1")).compatibility }, wide, errors: await texts(p, "error") },
+      );
+      await p.page.context().close();
+    }
+
+    if (runs("S18")) {
+      await createDemo("simulation/subsheets");
+      const p = watch("Grace", await (await context("Grace")).newPage());
+      await p.page.goto(`${base}${site.projectUrl}?name=Grace&renderer=${renderer}&view=schematic&sheet=subsheet1.kicad_sch`);
+      await p.page.waitForFunction(() => window.sharedcopper?.plugins && window.sharedcopper.project?.session?.connected, null, { timeout: 180000 });
+      await sleep(500);
+      await edit(p, "R4");
+      await fieldOf(p, "Resistance").fill("330");
+      const from = await ev(p, () => window.sharedcopper.project.pane.current.path);
+      await ev(p, () => window.sharedcopper.project.pane.showSheet(window.sharedcopper.project.pane.sheets[0].path));
+      await sleep(500);
+      const to = await ev(p, () => window.sharedcopper.project.pane.current.path);
+      await save(p);
+      const value = await until(async () => (await modelOf(p, "R4")).value === "330" && "330", 5000);
+      const others = [(await modelOf(p, "R1")).value, (await modelOf(p, "R6")).value];
+      await undo(p);
+      const undone = await until(async () => (await modelOf(p, "R4")).value === "100", 5000);
+      step("S18 a part on another sheet", { "another sheet is on screen": from !== to, saved: value === "330", "no other part": others.join() === "100,100", undone: !!undone }, { from, to, value, others, undone });
+      await p.page.context().close();
+    }
+  }
+
+  if (runs("S19")) {
+    await createDemo("simulation/generic_models");
+    const p = await open("Heidi");
+    await simulator(p);
+    const bar = (name) => p.page.locator(PANEL).getByRole("radio", { name, exact: true });
+    const analyses = (p) => ev(p, () => [...document.querySelectorAll('.plugin-panel [role=radiogroup][aria-label="Analyses"] [role=radio]')].map((e) => `${e.textContent}${e.getAttribute("aria-checked") === "true" ? "*" : ""}`));
+    const measured = (p) => ev(p, () => [...document.querySelectorAll(".plugin-panel .pv-result")].map((e) => `${e.querySelector(".pv-label").textContent}: ${e.querySelector(".pv-value").textContent}`.replace(/\s/g, " ")));
+    const listed = (p) => ev(p, () => [...document.querySelectorAll(".pv-list-group")].at(-1).textContent);
+    const tabs = await analyses(p);
+    const clean = await button(p, "Save to project").count();
+    // Each analysis is by itself, and what it gave stays
+    await run(p);
+    const time = await charts(p);
+    await bar("AC sweep").click();
+    await sleep(300);
+    const empty = await charts(p);
+    const frequencies = await field(p, "Points").inputValue();
+    await run(p);
+    const sweep = await charts(p);
+    await bar("Transient").click();
+    const again = await until(async () => JSON.stringify((await charts(p)).map((c) => c.y)) === JSON.stringify(time.map((c) => c.y)), 5000);
+    // A signal of one's own: one that isn't right says why, and Enter adds it
+    await button(p, "New signal…").click();
+    const typing = p.page.locator(PANEL).getByRole("textbox", { name: "New signal" });
+    const focused = await until(() => typing.evaluate((e) => e === document.activeElement), 3000);
+    const tell = async (text) => {
+      await typing.fill(text);
+      await typing.press("Enter");
+      await sleep(400);
+      return (await typing.count()) ? p.page.locator(`${PANEL} .pv-note.is-problem`).allInnerTexts() : [];
+    };
+    const wrong = [await tell("V(nothere)*2"), await tell("2+2"), await tell("V(out)-(")].map((t) => t.join());
+    await shot(p, "s19-wrong");
+    await tell("v(out)-V(IN)");
+    const own = await until(async () => /Your own.*V\(out\)-V\(in\)/.test(await listed(p)) && listed(p), 5000);
+    const drawn = (await charts(p)).flatMap((c) => c.lines).join();
+    // Measured: a function of a signal, one that SPICE has, and one that there can't be
+    await button(p, "Measure").click();
+    await button(p, "Add").click();
+    const menu = async (nth, name) => {
+      await p.page.locator(`${PANEL} .pv-bar`, { hasText: "Measure" }).last().locator(".props-menu-btn").nth(nth).click();
+      await p.page.locator('.popup-menu [role^="menuitem"]').filter({ hasText: name }).first().click();
+      await sleep(250);
+    };
+    await menu(0, "Peak-to-peak");
+    await menu(1, "V(out)-V(in)");
+    await button(p, "Add").click();
+    await menu(0, "SPICE expression…");
+    const measurement = p.page.locator(PANEL).getByRole("textbox", { name: "Measurement" });
+    for (const text of ["WHEN V(in)=0.05 RISE=1", "WHEN V(in)=7 RISE=1"]) {
+      await measurement.fill(text);
+      await measurement.press("Enter");
+      await sleep(300);
+    }
+    const values = await measured(p);
+    await shot(p, "s19-measured");
+    await p.page.locator(`${PANEL} .pv-result`, { hasText: "=7" }).hover();
+    await p.page.getByRole("button", { name: "Remove WHEN V(in)=7 RISE=1", exact: true }).click();
+    const fewer = await until(async () => (await measured(p)).length === 3, 3000);
+    // Another analysis, and all of it saved. Ivan has the window open, and changed nothing
+    const ivan = await open("Ivan");
+    await simulator(ivan);
+    const theirs = await analyses(ivan);
+    await button(p, "New analysis").click();
+    await sleep(300);
+    const three = await analyses(p);
+    await button(p, "Save to project").click();
+    const saved = await until(async () => !(await button(p, "Save to project").count()), 15000);
+    const book = JSON.parse(await fileOf("generic_opamp_bip.wbk"));
+    const follows = await until(async () => (await analyses(ivan)).length === 3 && analyses(ivan), 15000);
+    // (Everyone keeps the analysis that they are on)
+    const ivans = { tabs: follows, own: await listed(ivan), dirty: await button(ivan, "Save to project").count() };
+    // Both change something: the second to save is told
+    await pick(ivan, "V(/out)");
+    await button(p, "Remove DC sweep").click();
+    await button(p, "Save to project").click();
+    await until(async () => !(await button(p, "Save to project").count()), 15000);
+    const told = await until(async () => /have changed/.test((await texts(ivan, "note")).join()), 15000);
+    const kept = await analyses(ivan);
+    await shot(ivan, "s19-theirs");
+    await button(ivan, "Revert").click();
+    const reverted = await until(async () => (await analyses(ivan)).length === 2 && !(await button(ivan, "Revert").count()), 5000);
+    // Unsaved, it is there after a reload; and on a phone
+    await p.page.locator(`${PANEL} .pv-list-item[data-value="V(/out)-V(/in)"]`).hover();
+    await p.page.getByRole("button", { name: "Remove V(out)-V(in)", exact: true }).click();
+    await sleep(900);
+    await load(p);
+    await simulator(p);
+    const reloaded = { tabs: await analyses(p), own: await listed(p), dirty: await button(p, "Save to project").count() };
+    await p.page.setViewportSize({ width: 390, height: 800 });
+    await sleep(500);
+    const wide = await ev(p, () => Math.max(...[...document.querySelectorAll(".plugin-panel *")].filter((e) => e.checkVisibility()).map((e) => e.getBoundingClientRect().right)));
+    await shot(p, "s19-phone");
+    const [tran, , dc] = [0, 1, 2].map((i) => book.tabs[i]);
+    const names = (tab) => tab?.traces.map((t) => t.signal);
+    step(
+      "S19 the project's workbook",
+      {
+        "both analyses": tabs.join() === "Transient*,AC sweep" && frequencies === "10" && !clean,
+        "each by itself": time.length === 1 && time[0].y.startsWith("Voltage") && !empty.length && sweep.some((c) => c.y.startsWith("Phase")) && !!again,
+        "typed at once": !!focused,
+        "says what is wrong": /V\(nothere\)/.test(wrong[0]) && /Name a signal/.test(wrong[1]) && !!wrong[2],
+        "one's own": !!own && drawn.includes("V(out)-V(in)"),
+        measured: /^Maximum of V\(in\): 9\d\.?\d* mV$/.test(values[0]) && /^Peak-to-peak of V\(out\)-V\(in\): 2\.\d+ V$/.test(values[1]) && /^WHEN V\(in\)=0\.05 RISE=1: 83\.?\d* µs$/.test(values[2]),
+        "and what can't be": /Not in these results/.test(values[3]) && !!fewer,
+        "a new analysis": theirs.length === 2 && three.length === 3,
+        "saved as KiCad has it":
+          !!saved &&
+          book.user_defined_signals.join() === "V(/out)-V(/in)" &&
+          tran.commands[0] === ".tran 10u 10m" &&
+          tran.commands.includes(".save all") &&
+          tran.measurements.map((m) => m.expr).join() === "MAX V(/in),PP V(/out)-V(/in),WHEN V(/in)=0.05 RISE=1" &&
+          names(tran).includes("V(/out)-V(/in)") &&
+          book.tabs.some((t) => t.analysis === "AC" && names(t).join() === "V(/out),V(/out)"),
+        "somebody else has it at once": ivans.tabs?.length === 3 && /V\(out\)-V\(in\)/.test(ivans.own) && !ivans.dirty,
+        "changed on both sides": !!told && kept.length === 3 && !!reverted,
+        "unsaved, it stays": reloaded.tabs.length === 2 && !/Your own/.test(reloaded.own) && reloaded.dirty === 1,
+        "a phone": wide <= 391,
+        "no trouble": !(await texts(p, "error")).length,
+      },
+      { tabs, clean, time, empty, sweep, frequencies, wrong, own, drawn, values, theirs, three, book: book.tabs.map((t) => [t.analysis, t.commands, names(t)]), dc: dc?.commands, ivans, told, kept, reverted, reloaded, wide, errors: await texts(p, "error") },
+    );
+    await ivan.page.context().close();
+    await p.page.context().close();
+  }
+
   if (runs("S9")) {
     await createDemo("simulation/sallen_key", { "ad8051.lib": null });
     const p = await open("Carol");
@@ -630,12 +1039,14 @@ try {
     await createDemo("simulation/up-down-counter");
     const p = await open("Dave");
     await simulator(p);
-    const first = { stop: await field(p, "Stop at").inputValue(), picked: Object.keys(await picked(p)) };
+    const first = { stop: await field(p, "Stop time").inputValue(), picked: Object.keys(await picked(p)) };
     await run(p);
     const clock = await curve(p, "V(/clk)");
     const notes = await texts(p, "warning");
     await shot(p, "s10");
-    step("S10 digital parts", { "the workbook's": first.stop === "2" && first.picked.includes("V(/clk)"), runs: near(clock.most, 5, 0.3) && clock.points > 100, "says that there are no currents": /digital/.test(notes.join()) && !(await texts(p, "error")).length }, { first, clock, notes });
+    // The workbook has two signals of its own: V(/ud)+6, and the count
+    const [up, count] = [await curve(p, "sharedcopper_1"), await curve(p, "sharedcopper_2")];
+    step("S10 digital parts", { "the workbook's own signals": near(up?.least, 6, 0.1) && near(up?.most, 11, 0.3) && count?.least > 11 && count?.most > 20, "the workbook's": first.stop === "2" && first.picked.includes("V(/clk)"), runs: near(clock.most, 5, 0.3) && clock.points > 100, "says that there are no currents": /digital/.test(notes.join()) && !(await texts(p, "error")).length }, { first, clock, notes });
     await p.page.context().close();
   }
 } catch (e) {

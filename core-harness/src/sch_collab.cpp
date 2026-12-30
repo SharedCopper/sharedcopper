@@ -2536,6 +2536,8 @@ const std::vector<SHAREDCOPPER::SCH_PROJECT_ITEM>& SHAREDCOPPER::SchProjectItems
         setup( EMBEDDED_FILES_KIID, "EMBEDDED_FILES" ),
         // Page Settings (sch_page.h)
         setup( SCH_PAGE_KIID, "PAGE_SETTINGS" ),
+        // The simulator's
+        setup( SIMULATION_KIID, "SIMULATION" ),
     };
     return items;
 }

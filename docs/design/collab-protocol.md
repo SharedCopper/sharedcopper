@@ -330,7 +330,7 @@ The core side is `core-harness/src/sch_collab.{h,cpp}`.
   `{"reused_sheet_suffixes"}` still applies), `field-templates` (`TEMPLATE_FIELDNAMES`: the project file's
   `schematic.drawing.field_names`), `erc-severities` (`ERC_SEVERITIES`: `erc.rule_severities`),
   `symbol-parity` (`SYMBOL_PARITY`: `schematic.compare_symbols.*`) and `erc-pin-map` (`ERC_PIN_MAP`:
-  `erc.pin_map`). Values are read and set through KiCad's own `PARAM` objects (Store / Load), so a state is
+  `erc.pin_map`). `simulation` (`SIMULATION`: `schematic.ngspice.*`) works the same, but the simulator sets it. Values are read and set through KiCad's own `PARAM` objects (Store / Load), so a state is
   what KiCad writes. A page's Apply is one `modify` with **`props`: the JSON pointers of the values that
   changed** (objects descended into; arrays and values whole, e.g. `/rule_severities/pin_not_connected`,
   `/pin_map`) and `complete`. So the server's per-property merge and undo work on settings as on items:

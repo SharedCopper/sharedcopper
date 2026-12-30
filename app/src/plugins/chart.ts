@@ -50,6 +50,8 @@ interface One {
 }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+/** The lines that are there to be read. */
+const legible = (lines: Line[]) => lines.filter((l) => !l.faint);
 const colorOf = (l: Line, i: number) => `--series-${((l.color ?? i) % 8) + 1}`;
 const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -112,12 +114,13 @@ export class Chart implements Drawn<ChartView> {
   private width = 0;
   private frame = 0;
   private readonly fingers = new Map<number, { x: number; y: number }>();
+  private readonly tips: HTMLElement[] = [];
   private readonly stop: () => void;
 
   constructor(private readonly room: Room) {
     const button = (name: Parameters<typeof icon>[0], label: string, tip: string, press: () => void) => {
       const b = h("button", { type: "button", className: "icon-btn", "aria-label": label, onclick: press }, icon(name));
-      attachTooltip(b, tip, document.body, "above");
+      this.tips.push(attachTooltip(b, tip, document.body, "above"));
       return b;
     };
     this.buttons = {
@@ -149,6 +152,7 @@ export class Chart implements Drawn<ChartView> {
 
   gone() {
     this.stop();
+    for (const tip of this.tips) tip.remove();
   }
 
   update(v: ChartView) {
@@ -187,7 +191,7 @@ export class Chart implements Drawn<ChartView> {
     c.view = view;
     if (named) return;
     c.chips = new Map(
-      view.lines.map((l, n) => {
+      legible(view.lines).map((l, n) => {
         const key = h("i", { className: "pv-key" });
         key.style.background = `var(${colorOf(l, n)})`;
         const value = h("span", { className: "pv-chart-value" });
@@ -323,7 +327,7 @@ export class Chart implements Drawn<ChartView> {
   /** The values at the arrow keys' place, for a screen reader. */
   private say() {
     const { x, charts } = this.v!;
-    const all = charts.flatMap((c) => c.lines.map((l) => `${l.label} ${this.text(l, c.y)}`));
+    const all = charts.flatMap((c) => legible(c.lines).map((l) => `${l.label} ${this.text(l, c.y)}`));
     this.said.textContent = `${read(this.at!, x)}: ${all.join(", ")}`;
   }
 
@@ -471,7 +475,7 @@ export class Chart implements Drawn<ChartView> {
     this.charts.forEach((c, i) => {
       const near = at !== null && this.pointed?.chart === i ? this.nearest(c, at, this.pointed.y) : null;
       if (this.drawOne(c, i === this.charts.length - 1, at, near, color)) moving = true;
-      for (const l of c.view.lines) {
+      for (const l of legible(c.view.lines)) {
         const chip = c.chips.get(l.id)!;
         chip.el.classList.toggle("is-near", near === l.id);
         const text = at === null ? "" : this.text(l, c.view.y, at);
@@ -657,13 +661,17 @@ export class Chart implements Drawn<ChartView> {
   /** Draw @a lines, the calm ones over those that go up and down so often that they fill what is behind them. */
   private lines(g: CanvasRenderingContext2D, lines: Line[], color: (name: string) => string, width: (l: Line) => number, X: (x: number) => number, Y: (y: number) => number, view: Range) {
     const all = lines.map((l, i) => ({ l, i, ...this.path(l, X, Y, view) }));
+    const back = (l: Line) => (l.faint ? 0 : 1);
+    const before = g.globalAlpha;
     g.lineJoin = "bevel";
-    for (const { l, i, path } of all.sort((a, b) => b.travel - a.travel || a.i - b.i)) {
+    for (const { l, i, path } of all.sort((a, b) => back(a.l) - back(b.l) || b.travel - a.travel || a.i - b.i)) {
+      g.globalAlpha = before * (l.faint ? 0.35 : 1);
       g.strokeStyle = color(colorOf(l, i));
       g.lineWidth = width(l);
       g.setLineDash(l.dashed ? [6, 4] : []);
       g.stroke(path);
     }
+    g.globalAlpha = before;
     g.setLineDash([]);
   }
 
@@ -713,11 +721,12 @@ export class Chart implements Drawn<ChartView> {
   /** The line of @a c that the pointer is on. */
   private nearest(c: One, at: number, y: number): string | null {
     const [low, high] = c.y ?? [0, 1];
-    if (c.view.lines.length < 2) return null;
+    const lines = legible(c.view.lines);
+    if (lines.length < 2) return null;
     const bottom = c.canvas.clientHeight - (c === this.charts[this.charts.length - 1] ? FOOT : PAD.bottom);
     let near: string | null = null;
     let least = 18;
-    for (const l of c.view.lines) {
+    for (const l of lines) {
       const both = this.curves(l);
       const value = both && valueAt(...both, at);
       if (value === null) continue;
@@ -740,7 +749,7 @@ export class Chart implements Drawn<ChartView> {
     g.roundRect(PAD.left, 0, this.plotWidth, STRIP, 5);
     g.fill();
     g.globalAlpha = 0.55;
-    this.lines(g, c.view.lines, color, () => 1, X, Y, whole);
+    this.lines(g, legible(c.view.lines), color, () => 1, X, Y, whole);
     g.globalAlpha = 1;
     const [a, b] = this.view!.map((s) => X(this.value(s)));
     // (However far in: it can still be seen, and taken)
@@ -787,7 +796,7 @@ export class Chart implements Drawn<ChartView> {
           {},
           line([v.x.label], v.x, (x) => x, rate ? `${rate.number} ${rate.unit}` : undefined),
           ...v.charts.flatMap((c) =>
-            c.lines.map((l, i) => {
+            legible(c.lines).map((l, i) => {
               const key = h("i", { className: "pv-key" });
               key.style.background = `var(${colorOf(l, i)})`;
               const both = this.curves(l);

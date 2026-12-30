@@ -8,12 +8,12 @@
 
 #include "headless_app.h"
 #include "report_collector.h"
+#include "sch_model_files.h"
 #include "sch_netlist.h"
 #include "schematic.h"
 
 #include <common.h>
 #include <embedded_files.h>
-#include <paths.h>
 #include <project.h>
 #include <richio.h>
 #include <sch_line.h>
@@ -32,12 +32,8 @@
 #include <nlohmann/json.hpp>
 #include <wx/filename.h>
 
-#include <algorithm>
-#include <fstream>
+#include <cmath>
 #include <map>
-#include <regex>
-#include <set>
-#include <sstream>
 
 using json = nlohmann::json;
 using namespace SHAREDCOPPER;
@@ -54,167 +50,6 @@ json errorReply( const std::string& aWhy )
 {
     return { { "ok", false }, { "error", aWhy } };
 }
-
-
-std::string readFile( const std::string& aPath )
-{
-    std::ifstream      in( aPath, std::ios::binary );
-    std::ostringstream text;
-    text << in.rdbuf();
-    return text.str();
-}
-
-
-/// The files that a circuit is made of: those that the simulator will read, and those that aren't here.
-class MODEL_FILES
-{
-public:
-    MODEL_FILES( const PROJECT& aProject, const json& aAbsent ) :
-            m_directory( utf8( wxFileName( aProject.GetProjectPath(), wxEmptyString ).GetPath() ) ),
-            m_library( utf8( wxFileName( PATHS::GetStockSymbolsPath(), wxEmptyString ).GetPath() ) )
-    {
-        for( const json& path : aAbsent )
-            m_absent.insert( path.get<std::string>() );
-    }
-
-    const std::string& Directory() const { return m_directory; }
-
-    /// A file that is named in @a aFrom, a directory: a path from there, or else from the project's directory.
-    void Need( std::string aName, const std::string& aFrom )
-    {
-        std::replace( aName.begin(), aName.end(), '\\', '/' );
-
-        std::vector<std::string> places;
-
-        for( const std::string& from : { aFrom, m_directory } )
-        {
-            wxFileName file( wxString::FromUTF8( aName ) );
-
-            if( !file.IsAbsolute() )
-                file.MakeAbsolute( wxString::FromUTF8( from ) );
-
-            file.Normalize( wxPATH_NORM_DOTS );
-            const std::string path = utf8( file.GetFullPath() );
-
-            if( file.FileExists() )
-                return Add( path );
-
-            places.push_back( path );
-        }
-
-        for( const std::string& path : places )
-        {
-            if( m_absent.contains( path ) )
-                continue;
-
-            for( const auto& [directory, library] : { std::pair{ m_directory, false }, std::pair{ m_library, true } } )
-            {
-                if( !path.starts_with( directory + "/" ) )
-                    continue;
-
-                json want{ { "path", path }, { "name", path.substr( directory.size() + 1 ) } };
-
-                if( library )
-                    want["library"] = true;
-
-                m_wants[path] = std::move( want );
-                return;
-            }
-        }
-
-        m_missing.insert( aName );
-    }
-
-    /// What is in a file of the project's that isn't for the simulator ("": there is none, or not yet).
-    std::string Read( const std::string& aName )
-    {
-        const std::string path = m_directory + "/" + aName;
-
-        if( wxFileExists( wxString::FromUTF8( path ) ) )
-            return readFile( path );
-
-        if( !m_absent.contains( path ) )
-            m_wants[path] = { { "path", path }, { "name", aName } };
-
-        return "";
-    }
-
-    /// Take in the file at @a aPath, and what it names.
-    void Add( const std::string& aPath )
-    {
-        const auto [file, added] = m_files.try_emplace( aPath );
-
-        if( added )
-        {
-            file->second = readFile( aPath );
-            Scan( file->second, aPath.substr( 0, aPath.rfind( '/' ) ) );
-        }
-    }
-
-    /// What a netlist or a model file names: other files to include, and the data that some of XSPICE's models read.
-    void Scan( const std::string& aText, const std::string& aFrom )
-    {
-        static const std::regex s_include( R"re(^\s*\.(include|inc|lib)\s+("[^"]+"|'[^']+'|\S+)\s*(\S*))re",
-                                           std::regex::icase );
-        static const std::regex s_data( R"re(\b[a-z_]*file\s*=\s*"([^"]+)")re", std::regex::icase );
-
-        std::istringstream lines( aText );
-        std::string        line;
-
-        while( std::getline( lines, line ) )
-        {
-            // (Only the lines that can name one: a regex is slow on a library of thousands of lines)
-            const size_t start = line.find_first_not_of( " \t" );
-
-            if( start == std::string::npos || line[start] == '*' )
-                continue;
-
-            std::smatch found;
-
-            if( line[start] == '.' && std::regex_search( line, found, s_include ) )
-            {
-                std::string name = found[2];
-                const bool  quoted = name.front() == '"' || name.front() == '\'';
-
-                if( quoted )
-                    name = name.substr( 1, name.size() - 2 );
-
-                // (".lib tt" starts the section tt of a library; ".lib models.lib tt" takes it in)
-                const bool section = ( found[1].str()[0] | 0x20 ) == 'l' && !quoted && !found[3].length()
-                                     && name.find( '.' ) == std::string::npos;
-
-                if( !section )
-                    Need( name, aFrom );
-            }
-            else if( line.find( "=" ) != std::string::npos && line.find( '"' ) != std::string::npos )
-            {
-                for( std::sregex_iterator it( line.begin(), line.end(), s_data ), end; it != end; ++it )
-                    Need( ( *it )[1], aFrom );
-            }
-        }
-    }
-
-    json Wants() const
-    {
-        json wants = json::array();
-
-        for( const auto& [path, want] : m_wants )
-            wants.push_back( want );
-
-        return wants;
-    }
-
-    const std::map<std::string, std::string>& Files() const { return m_files; }
-    const std::set<std::string>&              Missing() const { return m_missing; }
-
-private:
-    std::string                        m_directory;
-    std::string                        m_library;
-    std::set<std::string>              m_absent;
-    std::map<std::string, json>        m_wants;
-    std::map<std::string, std::string> m_files;
-    std::set<std::string>              m_missing;
-};
 
 
 /// The libraries that the symbols' models are in, before the netlist is made: KiCad leaves out a symbol whose library
@@ -244,17 +79,39 @@ void needLibraries( SCHEMATIC& aSch, MODEL_FILES& aFiles )
 }
 
 
-const char* compatibilityName( NGSPICE_COMPATIBILITY_MODE aMode )
+/// What of @a aItem can be tuned, as TUNER_SLIDER has it; null for nothing.
+json tunerOf( const SPICE_ITEM& aItem )
 {
-    switch( aMode )
+    const SIM_MODEL::PARAM* param = aItem.model->GetTunerParam();
+    std::string             command = aItem.model->SpiceGenerator().TunerCommand( aItem, 0 );
+
+    if( !param || !command.ends_with( "=0" ) )
+        return nullptr;
+
+    command.pop_back();
+
+    const bool wiper = aItem.model->GetType() == SIM_MODEL::TYPE::R_POT;
+    double     value = SimulatedNumber( param->value );
+
+    if( std::isnan( value ) )
     {
-    case NGSPICE_COMPATIBILITY_MODE::NGSPICE:   return "ngspice";
-    case NGSPICE_COMPATIBILITY_MODE::PSPICE:    return "pspice";
-    case NGSPICE_COMPATIBILITY_MODE::LTSPICE:   return "ltspice";
-    case NGSPICE_COMPATIBILITY_MODE::LT_PSPICE: return "ltpspice";
-    case NGSPICE_COMPATIBILITY_MODE::HSPICE:    return "hspice";
-    default:                                    return "user";
+        // (An expression can't be turned)
+        if( !wiper )
+            return nullptr;
+
+        value = 0.5;
     }
+
+    json tuner{ { "param", param->info.name },
+                { "label", param->info.description.empty() ? param->info.name : param->info.description },
+                { "unit", param->info.unit },
+                { "value", value },
+                { "command", command } };
+
+    if( wiper )
+        tuner["range"] = { 0, 1 };
+
+    return tuner;
 }
 
 
@@ -293,10 +150,15 @@ json itemsOf( const SPICE_CIRCUIT_MODEL& aCircuit )
             pins.push_back( std::move( pin ) );
         }
 
-        items.push_back( { { "reference", item.refName },
-                           { "name", generator.ItemName( item ) },
-                           { "type", item.model->GetTypeInfo().description },
-                           { "pins", std::move( pins ) } } );
+        json entry{ { "reference", item.refName },
+                    { "name", generator.ItemName( item ) },
+                    { "type", item.model->GetTypeInfo().description },
+                    { "pins", std::move( pins ) } };
+
+        if( json tuner = tunerOf( item ); !tuner.empty() )
+            entry["tuner"] = std::move( tuner );
+
+        items.push_back( std::move( entry ) );
     }
 
     return items;
@@ -397,6 +259,22 @@ json placesOf( SCHEMATIC& aSch )
 } // namespace
 
 
+const char* SHAREDCOPPER::SchSimulationCompatibility( const SCHEMATIC& aSch )
+{
+    const NGSPICE_SETTINGS* settings = aSch.Settings().m_NgspiceSettings.get();
+
+    switch( settings ? settings->GetCompatibilityMode() : NGSPICE_COMPATIBILITY_MODE::USER_CONFIG )
+    {
+    case NGSPICE_COMPATIBILITY_MODE::NGSPICE:   return "ngspice";
+    case NGSPICE_COMPATIBILITY_MODE::PSPICE:    return "pspice";
+    case NGSPICE_COMPATIBILITY_MODE::LTSPICE:   return "ltspice";
+    case NGSPICE_COMPATIBILITY_MODE::LT_PSPICE: return "ltpspice";
+    case NGSPICE_COMPATIBILITY_MODE::HSPICE:    return "hspice";
+    default:                                    return "user";
+    }
+}
+
+
 std::string SHAREDCOPPER::SchSimulationCircuit( int aSch, const std::string& aOptionsJson )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
@@ -445,14 +323,14 @@ std::string SHAREDCOPPER::SchSimulationCircuit( int aSch, const std::string& aOp
     json problems = reporter.Json();
 
     for( const std::string& name : files.Missing() )
-        problems.push_back( { { "severity", "error" }, { "text", "The project has no model file \"" + name + "\"" } } );
+        problems.push_back( { { "severity", "error" }, { "text", "The model file \"" + name + "\" isn't in this project." } } );
 
     const json reply{ { "ok", true },
                       { "netlist", netlist },
                       { "directory", files.Directory() },
                       { "files", files.Files() },
                       { "command", utf8( circuit.GetSchTextSimCommand() ) },
-                      { "compatibility", settings ? compatibilityName( settings->GetCompatibilityMode() ) : "user" },
+                      { "compatibility", SchSimulationCompatibility( *sch ) },
                       { "workbook", workbook },
                       { "nets", netsOf( aSch ) },
                       { "items", itemsOf( circuit ) },

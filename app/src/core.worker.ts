@@ -322,6 +322,7 @@ interface KiCadCore extends CanvasCore {
   libFilesChanged?(): void;
   schProjectDir(sch: number): string;
   schSimulationCircuit(sch: number, optionsJson: string): string;
+  schSimulationModel(sch: number, requestJson: string): string;
   schFieldsTableOpen(sch: number, requestJson: string): string;
   schFieldsTableView(sch: number): string;
   schFieldsTableDo(sch: number, actionsJson: string): string;
@@ -687,6 +688,15 @@ function needBoard(): number {
   return board;
 }
 
+/** Model files, where the core looks for them. */
+function writeModels(files: Record<string, ArrayBuffer>) {
+  const { FS } = need();
+  for (const [path, data] of Object.entries(files)) {
+    FS.mkdirTree(path.slice(0, path.lastIndexOf("/")));
+    FS.writeFile(path, new Uint8Array(data));
+  }
+}
+
 function needSch(): number {
   if (!sch) throw new Error("no schematic open");
   return sch;
@@ -997,12 +1007,14 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
     }
     return { ...r, ok: true, response };
   },
+  "sharedcopper.sim.v1.Model"({ options, files }) {
+    writeModels(files);
+    const r = JSON.parse(need().schSimulationModel(needSch(), JSON.stringify(options))) as ResponseOf<"sharedcopper.sim.v1.Model"> & { error?: string };
+    if (r.error) throw new Error(r.error);
+    return r;
+  },
   "sharedcopper.sim.v1.Circuit"({ options, files }) {
-    const { FS } = need();
-    for (const [path, data] of Object.entries(files)) {
-      FS.mkdirTree(path.slice(0, path.lastIndexOf("/")));
-      FS.writeFile(path, new Uint8Array(data));
-    }
+    writeModels(files);
     return JSON.parse(need().schSimulationCircuit(needSch(), JSON.stringify(options))) as ResponseOf<"sharedcopper.sim.v1.Circuit">;
   },
   "sharedcopper.plugin.v1.Take"({ client }) {

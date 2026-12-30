@@ -14,7 +14,7 @@ import type { ApplyOp, AutorouteSwap, AutorouteSwapped, CapturedOp, ErcViolation
 import type { GraphicsPreview } from "./convert-formats";
 import type { GerberRequests } from "./gerber/types";
 import type { LayerPreset } from "./layer-presets";
-import type { Circuit, CircuitOptions } from "../../plugins/api/src/circuit";
+import type { Circuit, CircuitOptions, ModelEdit, PartModel, PartOf } from "../../plugins/api/src/circuit";
 export type { OpSource } from "./collab/protocol";
 
 export interface Envelope<T extends string = string, P = unknown> {
@@ -2728,7 +2728,6 @@ export type PointEditEvent =
   | { type: "corner"; action: PointEditCorner; x: number; y: number; mods?: number }
   | { type: "cancel" };
 
-/** The footprint libraries' search index (scripts/fplib/bundle.mjs). */
 /** A model file that a circuit names and the core doesn't have. */
 export interface WantedFile {
   /** Where the core looks for it. */
@@ -2965,7 +2964,9 @@ export type SchSetupPage =
   | "bus-aliases"
   | "net-chains"
   | "text-variables"
-  | "embedded-files";
+  | "embedded-files"
+  // The simulator's (no page has it)
+  | "simulation";
 /** The pieces of the project file the board shares (core-harness/src/project_pieces.h). */
 export type SharedSetupPage = "net-settings" | "text-variables";
 /** Board Setup's pages (M11 e; dialog_board_setup.cpp): the pieces of the board's project file
@@ -3989,7 +3990,6 @@ export interface Requests extends GerberRequests {
   /** An earlier edit made again on the board as it is now, with its teardrops anew, and its fills (@a filled) and those
    *  it leaves stale: without what it changed on items that are @a gone. */
   "sharedcopper.collab.v1.Redo": [{ ops: CapturedOp[] }, EditResult & { gone?: number; filled?: boolean }];
-  /** Many of a document's items at once: what `of` says of each. */
   /** A plugin's request (an ApiRequest) on a document that is open here. */
   "sharedcopper.plugin.v1.Request": [{ document: "board" | "schematic"; request: Uint8Array; ask: PluginAsk }, PluginAnswer];
   /** What a plugin wrote on the board that is held for review, and what it said about it; it's no longer held. */
@@ -3998,6 +3998,9 @@ export interface Requests extends GerberRequests {
   /** The open schematic's circuit for a simulator (core-harness/src/sch_simulation.h), once every model file that it
    *  names is there: `files`, by the path in the core that it was wanted at, are written first. */
   "sharedcopper.sim.v1.Circuit": [{ options: CircuitOptions & { absent?: string[] }; files: Record<string, ArrayBuffer> }, { wants: WantedFile[] } | (Circuit & { wants?: undefined })];
+  /** The simulation model of a part, as it would be with `edit` (core-harness/src/sch_simulation.h). */
+  "sharedcopper.sim.v1.Model": [{ options: PartOf & { edit?: ModelEdit; absent?: string[] }; files: Record<string, ArrayBuffer> }, { wants: WantedFile[] } | (PartModel & { wants?: undefined })];
+  /** Many of a document's items at once: what `of` says of each. */
   "sharedcopper.collab.v1.StatesOf": [{ of: StateOfRequest; kiids: string[] }, { states: { state: ItemState | null; rounded?: boolean }[] }];
   /** `rounded`: applying the state may give an item a nanometer off from this one (a footprint at an odd angle). */
   "sharedcopper.collab.v1.StateOf": [{ kiid: string }, { state: ItemState | null; rounded?: boolean; parent?: string }];

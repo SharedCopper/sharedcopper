@@ -21,6 +21,8 @@ export interface TextView {
   type: "text";
   text: string;
   tone?: Tone;
+  /** Program text: as it is, in letters of one width. */
+  code?: boolean;
 }
 
 /** Views under a title. */
@@ -70,6 +72,26 @@ export interface NumberView {
   problem?: string;
 }
 
+/** A number to find by moving it, or to type. */
+export interface SliderView {
+  type: "slider";
+  id: string;
+  label: string;
+  value: number;
+  /** The ends of its track, the least first (a number that is typed can be beyond them). */
+  from: number;
+  to: number;
+  /** The same way on the track is the same factor. Both ends are over 0 then. */
+  log?: boolean;
+  /** On the track it takes only these. */
+  steps?: number[];
+  /** It is shown with an SI prefix: "4.7 kΩ". */
+  unit?: string;
+  /** A value that is pointed out on the track, and easy to come back to. */
+  mark?: number;
+  disabled?: boolean;
+}
+
 /** A text to type. */
 export interface EntryView {
   type: "entry";
@@ -79,6 +101,13 @@ export interface EntryView {
   placeholder?: string;
   /** Offered in a menu: the one that is picked is told by its number ("pick"), and changes nothing by itself. */
   presets?: string[];
+  /** Shown after it: "Ω". */
+  unit?: string;
+  /** More than one line: so many are seen at once. */
+  lines?: number;
+  /** It has the keyboard once it is there. */
+  focus?: boolean;
+  note?: string;
   problem?: string;
 }
 
@@ -91,6 +120,8 @@ export interface ChoiceView {
   options: { value: string; label: string }[];
   /** The label is for a screen reader only: what it is says itself. */
   quiet?: boolean;
+  /** In a menu, however few there are. */
+  menu?: boolean;
 }
 
 export interface SwitchView {
@@ -106,7 +137,9 @@ export interface ButtonView {
   label: string;
   primary?: boolean;
   disabled?: boolean;
-  icon?: "play" | "stop" | "probe";
+  icon?: "play" | "stop" | "probe" | "tune" | "symbol" | "measure" | "plus" | "close";
+  /** Only the icon is seen; the label is its tooltip. */
+  small?: boolean;
   /** It is on (a button that turns something on and off). */
   pressed?: boolean;
 }
@@ -125,7 +158,9 @@ export interface Shown {
 /** Names and values, one a line. */
 export interface ResultsView {
   type: "results";
-  rows: (Shown & { label: string })[];
+  id?: string;
+  /** `removes`: it can be taken out ("remove", with this). */
+  rows: (Shown & { label: string; removes?: string })[];
 }
 
 export interface TableView {
@@ -168,6 +203,8 @@ export interface ChartLine {
   /** 0 to 7 (default: its place): a line that keeps its number keeps its color. */
   color?: number;
   dashed?: boolean;
+  /** Behind the others, without a name or values: how it was before. */
+  faint?: boolean;
 }
 
 /** Charts over one x axis, one under the other, with as many points as there are. A person zooms, moves, and reads values
@@ -185,12 +222,13 @@ export interface ChartView {
   empty?: string;
 }
 
-/** Things to pick from, any number of them, with a field to find one. */
+/** Things to pick from, any number of them (`one`: only one), with a field to find one. */
 export interface ListView {
   type: "list";
   id: string;
   label: string;
-  groups: { label?: string; items: { value: string; label: string; note?: string; picked?: boolean; color?: number }[] }[];
+  one?: boolean;
+  groups: { label?: string; items: { value: string; label: string; note?: string; picked?: boolean; color?: number; removable?: boolean }[] }[];
   /** What to say where there is nothing. */
   empty?: string;
 }
@@ -244,6 +282,7 @@ export type View =
   | ColumnsView
   | PagesView
   | NumberView
+  | SliderView
   | EntryView
   | ChoiceView
   | SwitchView
@@ -264,9 +303,10 @@ export interface PanelInput {
   panel: string;
   id: string;
   n: number;
-  /** change: a new value (number | string | boolean | null); press; pick: a table's row, one of a text's presets, or what
-   *  was turned on or off in a list; remove: a chart's line. */
-  kind: "change" | "press" | "pick" | "remove";
+  /** change: a new value (number | string | boolean | null); done: the value that a slider was let go at, or that was typed
+   *  for it, or the text that Enter was pressed in; press; pick: a table's row, one of a text's presets, or what was turned on
+   *  or off in a list; remove: a chart's line, an item of a list, or a result. */
+  kind: "change" | "done" | "press" | "pick" | "remove";
   value?: number | string | boolean | null;
 }
 

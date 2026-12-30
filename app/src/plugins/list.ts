@@ -38,7 +38,7 @@ export interface PluginProject {
   write: boolean;
 }
 
-const missing = (path: string) => new Error(`There is no ${path} in the package`);
+const missing = (path: string) => new Error(`"${path}" isn't in the plugin's package`);
 const utf8 = (data: Bytes) => new TextDecoder().decode(data);
 const encodePath = (path: string) => path.split("/").map(encodeURIComponent).join("/");
 /** Does @a allowed have all that @a asks for? */
@@ -118,7 +118,7 @@ export class PluginList {
         file: async (path) => {
           if (!Object.hasOwn(p.files, path)) throw missing(path);
           const r = await fetch(p.files[path]);
-          if (!r.ok) throw new Error(`${path} didn't load (${r.status})`);
+          if (!r.ok) throw new Error(`Couldn't load ${path} (HTTP ${r.status})`);
           return new Uint8Array(await r.arrayBuffer());
         },
       };
@@ -173,14 +173,14 @@ export class PluginList {
       await Promise.all(
         p.files.map(async (path): Promise<[string, Bytes]> => {
           const r = await fetch(`/api/projects/${encodeURIComponent(project)}/${encodePath(p.folder + path)}`);
-          if (!r.ok) throw new Error(`${path} didn't load (${r.status})`);
+          if (!r.ok) throw new Error(`Couldn't load ${path} (HTTP ${r.status})`);
           return [path, new Uint8Array(await r.arrayBuffer())];
         }),
       ),
     );
     if ((await versionOf(files)) !== p.version) {
       void this.load();
-      throw new Error("Somebody has just changed it in the project. Look at it in Plugins");
+      throw new Error("It was just updated in this project. Open Plugins to review it and turn it on again");
     }
     return files;
   }
@@ -207,8 +207,9 @@ export class PluginList {
 
   /** Keep @a pkg in this browser, in place of the one there is. It stays on when it asks for nothing more. */
   async install(pkg: PluginPackage): Promise<Listed> {
-    const { identifier: id, name } = pkg.manifest;
-    if (this.all.some((p) => p.from === "ours" && p.key === id)) throw new Error(`${name} comes with SharedCopper, so another can't have its identifier`);
+    const { identifier: id } = pkg.manifest;
+    const ours = this.all.find((p) => p.from === "ours" && p.key === id);
+    if (ours) throw new Error(`Couldn't install: the identifier "${id}" belongs to ${ours.manifest.name}, which comes with SharedCopper`);
     const user = this.user();
     const was = this.all.find((p) => p.from === "own" && p.key === id);
     const stays = !!was?.on && covers(was.allowed, pkg.manifest.permissions);

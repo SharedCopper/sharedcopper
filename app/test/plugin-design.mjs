@@ -18,7 +18,10 @@
 //   G11 layers with too much on them: the oldest goes, and what isn't right is refused
 //   G12 what it finds is in the DRC panel, with its name: gone to, excluded for everyone, replaced; KiCad's own command
 //   G13 a plugin that checks runs with DRC and ERC, without a window
+//   G14 the guide's example (plugins/example), as plugins/pack.mjs makes it: it finds thin tracks, selects them, and widens
+//       them as one edit
 // Usage: as library-editor.mjs
+import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -296,6 +299,8 @@ try {
     await alice.page.locator(`${PANEL} button`, { hasText: "Stop" }).click();
     const stopped = await until(() => ev(alice, () => document.querySelector('.plugin-panel[data-state="ended"] .plugin-panel-message')?.innerText), 8000);
     await close(alice);
+    // (The steps after it find the board as it was)
+    for (let i = 0; i < 4 && (await tracks(alice)) > before; i++) await undo(alice);
     step("G7 very many changes", { asks: /has changed 5,200 items/.test(first || ""), waits: waits === 5200, "goes on": r.n === 10400 && all === 10400, "asks again": !!again, stopped: /was stopped/.test(stopped || "") }, { first, waits, r, all, again, stopped });
   }
 
@@ -453,7 +458,7 @@ try {
       "G12 what it finds",
       {
         "in the panel": !!found && found.some((r) => /Too hot.*91 °C; at most 85 °C/.test(r.text)) && found.every((r) => /Found by Test Plugin/.test(r.text)) && shown,
-        "before any DRC": /2 from plugins/.test(status),
+        "before any DRC": /Plugins found 2/.test(status),
         "goes to its item": !!selected,
         "no severity of KiCad's": /Exclude this/.test(menu) && !/Change severity/.test(menu),
         "excluded, for everyone": !!excluded && !!his,
@@ -497,6 +502,38 @@ try {
     const ends = await until(async () => !(await alive(alice, "test.checks")), 5000);
     step("G13 it checks with DRC and ERC", { board: !!found && /error/.test(status || ""), schematic: /No datasheet/.test(sheet?.[0]?.text), "without a window": windows === 0, ends: !!ends }, { status, sheet, windows });
     await show(alice, "board");
+  }
+
+  if (runs("G14")) {
+    execFileSync(process.execPath, ["pack.mjs", "example"], { cwd: join(root, "plugins") });
+    const had = await tracks(alice);
+    const menu = (label) => alice.page.locator(".popup-menu [role=menuitem]", { hasText: label }).click();
+    await alice.page.click("#doc-menu-btn");
+    await menu("Plugins…");
+    await alice.page.locator(".plugins-install input[webkitdirectory]").setInputFiles(join(root, "plugins/example/dist"));
+    await alice.page.locator(".plugin-ask button", { hasText: "Turn on" }).click();
+    await until(async () => /turned on/.test(await alice.page.locator(".plugins-status").innerText()), 5000);
+    await alice.page.locator(".plugins-dialog .dialog-head button").click();
+    await alice.page.click("#doc-menu-btn");
+    await menu("Thin Tracks");
+    const says = (re) => until(async () => re.test(await saying(alice)) && saying(alice), 15000);
+    const first = await says(/thinner/);
+    await alice.page.locator(PANEL).getByRole("textbox", { name: "Thinner than" }).fill("5 mm");
+    const all = await says(new RegExp(`^${had} tracks`));
+    const press = (label) => alice.page.locator(`${PANEL} button`, { hasText: label }).click();
+    await press("Select");
+    const count = () => ev(alice, () => window.sharedcopper.collab.tool.selection.length);
+    await until(async () => (await count()) === had, 5000);
+    const selected = await count();
+    const before = await canUndo(alice);
+    await press("Widen");
+    const none = await says(/^0 tracks/);
+    const edits = (await canUndo(alice)) - before;
+    const undone = await undo(alice);
+    const back = await says(new RegExp(`^${had} tracks`));
+    const now = await saying(alice);
+    await close(alice);
+    step("G14 the guide's example", { runs: !!first, finds: had > 1 && !!all, selects: selected === had, widens: !!none, "one edit": edits === 1 && !!back }, { first, all, had, selected, none, edits, undone, back, now });
   }
 
   step("no page errors", { none: !pageErrors.length }, { pageErrors });

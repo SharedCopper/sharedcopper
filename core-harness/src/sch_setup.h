@@ -23,6 +23,9 @@
  *                      the board (project_pieces.h)
  *   "embedded-files"   Embedded Files (PANEL_EMBEDDED_FILES): the schematic's files and "embed fonts", kept
  *                      in the root sheet file, keyed by name (the data as KiCad stores it)
+ *   "simulation"       the simulator's settings (SIM_PREFERENCES and the workbook it opens): NGSPICE_SETTINGS'
+ *                      model_mode, options, fix_include_paths, workbook_filename. No page of KiCad's dialog; the
+ *                      simulator sets them
  * (BOM Presets is c's "bom-presets" item.) The values are read and set through KiCad's own PARAM objects
  * (each parameter's Store() and Load(), as the settings' file load and save do), so a state is exactly
  * what KiCad writes for those parameters, and the schematic's save writes them as KiCad does.
@@ -54,6 +57,7 @@ inline constexpr const char* PIN_MAP_KIID = "erc-pin-map";
 inline constexpr const char* BUS_ALIASES_KIID = "bus-aliases";
 inline constexpr const char* NET_CHAINS_KIID = "net-chains";
 inline constexpr const char* EMBEDDED_FILES_KIID = "embedded-files";
+inline constexpr const char* SIMULATION_KIID = "simulation";
 
 /// Schematic Setup's pages: {"ok", "pages": {kiid: state}, "defaults": {kiid: state} (KiCad's, for each
 /// page's Reset to Defaults), "severities": [{"key", "title", "heading"?, "pinMap"?}] (the Violation

@@ -6,6 +6,9 @@
 //   C3  the simulator runs it: what its workbook or its sheets say, or an operating point
 //   C4  the results are the native ngspice's too: simulation-expected.json has the mean and the RMS of its voltages, which
 //       --native (an ngspice_con of the same version) writes anew
+//   C5  a tuner's command with the value that the part has changes nothing (for what runs in a few seconds)
+//   C6  each part's model is read (sch_simulation_model.cpp), with the pins that the netlist has; as it is it changes no
+//       field, and another value of its first number changes only the fields that have the values
 //
 //   node simulation-smoke.mjs --core <kicad-web-core.mjs> --engine <ngspice.mjs> [--native <ngspice_con>]
 //        [--stock <the folder of KiCad's symbol libraries>] [--only <regex>] [--out <dir>] <directory>…
@@ -76,14 +79,14 @@ function sheetsOf(dir) {
   return files;
 }
 
-/** As app/src/plugins/design.ts does it. */
-function circuitOf(sch, dir, options) {
+/** What the core's @a call says, once it has the files that it wants, as app/src/plugins/design.ts does it. */
+function withModels(call, dir, options) {
   const asked = [];
   for (;;) {
     const absent = asked.filter((a) => !a.there).map((a) => a.path);
-    const r = JSON.parse(core.schSimulationCircuit(sch, JSON.stringify({ ...options, absent })));
+    const r = JSON.parse(call(JSON.stringify({ ...options, absent })));
     if (!r.ok) throw new Error(r.error);
-    if (!r.wants) return { circuit: r, asked };
+    if (!r.wants) return { r, asked };
     for (const { path, name, library } of r.wants) {
       if (asked.some((a) => a.path === path)) throw new Error(`asked twice for ${path}`);
       const from = join(library ? (args.stock ?? "nowhere") : dir, name);
@@ -94,6 +97,11 @@ function circuitOf(sch, dir, options) {
       core.FS.writeFile(path, readFileSync(from));
     }
   }
+}
+
+function circuitOf(sch, dir, options) {
+  const { r, asked } = withModels((o) => core.schSimulationCircuit(sch, o), dir, options);
+  return { circuit: r, asked };
 }
 
 /** The analyses in a project's workbook, and whether they record currents. (ngspice can't beside digital parts.) */
@@ -178,15 +186,20 @@ for (const root of roots) {
         mkdirSync(args.out, { recursive: true });
         writeFileSync(join(args.out, `${name}.net`), netlist);
 
-        const engine = await Engine.start(factory, wasm);
+        const simulate = async (commands) => {
+          const engine = await Engine.start(factory, wasm);
+          try {
+            engine.load({ ...circuit, netlist }, circuit.compatibility);
+            for (const c of commands) engine.command(c);
+            while (engine.run(50));
+          } catch (e) {
+            return { engine, trouble: `${e.message}: ${engine.log.filter((l) => l.error).map((l) => l.text).slice(-6).join(" / ")}` };
+          }
+          return { engine, trouble: "" };
+        };
         const began = performance.now();
-        let trouble = "";
-        try {
-          engine.load({ ...circuit, netlist }, circuit.compatibility);
-          while (engine.run(50));
-        } catch (e) {
-          trouble = `${e.message}: ${engine.log.filter((l) => l.error).map((l) => l.text).slice(-6).join(" / ")}`;
-        }
+        const { engine, trouble } = await simulate([]);
+        const took = performance.now() - began;
         const plot = engine.plot();
         const names = trouble ? [] : engine.vectors(plot);
         const x = names.length ? engine.vector(plot, names.find((n) => /^(time|frequency)$/.test(n)) ?? names[0]) : null;
@@ -201,6 +214,19 @@ for (const root of roots) {
         const branch = (c) => [c, c.replace(/^i\((.*)\)$/, "$1#branch"), c.replace(/^i\((.*)\)$/, "@$1[i]"), c.replace(/^i\((.*):(.*)\)$/, "$1:$2#branch"), c.replace(/^i\((.*):(.*)\)$/, "@$1[i$2]")].some((n) => has.has(n));
         const none = currents.filter((c) => !branch(c));
         check("C2", `${name}: names`, !lost.length && nodes.length > 0 && (!options.currents || none.length < currents.length), `${nodes.length} of ${circuit.nets.length} nets, ${currents.length} currents${lost.length ? `; not in the results: ${lost.join(" ").slice(0, 300)}` : ""}${options.currents && none.length ? `; no current ${none.join(" ").slice(0, 300)}` : ""}`);
+
+        const tuners = circuit.items.filter((i) => i.tuner);
+        if (tuners.length && took < 3000) {
+          const again = await simulate(tuners.map((i) => i.tuner.command + i.tuner.value));
+          let [worst, which] = [0, ""];
+          // (Random sources differ from run to run)
+          for (const node of again.trouble ? [] : nodes.filter((n) => has.has(n) && !/random|noise/.test(n))) {
+            const [a, b] = [engine, again.engine].map((e) => shape(e.vector(plot, x.name).real, e.vector(plot, node).real));
+            const d = Math.abs(a.rms - b.rms) / Math.max(1e-6, Math.abs(a.rms));
+            if (d > worst) [worst, which] = [d, node];
+          }
+          check("C5", `${name}: tuned to what it is`, !again.trouble && worst < 0.01, again.trouble || `${tuners.length} parts, at most ${(100 * worst).toPrecision(2)}% apart ${which}`);
+        }
 
         const key = `${basename(resolve(root))}/${name} ${command.replaceAll("\n", " ") || ".op"}`;
         const compare = (theirs, how) => {
@@ -235,7 +261,7 @@ for (const root of roots) {
         const behavior = { pspice: "psa", ltspice: "lta", ltpspice: "ltpsa", hspice: "hsa" }[circuit.compatibility];
         const t = performance.now();
         const run = spawnSync(resolve(args.native), [...(behavior ? ["-D", `ngbehavior=${behavior}`] : []), "-b", "run.cir"], { cwd: place, timeout: 300_000, windowsHide: true, encoding: "utf8" });
-        const took = Math.round(performance.now() - t);
+        const nativeTook = Math.round(performance.now() - t);
         const theirs = existsSync(`${place}/run.raw`) ? readRaw(readFileSync(`${place}/run.raw`))[0] : null;
         if (!theirs) {
           check("C4", `${name}: the native ngspice runs it`, false, `${run.stderr}`.slice(-500));
@@ -249,8 +275,22 @@ for (const root of roots) {
           voltages[theirName.slice(2, -1)] = [mean, rms, theirs.columns[i].reduce((a, b) => Math.max(a, Math.abs(b)), 0)].map((n) => Number(n.toPrecision(7)));
         }
         expected[key] = { points: theirs.points, voltages };
-        compare(expected[key], `, native in ${took} ms`);
+        compare(expected[key], `, native in ${nativeTook} ms`);
       }
+      const { circuit } = circuitOf(sch, dir, {});
+      const model = (reference, edit) => withModels((o) => core.schSimulationModel(sch, o), dir, { reference, edit }).r;
+      const models = circuit.items.flatMap((i) => {
+        const m = model(i.reference, {});
+        const right = m.type && m.code && m.source !== "none" && !m.problems.some((p) => p.severity === "error") && m.fields && !Object.keys(m.fields).length;
+        const pins = i.pins.every((p) => p.position === undefined || m.perUnit || m.pins.find((q) => q.number === p.number)?.to === p.position);
+        const number = m.params?.find((p) => p.kind === "number" && !p.group);
+        if (!number) return [{ ...m, good: right && pins }];
+        const turned = model(i.reference, { params: { [number.name]: "1.5" } });
+        const changed = Object.keys(turned.fields ?? {});
+        return [{ ...m, good: right && pins }, { ...turned, good: changed.length > 0 && changed.every((f) => f === "Sim.Params" || f === "Value") }];
+      });
+      const other = models.filter((m) => !m.good);
+      check("C6", `${name}: its parts' models`, !other.length && models.length > 0, `${models.length} models${other.map((m) => `; ${m.reference} ${m.source} ${m.type}: ${JSON.stringify(m.fields)} ${m.problems.map((p) => p.text).join()}`).join("").slice(0, 700)}`);
     } catch (e) {
       check("C1", `${name}: its circuit`, false, String(e?.message ?? e));
     } finally {

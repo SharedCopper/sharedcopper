@@ -43,6 +43,8 @@ export interface InspectorActions {
   assignNetClass(): unknown;
   /** Save the selection as a design block (collab/design-block-dialogs.ts). */
   saveDesignBlock(): void;
+  /** What the plugins do with one selected symbol. */
+  plugins(): { id: string; label: string; run(): void }[];
   /** A symbol's footprint, picked in the chooser. */
   chooseFootprint: ChooseFootprint;
   /** The page of a library's symbol in the symbol editor, or null: the library isn't here. */
@@ -111,6 +113,7 @@ export function selectionActions(a: SchSelectionActions, kiids: string[], run: I
     out.push({ id: "changeSymbols", label: `Change Symbol${s}…`, icon: "changeSymbols", run: () => run.changeSymbols("change") });
     out.push({ id: "updateSymbols", label: `Update Symbol${s}…`, icon: "refresh", run: () => run.changeSymbols("update") });
   }
+  if (a.symbols === 1 && kiids.length === 1) out.push(...run.plugins().map((p) => ({ ...p, icon: "plugin" as const })));
   for (const { id, label, key, icon } of groupingActions(run.grouping)) out.push({ id, label, key, icon: icon ?? "group", run: () => runGrouping(run.grouping, id) });
   if (run.grouping.groups + run.grouping.loose > 0) out.push({ id: "saveDesignBlock", label: "Save as Design Block…", icon: "designBlock", run: () => run.saveDesignBlock() });
   return out;

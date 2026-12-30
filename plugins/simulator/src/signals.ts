@@ -16,6 +16,10 @@ export interface Signal {
   /** ngspice's names for it, the first one that is there counts; for a power the voltages and currents of its pins. */
   names: string[];
   pins?: { node: string; names: string[] }[];
+  /** Somebody's own: an expression, which is its id (expression.ts). */
+  own?: boolean;
+  /** One of an AC sweep that has no phase: a size in decibels, or the like. */
+  plain?: boolean;
 }
 
 const GROUND = /^(0|gnd)$/i;

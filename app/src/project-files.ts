@@ -17,5 +17,8 @@ export const isModelFile = (path: string) => /\.(stp|step|stpz|stepz|igs|iges|wr
 /** A file of models for the simulator (server/src/projects.ts isSimulationFile): only simulations and the ERC read it. */
 export const isSimulationFile = (path: string) => /\.(lib|sub|subckt|cir|ckt|mod|model|mdl|inc|sp|spi|spice|ibs)$/i.test(path);
 
+/** The simulator's workbook: what a project runs and shows. Only the simulator reads it. */
+export const isWorkbook = (path: string) => /\.wbk$/i.test(path);
+
 /** A file of a design block: its sheet and layout are none of the project's own. */
 export const inDesignBlock = (path: string) => /\.kicad_block\//.test(path);

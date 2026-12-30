@@ -9,12 +9,14 @@ import { MenuPick } from "../collab/menu-pick";
 import type { MenuItem, PopupMenu } from "../collab/menu";
 import { icon } from "../icons";
 import { h } from "../pages/ui";
+import { attachTooltip } from "../tooltip";
 import { Chart } from "./chart";
 import type { Curves } from "./curves";
 import { Drawing } from "./drawing";
 import { Listed } from "./listed";
 import { Plot } from "./plot";
 import { parseQuantity, show, significant } from "./quantity";
+import { Slide } from "./slide";
 
 /** What a view needs of the panel that it is in. */
 export interface Room {
@@ -90,11 +92,12 @@ function make(v: View, room: Room): Drawn<View> {
     columns: () => new Columns(room),
     pages: () => new Pages(room),
     number: () => new NumberField(room),
-    entry: () => new TextField(room),
+    slider: () => new Slide(room),
+    entry: () => new TextField(room, (v as EntryView).lines),
     choice: () => new Choice(room),
     switch: () => new Toggle(room),
     button: () => new Button(room),
-    results: () => new Results(),
+    results: () => new Results(room),
     table: () => new Table(room),
     plot: () => new Plot(),
     chart: () => new Chart(room),
@@ -111,6 +114,7 @@ class Text implements Drawn<TextView> {
   readonly el = h("p", { className: "pv-text" });
   update(v: TextView) {
     this.el.dataset.tone = v.tone ?? "";
+    this.el.classList.toggle("is-code", !!v.code);
     setText(this.el, v.text);
   }
 }
@@ -407,29 +411,40 @@ class NumberField implements Drawn<NumberView> {
 }
 
 class TextField implements Drawn<EntryView> {
+  private readonly room: Room;
   private readonly row = new Row();
   readonly el = this.row.el;
-  private readonly input = h("input", { type: "text", autocomplete: "off", spellcheck: "false", id: uid() });
+  private readonly input: HTMLInputElement | HTMLTextAreaElement;
+  private readonly unit = h("span", { className: "pv-after", id: uid() });
   private readonly presets = h("button", { type: "button", className: "pv-presets", "aria-haspopup": "menu" }, icon("chevronDown"));
   private v: EntryView = { type: "entry", id: "", label: "", value: "" };
   private n = 0;
 
-  constructor(private readonly room: Room) {
+  constructor(room: Room, lines?: number) {
+    this.room = room;
+    const plain = { autocomplete: "off", spellcheck: "false", id: uid() };
+    this.input = lines ? h("textarea", { ...plain, rows: Math.min(40, lines), wrap: "off" }) : h("input", { ...plain, type: "text" });
+    this.el.classList.toggle("is-long", !!lines);
     this.row.label.htmlFor = this.input.id;
-    this.row.control.append(this.input, this.presets);
+    this.row.control.append(this.input, this.unit, this.presets);
     this.input.addEventListener("input", () => (this.n = room.input(this.v.id, "change", this.input.value)));
+    if (!lines) this.input.addEventListener("keydown", (e) => (e as KeyboardEvent).key === "Enter" && !(e as KeyboardEvent).isComposing && room.input(this.v.id, "done", this.input.value));
     this.presets.addEventListener("click", () =>
       openAt(room, this.presets, `Values for ${this.v.label}`, (this.v.presets ?? []).map((label, i) => ({ id: String(i), label, checked: label === this.input.value })), (i) => room.input(this.v.id, "pick", Number(i))),
     );
   }
 
   update(v: EntryView) {
+    // (Once it is in the page)
+    if (v.focus && !this.v.focus) setTimeout(() => this.input.focus());
     this.v = v;
     this.presets.hidden = !v.presets?.length;
     this.presets.setAttribute("aria-label", `Values for ${v.label}`);
     this.input.placeholder = v.placeholder ?? "";
+    this.unit.hidden = !v.unit;
+    if (this.unit.textContent !== (v.unit ?? "")) this.unit.replaceChildren(...(v.unit ? [unitSpan(v.unit)] : []));
     if (this.room.seen >= this.n && this.input.value !== v.value) this.input.value = v.value;
-    this.row.say(v.label, undefined, v.problem, this.input);
+    this.row.say(v.label, v.note, v.problem, this.input);
   }
 }
 
@@ -447,7 +462,7 @@ class Choice implements Drawn<ChoiceView> {
   update(v: ChoiceView) {
     const was = this.v;
     this.v = v;
-    if (!was || was.label !== v.label || !same(was.options, v.options)) this.build(v);
+    if (!was || was.label !== v.label || was.menu !== v.menu || !same(was.options, v.options)) this.build(v);
     if (this.room.seen >= this.n) this.set(v.value);
   }
 
@@ -456,7 +471,7 @@ class Choice implements Drawn<ChoiceView> {
     this.label.classList.toggle("visually-hidden", !!v.quiet);
     const focused = this.control.contains(document.activeElement);
     const tell = (value: string) => (this.n = this.room.input(this.v!.id, "change", value));
-    const inline = v.options.length <= 5 && v.options.reduce((n, o) => n + o.label.length + 3, 0) <= 48;
+    const inline = !v.menu && v.options.length <= 5 && v.options.reduce((n, o) => n + o.label.length + 3, 0) <= 48;
     this.el.classList.toggle("is-inline", inline);
     if (inline) {
       const s = new Segmented(v.label, v.options.map((o): [string, string] => [o.value, o.label]), v.value, tell);
@@ -495,8 +510,12 @@ class Button implements Drawn<ButtonView> {
   readonly el = h("button", { type: "button", className: "pv-button" }, this.name);
   private id = "";
   private icon: ButtonView["icon"];
+  private tip: HTMLElement | null = null;
   constructor(room: Room) {
     this.el.addEventListener("click", () => room.input(this.id, "press"));
+  }
+  gone() {
+    this.tip?.remove();
   }
   update(v: ButtonView) {
     this.id = v.id;
@@ -507,6 +526,13 @@ class Button implements Drawn<ButtonView> {
     if (this.icon !== v.icon) this.el.replaceChildren(...(v.icon ? [icon(v.icon)] : []), this.name);
     this.icon = v.icon;
     setText(this.name, v.label);
+    if (v.small && v.icon && !this.tip) {
+      this.el.classList.add("is-small");
+      this.name.className = "visually-hidden";
+      this.tip = attachTooltip(this.el, v.label, document.body, "above");
+      // (It says what the button's name says already)
+      this.el.removeAttribute("aria-describedby");
+    }
   }
 }
 
@@ -520,12 +546,20 @@ function read(s: Shown): { text: string; parts: (Node | string)[] } {
 /** Names and values; a press on a value copies it. */
 class Results implements Drawn<ResultsView> {
   readonly el = h("div", { className: "pv-results" });
-  private readonly rows: { el: HTMLElement; label: HTMLElement; value: HTMLButtonElement; text: string }[] = [];
+  private readonly rows: { el: HTMLElement; label: HTMLElement; value: HTMLButtonElement; remove: HTMLButtonElement; text: string }[] = [];
+  private v: ResultsView | null = null;
+
+  constructor(private readonly room: Room) {}
 
   private add() {
     const label = h("span", { className: "pv-label" });
     const value = h("button", { type: "button", className: "pv-value" });
-    const row = { el: h("div", { className: "pv-result" }, label, value), label, value, text: "" };
+    const remove = h("button", { type: "button", className: "pv-remove" }, icon("close"));
+    const row = { el: h("div", { className: "pv-result" }, label, value, remove), label, value, remove, text: "" };
+    remove.addEventListener("click", () => {
+      const { id, rows } = this.v!;
+      if (id) this.room.input(id, "remove", rows[this.rows.indexOf(row)].removes);
+    });
     value.addEventListener("click", () => {
       void navigator.clipboard.writeText(row.text).then(
         () => this.said(row.value, "Copied"),
@@ -542,6 +576,7 @@ class Results implements Drawn<ResultsView> {
   }
 
   update(v: ResultsView) {
+    this.v = v;
     while (this.rows.length < v.rows.length) this.add();
     while (this.rows.length > v.rows.length) this.rows.pop()!.el.remove();
     v.rows.forEach((s, i) => {
@@ -553,6 +588,8 @@ class Results implements Drawn<ResultsView> {
       if (row.text !== text || !row.value.childNodes.length) row.value.replaceChildren(...parts);
       row.text = text;
       row.value.setAttribute("aria-label", text ? `${s.label}: ${text}. Copy` : `${s.label}: none`);
+      row.remove.hidden = s.removes === undefined;
+      row.remove.setAttribute("aria-label", `Remove ${s.label}`);
     });
   }
 }
