@@ -388,6 +388,8 @@ try {
     step({
       name: "P6 symbol click: item card, status, footprint selected on the board",
       ok: a.selected.includes(sym.uuid) && /R202/.test(a.info) && /R202/.test(a.pick) && boardSel.includes("R202"),
+      symbol: sym.uuid,
+      selected: a.selected,
       info: a.info,
       pick: a.pick,
       boardSel,

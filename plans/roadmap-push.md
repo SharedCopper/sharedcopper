@@ -475,6 +475,7 @@ Pin and gate swaps belong to the router's thread.
 ## Findings
 
 - **Firefox has all the editors need** (isolation, shared memory, a canvas in a Worker, WebGPU): the library and drawing sheet tests pass in it (`--browser firefox`). Playwright's WebKit for Windows has no `OffscreenCanvas`, which Safari has, so it can't run the editors here; its WebKit for Linux, in the test image, does. The server sends COEP `require-corp`, so Safari's missing `credentialless` doesn't matter.
+- **Any test runs in another browser** with `BROWSER=firefox node --import ./app/test/other-browser.mjs app/test/<test>.mjs …`. Firefox gives a page whole pixels for the pointer where Chromium gives fractions, so a click that a test aims between two things can hit the other one: `project` P6 (a symbol's value beside it), `pcb-drawing` D9, and `layout` R5s and R6 fail there for that alone.
 - **WebKit 27.2** (Linux, the test image's) passes the library, footprint, symbol, and drawing sheet tests. The one failure was a race: a reply saying what's selected cleared the drag that others see, until the pointer moved again. Fixed in the symbol editor.
 - **What the modules carried without using it:** KiCad's tables of simulator model parameters were 3.4 MB of code (one template instance for each combination of text lengths), its icon list 1.4 MB, its OpenGL canvas 0.5 MB, and the board module had 228 objects of eeschema.
 - KiCad's canvas keeps the middle of the view when its size changes. Moving the view for a panel that opens does it twice.
