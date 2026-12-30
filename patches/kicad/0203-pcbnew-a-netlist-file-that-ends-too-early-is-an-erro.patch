@@ -1,0 +1,115 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Wed, 30 Dec 2026 14:36:57 -0800
+Subject: [PATCH] pcbnew: a netlist file that ends too early is an error
+
+Most of the parser's loops only stop at a closing parenthesis, so a file cut off halfway
+never ended them, and one cut off between sections was taken for a whole netlist. The end
+of the file inside a section throws now.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ pcbnew/netlist_reader/kicad_netlist_parser.h  | 10 ++++++++
+ .../netlist_reader/kicad_netlist_reader.cpp   | 24 ++++++++++++-------
+ .../pcbnew/test_netlist_group_instances.cpp   | 18 ++++++++++++++
+ 3 files changed, 44 insertions(+), 8 deletions(-)
+
+diff --git a/pcbnew/netlist_reader/kicad_netlist_parser.h b/pcbnew/netlist_reader/kicad_netlist_parser.h
+index 155784393656ff41029765872e7f46afeb1a3d0f..89a983f4f47ef97d501ad39807775a91bcd6f62e 100644
+--- a/pcbnew/netlist_reader/kicad_netlist_parser.h
++++ b/pcbnew/netlist_reader/kicad_netlist_parser.h
+@@ -40,6 +40,16 @@ public:
+     const char* getTokenName( NL_T::T aTok ) { return NETLIST_LEXER::TokenName( aTok ); }
+ 
+ private:
++    /**
++     * The next token of a section.
++     *
++     * The file can't end inside one: a loop that looks for the closing parenthesis would never end,
++     * and one that also stops at the end of the file would take part of a netlist for all of it.
++     *
++     * @throw IO_ERROR if it does.
++     */
++    NL_T::T NextTok();
++
+     /**
+      * Skip the current token level, i.e
+      * search for the RIGHT parenthesis which closes the current description.
+diff --git a/pcbnew/netlist_reader/kicad_netlist_reader.cpp b/pcbnew/netlist_reader/kicad_netlist_reader.cpp
+index 36719de057642117c98d6e777fa3771c05ce85b3..b7a3b68be2ad5b57ad1eeba656e67f6871b24144 100644
+--- a/pcbnew/netlist_reader/kicad_netlist_reader.cpp
++++ b/pcbnew/netlist_reader/kicad_netlist_reader.cpp
+@@ -59,6 +59,17 @@ KICAD_NETLIST_PARSER::KICAD_NETLIST_PARSER( LINE_READER* aReader, NETLIST* aNetl
+ }
+ 
+ 
++NL_T::T KICAD_NETLIST_PARSER::NextTok()
++{
++    T tok = NETLIST_LEXER::NextTok();
++
++    if( tok == T_EOF )
++        Expecting( T_RIGHT );
++
++    return tok;
++}
++
++
+ void KICAD_NETLIST_PARSER::skipCurrent()
+ {
+     int curr_level = 0;
+@@ -83,7 +94,7 @@ void KICAD_NETLIST_PARSER::Parse()
+ {
+     int plevel = 0;     // the count of ')' to read at end of file after parsing all sections
+ 
+-    while( ( token = NextTok() ) != T_EOF )
++    while( ( token = NETLIST_LEXER::NextTok() ) != T_EOF )
+     {
+         if( token == T_LEFT )
+             token = NextTok();
+@@ -212,15 +223,12 @@ void KICAD_NETLIST_PARSER::Parse()
+         }
+     }
+ 
++    // The file ended before its last section did
++    if( plevel > 0 )
++        Expecting( T_RIGHT );
++
+     // Go back and apply group information to the components
+     m_netlist->ApplyGroupMembership();
+-
+-    if( plevel != 0 )
+-    {
+-        wxFAIL_MSG( wxString::Format( wxT( "KICAD_NETLIST_PARSER::Parse(): bad parenthesis "
+-                                           "count (count = %d" ),
+-                                      plevel ) );
+-    }
+ }
+ 
+ 
+diff --git a/qa/tests/pcbnew/test_netlist_group_instances.cpp b/qa/tests/pcbnew/test_netlist_group_instances.cpp
+index 81573145ab0dffd06a54a3b742cd937a7ffa0446..a3d54cf3dbf3ad3819a0689ac6603d62ab20902d 100644
+--- a/qa/tests/pcbnew/test_netlist_group_instances.cpp
++++ b/qa/tests/pcbnew/test_netlist_group_instances.cpp
+@@ -147,4 +147,22 @@ BOOST_AUTO_TEST_CASE( BareUuidMembersStillResolve )
+ }
+ 
+ 
++/**
++ * A file that was cut off is an error wherever it ends, never part of a netlist or an endless loop.
++ */
++BOOST_AUTO_TEST_CASE( CutOffFileIsAnError )
++{
++    const std::string whole = TWO_INSTANCE_NETLIST;
++
++    for( size_t length = 1; length + 1 < whole.size(); ++length )
++    {
++        NETLIST              netlist;
++        KICAD_NETLIST_READER netlistReader( new STRING_LINE_READER( whole.substr( 0, length ), wxS( "cut off" ) ),
++                                            &netlist );
++
++        BOOST_CHECK_THROW( netlistReader.LoadNetlist(), IO_ERROR );
++    }
++}
++
++
+ BOOST_AUTO_TEST_SUITE_END()

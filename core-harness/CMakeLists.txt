@@ -319,6 +319,7 @@ add_library( core_harness_common STATIC
     src/autoroute_swap.cpp
     src/basics.cpp
     src/board_file_setup.cpp
+    src/board_netlist.cpp
     src/board_page.cpp
     src/board_setup.cpp
     src/saved_views.cpp

@@ -8,6 +8,7 @@
  */
 
 #include "pcb_exports.h"
+#include "autoroute.h"
 #include "drawing_sheets.h"
 #include "harness.h"
 #include "headless_app.h"
@@ -34,9 +35,12 @@
 #include <cli/exit_codes.h>
 
 #include <board.h>
+#include <exporters/place_file_exporter.h>
+#include <footprint.h>
 #include <jobs/job.h>
 #include <locale_io.h>
 #include <pcb_export_jobs.h>
+#include <string_utils.h>
 
 #include <nlohmann/json.hpp>
 #include <wx/base64.h>
@@ -51,6 +55,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <sstream>
 
 using json = nlohmann::json;
@@ -185,6 +190,73 @@ std::unique_ptr<CLI::COMMAND> makeCommand( const std::string& aName )
 
     auto added = addedCommands().find( aName );
     return added == addedCommands().end() ? nullptr : added->second();
+}
+
+
+/// pcbnew's File > Export > Footprint Associations (its RecreateCmpFile() needs the editor's window for the name alone)
+std::string footprintAssociations( const BOARD& aBoard )
+{
+    auto text = []( const wxString& aText ) { return std::string( aText.utf8_str() ); };
+    auto named = [&]( const wxString& aText, const char* aNone ) { return aText.empty() ? std::string( aNone ) : text( aText ); };
+
+    std::string out = "Cmp-Mod V01 Created by PcbNew   date = " + text( GetISO8601CurrentDateTime() ) + "\n";
+
+    for( const FOOTPRINT* fp : aBoard.Footprints() )
+    {
+        out += "\nBeginCmp\nTimeStamp = " + text( fp->m_Uuid.AsString() ) + "\nPath = " + text( fp->GetPath().AsString() )
+               + "\nReference = " + named( fp->GetReference(), "[NoRef]" ) + ";\nValeurCmp = "
+               + named( fp->GetValue(), "[NoVal]" ) + ";\nIdModule  = " + std::string( fp->GetFPID().Format().c_str() )
+               + ";\nEndCmp\n";
+    }
+
+    return out + "\nEndListe\n";
+}
+
+
+/// The board files of pcbnew's File menu that no kicad-cli command writes, or whose text the core has at hand
+/// (autoroute.h's DSN). Nothing for another command.
+std::optional<json> fileMenuExport( int aHandle, BOARD& aBoard, const std::string& aCommand, const std::string& aOptionsJson )
+{
+    json opts = json::parse( aOptionsJson.empty() ? "{}" : aOptionsJson, nullptr, false );
+
+    if( !opts.is_object() )
+        opts = json::object();
+
+    std::string text, ext;
+
+    if( aCommand == "specctra" )
+    {
+        const json dsn = json::parse( SHAREDCOPPER::AutorouteExportDsn( aHandle, "{}" ) );
+
+        if( !dsn.contains( "dsn" ) )
+            return errorReply( dsn.value( "error", std::string( "the DSN export failed" ) ) );
+
+        text = dsn["dsn"].get<std::string>();
+        ext = "dsn";
+    }
+    else if( aCommand == "footprint-report" )
+    {
+        // DIALOG_GEN_FOOTPRINT_POSITION::CreateFiles()'s report
+        PLACE_FILE_EXPORTER exporter( &aBoard, opts.value( "units", std::string( "mm" ) ) != "in", false, false, false, false,
+                                      true, true, false, true, false );
+        exporter.SetVariant( aBoard.GetCurrentVariant() );
+        text = exporter.GenReportData();
+        ext = "rpt";
+    }
+    else if( aCommand == "footprint-associations" )
+    {
+        text = footprintAssociations( aBoard );
+        ext = "cmp";
+    }
+    else
+    {
+        return std::nullopt;
+    }
+
+    const std::string name( wxFileName( aBoard.GetFileName() ).GetName().utf8_str() );
+
+    return json{ { "ok", true }, { "exitCode", CLI::EXIT_CODES::OK }, { "report", json::array() },
+                 { "files", { { { "name", ( name.empty() ? "board" : name ) + "." + ext }, { "data", base64( text ) } } } } };
 }
 
 
@@ -365,6 +437,9 @@ std::string SHAREDCOPPER::PcbExportJob( int aBoard, const std::string& aCommand,
 
     if( !board )
         return errorReply( "bad board handle" ).dump();
+
+    if( std::optional<json> made = fileMenuExport( aBoard, *board, aCommand, aOptionsJson ) )
+        return made->dump();
 
     std::unique_ptr<CLI::COMMAND> command = makeCommand( aCommand );
 

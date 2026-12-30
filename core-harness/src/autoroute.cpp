@@ -17,6 +17,7 @@
 #include <board_design_settings.h>
 #include <commit.h>
 #include <connectivity/connectivity_data.h>
+#include <footprint.h>
 #include <ki_exception.h>
 #include <locale_io.h>
 #include <netclass.h>
@@ -121,14 +122,42 @@ std::shared_ptr<NETCLASS> ignoredCopyOf( const NETCLASS* aFrom, const wxString& 
 }
 
 
+/// Where a footprint is.
+struct PLACE_OF
+{
+    explicit PLACE_OF( const FOOTPRINT& aFp ) :
+            pos( aFp.GetPosition() ), angle( aFp.GetOrientation() ), back( aFp.IsFlipped() )
+    {
+    }
+
+    void Put( FOOTPRINT& aFp ) const
+    {
+        aFp.SetPosition( pos );
+
+        if( aFp.IsFlipped() != back )
+            aFp.Flip( pos, FLIP_DIRECTION::TOP_BOTTOM );
+
+        aFp.SetOrientation( angle );
+    }
+
+    VECTOR2I  pos;
+    EDA_ANGLE angle;
+    bool      back;
+};
+
+
 /**
  * A commit that only records what KiCad's session import stages (SPECCTRA_DB::FromSESSION): the
- * tracks it removes (still on the board) and the tracks and vias it adds (owned here). Nothing is
- * applied; the caller decides what goes into the real commit.
+ * tracks it removes (still on the board), the tracks and vias it adds (owned here), and where the
+ * footprints it moves were (it moves them on the board itself). The caller decides what goes into the real
+ * commit.
  */
 class SESSION_RECORDER : public COMMIT
 {
 public:
+    /// @param aPlaces: footprint moves are taken as well
+    explicit SESSION_RECORDER( bool aPlaces ) : m_places( aPlaces ) {}
+
     using COMMIT::Stage;
 
     COMMIT& Stage( EDA_ITEM* aItem, CHANGE_TYPE aChangeType, BASE_SCREEN* aScreen = nullptr,
@@ -145,9 +174,13 @@ public:
             break;
 
         default:
-            // Footprint moves: not taken (SetImportPlacement( false )), so this means a KiCad
-            // change this code does not know about
-            ++m_unexpected;
+            // Footprint moves, if they are taken (SetImportPlacement()). Anything else means a KiCad change this
+            // code does not know about
+            if( m_places && aItem->Type() == PCB_FOOTPRINT_T )
+                m_moved.try_emplace( static_cast<FOOTPRINT*>( aItem ), PLACE_OF( *static_cast<FOOTPRINT*>( aItem ) ) );
+            else
+                ++m_unexpected;
+
             break;
         }
 
@@ -161,11 +194,15 @@ public:
 
     std::vector<std::unique_ptr<BOARD_ITEM>> m_added;
     std::vector<BOARD_ITEM*>                 m_removed;
+    std::map<FOOTPRINT*, PLACE_OF>           m_moved; ///< where they were
     int                                      m_unexpected = 0;
 
 protected:
     EDA_ITEM* undoLevelItem( EDA_ITEM* aItem ) const override { return aItem; }
     EDA_ITEM* makeImage( EDA_ITEM* ) const override { return nullptr; }
+
+private:
+    bool m_places;
 };
 
 
@@ -430,7 +467,8 @@ std::string SHAREDCOPPER::AutorouteImportSes( int aBoard, const std::string& aSe
     bool                       limited = opts.contains( "routable" ) && opts["routable"].is_array();
     std::set<KIID>             routable;
     SHAREDCOPPER::REPORT_COLLECTOR report;
-    SESSION_RECORDER           rec;
+    const bool                 places = opts.value( "placement", false );
+    SESSION_RECORDER           rec( places );
     int                        skipped = 0;
 
     if( limited )
@@ -457,7 +495,7 @@ std::string SHAREDCOPPER::AutorouteImportSes( int aBoard, const std::string& aSe
             STRING_LINE_READER reader( SHAREDCOPPER::SessionWithoutSwaps( aSes ), wxS( "session" ) );
 
             db.SetReporter( &report );
-            db.SetImportPlacement( false );
+            db.SetImportPlacement( places );
             db.LoadSESSION( reader );
             db.FromSESSION( board, rec );
             skipped = db.GetSkippedCount();
@@ -467,12 +505,33 @@ std::string SHAREDCOPPER::AutorouteImportSes( int aBoard, const std::string& aSe
             for( PCB_MARKER* m : markers )
                 board->Add( m, ADD_MODE::APPEND );
 
+            for( const auto& [fp, was] : rec.m_moved )
+                was.Put( *fp );
+
             return errorJson( utf8( ioe.What() ) ).dump();
         }
 
         for( PCB_MARKER* m : markers )
             board->Add( m, ADD_MODE::APPEND );
     }
+
+    // The footprints go back until the commit. (One that is where it was but for the session's rounding stays)
+    std::vector<std::pair<FOOTPRINT*, PLACE_OF>> moves;
+
+    for( const auto& [fp, was] : rec.m_moved )
+    {
+        const PLACE_OF now( *fp );
+        was.Put( *fp );
+
+        if( now.back != was.back || !near( now.pos, was.pos )
+            || std::abs( ( now.angle - was.angle ).Normalize180().AsDegrees() ) > 0.01 )
+        {
+            moves.emplace_back( fp, now );
+        }
+    }
+
+    std::sort( moves.begin(), moves.end(),
+               []( const auto& a, const auto& b ) { return a.first->m_Uuid < b.first->m_Uuid; } );
 
     if( rec.m_unexpected )
         return errorJson( "the session import staged changes other than tracks and vias" ).dump();
@@ -551,6 +610,14 @@ std::string SHAREDCOPPER::AutorouteImportSes( int aBoard, const std::string& aSe
 
                 std::set<BOARD_ITEM*> staged;
 
+                for( const auto& [fp, place] : moves )
+                {
+                    if( staged.insert( fp ).second )
+                        aCommit.Modify( fp );
+
+                    place.Put( *fp );
+                }
+
                 for( const auto& [pad, net] : padNets )
                 {
                     if( BOARD_ITEM* edited = EditedItem( pad ); staged.insert( edited ).second )
@@ -560,13 +627,14 @@ std::string SHAREDCOPPER::AutorouteImportSes( int aBoard, const std::string& aSe
                 for( const auto& [pad, net] : padNets )
                     pad->SetNetCode( net );
             },
-            _( "Autoroute" ) );
+            places ? _( "Import Specctra Session" ) : _( "Autoroute" ) );
 
     board->BuildConnectivity();
 
     r["added"] = added;
     r["removed"] = removed;
     r["kept"] = kept;
+    r["moved"] = (int) moves.size();
     r["skipped"] = skipped;
     r["swapped"] = swapped;
     r["unconnected"] = board->GetConnectivity()->GetUnconnectedCount( false );

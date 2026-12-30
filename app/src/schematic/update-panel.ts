@@ -26,15 +26,16 @@ const SEVERITIES: [ReportLine["severity"], string][] = [
   ["info", "Infos"],
 ];
 
-/** KiCad's report panel: the lines in order, filtered by severity (all shown at first). */
+/** KiCad's report panel: the lines in order, filtered by severity (at first, all, or those given). */
 export class ReportView {
   readonly el: HTMLDivElement;
   readonly label: HTMLDivElement;
   private readonly list: HTMLUListElement;
-  private readonly shown = new Set<string>(SEVERITIES.map(([s]) => s));
+  private readonly shown: Set<string>;
   private lines: ReportLine[] = [];
 
-  constructor(name: string) {
+  constructor(name: string, shown = SEVERITIES.map(([s]) => s)) {
+    this.shown = new Set(shown);
     this.el = document.createElement("div");
     this.el.className = "report";
     this.label = document.createElement("div");
@@ -48,7 +49,7 @@ export class ReportView {
       b.type = "button";
       b.className = "chip";
       b.dataset.severity = sev;
-      b.setAttribute("aria-pressed", "true");
+      b.setAttribute("aria-pressed", String(this.shown.has(sev)));
       b.textContent = text;
       b.addEventListener("click", () => {
         if (this.shown.has(sev)) this.shown.delete(sev);

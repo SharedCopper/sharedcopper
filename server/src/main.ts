@@ -1555,7 +1555,7 @@ function boardProjectFile(res: ServerResponse, doc: DocSession, query: URLSearch
 }
 
 /** The `kicad-cli pcb export` commands the core runs (core-harness/src/pcb_exports.h). */
-const PCB_EXPORTS = new Set(["gerbers", "drill", "pos", "ipc2581", "odb", "ipcd356", "gencad", "hyperlynx", "svg", "dxf", "pdf", "ps", "png", "stats", "stackup", "bom", "hpgl"]);
+const PCB_EXPORTS = new Set(["gerbers", "drill", "pos", "ipc2581", "odb", "ipcd356", "gencad", "hyperlynx", "svg", "dxf", "pdf", "ps", "png", "stats", "stackup", "bom", "hpgl", "specctra", "footprint-report", "footprint-associations"]);
 
 /** A file's type by its extension (the fabrication formats are text). */
 const EXPORT_TYPES: Record<string, string> = {

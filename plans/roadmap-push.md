@@ -409,14 +409,19 @@ Pin and gate swaps belong to the router's thread. Not started without a yes, bec
 - The server finds the difference (`DocSession.compareFile()`), as for versions. Items are the same when their ids are. Wires, junctions, and no-connects that only got new ids are matched by place, as imports do.
 - A sheet file is matched by name, then by its own id, which it keeps when it's renamed. A file that is neither is refused, not guessed.
 - Anyone signed in who can view the design can compare. Without an account it's refused, since the server has to read a file of theirs.
+- **Import Netlist…** goes through the code behind Update PCB from Schematic (`core-harness/src/board_netlist.cpp`), so both report the same changes. The page reads the file, and the browser's core makes the edit, as with other board edits. Parts are matched by ID, or by reference when no ID in the file is on the board.
+- **Import Specctra Session…** goes through the autorouter's session import. An autorouter run from SharedCopper still changes only tracks and vias; a file's session also moves parts, as KiCad's does.
+- DSN, footprint report, and footprint associations are entries in Fabrication Outputs. The `.cmp` import is a button in Assign Footprints, which shows its assignments as picks before anything is applied.
+- Found on the way: KiCad's netlist parser never ended on a file that was cut off halfway (patch 0203).
 
 ### Steps in 9d2
 
 - [x] Compare with File: server, page, guide, a unit test, a browser test (`compare-file`)
-- [ ] Specctra: DSN export, SES import
-- [ ] Import Netlist
-- [ ] Footprint association files (`.cmp`)
-- [ ] Footprint report (`.rpt`)
+- [x] Specctra: DSN export, SES import
+- [x] Import Netlist
+- [x] Footprint association files (`.cmp`)
+- [x] Footprint report (`.rpt`)
+- [x] Core test (`board-files-smoke`), browser tests (`board-files`, `cvpcb` C8), guide, gate steps
 - [ ] Gemini review
 - [ ] The gate, merge
 

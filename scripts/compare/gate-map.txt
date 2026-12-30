@@ -16,7 +16,7 @@
 # Targets: step names, `@area`, `all`, `none`. Paths under `kicad:` are KiCad's files that the changed patches in
 # patches/kicad/ touch. A path no rule matches runs everything: when in doubt, run the step.
 
-area pcb: board-module-smoke asserts-smoke view3d-smoke view3d pcb-drawing-smoke import-graphics pcb-drawing item-properties-smoke item-properties track-edit-smoke track-via cleanup-edit-smoke cleanup-teardrops board-commands-smoke board-commands board-moves-smoke board-moves place-vias-smoke place-vias via-stitch-smoke via-stitch generator-edit-smoke generator-edit board-setup-smoke board-setup import-settings page-settings pcb-exports-smoke pcb-exports drc-smoke drc net-find-smoke net-find find-properties-smoke find-properties compare-file inspect-smoke inspect measure-smoke measure layer-pairs-smoke layer-pairs saved-views-smoke saved-views board-tables-smoke board-tables board-reannotate-smoke board-reannotate board-append-smoke board-append repeat-layout-smoke repeat-layout net-colors-smoke net-colors collab-smoke router-smoke router-rules zones-smoke zone-edits zone-manager constraints-smoke constraints basics-smoke selection-smoke placement-smoke collab collab-webgpu layout selection placement viewstate zoom gpu decoupling exchange app app-webgpu remote-fill
+area pcb: board-module-smoke asserts-smoke view3d-smoke view3d pcb-drawing-smoke import-graphics pcb-drawing item-properties-smoke item-properties track-edit-smoke track-via cleanup-edit-smoke cleanup-teardrops board-commands-smoke board-commands board-moves-smoke board-moves place-vias-smoke place-vias via-stitch-smoke via-stitch generator-edit-smoke generator-edit board-setup-smoke board-setup import-settings page-settings pcb-exports-smoke pcb-exports drc-smoke drc net-find-smoke net-find find-properties-smoke find-properties compare-file board-files-smoke board-files inspect-smoke inspect measure-smoke measure layer-pairs-smoke layer-pairs saved-views-smoke saved-views board-tables-smoke board-tables board-reannotate-smoke board-reannotate board-append-smoke board-append repeat-layout-smoke repeat-layout net-colors-smoke net-colors collab-smoke router-smoke router-rules zones-smoke zone-edits zone-manager constraints-smoke constraints basics-smoke selection-smoke placement-smoke collab collab-webgpu layout selection placement viewstate zoom gpu decoupling exchange app app-webgpu remote-fill
 area sch: library-tables-smoke library-tables library-editor-smoke library-editor footprint-editor-smoke footprint-editor browsers library-loop org-libraries project-files other-half sharing follow areas checks sch-history history merge-copy offline touch drawing-sheet-smoke drawing-sheet sch-groups-smoke sch-shapes-smoke sch-commands-smoke sheet-drawing design-blocks-smoke design-blocks project-sync-smoke project-sync-oracle project-sync pin-swap-smoke pin-swap cvpcb-smoke cvpcb sch-decoupling-smoke sch-decoupling fields-table-smoke fields-table sch-symbols-smoke sch-symbols sch-setup-smoke sch-setup sch-find-smoke sch-find sch-exports-smoke sch-exports sch-collab-smoke sch-collab project schview
 area gerber: gerber-smoke gerbers
 area corpus: convert convert-test sch m0 plotrefs
@@ -112,6 +112,12 @@ server/src/metrics.ts -> jobs metrics router
 core-harness/src/pcb_inspect.* -> inspect
 core-harness/src/pcb_find.* -> net-find
 core-harness/src/properties_tools.* -> find-properties
+core-harness/src/board_netlist.* -> board-files project-sync design-blocks
+core-harness/test/board-files-* -> board-files-smoke
+scripts/board-files/** -> board-files-smoke
+scripts/board-files-test.sh -> board-files
+app/test/board-files.mjs -> board-files
+app/src/collab/board-imports.ts -> board-files
 core-harness/test/find-properties-* -> find-properties-smoke
 scripts/find-properties/** -> find-properties-smoke
 scripts/find-properties-test.sh -> find-properties
@@ -193,7 +199,7 @@ app/src/collab/import-dialog.ts -> pcb-drawing footprint-editor library-editor s
 app/src/graphics.worker.ts -> pcb-drawing library-editor
 core-harness/src/constraint_steps.* -> constraints
 core-harness/src/pcb_exports_3d.cpp -> view3d pcb-exports @corpus
-core-harness/src/pcb_exports*.cpp -> pcb-exports @corpus
+core-harness/src/pcb_exports*.cpp -> pcb-exports board-files @corpus
 core-harness/src/cvpcb.cpp -> cvpcb
 core-harness/src/lib_tables.* -> drc checks library-tables cvpcb project-sync sch-symbols exchange library-loop org-libraries
 core-harness/src/design_blocks.* -> library-tables design-blocks
@@ -283,7 +289,7 @@ app/src/placed.ts -> library-loop
 app/src/collab/footprints-placed.ts -> library-loop
 app/src/schematic/symbols-placed.ts -> library-loop
 server/src/library-parts.ts -> library-loop org-libraries
-app/test/library-harness.mjs -> compare-file find-properties library-editor footprint-editor library-loop design-blocks org-libraries drawing-sheet project-files other-half sharing follow areas checks remote-fill sch-history merge-copy offline touch
+app/test/library-harness.mjs -> board-files compare-file find-properties library-editor footprint-editor library-loop design-blocks org-libraries drawing-sheet project-files other-half sharing follow areas checks remote-fill sch-history merge-copy offline touch
 app/src/loading.ts -> loading app
 app/src/pages/file{name}.ts -> project-files
 app/src/collab/import-plan.ts -> project-files library-tables project other-half
@@ -362,7 +368,7 @@ app/test/merge-copy.mjs -> merge-copy
 scripts/merge-copy-test.sh -> merge-copy
 app/src/collab/board-setup*.ts -> board-setup
 app/src/collab/export-report.ts -> pcb-exports
-app/src/collab/fab-outputs.ts -> pcb-exports checks
+app/src/collab/fab-outputs.ts -> pcb-exports board-files checks
 app/src/collab/find-panel.ts -> net-find find-properties
 app/src/collab/item-properties.ts -> item-properties footprint-editor
 app/src/collab/pad-dialog.ts -> item-properties footprint-editor
@@ -375,7 +381,7 @@ app/src/schematic/fields-panel.ts -> fields-table
 app/src/schematic/setup-panel.ts -> sch-setup
 app/src/schematic/footprints-panel.ts -> cvpcb
 app/src/schematic/placement-links-panel.ts -> sch-decoupling
-app/src/schematic/update-panel.ts -> project-sync
+app/src/schematic/update-panel.ts -> project-sync board-files
 app/src/collab/autoroute.ts -> pin-swap
 app/test/swap-router.mjs -> pin-swap
 core-harness/src/*swap*.* -> pin-swap

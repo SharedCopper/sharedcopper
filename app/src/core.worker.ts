@@ -75,6 +75,7 @@ import type {
   InspectionReport,
   PcbNetRow,
   UpdatePcbOptions,
+  SessionImport,
   UpdatePcbResult,
   UpdateSchematicOptions,
   UpdateSchematicResult,
@@ -277,6 +278,9 @@ interface KiCadCore extends CanvasCore {
   editAddFootprint(board: number, libDir: string, name: string, x: number, y: number, optsJson: string): string;
   editExchangeFootprints(board: number, libRoot: string, requestJson: string): string;
   projectUpdatePcbDefaults(): string;
+  boardNetlistInfo(board: number, sch: number, text: string, libRoot: string): string;
+  boardImportNetlist(board: number, sch: number, text: string, libRoot: string, optsJson: string, dryRun: boolean): string;
+  autorouteImportSes(board: number, ses: string, optsJson: string): string;
   projectFootprintLibs(sch: number, libRoot: string): string;
   projectUpdatePcb(board: number, sch: number, libRoot: string, optsJson: string, dryRun: boolean): string;
   projectSwaps(board: number, sch: number): string;
@@ -1435,6 +1439,18 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   },
   "sharedcopper.schannotate.v1.Clear"(options) {
     return schEdit((c, s) => c.schClearAnnotation(s, JSON.stringify(options)));
+  },
+  // Import Netlist and Import Specctra Session (board-imports.ts)
+  "sharedcopper.board.v1.NetlistInfo"({ text }) {
+    return JSON.parse(need().boardNetlistInfo(needBoard(), sch, text, LIB_ROOT.footprint));
+  },
+  "sharedcopper.board.v1.ImportNetlist"({ text, options, dryRun }) {
+    const r = edit<UpdatePcbResult>((c, b) => c.boardImportNetlist(b, sch, text, LIB_ROOT.footprint, JSON.stringify(options), dryRun));
+    return { ...r, ops: r.ops ?? [] };
+  },
+  "sharedcopper.board.v1.ImportSession"({ text }) {
+    const r = edit<SessionImport>((c, b) => c.autorouteImportSes(b, text, JSON.stringify({ placement: true })));
+    return { ...r, ops: r.ops ?? [] };
   },
   "sharedcopper.project.v1.UpdatePcbDefaults"() {
     return JSON.parse(need().projectUpdatePcbDefaults()) as UpdatePcbOptions;

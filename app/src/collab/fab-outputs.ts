@@ -12,7 +12,7 @@ import { fieldset, labelled, Segmented, Switch } from "./controls";
 import { saveBlob } from "../save-blob";
 import type { CollabSession } from "./session";
 
-export type FabOutput = "gerbers" | "drill" | "pos" | "bom" | "ipc2581" | "odb" | "ipcd356" | "plot" | "gencad" | "hyperlynx" | "stats" | "stackup";
+export type FabOutput = "gerbers" | "drill" | "pos" | "bom" | "ipc2581" | "odb" | "ipcd356" | "plot" | "gencad" | "hyperlynx" | "stats" | "stackup" | "specctra" | "footprint-report" | "footprint-associations";
 type PlotFormat = "pdf" | "svg" | "dxf" | "ps" | "png";
 
 /** The dialog's choices, as kicad-cli's options (by their long names) are made from them. */
@@ -107,8 +107,11 @@ const OUTPUTS: [FabOutput, string][] = [
   ["plot", "Plot"],
   ["gencad", "GenCAD"],
   ["hyperlynx", "HyperLynx"],
+  ["specctra", "Specctra DSN"],
   ["stats", "Board Statistics"],
   ["stackup", "Stackup"],
+  ["footprint-report", "Footprint Report"],
+  ["footprint-associations", "Footprint Associations"],
 ];
 
 /** kicad-cli's command and options (as the server's query takes them: a switch as "true") for the choices. */
@@ -176,6 +179,9 @@ export function fabRequest(o: FabOptions): { command: string; params: [string, s
       value("format", o.stackupFormat);
       value("units", o.reportUnits);
       return { command: "stackup", params: p };
+    case "footprint-report":
+      value("units", o.reportUnits);
+      return { command: "footprint-report", params: p };
     default:
       return { command: o.output, params: p };
   }
@@ -317,6 +323,7 @@ export class FabOutputsDialog {
     if (this.options.posFormat === "gerber" && this.options.posSide === "both") this.set("posSide", "front");
     const o = this.options;
     this.look.hidden = o.output !== "gerbers" && o.output !== "drill";
+    const note = (text: string) => Object.assign(document.createElement("p"), { className: "dlg-note", textContent: text });
     const sw = (key: { [K in keyof FabOptions]: FabOptions[K] extends boolean ? K : never }[keyof FabOptions], label: string, rerender = false) => {
       const s = new Switch(label, o[key] as boolean, (on) => {
         this.set(key, on as never);
@@ -384,8 +391,17 @@ export class FabOutputsDialog {
       case "stackup":
         groups.push(fieldset("Options", seg("stackupFormat", "Format", [["csv", "CSV"], ["json", "JSON"]]), units("reportUnits")));
         break;
+      case "footprint-report":
+        groups.push(fieldset("Options", units("reportUnits")), note("Lists every footprint with its position, attributes, and pads."));
+        break;
+      case "footprint-associations":
+        groups.push(note("Lists the footprint each part uses, as a .cmp file."));
+        break;
+      case "specctra":
+        groups.push(note("For an external autorouter. When it's done, choose Import Specctra Session… in the ⋯ menu to bring its .ses file back."));
+        break;
       default:
-        groups.push(Object.assign(document.createElement("p"), { className: "dlg-note", textContent: "Uses KiCad's default options." }));
+        groups.push(note("Uses KiCad's default options."));
     }
     this.options_.replaceChildren(...groups);
   }

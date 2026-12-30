@@ -81,6 +81,9 @@ Bugs a desktop user can hit, fixable on their own with no web code.
   About 3 in 100 lengths in whole micrometers are off like this. The patch rounds lengths and delays to whole units.
   (With a check in `test_libeval_compiler.cpp`.) Beside it, not in the patch: the expressions that Find by Properties
   makes of its own list say `A.Locked == true`, which the evaluator refuses (`Unrecognized item 'true'`).
+- **0203** A netlist file that was cut off hangs Import Netlist when it ends inside a section: the parser's loops only stop
+  at a closing parenthesis. Cut off between sections, part of a netlist is taken for all of it. The patch makes the end of
+  the file inside a section an error. (With a check in `test_netlist_group_instances.cpp`.)
 - **0192** `VisibilityLayerFromRenderLayer()`, `VisibilityLayerToString()` and `RenderLayerFromVisbilityString()`, the names
   of a layer preset's objects, aren't exported from kicommon, so only code inside it can call them.
 - **0193** How near an item has to be to a click, 5 pixels, is a constant in four places, and counts the screen's own

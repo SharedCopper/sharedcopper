@@ -26,6 +26,7 @@ import type { BoardSetupPanel } from "./collab/board-setup";
 import type { PageSettingsDialog, ProjectSheets } from "./page-settings";
 import type { McadPanel } from "./collab/mcad-panel";
 import type { FabOutputsDialog } from "./collab/fab-outputs";
+import type { ImportNetlistDialog, ImportSession } from "./collab/board-imports";
 import type { TextGraphicsDialog } from "./collab/text-graphics-dialog";
 import type { TrackViaDialog } from "./collab/track-via-dialog";
 import type { CleanupDialog } from "./collab/cleanup-dialog";
@@ -1240,6 +1241,7 @@ async function startBoard(projectInfo: ProjectInfo | null) {
     if (item) await api.select([item]);
   }
   fabOutputs = api.fabOutputs;
+  boardImports = { netlist: api.importNetlist, session: api.importSession };
   textGraphics = api.textGraphics;
   trackVia = api.trackVia;
   cleanup = api.cleanup;
@@ -1315,6 +1317,7 @@ let addSchematicDialog: AddSchematicDialog | null = null;
 let manageLibraries: ((kind: TableKind) => void) | null = null;
 let fabOutputs: FabOutputsDialog | null = null;
 let textGraphics: TextGraphicsDialog | null = null;
+let boardImports: { netlist: ImportNetlistDialog; session: ImportSession } | null = null;
 let trackVia: TrackViaDialog | null = null;
 let cleanup: CleanupDialog | null = null;
 let reannotate: ReannotateDialog | null = null;
@@ -1388,6 +1391,8 @@ function openDocMenu() {
           ? [
               { id: "fab-outputs", label: "Fabrication Outputs…" },
               { id: "export-3d", label: "Export 3D…" },
+              { id: "import-netlist", label: "Import Netlist…" },
+              { id: "import-session", label: "Import Specctra Session…" },
             ]
           : []),
         ...(mcad ? [{ id: "mcad", label: "Link MCAD tool…" }] : []),
@@ -1449,6 +1454,8 @@ function openDocMenu() {
       else if (id === "reannotate") void reannotate?.open();
       else if (id === "fab-outputs") fabOutputs?.open();
       else if (id === "export-3d") void openExport3d();
+      else if (id === "import-netlist") boardImports?.netlist.choose();
+      else if (id === "import-session") boardImports?.session.choose();
       else if (id === "mcad") mcad?.openLink();
       else if (id === "share") void shareDialog?.open();
       else if (id === "project-files" && repoInfo) location.href = `${repoInfo.url}/-/files`;

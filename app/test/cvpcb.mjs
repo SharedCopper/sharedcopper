@@ -10,6 +10,7 @@
 //   C4  Apply: one op group on the schematic; Bob's schematic has both footprints
 //   C5  undo of Apply is one step everywhere; redo brings it back
 //   C6  Bob's panel shows Alice's assignment; his Delete Footprint Assignment reaches Alice's panel
+//   C8  Import .cmp File… stages a footprint association file's footprints that differ, says how many, and sends nothing
 //   C7  phone width (390 px): the panel fits; taps pick a footprint and apply it
 // Then the project downloaded for KiCad 10.0 is written to <out>/kicad10/ for
 // scripts/compare/sch-v10-check.sh.
@@ -337,6 +338,32 @@ try {
       ok: seen === "Resistor_SMD:R_0805_2012Metric" && c.converged && (await fieldOf(alice, second.ref)) === "" && aliceSees === "",
       seen,
       aliceSees,
+    });
+  }
+
+  // C8 a footprint association file's footprints are picks to look over: what differs, nothing sent
+  {
+    const seq0 = (await schServer()).seq;
+    const block = (ref, fp) => `BeginCmp\r\nTimeStamp = 5\r\nPath = /5\r\nReference = ${ref};\r\nValeurCmp = 1K;\r\nIdModule  = ${fp};\r\nEndCmp\r\n\r\n`;
+    const text = `Cmp-Mod V01 Created by PcbNew   date = 2026-12-30\r\n\r\n${block(resistor.ref, "Resistor_SMD:R_0402_1005Metric")}${block("X77", "A:B")}EndListe\r\n`;
+    const choose = async (name, data) => {
+      const [chooser] = await Promise.all([alice.page.waitForEvent("filechooser"), alice.page.locator("#sch-cvpcb button", { hasText: "Import .cmp File…" }).click()]);
+      await chooser.setFiles([{ name, mimeType: "text/plain", buffer: Buffer.from(data) }]);
+      await alice.page.waitForFunction((n) => document.querySelector('#sch-cvpcb [role="status"]').textContent.includes(n), name, { timeout: 15000 });
+      return alice.page.locator('#sch-cvpcb [role="status"]').first().textContent();
+    };
+    const said = await choose("board.cmp", text);
+    const pending = await ev(alice, () => [...window.sharedcopper.project.footprints.pending]);
+    await alice.page.locator("#sch-cvpcb button", { hasText: "Discard Changes" }).click();
+    const none = await choose("notes.cmp", "hello");
+    const after = await ev(alice, () => window.sharedcopper.project.footprints.pending.size);
+    step({
+      name: "C8 a .cmp file's footprints are picks to look over, and nothing is sent",
+      ok: JSON.stringify(pending) === JSON.stringify([[resistor.ref, "Resistor_SMD:R_0402_1005Metric"]]) && /another footprint for 1 symbol\..*1 part in the file isn't in this schematic\./.test(said) &&
+        none === "notes.cmp has no footprint assignments." && after === 0 && (await schServer()).seq === seq0,
+      said,
+      none,
+      pending,
     });
   }
 

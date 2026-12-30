@@ -72,6 +72,7 @@ import { TuningSettingsDialog } from "./tuning-dialog";
 import { ChangeFootprintDialog } from "./exchange-dialog";
 import { FootprintChooser } from "./footprint-chooser";
 import { FootprintLibrary, PlaceTool } from "./footprints";
+import { ImportNetlistDialog, ImportSession } from "./board-imports";
 import { footprintsPlaced } from "./footprints-placed";
 import { DesignBlockChooser, saveDesignBlock, type BlockDialogDeps } from "./design-block-dialogs";
 import { DesignBlockLibrary } from "./design-blocks";
@@ -1161,6 +1162,11 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       return tool.placeBoard(board, page.coords.last ?? tool.pointer);
     },
   });
+
+  // pcbnew's File > Import commands that change this board
+  const importDeps = { client: page.client, session, fplib, status: page.status, select: (kiids: string[]) => tool.select(kiids) };
+  const importNetlist = new ImportNetlistDialog(importDeps);
+  const importSession = new ImportSession(importDeps);
 
   // ---- pcbnew's drawing tools (lines, arcs, rectangles, circles, polygons, curves): the toolbar's
   // Draw menu, their keys, and the hint card over the canvas while one runs
@@ -2506,6 +2512,8 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     cleanup,
     reannotate,
     appendBoard,
+    importNetlist,
+    importSession,
     importSettings,
     teardrops,
     padDialog,

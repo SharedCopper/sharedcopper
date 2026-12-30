@@ -156,7 +156,11 @@
  *
  * Autorouting, the board side (autoroute.h; the router runs outside the core):
  *   autorouteExportDsn(h, optsJson) -> {dsn, ignoreClasses, routable}, autorouteImportSes(h, ses,
- *   optsJson) -> ops (one commit: the routes only)
+ *   optsJson) -> ops (one commit: the routes only, unless "placement" is asked for)
+ *
+ * A netlist file into the board (board_netlist.h):
+ *   boardNetlistInfo(h, sch, text, libRoot) -> its parts, and the footprint libraries it names,
+ *   boardImportNetlist(h, sch, text, libRoot, optsJson, dryRun) -> ops and KiCad's report
  *
  * ECAD-MCAD exchange, the board side (mcad.h; the formats live outside the core):
  *   mcadExport(h, optsJson) -> the board's mechanical and copper geometry,
@@ -211,6 +215,7 @@
  */
 
 #include "autoroute.h"
+#include "board_netlist.h"
 #include "color_themes.h"
 #include "mcad.h"
 #include "basics.h"
@@ -908,6 +913,9 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
 
     emscripten::function( "autorouteExportDsn", &SHAREDCOPPER::AutorouteExportDsn );
     emscripten::function( "autorouteImportSes", &SHAREDCOPPER::AutorouteImportSes );
+
+    emscripten::function( "boardNetlistInfo", &SHAREDCOPPER::BoardNetlistInfo );
+    emscripten::function( "boardImportNetlist", &SHAREDCOPPER::BoardImportNetlist );
 
     emscripten::function( "mcadExport", &SHAREDCOPPER::McadExport );
     emscripten::function( "mcadApply", &SHAREDCOPPER::McadApply );

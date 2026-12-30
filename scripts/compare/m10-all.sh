@@ -136,6 +136,8 @@ step net-find bash "$S/net-find-test.sh" cairo webgpu
 step find-properties-smoke bash "$S/find-properties/smoke.sh"
 step find-properties bash "$S/find-properties-test.sh" cairo webgpu
 step compare-file bash "$S/compare-file-test.sh" cairo webgpu
+step board-files-smoke bash "$S/board-files/smoke.sh"
+step board-files bash "$S/board-files-test.sh" cairo webgpu
 step inspect-smoke bash "$S/inspect/smoke.sh"
 step inspect bash "$S/inspect-test.sh" cairo webgpu
 step measure-smoke bash "$S/measure/smoke.sh"

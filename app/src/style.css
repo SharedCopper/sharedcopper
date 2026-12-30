@@ -6691,6 +6691,14 @@ body:has(.popup-menu:not([hidden])) .touch-bar {
   columns: 2 9em;
 }
 
+.import-netlist-dialog {
+  width: min(560px, calc(100vw - 24px));
+}
+
+.import-netlist-dialog .report-lines {
+  max-height: 36dvh;
+}
+
 /* Fabrication Outputs (collab/fab-outputs.ts): a label beside each control, wrapping under it when narrow */
 .fab-dialog {
   width: min(560px, 94vw);

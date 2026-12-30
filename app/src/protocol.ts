@@ -1552,6 +1552,22 @@ export interface UpdatePcbOptions {
   allowDuplicateSheetNames?: boolean;
 }
 
+/** What Import Netlist asks of them. */
+export type NetlistOptions = Pick<UpdatePcbOptions, "relink" | "deleteExtraFootprints" | "replaceFootprints" | "transferGroups" | "overrideLocks">;
+
+/** A netlist file's parts, and how many of them the board has. */
+export type NetlistInfo = { ok: true; parts: number; byId: number; byReference: number; libs: LibraryNeed[] } | { ok: false; error: string };
+
+/** An autorouter's session on the board: the tracks and vias it added, removed, and kept, the parts it moved, and how
+ *  much of it the board has no place for. */
+export interface SessionImport extends EditResult {
+  added?: number;
+  removed?: number;
+  kept?: number;
+  moved?: number;
+  skipped?: number;
+}
+
 export interface UpdatePcbResult extends EditResult {
   dryRun?: boolean;
   options?: UpdatePcbOptions;
@@ -4161,6 +4177,9 @@ export interface Requests extends GerberRequests {
   "sharedcopper.schannotate.v1.Clear": [Partial<SchAnnotateOptions>, EditResult & SchSelectionResult & { messages: SchAnnotateMessage[] }];
   /** pcbnew's Update PCB from Schematic and eeschema's Update Schematic from PCB on the project's
    *  board and schematic (core-harness/src/project_sync.h). A dry run is the dialog's preview. */
+  "sharedcopper.board.v1.NetlistInfo": [{ text: string }, NetlistInfo];
+  "sharedcopper.board.v1.ImportNetlist": [{ text: string; options: Partial<NetlistOptions>; dryRun: boolean }, UpdatePcbResult];
+  "sharedcopper.board.v1.ImportSession": [{ text: string }, SessionImport];
   "sharedcopper.project.v1.UpdatePcbDefaults": [Record<string, never>, UpdatePcbOptions];
   "sharedcopper.project.v1.FootprintLibs": [Record<string, never>, { ok: boolean; error?: string; annotation?: boolean; annotationErrors?: string[]; libs?: LibraryNeed[] }];
   "sharedcopper.project.v1.UpdatePcb": [{ options: Partial<UpdatePcbOptions>; dryRun: boolean }, UpdatePcbResult];

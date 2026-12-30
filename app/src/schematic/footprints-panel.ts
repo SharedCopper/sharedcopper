@@ -144,6 +144,18 @@ export interface FootprintsPanelDeps {
 
 type FootprintRow = [string, string, number, string];
 
+/** The footprint of each part a footprint association file (.cmp) lists: what pcbnew's File > Export > Footprint
+ *  Associations and older CvPcbs write (KiCad's processCmpToFootprintLinkFile() reads it so). */
+export function readAssociations(text: string): Map<string, string> {
+  const parts = new Map<string, string>();
+  for (const [, block] of text.matchAll(/^BeginCmp\b([\s\S]*?)^EndCmp\b/gm)) {
+    const value = (key: string) => new RegExp(`^${key}\\s*=([^\\n]*);`, "m").exec(block)?.[1].trim() ?? "";
+    const [ref, fpid] = [value("Reference"), value("IdModule")];
+    if (ref && fpid) parts.set(ref, fpid);
+  }
+  return parts;
+}
+
 /** eeschema's Assign Footprints (CvPcb). */
 export class FootprintsPanel {
   private readonly status: HTMLDivElement;
@@ -296,8 +308,17 @@ export class FootprintsPanel {
       this.pending.clear();
       this.renderSymbols();
     });
+    const file = Object.assign(document.createElement("input"), { type: "file", accept: ".cmp" });
+    file.addEventListener("change", () => {
+      const chosen = file.files?.[0];
+      file.value = "";
+      if (chosen) void this.importFile(chosen);
+    });
+    const load = el("button", "", "Import .cmp File…");
+    load.type = "button";
+    load.addEventListener("click", () => file.click());
     const pick = el("div", "dlg-actions cv-actions");
-    pick.append(this.assignButton, this.clearButton);
+    pick.append(this.assignButton, this.clearButton, load);
     const save = el("div", "dlg-actions cv-actions");
     save.append(this.revertButton, this.applyButton);
 
@@ -529,6 +550,29 @@ export class FootprintsPanel {
     this.symbols.mark(i);
     if (fpid === undefined && i + 1 < (this.list?.symbols?.length ?? 0)) this.symbols.select(i + 1);
     else this.syncButtons();
+  }
+
+  /** eeschema's Import Footprint Assignments: a file's footprints as picks, to look over and apply. */
+  async importFile(file: File) {
+    const parts = readAssociations((await file.text()).replace(/\r\n/g, "\n"));
+    if (!parts.size) {
+      this.status.textContent = `${file.name} has no footprint assignments.`;
+      return;
+    }
+    const symbols = new Map((this.list?.symbols ?? []).map((s) => [s.ref, s]));
+    const known = [...parts].filter(([ref]) => symbols.has(ref));
+    const other = known.filter(([ref, fpid]) => symbols.get(ref)!.fpid !== fpid);
+    for (const [ref] of known) this.pending.delete(ref);
+    for (const [ref, fpid] of other) this.pending.set(ref, fpid);
+    this.renderSymbols(this.symbols.selected?.ref);
+    this.syncButtons();
+    const missing = parts.size - known.length;
+    this.status.textContent = [
+      other.length ? `${file.name} has another footprint for ${other.length === 1 ? "1 symbol" : `${other.length} symbols`}. Check the list, then click Apply.` : `The footprints in ${file.name} are already assigned.`,
+      missing ? `${missing === 1 ? "1 part in the file isn't" : `${missing} parts in the file aren't`} in this schematic.` : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
   }
 
   /** CvPcb's Apply: every picked assignment in one edit of the schematic. */

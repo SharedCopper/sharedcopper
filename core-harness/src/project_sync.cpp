@@ -7,18 +7,16 @@
 #include "project_sync.h"
 #include "project_nets.h"
 #include "project_libs.h"
+#include "board_netlist.h"
 #include "capture.h"
 #include "footprints.h"
 #include "harness.h"
 #include "pcb_design_blocks.h"
 #include "report_collector.h"
 #include "sch_netlist.h"
-#include "viewer.h"
 
-#include <autorouter/spread_footprints.h>
 #include <board.h>
 #include <board_commit.h>
-#include <component_classes/component_class_manager.h>
 #include <footprint.h>
 #include <netlist_reader/board_netlist_updater.h>
 #include <netlist_reader/netlist_reader.h>
@@ -33,7 +31,6 @@
 #include <map>
 #include <memory>
 #include <optional>
-#include <set>
 
 using json = nlohmann::json;
 
@@ -51,96 +48,12 @@ json errorReply( const std::string& aWhy )
     return { { "ok", false }, { "error", aWhy } };
 }
 
-
-json updatePcbDefaults()
-{
-    return { { "relink", false },         { "deleteExtraFootprints", false }, { "replaceFootprints", true },
-             { "transferGroups", false }, { "applyBlockLayouts", false },     { "overrideLocks", false },
-             { "updateFields", true },    { "removeExtraFields", false } };
-}
-
-
-/// PCB_EDIT_FRAME::OnNetlistChanged() (HEADLESS_PCB_CONTEXT's, which has no canvas or drag): nets and
-/// net classes, component classes, then the new footprints spread, here in a commit of their own
-/// so their places travel with the update.
-void afterNetlistChanged( int aBoard, BOARD* aPcb, std::vector<FOOTPRINT*> aAdded,
-                          std::vector<json>* aGroups, std::vector<BOARD_ITEM*>* aOrphans )
-{
-    aPcb->SynchronizeNetsAndNetClasses( false );
-    aPcb->GetComponentClassManager().InvalidateComponentClasses();
-    aPcb->GetComponentClassManager().RebuildRequiredCaches();
-
-    if( aAdded.empty() )
-        return;
-
-    std::unique_ptr<BOARD_COMMIT> commit = SHAREDCOPPER::MakeCaptureCommit( SHAREDCOPPER::GetToolManager( aBoard ), aGroups,
-                                                                            aOrphans );
-
-    for( FOOTPRINT* fp : aAdded )
-        commit->Modify( fp );
-
-    SpreadFootprints( &aAdded, { 0, 0 }, true );
-    commit->Push( _( "Update Netlist" ) );
-}
-
-
-/// Run @a aUpdate on a capturing commit (or none, for a dry run), then @a aThen on another, once the new footprints have
-/// their places, and return the merged op group.
-json runUpdater( int aBoard, bool aDryRun,
-                 const std::function<std::vector<FOOTPRINT*>( std::optional<BOARD_NETLIST_UPDATER>& )>& aUpdate,
-                 const std::function<void( BOARD_COMMIT& )>& aThen = {} )
-{
-    BOARD*                   board = SHAREDCOPPER::GetBoard( aBoard );
-    TOOL_MANAGER*            mgr = SHAREDCOPPER::GetToolManager( aBoard );
-    std::vector<json>        groups;
-    std::vector<BOARD_ITEM*> orphans;
-
-    {
-        std::unique_ptr<BOARD_COMMIT>        commit;
-        std::optional<BOARD_NETLIST_UPDATER> updater;
-
-        if( aDryRun )
-        {
-            updater.emplace( mgr, board );
-        }
-        else
-        {
-            commit = SHAREDCOPPER::MakeCaptureCommit( mgr, &groups, &orphans );
-            updater.emplace( mgr, board, *commit );
-        }
-
-        std::vector<FOOTPRINT*> added = aUpdate( updater );
-
-        if( !aDryRun )
-            afterNetlistChanged( aBoard, board, added, &groups, &orphans );
-
-        if( !aDryRun && aThen )
-        {
-            std::unique_ptr<BOARD_COMMIT> then = SHAREDCOPPER::MakeCaptureCommit( mgr, &groups, &orphans );
-            aThen( *then );
-
-            if( !then->Empty() )
-                then->Push( _( "Update Netlist" ) );
-        }
-    }
-
-    json ops = SHAREDCOPPER::MergeOpGroups( aBoard, groups );
-
-    for( BOARD_ITEM* item : orphans )
-        delete item;
-
-    if( !aDryRun )
-        SHAREDCOPPER::ViewerAfterCommit( aBoard );
-
-    return ops;
-}
-
 } // namespace
 
 
 std::string SHAREDCOPPER::ProjectUpdatePcbDefaults()
 {
-    return updatePcbDefaults().dump();
+    return NetlistUpdateDefaults().dump();
 }
 
 
@@ -151,23 +64,7 @@ std::string SHAREDCOPPER::ProjectFootprintLibs( int aSch, const std::string& aLi
     if( std::optional<json> err = SHAREDCOPPER::ReadSchematicNetlist( aSch, true, netlist ) )
         return err->dump();
 
-    SHAREDCOPPER::LIBRARY_SOURCE     source( SchProject( aSch ), aLibRoot );
-    std::set<wxString> nicknames;
-
-    for( unsigned i = 0; i < netlist.GetCount(); i++ )
-    {
-        const LIB_ID& id = netlist.GetComponent( i )->GetFPID();
-
-        if( !id.GetLibNickname().empty() )
-            nicknames.insert( id.GetLibNickname() );
-    }
-
-    json libs = json::array();
-
-    for( const wxString& nick : nicknames )
-        libs.push_back( json::parse( LibNeed( source.Libraries(), nick ) ) );
-
-    return json( { { "ok", true }, { "libs", libs } } ).dump();
+    return NetlistFootprintLibs( netlist, LIBRARY_SOURCE( SchProject( aSch ), aLibRoot ) ).dump();
 }
 
 
@@ -179,7 +76,7 @@ std::string SHAREDCOPPER::ProjectUpdatePcb( int aBoard, int aSch, const std::str
     if( !board || !GetToolManager( aBoard ) )
         return errorReply( "bad board handle" ).dump();
 
-    json o = updatePcbDefaults();
+    json o = NetlistUpdateDefaults();
     json in = json::parse( aOptsJson, nullptr, false );
 
     if( in.is_object() )
@@ -191,25 +88,11 @@ std::string SHAREDCOPPER::ProjectUpdatePcb( int aBoard, int aSch, const std::str
     if( std::optional<json> err = SHAREDCOPPER::ReadSchematicNetlist( aSch, o.value( "allowDuplicateSheetNames", false ), netlist ) )
         return err->dump();
 
-    // DIALOG_UPDATE_PCB: sorted by reference; DIALOG_UPDATE_PCB::PerformUpdate()'s settings
-    const bool relink = o.value( "relink", false );
-    const bool replace = o.value( "replaceFootprints", true );
-
-    netlist.SortByReference();
-    netlist.SetFindByTimeStamp( !relink );
-    netlist.SetReplaceFootprints( replace );
-
-    SHAREDCOPPER::LIBRARY_SOURCE   source( SchProject( aSch ), aLibRoot );
-    REPORT_COLLECTOR reporter;
-    int              errors = 0, warnings = 0, newFootprints = 0;
-    json             added = json::array();
-
-    std::vector<PCB_GROUP*> newGroups;
-
     // DIALOG_UPDATE_PCB::PerformUpdate(): the new groups that come from a design block get its layout
-    auto applyLayouts = [&]( BOARD_COMMIT& aCommit )
+    auto applyLayouts = [&]( const std::vector<PCB_GROUP*>& aGroups, REPORT_COLLECTOR& aReporter, int& aWarnings,
+                             BOARD_COMMIT& aCommit )
     {
-        for( PCB_GROUP* group : newGroups )
+        for( PCB_GROUP* group : aGroups )
         {
             if( !group->HasDesignBlockLink() )
                 continue;
@@ -219,66 +102,21 @@ std::string SHAREDCOPPER::ProjectUpdatePcb( int aBoard, int aSch, const std::str
 
             if( why.empty() )
             {
-                reporter.Report( wxString::Format( _( "Applied the layout of design block '%s'." ), block ),
-                                 RPT_SEVERITY_ACTION );
+                aReporter.Report( wxString::Format( _( "Applied the layout of design block '%s'." ), block ),
+                                  RPT_SEVERITY_ACTION );
             }
             else
             {
-                warnings++;
-                reporter.Report( wxString::Format( _( "The layout of design block '%s' was not applied. %s" ), block,
-                                                   wxString::FromUTF8( why ) ),
-                                 RPT_SEVERITY_WARNING );
+                aWarnings++;
+                aReporter.Report( wxString::Format( _( "The layout of design block '%s' was not applied. %s" ), block,
+                                                    wxString::FromUTF8( why ) ),
+                                  RPT_SEVERITY_WARNING );
             }
         }
     };
 
-    json ops = runUpdater(
-            aBoard, aDryRun,
-            [&]( std::optional<BOARD_NETLIST_UPDATER>& u ) -> std::vector<FOOTPRINT*>
-            {
-                u->SetReporter( &reporter );
-                u->SetIsDryRun( aDryRun );
-                // The dialog starts pcbnew's move of the new footprints; a page has no such move
-                // in progress, so they are not marked just added (as the IPC API's ImportNetlist)
-                u->SetWillDrag( false );
-                u->SetLookupByTimestamp( !relink );
-                u->SetDeleteUnusedFootprints( o.value( "deleteExtraFootprints", false ) );
-                u->SetReplaceFootprints( replace );
-                u->SetTransferGroups( o.value( "transferGroups", false ) );
-                u->SetApplyDesignBlockLayouts( o.value( "applyBlockLayouts", false ) );
-                u->SetOverrideLocks( o.value( "overrideLocks", false ) );
-                u->SetUpdateFields( o.value( "updateFields", true ) );
-                u->SetRemoveExtraFields( o.value( "removeExtraFields", false ) );
-                u->SetFootprintLoader( [&]( const LIB_ID& aId ) { return source.Load( board, aId ); } );
-                u->UpdateNetlist( netlist );
-
-                errors = u->GetErrorCount();
-                warnings = u->GetWarningCount();
-                newFootprints = u->GetNewFootprintCount();
-
-                if( o.value( "transferGroups", false ) && o.value( "applyBlockLayouts", false ) )
-                    newGroups = u->GetAddedGroups();
-
-                std::vector<FOOTPRINT*> fps = u->GetAddedFootprints();
-
-                for( FOOTPRINT* fp : fps )
-                    added.push_back( utf8( fp->m_Uuid.AsString() ) );
-
-                return fps;
-            },
-            applyLayouts );
-
-    json j;
-    j["ok"] = true;
-    j["dryRun"] = aDryRun;
-    j["options"] = o;
-    j["report"] = reporter.Json();
-    j["errors"] = errors;
-    j["warnings"] = warnings;
-    j["newFootprints"] = newFootprints;
-    j["added"] = added;
-    j["ops"] = ops;
-    return j.dump();
+    return UpdateBoardFromNetlist( aBoard, netlist, LIBRARY_SOURCE( SchProject( aSch ), aLibRoot ), o, aDryRun, applyLayouts )
+            .dump();
 }
 
 
@@ -406,7 +244,7 @@ std::string SHAREDCOPPER::ProjectRelinkFootprints( int aBoard, int aSch, const s
     SHAREDCOPPER::LIBRARY_SOURCE   source( SchProject( aSch ), aLibRoot );
     REPORT_COLLECTOR reporter;
 
-    json ops = runUpdater( aBoard, false,
+    json ops = RunNetlistUpdater( aBoard, false,
                            [&]( std::optional<BOARD_NETLIST_UPDATER>& u ) -> std::vector<FOOTPRINT*>
                            {
                                u->SetReporter( &reporter );

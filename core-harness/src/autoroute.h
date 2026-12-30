@@ -41,12 +41,13 @@ namespace SHAREDCOPPER
 std::string AutorouteExportDsn( int aBoard, const std::string& aOptionsJson );
 
 /// Apply a router's session (@a aSes, the .ses text) to the board as one commit. Routes only: the
-/// footprints stay where they are (the session's placement comes back rounded to its resolution).
+/// footprints stay where they are (the session's placement comes back rounded to its resolution), unless
+/// "placement" is true, as in KiCad's own import: then those it moved by more than that go there.
 /// A track or via that the router returned unchanged (same kind, net, layers and size, ends within
 /// 1 um) keeps the existing item, so an untouched route is not deleted and re-added. Only tracks and
 /// vias in "routable" are removed; one made after the export stays. Nets the session moved between pads
 /// (autoroute_swap.h) move in the same commit.
-/// {"ok", "ops", "added", "removed", "kept", "skipped" (session items KiCad could not resolve),
+/// {"ok", "ops", "added", "removed", "kept", "moved" (footprints), "skipped" (session items KiCad could not resolve),
 ///  "unconnected" (after), "swapped" (autoroute_swap.h AutorouteSwapped()), "report", "ms"}, or {"ok": false, "error"} (nothing changed).
 std::string AutorouteImportSes( int aBoard, const std::string& aSes, const std::string& aOptionsJson );
 } // namespace SHAREDCOPPER
