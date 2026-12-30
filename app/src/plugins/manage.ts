@@ -7,6 +7,7 @@ import "./manage.css";
 import { readDrop } from "../collab/import-plan";
 import { icon } from "../icons";
 import { askInline, h } from "../pages/ui";
+import { openViewDialog } from "../view-dialog";
 import type { PluginList, Listed } from "./list";
 import type { Permission } from "./manifest";
 import { readPackage, type PluginPackage } from "./package";
@@ -244,22 +245,7 @@ const low = (s: string) => s[0].toLowerCase() + s.slice(1);
 
 /** The view in a dialog, in the editors. */
 export function openPluginsDialog(list: PluginList) {
-  const view = new PluginsView(list);
-  const close = h("button", { type: "button", className: "icon-btn", "aria-label": "Close" }, icon("close"));
-  const dialog = h("dialog", { className: "plugins-dialog", "aria-labelledby": "plugins-title" }, h("div", { className: "dialog-head" }, h("h3", { id: "plugins-title", text: "Plugins" }), close), view.el);
-  close.addEventListener("click", () => dialog.close());
-  // (The editor's own keys and drops stay away while it's open; a press beside it closes it)
-  dialog.addEventListener("keydown", (e) => e.stopPropagation());
-  dialog.addEventListener("pointerdown", (e) => {
-    const r = dialog.getBoundingClientRect();
-    if (e.target === dialog && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) dialog.close();
-  });
-  dialog.addEventListener("close", () => {
-    view.end();
-    dialog.remove();
-  });
-  document.body.append(dialog);
-  dialog.showModal();
+  openViewDialog("Plugins", "plugins-dialog", new PluginsView(list));
   // (Somebody may have added one to the project since)
   void list.load();
 }
