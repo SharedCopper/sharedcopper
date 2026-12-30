@@ -12,12 +12,13 @@ import { DialogShell } from "../collab/dialog-shell";
 import { PopupMenu, type MenuItem } from "../collab/menu";
 import { MoveQueue } from "../collab/route";
 import type { CollabSession } from "../collab/session";
-import { dragModsOf, LongClick, modsOf } from "../collab/tools";
+import { boxModsOf, clickModsOf, dragModsOf, LongClick, modsOf } from "../collab/tools";
 import { ToolPointer } from "../pointers/pointer";
 import { symbolPointer } from "../pointers/when";
 import type { EditResult, PcbArcMode, SchSelectionChoice, SymArcEditMode, SymDrawKey, SymEditEvent, SymPin, SymShapeTool, SymToolEvent, SymToolReply } from "../protocol";
 import { shownKey } from "../shortcut-key";
 import type { ThemeController } from "../theme";
+import { CANCEL, forSelection, inHand, TouchBar } from "../touch-bar";
 import type { BoardView, DragMode, ToolHandler } from "../view";
 import type { ItemAction } from "./item-panel";
 
@@ -135,6 +136,13 @@ export class SymbolTools implements ToolHandler {
       }),
     );
     d.view.onPanning = () => this.toolPointer.refresh();
+    const touchBar = new TouchBar(d.host, () => {
+      if (!d.editable()) return null;
+      if (this.moving?.kind === "key" || this.placing) return [...inHand(["rotate", "mirrorH", "mirrorV"]), CANCEL];
+      if (this.tool || !this.selection.length) return null;
+      return forSelection(["rotate", "mirrorH", "mirrorV"], () => this.openMenu(this.pointer, d.view.lowerMiddle(), true));
+    });
+    this.toolPointer.onRefresh = () => touchBar.refresh();
   }
 
   private event(e: SymToolEvent) {
@@ -201,7 +209,8 @@ export class SymbolTools implements ToolHandler {
     // (An edit point takes the click)
     await this.motions.flush();
     if (this.points?.hovered) return;
-    await this.step({ kind: "click", x: world.x, y: world.y, mods }, css, () => this.event({ op: "click", x: world.x, y: world.y, mods }));
+    const picks = clickModsOf(e);
+    await this.step({ kind: "click", x: world.x, y: world.y, mods: picks }, css, () => this.event({ op: "click", x: world.x, y: world.y, mods: picks }));
   }
 
   pressEnded() {
@@ -243,7 +252,7 @@ export class SymbolTools implements ToolHandler {
     if (e.pointerType === "touch" && !held && r.action !== "move" && r.action !== "drag") return "pan";
     if (r.action === "area") {
       this.areaMoves = new MoveQueue(async (p) => this.publish(await this.event({ op: "areaMove", x: p.x, y: p.y })));
-      this.box = modsOf(e);
+      this.box = boxModsOf(e);
       this.toolPointer.refresh();
       return "box";
     }
@@ -815,9 +824,9 @@ export class SymbolTools implements ToolHandler {
   }
 
   /** KiCad's context menu, on the selection or what is at @a world. */
-  private async openMenu(world: Point, css: Point) {
+  private async openMenu(world: Point, css: Point, ofSelection = false) {
     const { x, y } = world;
-    if (!this.boxes.some(([left, top, w, h]) => x >= left && x <= left + w && y >= top && y <= top + h)) {
+    if (!ofSelection && !this.boxes.some(([left, top, w, h]) => x >= left && x <= left + w && y >= top && y <= top + h)) {
       const r = await this.step({ kind: "click", x, y, mods: 0 }, css, () => this.event({ op: "click", x, y, mods: 0 }));
       if (!r || r.pending) return;
     }

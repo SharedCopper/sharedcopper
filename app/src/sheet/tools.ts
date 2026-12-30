@@ -4,7 +4,7 @@
 // and rectangles, and placing texts, images, and what is pasted. The page itself answers a gesture at once; the core
 // (wks_document.h) makes the edit when it ends, or draws an item whose shape changes.
 
-import { modsOf, paintSelectionBox } from "../collab/tools";
+import { boxModsOf, clickModsOf, modsOf, paintSelectionBox } from "../collab/tools";
 import type { SheetCorner, SheetDrawing, SheetDrawnItem, SheetItemPatch, SheetItemState, SheetPatches } from "../protocol";
 import { boxAround, boxed, boxOf, cornersFor, ends, hit, inside, movedBy, placeOf, pointAt, round, snapped, type Box, type Point } from "./geometry";
 import type { SheetDrag, SheetInput, SheetView } from "./view";
@@ -262,7 +262,7 @@ export class SheetTools implements SheetInput {
         return "item";
       }
     }
-    this.box = { from, to: from, mods: modsOf(e) };
+    this.box = { from, to: from, mods: boxModsOf(e) };
     this.d.onTool();
     return "box";
   }
@@ -306,7 +306,7 @@ export class SheetTools implements SheetInput {
     if (this.tool === "text") return void this.newText(p, e);
     if (this.tool) return this.shapeClick();
     const under = this.under(p);
-    const mods = modsOf(e);
+    const mods = clickModsOf(e);
     // (Alt: what is under the one selected)
     const at = e.altKey ? (under.findIndex((i) => this.selection.includes(i.kiid)) + 1) % (under.length || 1) : 0;
     if (under.length) this.combine([under[at].kiid], mods);

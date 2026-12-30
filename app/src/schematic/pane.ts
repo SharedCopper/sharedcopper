@@ -16,6 +16,7 @@ import { BoardView, type RendererInfo, type ToolHandler } from "../view";
 import { ToolPointer } from "../pointers/pointer";
 import { schematicPointer } from "../pointers/when";
 import type { ThemeController } from "../theme";
+import { forSelection, inHand, TouchBar } from "../touch-bar";
 import { SchematicTools } from "./tools";
 
 type Point = { x: number; y: number };
@@ -152,6 +153,7 @@ export class SchematicPane {
           this.renderInfo();
         }
         this.events.onSelection?.(r);
+        this.pointer?.refresh();
       },
       onClick: (_world, css) => void this.click(css, false),
       onEnterSheet: (path) => void (this.sheet(path) && this.showSheet(path)),
@@ -185,6 +187,14 @@ export class SchematicPane {
       }),
     );
     this.view.onPanning = () => this.pointer?.refresh();
+    const touchBar = new TouchBar(this.canvasHost, () => {
+      if (session.readOnly || tools.picker || tools.drawing.active) return null;
+      // (The drawing tools' card has Cancel)
+      if (tools.moving?.kind === "key") return inHand(["rotate", "mirrorH", "mirrorV"]);
+      if (!tools.selection.length) return null;
+      return forSelection(["rotate", "mirrorH", "mirrorV"], () => this.events.onMenu?.(tools.pointer, this.view.lowerMiddle()));
+    });
+    this.pointer.onRefresh = () => touchBar.refresh();
     const viewer = this.tool();
     this.view.tool = {
       press: (w, c, e) => tools.press(w, c, e),

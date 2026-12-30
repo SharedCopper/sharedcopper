@@ -30,6 +30,7 @@ import type {
   SelectionResult,
 } from "../protocol";
 import { BOARD_TABLE_NAMES } from "./board-table-dialogs";
+import { selectMore } from "../touch";
 import type { BoardView, DragMode, ToolHandler } from "../view";
 import type { CapturedOp } from "./protocol";
 import type { ToolSession } from "./session";
@@ -128,8 +129,12 @@ export function modsOf(e: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolea
 
 /** ... of a drag's start, for the core: what a finger's does isn't up to the Left drag setting (drag_mods.h, ../touch.ts). */
 export function dragModsOf(e: PointerEvent, held = false) {
-  return modsOf(e) | (e.pointerType !== "touch" ? 0 : held ? 0x200 : 0x100);
+  return e.pointerType !== "touch" ? modsOf(e) : held ? boxModsOf(e) | 0x200 : modsOf(e) | 0x100;
 }
+
+/** ... of a click that selects: with Select More on, a tap's are Ctrl's, and a box's Shift's. */
+export const clickModsOf = (e: PointerEvent) => modsOf(e) | (e.pointerType === "touch" && selectMore.on ? 2 : 0);
+export const boxModsOf = (e: PointerEvent) => modsOf(e) | (e.pointerType === "touch" && selectMore.on ? 1 : 0);
 
 /** The modifiers held once @a e is over: some browsers report a modifier's own press or release without it. */
 export function modsAfterKey(e: KeyboardEvent) {
@@ -371,7 +376,7 @@ export class SelectMoveTool implements ToolHandler {
       return;
     }
     if (!at || at.consumed || at.second) return;
-    const mods = modsOf(e);
+    const mods = clickModsOf(e);
     return this.step({ kind: "click", x: world.x, y: world.y, mods }, css, () =>
       this.core.request("sharedcopper.select.v1.Click", { x: world.x, y: world.y, mods }),
     );
@@ -455,7 +460,7 @@ export class SelectMoveTool implements ToolHandler {
     if (r.action === "area") {
       const outline = this.lasso ? [start.x, start.y] : undefined;
       this.box = { from: start, to: start, outline, mode: "inside", additive: false, subtractive: false };
-      this.boxMods = modsOf(e);
+      this.boxMods = boxModsOf(e);
       this.callbacks.onBox?.();
       this.areaMoves = new MoveQueue(async (p) => {
         const a = outline

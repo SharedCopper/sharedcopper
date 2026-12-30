@@ -477,6 +477,11 @@ export class BoardView {
     await this.client.request("sharedcopper.viewer.v1.Resize", { width: w, height: h, surface: this.surface });
   }
 
+  /** Where a menu goes that belongs to the bar at the bottom of the canvas (CSS pixels in the host). */
+  lowerMiddle(): Point {
+    return { x: this.host.clientWidth / 2, y: this.host.clientHeight - 60 };
+  }
+
   /** How far the pointer in use reaches, for the Worker's hit tests. */
   private setReach(reach: number) {
     const density = Math.max(1, window.devicePixelRatio || 1);

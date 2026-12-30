@@ -255,6 +255,7 @@ app/src/pages/file{name}.ts -> project-files
 app/src/collab/import-plan.ts -> project-files library-tables project other-half
 app/src/new-board.ts -> other-half
 app/src/touch.ts -> touch
+app/src/touch-bar.ts -> touch
 app/src/auto-pan.ts -> touch layout drawing-sheet
 core-harness/src/drag_mods.h -> touch layout selection sch-collab library-editor
 app/src/collab/share-dialog.ts -> sharing

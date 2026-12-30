@@ -33,6 +33,7 @@ import { shownKey } from "../shortcut-key";
 import { ShortcutsOverlay, typing } from "../shortcuts-overlay";
 import { ThemeController } from "../theme";
 import { attachTooltip, tooltipsOf } from "../tooltip";
+import { CANCEL, forSelection, TouchBar } from "../touch-bar";
 import { boxAround, CORNERS, describe, pointAt, type Box } from "./geometry";
 import { SheetList } from "./list";
 import { SheetPanel } from "./panel";
@@ -225,6 +226,7 @@ async function open() {
     draw: (e) => draw(e),
     redraw: () => overlay.draw(),
     onSelection: () => {
+      pointer.refresh();
       showSelection();
       list.reveal();
       if (tools.selection.length && !listing) showPane("properties");
@@ -253,6 +255,16 @@ async function open() {
   view.input = tools;
   const pointer = new ToolPointer(host, themes, "schematic", (mods) => sheetPointer({ ...tools.pointerState, mods, panning: view.panning }));
   view.onPanning = () => pointer.refresh();
+  const touchBar = new TouchBar(host, () => {
+    if (!editable()) return null;
+    if (tools.busy) return [CANCEL];
+    if (tools.tool || !tools.selection.length) return null;
+    return forSelection(tools.selected.some((i) => i.state.rotation !== undefined) ? ["rotate"] : [], () => {
+      const r = host.getBoundingClientRect();
+      contextMenu({ clientX: r.left + r.width / 2, clientY: r.bottom - 60 }, []);
+    });
+  });
+  pointer.onRefresh = () => touchBar.refresh();
   const overlay = new Overlay(host, view, session);
   view.onView = () => overlay.draw();
   const accent = () => getComputedStyle(document.documentElement).getPropertyValue("--accent").trim();
@@ -482,7 +494,7 @@ async function open() {
   });
   $("canvas-tools").append(which.el, texts.el, pageBtn, gridBtn);
 
-  function contextMenu(e: PointerEvent, under: SheetDrawnItem[]) {
+  function contextMenu(e: { clientX: number; clientY: number }, under: SheetDrawnItem[]) {
     const some = tools.selection.length > 0;
     const write = editable();
     const items: MenuItem[] = [];

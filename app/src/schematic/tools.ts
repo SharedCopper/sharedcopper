@@ -39,7 +39,7 @@ import { groupingKey, type GroupingState, type GroupingTool } from "../collab/gr
 import type { CollabSession } from "../collab/session";
 import { PopupMenu, type MenuItem } from "../collab/menu";
 import { MoveQueue } from "../collab/route";
-import { dragModsOf, extendOutline, LongClick, modsOf, platformName } from "../collab/tools";
+import { boxModsOf, clickModsOf, dragModsOf, extendOutline, LongClick, modsOf, platformName } from "../collab/tools";
 import { saveBlob } from "../save-blob";
 import type { BoardView, DragMode, ToolHandler } from "../view";
 import { SchematicDrawing } from "./drawing";
@@ -265,7 +265,7 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
       void this.drawing.click(world, e.shiftKey);
       return;
     }
-    const mods = modsOf(e);
+    const mods = clickModsOf(e);
     // (A point takes the click)
     if (this.points?.hovered) return;
     return this.step({ kind: "click", x: world.x, y: world.y, mods }, css, () =>
@@ -346,7 +346,7 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
             : await this.core.request("sharedcopper.schselect.v1.AreaMove", { x: p.x, y: p.y }),
         );
       });
-      this.box = modsOf(e);
+      this.box = boxModsOf(e);
       this.events.onHold?.();
       return "box";
     }

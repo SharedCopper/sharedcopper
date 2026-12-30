@@ -18,6 +18,9 @@ export interface Spot {
   clientY: number;
 }
 
+/** Taps add to the selection or take away from it, and a box adds (touch-bar.ts). */
+export const selectMore = { on: false };
+
 /** What one finger's drag does: move the view, aim, or what the tool says (a drag's start). */
 export type TouchDrag = "pan" | "aim" | "start";
 

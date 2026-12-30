@@ -1543,6 +1543,48 @@ body:not(.collab) .inspector {
   filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #000);
 }
 
+/* The keys a finger can't press (touch-bar.ts) */
+.touch-bar {
+  position: absolute;
+  z-index: 6;
+  bottom: 8px;
+  left: 50%;
+  display: flex;
+  gap: 2px;
+  max-width: calc(100% - 16px);
+  padding: 3px;
+  overflow-x: auto;
+  transform: translateX(-50%);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  touch-action: pan-x;
+}
+
+.touch-bar[hidden] {
+  display: none;
+}
+
+.touch-bar .icon-btn {
+  flex: none;
+  width: 42px;
+  height: 42px;
+  border-radius: 9px;
+}
+
+.touch-bar .icon-btn svg {
+  width: 20px;
+  height: 20px;
+}
+
+/* (A tool's card is at the bottom) */
+.stage:has(.sch-draw-hint:not([hidden])) .touch-bar,
+.lib-stage:has(.sch-draw-hint:not([hidden])) .touch-bar {
+  top: 8px;
+  bottom: auto;
+}
+
 @keyframes touch-hold {
   from {
     transform: scale(0.5);

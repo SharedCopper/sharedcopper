@@ -42,6 +42,8 @@ function load(): Promise<Images> {
 export class ToolPointer {
   /** What the host shows (tests read it); null: the system's pointers. */
   shown: Shown | null = null;
+  /** With each refresh(): something that shows the same state (touch-bar.ts). */
+  onRefresh: (() => void) | null = null;
   private images: Images | null = null;
   private mods = 0;
   private css = "";
@@ -66,6 +68,7 @@ export class ToolPointer {
   }
 
   refresh() {
+    this.onRefresh?.();
     const images = this.themes.current.toolPointers ? this.images : null;
     this.shown = images && this.state(this.mods);
     const css = !images || !this.shown ? this.system() : this.shown === "grabbing" ? "grabbing" : this.drawn(images, this.shown);

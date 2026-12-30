@@ -35,6 +35,7 @@ import { boardPointer } from "../pointers/when";
 import type { DimensionDialog, EditResult, ImportedGraphics, ItemInfo, PasteMode, PcbDrawToolName, PcbTuneToolName, TextDialog, ZoneSettings } from "../protocol";
 import { shownKey } from "../shortcut-key";
 import type { ThemeController } from "../theme";
+import { CANCEL, forSelection, inHand, TouchBar } from "../touch-bar";
 import type { BoardView } from "../view";
 import { RenumberPads } from "./renumber-pads";
 import { ToolBar, type BarTool, type ToolFlyout } from "../collab/tool-bar";
@@ -200,7 +201,10 @@ export class FootprintTools {
     };
     this.edits = edits;
     this.select = new SelectMoveTool(client, view, edits, d.canvas, {
-      onSelection: (_kiids, _info, items) => d.onSelection(items),
+      onSelection: (_kiids, _info, items) => {
+        d.onSelection(items);
+        this.toolPointer?.refresh();
+      },
       onDescribe: status,
       onMessage: status,
       onBox: () => {
@@ -343,6 +347,13 @@ export class FootprintTools {
       });
     });
     view.onPanning = () => this.toolPointer.refresh();
+    const touchBar = new TouchBar(d.canvas, () => {
+      if (!d.editable() || this.tool || this.picker.picking) return null;
+      if (this.select.keyboardDragging) return [...inHand(["rotate", "flip"]), CANCEL];
+      if (!this.select.selection.length) return null;
+      return forSelection(["rotate", "flip"], () => this.openMenu(this.select.pointer, view.lowerMiddle(), true));
+    });
+    this.toolPointer.onRefresh = () => touchBar.refresh();
   }
 
   /** Before the first footprint is shown. */
@@ -765,10 +776,10 @@ export class FootprintTools {
     return items.length;
   }
 
-  private async openMenu(world: { x: number; y: number }, css: { x: number; y: number }) {
+  private async openMenu(world: { x: number; y: number }, css: { x: number; y: number }, ofSelection = false) {
     const { select } = this;
     select.menu.cancel();
-    const there = await this.pickAt(world);
+    const there = ofSelection ? 1 : await this.pickAt(world);
     if (!there && select.selection.length) await select.select([]);
     const editable = this.d.editable();
     const some = select.selection.length > 0;

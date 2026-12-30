@@ -101,6 +101,7 @@ import { offerPlaced, openedFrom } from "../placed";
 import { ToolPointer } from "../pointers/pointer";
 import { boardPointer } from "../pointers/when";
 import type { ThemeController } from "../theme";
+import { CANCEL, forSelection, inHand, TouchBar, type TouchButton } from "../touch-bar";
 import { ZoneDrawTool } from "./zone";
 import { ZonePropertiesDialog } from "./zone-dialog";
 import { PlacementAreasDialog } from "./placement-areas-dialog";
@@ -341,6 +342,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       page.onBoardSelection?.(items);
       inspectReport?.selected(kiids);
       zoneManagerSelection();
+      pointer?.refresh();
     },
     onDescribe: (text) => ($("pick").textContent = text),
     onMessage: (text) => page.status(text),
@@ -423,6 +425,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     onState(s, message) {
       routeStatus.textContent = describeRoute(s, message);
       if (s) syncRouteType(s.routeType);
+      pointer?.refresh();
       if (s) {
         page.markActiveLayer(s.layer);
         if (document.activeElement !== layerSelect) layerSelect.value = String(s.layer);
@@ -1938,6 +1941,26 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     () => (pointEditor.hovered ? "move" : ""),
   );
   view.onPanning = () => pointer?.refresh();
+  const touchBar = new TouchBar(page.stage, () => {
+    if (historyReadOnly || watchOnly || picker.picking) return null;
+    if (toolName === "place") return [...inHand(["rotate", "flip"]), CANCEL];
+    if (toolName === "route") {
+      const layer: TouchButton = { icon: "layers", label: "Switch Layer", does: "+" };
+      if (!route.routing) return [layer, { icon: "check", label: "Done", does: () => setTool("select") }];
+      return [
+        { icon: "check", label: "Finish Route", does: "End" },
+        { icon: "undo", label: "Undo Last Segment", does: "Backspace" },
+        { icon: "via", label: "Place Via", does: "v" },
+        layer,
+        { icon: "swap", label: "Flip Track Posture", does: "/" },
+        CANCEL,
+      ];
+    }
+    if (toolName !== "select") return null;
+    if (tool.keyboardDragging) return [...inHand(["rotate", "flip"]), CANCEL];
+    return tool.selection.length ? forSelection(["rotate", "flip"], () => contextMenu.openSelection()) : null;
+  });
+  pointer.onRefresh = () => touchBar.refresh();
   const history = new HistoryPanel({
     client: page.client,
     session,

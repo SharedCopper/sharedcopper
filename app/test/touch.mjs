@@ -11,6 +11,12 @@
 //   F7  with a drawing tool a finger aims with a crosshair above it, and lifting it clicks there; a double tap finishes
 //   F8  the browser taking the finger away puts the item back
 //   F9  a mouse on the same page works as ever
+//   E1  the edit bar (app/src/touch-bar.ts) with something selected: Rotate, Flip, Delete, More, Clear Selection
+//   E2  Select More: taps add and take away, a box adds; it ends with the selection
+//   E3  Duplicate puts a copy in hand: the bar turns it, Cancel drops it, a tap places it
+//   E4  the route tool's bar: Finish, Undo, Via, Switch Layer, Cancel, then Done
+//   E5  the schematic's bar
+//   E6  the drawing sheet's bar
 //   G1  the schematic: move the sheet, tap, move a symbol, a selection box; no wire starts from a tap on a pin
 //   G2  the drawing sheet: the same
 //
@@ -36,6 +42,12 @@ async function send(p, type, points) {
 }
 const down = (p, ...points) => send(p, "touchStart", points);
 const move = (p, ...points) => send(p, "touchMove", points);
+/** @a p's edit bar on @a stage: the buttons' names, or "" when it isn't there. */
+const barOf = (p, stage) => ev(p, (s) => [...document.querySelectorAll(`${s} .touch-bar:not([hidden]) button`)].map((b) => b.getAttribute("aria-label")).join(", "), stage);
+const pressBar = async (p, stage, name) => {
+  await p.page.locator(`${stage} .touch-bar button[aria-label="${name}"]`).tap();
+};
+const SELECTED = (turns) => `Select More, ${turns}, Duplicate, Delete, More, Clear Selection`;
 /** @a lifted: which fingers, with their ids; none for all of them. */
 const up = (p, ...lifted) => send(p, "touchEnd", lifted);
 const between = (a, b, f) => ({ x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f });
@@ -70,7 +82,7 @@ try {
   await createProject(SHEET, { [SHEET]: WKS }, "sharedcopper.sheetdoc.v1");
   const ctx = await context("Alice", PHONE);
 
-  if (["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9"].some(runs)) {
+  if (["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "E1", "E2", "E3", "E4"].some(runs)) {
     const p = watch("Alice", await ctx.newPage());
     await p.page.goto(`${base}${site.projectUrl}?name=Alice&renderer=${renderer}&view=board`);
     await p.page.waitForFunction(() => window.sharedcopper?.collab?.session?.connected && window.sharedcopper.project?.session, null, { timeout: 180000 });
@@ -355,14 +367,195 @@ try {
       }, { cross, made, ops: await count(), state });
     }
 
+    const undo = async () => {
+      await C(() => window.sharedcopper.collab.undo?.() ?? window.sharedcopper.collab.session.undo());
+      await seq();
+    };
+    const bar = () => barOf(p, "#stage");
+    const press = async (name) => {
+      await pressBar(p, "#stage", name);
+      await sleep(150);
+      await selection();
+      return seq();
+    };
+    if (runs("E1")) {
+      await zoomTo(part, 40);
+      await select([]);
+      const none = await bar();
+      await select([part.kiid]);
+      await tap(p, await place(part));
+      await selection();
+      await until(async () => !!(await bar()), 3000);
+      const shown = await bar();
+      await select([part.kiid]);
+      await shot(p, "e1-bar");
+      const i0 = await info(part.kiid);
+      await press("Rotate");
+      const i1 = await info(part.kiid);
+      await press("Flip to Other Side");
+      const i2 = await info(part.kiid);
+      await press("Delete");
+      const i3 = await info(part.kiid);
+      const after = await bar();
+      for (let i = 0; i < 3; i++) await undo();
+      const i4 = await info(part.kiid);
+      await select([part.kiid]);
+      await press("More");
+      const menu = await p.page.getByRole("menuitem", { name: "Flip / Change Side" }).waitFor({ timeout: 5000 }).then(() => true, () => false);
+      await shot(p, "e1-more");
+      await p.page.keyboard.press("Escape");
+      await sleep(200);
+      const kept = await selection();
+      await press("Clear Selection");
+      const cleared = { selection: await selection(), bar: await bar() };
+      step("E1 the edit bar turns, flips, and deletes what is selected, and has its menu", {
+        notBefore: none === "",
+        buttons: shown === SELECTED("Rotate, Flip to Other Side"),
+        rotates: Math.abs((((i1.orientation - i0.orientation) % 360) + 360) % 360 - 90) < 0.01,
+        flips: i2.layer !== i1.layer,
+        deletes: !i3 && after === "",
+        undone: i4?.orientation === i0.orientation && i4?.layer === i0.layer,
+        menu: menu && kept.length === 1,
+        clears: cleared.selection.length === 0 && cleared.bar === "",
+      }, { none, shown, i0: i0.orientation, i1: i1.orientation, l1: i1.layer, l2: i2.layer, i3: !!i3, after, menu, kept, cleared });
+    }
+
+    // Two parts far enough apart to tap each
+    const parts = [];
+    for (const h of hits.hits) {
+      const w = { kiid: h.kiid, ...(await where(h.kiid)) };
+      if (parts.every((o) => Math.hypot(o.x - w.x, o.y - w.y) > 8e6 && Math.hypot(o.x - w.x, o.y - w.y) < 25e6)) parts.push(w);
+      if (parts.length === 2) break;
+    }
+    if (runs("E2")) {
+      const [a, b] = parts;
+      await zoomTo({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, 50);
+      await select([a.kiid]);
+      await tap(p, off(await place(a), 0, 0));
+      const first = await selection();
+      await press("Select More");
+      const on = await p.page.locator("#stage .touch-bar button[aria-label='Select More']").getAttribute("aria-pressed");
+      await sleep(350);
+      await tap(p, await place(b));
+      const two = await selection();
+      await sleep(350);
+      await tap(p, await place(b));
+      const one = await selection();
+      const [pa, pb] = [await place(a), await place(b)];
+      const from = { x: Math.min(pa.x, pb.x) - 40, y: Math.min(pa.y, pb.y) - 40 };
+      await down(p, from);
+      await sleep(HOLD);
+      await glideless(p, from, { x: Math.max(pa.x, pb.x) + 40, y: Math.max(pa.y, pb.y) + 40 });
+      await up(p);
+      await until(async () => (await selection()).length > one.length, 5000);
+      const box = await selection();
+      await press("Clear Selection");
+      await sleep(350);
+      await tap(p, await place(a));
+      await selection();
+      await sleep(350);
+      await tap(p, await place(b));
+      const replaced = await selection();
+      const off2 = await p.page.locator("#stage .touch-bar button[aria-label='Select More']").getAttribute("aria-pressed");
+      step("E2 Select More: taps add and take away, a box adds, and it ends with the selection", {
+        on: on === "true",
+        adds: first.length === 1 && two.length === 2 && two.includes(first[0]),
+        takesAway: one.length === 1 && one[0] === first[0],
+        box: box.length > 1 && box.includes(first[0]),
+        ends: replaced.length === 1 && off2 === "false",
+      }, { first, two, one, box: box.length, replaced, on, off2 });
+      await select([]);
+    }
+
+    if (runs("E3")) {
+      await zoomTo(part, 40);
+      await select([part.kiid]);
+      await tap(p, await place(part));
+      await select([part.kiid]);
+      const s0 = await seq();
+      await pressBar(p, "#stage", "Duplicate");
+      const inHand = await until(async () => (await bar()) === "Rotate, Flip to Other Side, Cancel", 5000);
+      await pressBar(p, "#stage", "Rotate");
+      await sleep(200);
+      await shot(p, "e3-in-hand");
+      await pressBar(p, "#stage", "Cancel");
+      await sleep(300);
+      const s1 = await seq();
+      await select([part.kiid]);
+      await pressBar(p, "#stage", "Duplicate");
+      await until(async () => (await bar()).endsWith("Side, Cancel"), 5000);
+      const to = off(await place(part), -80, 60);
+      await down(p, to);
+      await glideless(p, to, off(to, -10, 10));
+      await up(p);
+      await until(async () => (await seq()) > s1, 5000);
+      const [s2, copy] = [await seq(), await selection()];
+      const at = copy.length === 1 && copy[0] !== part.kiid ? await place(await where(copy[0])) : null;
+      if (s2 > s1) await undo();
+      step("E3 a copy in hand: the bar turns it, Cancel drops it, lifting the finger places it", {
+        inHand: inHand === true,
+        dropped: s1 === s0,
+        placed: s2 === s1 + 1 && !!at && near(at, off(to, -10, 10 - 48), 35), // (KiCad picks it up by its nearest pad)
+      }, { s0, s1, s2, copy, at, to });
+      await select([]);
+    }
+
+    if (runs("E4")) {
+      await zoomTo(part, 30);
+      const s0 = await seq();
+      await C(() => document.getElementById("tool-route").click());
+      await sleep(200);
+      await tap(p, off(middle, 0, 20));
+      await sleep(200);
+      if ((await bar()).startsWith("Finish")) await press("Cancel");
+      const idle = await bar();
+      // From a pad of the part
+      const start = await C(async ([x, y]) => {
+        const { collab } = window.sharedcopper;
+        for (let r = 0; r < 12e6; r += 0.4e6)
+          for (let a = 0; a < 6.283; a += 0.4) {
+            const w = { x: x + r * Math.cos(a), y: y + r * Math.sin(a) };
+            if ((await collab.candidates(w.x, w.y)).some((c) => c.class === "PAD" || c.type === "PAD")) return w;
+          }
+        return null;
+      }, [part.x, part.y]);
+      const at = start && (await place(start));
+      if (at) await tap(p, at);
+      await until(async () => (await bar()).startsWith("Finish Route"), 5000);
+      const routing = await bar();
+      const to = off(at ?? middle, -20, 70);
+      await down(p, to);
+      await glideless(p, to, off(to, -10, 0));
+      await shot(p, "e4-route");
+      await up(p);
+      await sleep(200);
+      await press("Undo Last Segment");
+      await press("Cancel");
+      const ended = await bar();
+      const s1 = await seq();
+      await press("Done");
+      const left = { bar: await bar(), tool: await C(() => document.getElementById("tool-select")?.getAttribute("aria-pressed") ?? "") };
+      step("E4 the route tool's bar", {
+        idle: idle === "Switch Layer, Done",
+        routing: routing === "Finish Route, Undo Last Segment, Place Via, Switch Layer, Flip Track Posture, Cancel",
+        cancels: ended === "Switch Layer, Done" && s1 === s0,
+        done: left.bar === "" && left.tool === "true",
+      }, { start, at, idle, routing, ended, s0, s1, left });
+    }
+
     if (runs("F9")) {
       await zoomTo(part, 40);
       await select([]);
       const at = await place(part);
+      await tap(p, at);
+      await selection();
+      const byTouch = await bar();
+      await sleep(800);
       await p.page.mouse.move(at.x, at.y);
       await p.page.mouse.down();
       await p.page.mouse.up();
       const on = await selection();
+      const byMouse = await bar();
       await p.page.mouse.move(at.x - 100, at.y - 100);
       await select([]);
       await p.page.mouse.down();
@@ -371,12 +564,12 @@ try {
       const during = await place(part);
       await p.page.mouse.up();
       const boxed = await selection();
-      step("F9 a mouse clicks and draws a box as ever", { clicks: on.length === 1, box: boxed.includes(part.kiid), viewStays: near(during, at, 1) }, { on, boxed });
+      step("F9 a mouse clicks and draws a box as ever", { clicks: on.length === 1, box: boxed.includes(part.kiid), viewStays: near(during, at, 1), noBar: byTouch !== "" && byMouse === "" }, { on, boxed, byTouch, byMouse });
     }
     await p.page.close();
   }
 
-  if (runs("G1")) {
+  if (runs("G1") || runs("E5")) {
     const p = watch("Alice", await ctx.newPage());
     await p.page.goto(`${base}${site.projectUrl}?name=Alice&renderer=${renderer}`);
     await p.page.waitForFunction(() => window.sharedcopper?.project?.pane?.view?.camera && window.sharedcopper.project.session?.connected, null, { timeout: 180000 });
@@ -440,18 +633,44 @@ try {
     await shot(p, "g1-box");
     await up(p);
     const boxed = await until(async () => (await selection()).includes(symbol.kiid), 5000);
-    step("G1 the schematic", {
+    await S((k) => window.sharedcopper.project.tools.select([k]), symbol.kiid);
+    const s2 = await seq();
+    await selection();
+    const bar = await barOf(p, "#sch-canvas");
+    await shot(p, "e5-bar");
+    await pressBar(p, "#sch-canvas", "Rotate");
+    await until(async () => (await seq()) > s2, 5000);
+    const s3 = await seq();
+    await pressBar(p, "#sch-canvas", "More");
+    const menu = await p.page.getByRole("menuitem", { name: "Mirror Vertically" }).waitFor({ timeout: 5000 }).then(() => true, () => false);
+    await shot(p, "e5-more");
+    await p.page.keyboard.press("Escape");
+    await sleep(200);
+    await pressBar(p, "#sch-canvas", "Duplicate");
+    const inHand = await until(async () => (await barOf(p, "#sch-canvas")) === "Rotate, Mirror Horizontally, Mirror Vertically", 5000);
+    await sleep(200);
+    await shot(p, "e5-in-hand");
+    await p.page.locator("#sch-draw-hint button", { hasText: "Cancel" }).tap();
+    await sleep(300);
+    const s4 = await seq();
+    await S(() => window.sharedcopper.project.undo());
+    step("G1 E5 the schematic, and its edit bar", {
       pans: near(panned, off(at, 50, 60), 2),
       nothingSelected: none.length === 0,
       taps: tapped.length === 1 && !drawing,
       moves: s1 === s0 + 1 && near({ x: (w1.x - w0.x) * k, y: (w1.y - w0.y) * k }, { x: 60, y: 40 }, 25), // (it lands on the grid, or on a pin)
       undone: near(await pos(), w0, 1),
       box: boxed === true,
-    }, { symbol, at, panned, none, tapped, drawing, s0, s1, w0, w1, boxed });
+      buttons: bar === SELECTED("Rotate, Mirror Horizontally, Mirror Vertically"),
+      turns: s3 === s2 + 1,
+      menu: menu === true,
+      inHand: inHand === true,
+      dropped: s4 === s3,
+    }, { bar, s2, s3, s4, menu, inHand, symbol, at, panned, none, tapped, drawing, s0, s1, w0, w1, boxed });
     await p.page.close();
   }
 
-  if (runs("G2")) {
+  if (runs("G2") || runs("E6")) {
     const p = watch("Alice", await ctx.newPage());
     await p.page.goto(`${base}${site.projectUrl}/-/drawing-sheets/${SHEET}?name=Alice`);
     await p.page.waitForFunction(() => window.sharedcopperSheet || document.body.classList.contains("lib-failed"), null, { timeout: 120000 });
@@ -500,13 +719,21 @@ try {
     await shot(p, "g2-box");
     await up(p);
     const boxed = await selection();
-    step("G2 the drawing sheet", {
+    const count = () => S(() => window.sharedcopperSheet.painted().items.length);
+    const bar = await barOf(p, "#canvas");
+    await shot(p, "e6-bar");
+    await pressBar(p, "#canvas", "Delete");
+    await seq();
+    const [left, gone] = [await count(), await barOf(p, "#canvas")];
+    step("G2 E6 the drawing sheet, and its edit bar", {
       pans: near(panned, off(at, 30, 40), 2),
       nothingSelected: none.length === 0,
       taps: tapped.length === 1 && tapped[0] === title.kiid,
       moves: s1 === s0 + 1 && near(moved, off(at, 30, 30), 8),
       box: boxed.length >= 2,
-    }, { at, panned, none, tapped, s0, s1, moved, boxed });
+      buttons: bar === SELECTED("Rotate"),
+      deletes: left === 1 && gone === "",
+    }, { bar, left, gone, at, panned, none, tapped, s0, s1, moved, boxed });
     await p.page.close();
   }
   step("no page errors", { none: pageErrors.length === 0 }, { pageErrors });

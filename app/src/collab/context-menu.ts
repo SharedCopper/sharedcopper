@@ -175,7 +175,14 @@ export class BoardContextMenu {
     this.menu.close();
   }
 
-  async openSelect(world: Point, css: Point) {
+  /** The selection's menu, over the bottom of the canvas (touch-bar.ts). */
+  openSelection() {
+    const { tool, view } = this.deps;
+    return this.openSelect(tool.pointer, view.lowerMiddle(), true);
+  }
+
+  /** @a ofSelection: whatever is at @a world. */
+  async openSelect(world: Point, css: Point, ofSelection = false) {
     const { client, tool, view } = this.deps;
     tool.menu.cancel();
     await tool.settledSelection();
@@ -190,7 +197,7 @@ export class BoardContextMenu {
     const hitInSelection =
       candidates.some((c: HitItem) => [c.uuid, c.top, c.group].some((id) => id && tool.selection.includes(id))) ||
       tool.selectedItems.some((i) => (i.class === "FOOTPRINT" || i.class === "PCB_GROUP" || i.class === REFERENCE_IMAGE_CLASS) && inside(i.bbox));
-    if (candidates.length > 0 && !hitInSelection) {
+    if (candidates.length > 0 && !hitInSelection && !ofSelection) {
       await tool.select([candidates[0].group ?? candidates[0].uuid]);
       await tool.settledSelection();
       tool.lastArea = inArea;
@@ -199,7 +206,7 @@ export class BoardContextMenu {
     // (which constraints the selection can make, and which commands fit it)
     const [commands] = await Promise.all([this.deps.commands.menus(), this.deps.constraints.refresh()]);
     const selected = tool.selectedItems;
-    const onEmpty = candidates.length === 0;
+    const onEmpty = candidates.length === 0 && !ofSelection;
 
     if (onEmpty) {
       this.openBoardMenu(world, css, selected.length > 0);
