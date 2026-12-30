@@ -189,7 +189,7 @@ const click = async (p, x, y) => {
   const q = await pointAt(p, x, y);
   await p.page.mouse.click(q.x, q.y);
 };
-const hint = (p) => p.page.locator(".step-hint");
+const hint = (p) => p.page.locator(".step-hint:not([hidden])");
 const hintText = async (p) => ((await hint(p).isVisible()) ? hint(p).locator(".draw-hint-text").textContent() : "");
 const waitHint = (p, text) => p.page.waitForFunction((t) => [...document.querySelectorAll(".step-hint:not([hidden]) .draw-hint-text")].some((e) => e.textContent.includes(t)), text, { timeout: 10000 });
 /** The items follow the pointer, and the core has them. */

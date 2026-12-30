@@ -105,6 +105,28 @@ let requests = "";
 function supported({ permissions, isMobile, ...o }) {
   return { ...o, ...(permissions && engine === "chromium" ? { permissions } : {}), ...(isMobile && engine !== "firefox" ? { isMobile } : {}) };
 }
+/** What is on the clipboard, and putting @a text there, for @a p's page. Outside Chromium a page may only do it as a key is
+ *  pressed: a text box for a moment, with the browser's own Copy and Paste. */
+export async function clipboardText(p) {
+  if (engine === "chromium") return ev(p, () => navigator.clipboard.readText());
+  await textBox(p, "");
+  await p.page.keyboard.press("ControlOrMeta+v");
+  return ev(p, () => window.testBox.done());
+}
+export async function putOnClipboard(p, text) {
+  if (engine === "chromium") return ev(p, (t) => navigator.clipboard.writeText(t), text);
+  await textBox(p, text);
+  await p.page.keyboard.press("ControlOrMeta+c");
+  await ev(p, () => window.testBox.done());
+}
+const textBox = (p, text) => ev(p, (t) => {
+  const was = document.activeElement;
+  const box = Object.assign(document.createElement("textarea"), { value: t });
+  document.body.append(box);
+  box.focus();
+  box.select();
+  window.testBox = { done: () => (was?.focus?.({ preventScroll: true }), box.remove(), box.value) };
+}, text);
 /** Let @a ctx's pages read and write the clipboard, where that's a permission (Firefox's is a setting, above). */
 export const allowClipboard = async (ctx) => {
   if (engine === "chromium") await ctx.grantPermissions(["clipboard-read", "clipboard-write"], { origin: base });

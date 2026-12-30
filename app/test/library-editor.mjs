@@ -51,7 +51,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { testAccount } from "../../server/test/test-org.ts";
 import {
-  action, allowClipboard, api, at, base, boxAll, clickAt, closed, context, converge, crashed, createProject, dataDir, demo, dialog,
+  action, allowClipboard, api, at, clipboardText, engine, base, boxAll, clickAt, closed, context, converge, crashed, createProject, dataDir, demo, dialog,
   dragBetween, ev, fileOf, fill, finish, git, has, importLog, listed, moveTo, openLibrary, out, pageErrors, pick,
   picture, pointerIs, PROJECT, ready, renderer, row, runs, settled, shown, site, sleep, start, status, step, stop, submit, until,
   unzipSync, upload, viewer, watch, WRITE_AFTER_MS, written,
@@ -1022,7 +1022,7 @@ try {
     await clickAt(alice, -7.62, 3.81);
     await selects(alice, 1);
     await alice.page.keyboard.press("Control+c");
-    const text = await until(() => ev(alice, async () => { const t = await navigator.clipboard.readText(); return /rectangle/.test(t) && t; }), 10000);
+    const text = await until(async () => { const t = await clipboardText(alice); return /rectangle/.test(t) && t; }, 10000);
     await alice.page.click("#part-new");
     await fill(alice, "Name", "Pasted");
     await submit(alice);
@@ -1194,10 +1194,11 @@ try {
     await makeSymbol(alice, "Pointer");
     const checks = {};
     const { keyboard, mouse } = alice.page;
+    const TOGGLE = engine === "webkit" ? "Meta" : "Control"; // (Playwright's WebKit says it's a Mac)
     const setTool = (t) => ev(alice, (tool) => window.sharedcopperLibrary.tools.setTool(tool), t);
     await moveTo(alice, -5.08, 5.08);
     checks.select = await pointerIs(alice, "select");
-    for (const [key, name] of [["Shift", "add"], ["Control", "toggle"]]) {
+    for (const [key, name] of [["Shift", "add"], [TOGGLE, "toggle"]]) {
       await keyboard.down(key);
       checks[key] = await pointerIs(alice, name);
       await keyboard.up(key);

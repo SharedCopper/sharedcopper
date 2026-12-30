@@ -612,10 +612,11 @@ export async function openProject(opts: {
   });
   // Ctrl+V: the browser's paste event carries the clipboard's text, or an image (no permission needed)
   document.addEventListener("paste", (e) => {
-    if (!schematicKeys() || session.readOnly) return;
+    if (!schematicKeys()) return;
     const t = e.target as HTMLElement | null;
     if (t && t.closest("input, textarea, [contenteditable], dialog")) return;
     e.preventDefault();
+    if (session.readOnly) return;
     const image = imageIn(e.clipboardData?.files);
     const text = e.clipboardData?.getData("text/plain") ?? "";
     // (Shift held: Ctrl+Shift+V)

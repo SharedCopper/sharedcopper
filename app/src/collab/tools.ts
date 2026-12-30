@@ -32,6 +32,7 @@ import type {
 import { BOARD_TABLE_NAMES } from "./board-table-dialogs";
 import { selectMore } from "../touch";
 import type { BoardView, DragMode, ToolHandler } from "../view";
+import { TextClipboard } from "../clipboard";
 import type { CapturedOp } from "./protocol";
 import type { ToolSession } from "./session";
 import { PopupMenu, type MenuItem } from "./menu";
@@ -287,8 +288,7 @@ export class SelectMoveTool implements ToolHandler {
   private areaMoves: MoveQueue | null = null;
   /** The page's panels have the latest selection (setSelection() publishes asynchronously). */
   private published: Promise<void> = Promise.resolve();
-  /** Clipboard text (KiCad's format) of the last copy here, if the system clipboard is unavailable. */
-  private clipboard = "";
+  private readonly clipboard = new TextClipboard((text) => this.callbacks.onMessage?.(text));
   private readonly core: CoreClient;
   private readonly view: BoardView;
   private readonly session: ToolSession;
@@ -412,10 +412,6 @@ export class SelectMoveTool implements ToolHandler {
   /** Wait for the current selection's ItemInfo to finish publishing to panels. */
   settledSelection() {
     return this.published;
-  }
-
-  get hasClipboard() {
-    return this.clipboard.length > 0;
   }
 
   /** Open KiCad's selection clarification menu at a point (e.g. "Select Other…" from context menu). */
@@ -870,22 +866,33 @@ export class SelectMoveTool implements ToolHandler {
 
   /** Ctrl+C: KiCad's clipboard format (pastes into pcbnew too). */
   async copySelection(action: SelectionAction = "copy") {
-    const a = await this.forAction(action);
-    if (!a?.items?.length) return null;
-    const r = await this.copyItems(a.items);
-    if (a.hover) await this.endAction(true);
-    if (r.ok && action === "copy") this.sayCopied(r.count);
+    const copied = (async () => {
+      const a = await this.forAction(action);
+      if (!a?.items?.length) return null;
+      const r = await this.textOf(a.items);
+      if (a.hover) await this.endAction(true);
+      return r;
+    })();
+    if (action === "copy") await this.toClipboard(copied);
+    const r = await copied;
+    if (r?.ok && action === "copy") this.sayCopied(r.count);
     return r;
   }
 
   /** @a from: the point a paste puts at the pointer (else the middle of the items). */
   async copyItems(kiids: string[], from?: Point) {
-    const r = await this.core.request("sharedcopper.edit.v1.Copy", { kiids, from: from && [from.x, from.y] });
-    if (!r.ok) return r;
-    this.clipboard = r.text;
-    // The system clipboard too (pastes into pcbnew), without waiting: it may need a permission
-    void navigator.clipboard?.writeText(r.text).catch(() => undefined);
-    return r;
+    const copied = this.textOf(kiids, from);
+    await this.toClipboard(copied);
+    return copied;
+  }
+
+  private textOf(kiids: string[], from?: Point) {
+    return this.core.request("sharedcopper.edit.v1.Copy", { kiids, from: from && [from.x, from.y] });
+  }
+
+  /** (Started before the text is there: a browser only allows it as the key is pressed) */
+  private async toClipboard(copied: Promise<{ ok: boolean; text?: string } | null>) {
+    await this.clipboard.write(copied.then((r) => (r?.ok && r.text) || null)).catch(() => undefined);
   }
 
   sayCopied(count: number) {
@@ -905,14 +912,20 @@ export class SelectMoveTool implements ToolHandler {
   }
 
   /**
-   * Ctrl+V: paste (the system clipboard if it holds KiCad items, else the last copy) at the pointer,
+   * Ctrl+V: paste @a text (the browser's paste event's; else what is on the clipboard) at the pointer,
    * as pcbnew does: the copy then follows the pointer until a click drops it (R / F turn and flip
    * it on the way), Esc takes it away again. The paste and its move are one change, sent at the drop.
    */
   async paste(at: Point = this.pointer, text?: string, mode: PasteMode = ""): Promise<{ ok: boolean; error?: string } | null> {
     if (this.drag || this.rdrag || this.kbd) return null;
-    const t = await this.clipboardText(text);
-    return t ? this.placing(at, "paste", (p) => this.core.request("sharedcopper.edit.v1.PasteDrag", { text: t, x: p.x, y: p.y, mode })) : null;
+    const t = await this.clipboard.read(text);
+    if (!/^\s*\((kicad_pcb|footprint)/.test(t)) {
+      this.callbacks.onMessage?.("Nothing to paste here. Copy items from a board or a footprint first.");
+      return null;
+    }
+    // (while the clipboard was read)
+    if (this.drag || this.rdrag || this.kbd) return null;
+    return this.placing(at, "paste", (p) => this.core.request("sharedcopper.edit.v1.PasteDrag", { text: t, x: p.x, y: p.y, mode }));
   }
 
   /** Place a design block's layout as a paste is placed; @a keep: another one after each, until Esc. */
@@ -983,21 +996,6 @@ export class SelectMoveTool implements ToolHandler {
     })();
     await d.began;
     return result;
-  }
-
-  /** The text Ctrl+V pastes: @a text, else the system clipboard if it holds KiCad items, else the last copy. */
-  private async clipboardText(text?: string) {
-    // The system clipboard if it answers quickly (a permission prompt must not block the paste)
-    const system =
-      text === undefined && navigator.clipboard
-        ? await Promise.race([
-            navigator.clipboard.readText().catch(() => ""),
-            new Promise<string>((resolve) => setTimeout(() => resolve(""), 300)),
-          ])
-        : "";
-    let t = text ?? system;
-    if (!/^\s*\((kicad_pcb|footprint)/.test(t)) t = this.clipboard;
-    return t || null;
   }
 
   /** Delete: the zone corner under the pointer, else what EDIT_TOOL::Remove takes. */

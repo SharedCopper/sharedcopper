@@ -2045,6 +2045,13 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   });
 
   // ---- Keyboard shortcuts
+  // Ctrl+V: the browser's paste event carries the clipboard's text (no permission needed). The schematic's comes first.
+  window.addEventListener("paste", (e) => {
+    if (e.defaultPrevented || watchOnly || history.active || picker.picking || toolName !== "select") return;
+    if ((e.target as HTMLElement | null)?.closest?.("input, textarea, [contenteditable]") || document.querySelector("dialog[open]")) return;
+    e.preventDefault();
+    void tool.paste(tool.pointer, e.clipboardData?.getData("text/plain") ?? "");
+  });
   window.addEventListener("keydown", (e) => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement) return;
     if (document.querySelector("dialog[open]")) return;
@@ -2314,9 +2321,6 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     } else if (mod && k === "c") {
       e.preventDefault();
       void tool.copySelection();
-    } else if (mod && k === "v" && toolName === "select") {
-      e.preventDefault();
-      void tool.paste();
     } else if (mod && k === "d" && toolName === "select") {
       e.preventDefault();
       void tool.duplicateSelection();

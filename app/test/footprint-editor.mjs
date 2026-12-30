@@ -53,7 +53,7 @@ import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { testAccount } from "../../server/test/test-org.ts";
 import {
-  action, allowClipboard, api, at, base, clickAt, closed, context, converge, crashed, createProject, dataDir, demo, dialog, dragBetween, ev, fileOf, fill, finish, git,
+  action, allowClipboard, api, at, clipboardText, engine, putOnClipboard, base, clickAt, closed, context, converge, crashed, createProject, dataDir, demo, dialog, dragBetween, ev, fileOf, fill, finish, git,
   has, importLog, listed, MM, moveTo, openLibrary, out, pageErrors, pick, picture, pointerIs, ready, renderer, row, runs, settled, shown, site,
   sleep, start, status, step, stop, submit, until, unzipSync, upload, viewer, watch, WRITE_AFTER_MS, written, PROJECT,
 } from "./library-harness.mjs";
@@ -578,7 +578,7 @@ try {
     await row(alice, "Header").click();
     await alice.page.keyboard.press("Control+c");
     const copied = await until(async () => /Copied Header/.test(await status(alice)), 10000);
-    const text = await ev(alice, () => navigator.clipboard.readText());
+    const text = await clipboardText(alice);
     await alice.page.keyboard.press("Control+v");
     const pasted = await has(bob, "Header_copy").then(() => true, () => false);
     // On the canvas too, where there's nothing of its own to paste into
@@ -586,7 +586,7 @@ try {
     await alice.page.keyboard.press("Control+v");
     const again = await until(async () => (await listed(bob)).filter((n) => n.startsWith("Header_")).length === 2);
     const names = await listed(bob);
-    await ev(alice, () => navigator.clipboard.writeText("nothing of KiCad's"));
+    await putOnClipboard(alice, "nothing of KiCad's");
     await row(alice, "Header").click();
     await alice.page.keyboard.press("Control+v");
     const refused = await until(async () => /no footprint on the clipboard/.test(await status(alice)), 10000);
@@ -765,7 +765,7 @@ try {
     await selects(alice, 2);
     await alice.page.keyboard.press("Control+c");
     const text = await until(async () => {
-      const t = await ev(alice, () => navigator.clipboard.readText());
+      const t = await clipboardText(alice);
       return t.includes("(pad ") && t;
     }, 10000);
     await pick(alice, "Into");
@@ -957,7 +957,7 @@ try {
     const { keyboard, mouse } = alice.page;
     await moveTo(alice, -1.5, 1.5);
     checks.select = await pointerIs(alice, "select");
-    for (const [key, name] of [["Shift", "add"], ["Control", "toggle"]]) {
+    for (const [key, name] of [["Shift", "add"], [engine === "webkit" ? "Meta" : "Control", "toggle"]]) {
       await keyboard.down(key);
       checks[key] = await pointerIs(alice, name);
       await keyboard.up(key);

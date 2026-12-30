@@ -847,7 +847,6 @@ export class FootprintTools {
   }
 
   private async pasteFromMenu(at: { x: number; y: number }) {
-    const r = await this.select.paste(at);
-    if (!r) this.d.status("Nothing to paste");
+    await this.select.paste(at);
   }
 }

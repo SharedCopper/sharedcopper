@@ -3,6 +3,8 @@
    segmented controls, switches, rows, menus and inline confirms (plans/ui-overhaul.md). The editor page has its
    own stylesheet (style.css) and doesn't load this one. */
 
+@import "../ios.css";
+
 :root {
   --bg: #f5f6f8;
   --panel: #ffffff;

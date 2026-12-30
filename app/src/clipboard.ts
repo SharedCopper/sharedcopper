@@ -6,6 +6,8 @@
 export class TextClipboard {
   private copiedText: string | null = null;
   private copied: Promise<string | null> = Promise.resolve(null);
+  /** The browser didn't let the last copy out of the page, so what it pastes is older. */
+  private withinPage = false;
 
   constructor(private readonly message: (text: string) => void) {}
 
@@ -18,6 +20,7 @@ export class TextClipboard {
       .catch(() => null)
       .then((t) => t ?? this.copiedText)
       .then((t) => (this.copiedText = t));
+    this.withinPage = false;
     const blob = text.then((t) => {
       if (t === null) throw new Error("nothing copied");
       return new Blob([t], { type: "text/plain" });
@@ -25,8 +28,11 @@ export class TextClipboard {
     blob.catch(() => undefined);
     const fallback = () =>
       text
-        .then((t) => (t === null ? undefined : navigator.clipboard?.writeText(t)))
-        .catch(() => this.message("Copied within this page only: the browser blocked clipboard access"));
+        .then((t) => (t === null ? undefined : navigator.clipboard.writeText(t)))
+        .catch(() => {
+          this.withinPage = true;
+          this.message("Copied within this page only: the browser blocked clipboard access");
+        });
     try {
       if (navigator.clipboard?.write && typeof ClipboardItem !== "undefined") {
         return navigator.clipboard
@@ -42,12 +48,9 @@ export class TextClipboard {
 
   /** What to paste: @a text (the browser's paste event's), or what is on the clipboard, or what this page copied last. */
   async read(text?: string): Promise<string> {
-    if (text !== undefined) return text;
-    try {
-      const there = await navigator.clipboard?.readText();
-      if (there) return there;
-    } catch {
-      // (not allowed)
+    if (!this.withinPage) {
+      const there = text ?? (await navigator.clipboard?.readText().catch(() => ""));
+      if (there || text !== undefined) return there ?? "";
     }
     return (await this.copied) ?? "";
   }

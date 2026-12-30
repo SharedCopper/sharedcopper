@@ -1,0 +1,23 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* iPhones and iPads, on every page (only their browsers have -webkit-touch-callout). */
+
+@supports (-webkit-touch-callout: none) {
+  /* A field with smaller text zooms the whole page in when it's tapped, and an editor has no way back out */
+  input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]),
+  textarea,
+  select,
+  [contenteditable]:not([contenteditable="false"]) {
+    font-size: 16px !important;
+  }
+
+  /* Two quick taps on a button are two taps, not a zoom. (Pinching still zooms everything but the canvases.) */
+  html,
+  body,
+  button,
+  a,
+  [role="button"],
+  [role="option"],
+  [role="treeitem"] {
+    touch-action: manipulation;
+  }
+}
