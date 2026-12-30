@@ -338,6 +338,9 @@ export interface DiffItem {
   netAfter?: string;
   /** Not one of the plan's ops: KiCad's commit changes it (a track taking the net of its pads). */
   side?: boolean;
+  /** It only follows from the other changes (server/src/derived.ts): a zone refilled, or a teardrop made again. Not
+   *  among the plan's counts. */
+  follows?: "fill" | "teardrop";
 }
 
 /** An item a revert skips, or a replay conflict (skipped unless taken). */

@@ -49,8 +49,16 @@ export function sourceText(src: OpSource | undefined, nameOf: (seq: number) => s
 export const isHistoryOp = (src: OpSource | undefined, doc: string) => !!src && src.doc === doc && sourceText(src) !== undefined;
 
 /** The kiids to draw in each colour (the canvas diff, ShowDiff). Skipped conflicts are drawn too. */
+/** What a plan itself changes, without what follows from it; that, when there is nothing else. */
+function madeBy(plan: HistoryPlan): DiffItem[] {
+  const made = plan.diff.filter((d) => !d.follows);
+  return made.length ? made : plan.diff;
+}
+
 export function diffLists(plan: HistoryPlan) {
-  const of = (c: DiffItem["change"]) => plan.diff.filter((d) => d.change === c).map((d) => d.kiid);
+  // (A pour that was refilled would cover what changed: it shows only when nothing else did)
+  const made = madeBy(plan);
+  const of = (c: DiffItem["change"]) => made.filter((d) => d.change === c).map((d) => d.kiid);
   const inDiff = new Set(plan.diff.map((d) => d.kiid));
   return {
     added: of("added"),
@@ -66,6 +74,13 @@ export function conflictText(c: PlanConflict, time: (t: number) => string) {
   if (c.reason === "between") return `Also changed${by || " in an unselected version"}`;
   if (c.reason === "deleted") return `Deleted later${by}`;
   return `Changed later${by}`;
+}
+
+/** "2 zones refilled and teardrops updated": what followed from a plan's changes, or "". */
+export function followsText(plan: Pick<HistoryPlan, "diff">): string {
+  const fills = plan.diff.filter((d) => d.follows === "fill").length;
+  const drops = plan.diff.some((d) => d.follows === "teardrop");
+  return [fills ? `${fills} zone${fills === 1 ? "" : "s"} refilled` : "", drops ? "teardrops updated" : ""].filter(Boolean).join(" and ");
 }
 
 /** "Track · GND: GND in version 12 → VCC" (or "on live" for an item the plan does not set). */
@@ -103,8 +118,10 @@ const inside = (x: number, y: number, b: Box) => x >= b[0] - SLACK && x <= b[0] 
  * with the nets KiCad's commit gave items (the plan's net changes).
  */
 export function opDrcReport(drc: DrcResult, plan: HistoryPlan): OpDrcReport {
-  const kiids = new Set(plan.diff.map((d) => d.kiid));
-  const boxes = plan.diff.flatMap((d) => [d.before, d.after]).filter((b): b is Box => !!b);
+  // (A refilled pour's box holds the whole board)
+  const made = madeBy(plan);
+  const kiids = new Set(made.map((d) => d.kiid));
+  const boxes = made.flatMap((d) => [d.before, d.after]).filter((b): b is Box => !!b);
   const ours = (m: DrcMarker) => m.items.some((k) => kiids.has(k)) || boxes.some((b) => inside(m.x, m.y, b));
   const violations = drc.markers.filter((m) => !LIBRARY.has(m.type) && ours(m));
   return {

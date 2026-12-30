@@ -7,6 +7,7 @@
 // B1 get one derived from the journaled ops (the item type read from each state, no property list).
 
 import type { ApplyOp, CapturedOp, OpSource, VersionInfo } from "../../app/src/collab/protocol.ts";
+import { followsFrom } from "./derived.ts";
 import type { JournalEntry, VersionName } from "./journal.ts";
 
 export type { VersionInfo } from "../../app/src/collab/protocol.ts";
@@ -184,12 +185,16 @@ export function summarize(ops: SummaryOp[], opts: { fill?: boolean; library?: bo
     const renamed = new Set(ops.filter((op) => verbOf(op, "", typeOf(op), true) === "renamed").map((op) => op.kiid));
     ops = ops.filter((op) => !(op.kind === "modify" && op.parent && renamed.has(op.parent) && /_FIELD$/.test(typeOf(op))));
   }
+  // What only followed from the rest (zones refilled, teardrops made again) isn't what the person did
+  const follows = new Map(ops.map((op) => [op, /^zone$/i.test(typeOf(op)) ? followsFrom(op.before, op.after) : undefined]));
+  const done = ops.filter((op) => !follows.get(op));
+  if (done.length) ops = done;
   const counts = new Map<string, { verb: string; nouns: [string, string]; n: number; first: number }>();
   ops.forEach((op, i) => {
     const type = typeOf(op);
     const nouns = nounOf(type);
     let verb = verbOf(op, nouns[0], type, !!opts.library);
-    if (opts.fill && nouns[0] === "zone" && verb === "edited") verb = "filled";
+    if (nouns[0] === "zone" && verb === "edited" && (opts.fill || follows.get(op) === "fill")) verb = "filled";
     if (SETTINGS_PHRASES[nouns[0]]) verb = "changed";
     const key = `${verb} ${nouns[0]}`;
     const c = counts.get(key);

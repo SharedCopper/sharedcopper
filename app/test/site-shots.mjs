@@ -696,18 +696,8 @@ try {
     if (!part) throw new Error("no R20 on the board");
     const was = (await ev(A, (k) => window.sharedcopper.collab.info(k), part.kiid)).value;
     const value = was === "3.3K" ? "2.7K" : "3.3K";
-    // Alex's "Refill zones after edits" off for this one edit, on again after: R20's through-hole pads touch the
-    // bottom pour, whose refill would join the edit's version (History would name it "zone", and the compare's
-    // Zoom to changes would take in the whole pour, ISSUES.md)
-    const autofill = async (on) => {
-      const now = await ev(A, () => document.getElementById("zone-autofill").getAttribute("aria-pressed"));
-      if ((now === "true") !== on) await ev(A, () => document.getElementById("zone-autofill").click());
-      if ((await ev(A, () => document.getElementById("zone-autofill").getAttribute("aria-pressed"))) !== String(on)) throw new Error(`(c): Refill zones after edits didn't turn ${on ? "on" : "off"}`);
-    };
-    await autofill(false);
     await ev(A, ([k, v]) => window.sharedcopper.collab.setProps(k, { Value: v }), [part.kiid, value]);
     await settle(both);
-    await autofill(true);
     note("Alex changed a value", { ref: part.ref, was, value });
     result.drcFinal = await runDrc(A, both);
     note("DRC after the edits", result.drcFinal);

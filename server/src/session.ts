@@ -55,6 +55,7 @@ import type {
   ServerMessage,
 } from "../../app/src/collab/protocol.ts";
 import type { ExportReport, KiCadCore } from "./core.ts";
+import { followsFrom } from "./derived.ts";
 import { FILL_AUTHOR, OWN_SOURCE_WHATS, summaryOf, versionOf, type VersionInfo } from "./history.ts";
 import type { DrcJob, Jobs, PcbExportOptions, PcbExportResult, SchExportKind, SchExportResult } from "./jobs.ts";
 import { AutorouteCancelled, type BoardSwap, type Router, type SesImport } from "./router/router.ts";
@@ -138,6 +139,14 @@ function diffItem(kiid: string, before: ItemSummary | null, after: ItemSummary |
   if (before?.net !== undefined) d.netBefore = before.net;
   if (after?.net !== undefined) d.netAfter = after.net;
   return d;
+}
+
+/** The same from @a before (the item as it was, or a board) to the board @a after, with whether it only follows from others. */
+function diffBetween(m: DocModel, kiid: string, before: number | { state: { state: string } | null; info: ItemSummary | null }, after: number): DiffItem {
+  const was = typeof before === "number" ? { state: m.stateOf(before, kiid), info: m.info(before, kiid) } : before;
+  const d = diffItem(kiid, was.info, m.info(after, kiid));
+  const follows = d.type === "ZONE" ? followsFrom(was.state?.state, m.stateOf(after, kiid)?.state) : undefined;
+  return follows ? { ...d, follows } : d;
 }
 
 /** "restoring version 12", for errors. */
@@ -1207,7 +1216,7 @@ export class DocSession {
       const r = JSON.parse(m.apply(scratch, JSON.stringify(ops), true)) as { ok: boolean; error?: string; ops?: CapturedOp[] };
       if (!r.ok) throw new Error(`${source.what}: ${r.error}`);
       const planned = new Set(ops.map((o) => o.kiid));
-      const diff: DiffItem[] = ops.map((o) => diffItem(o.kiid, m.info(this.h, o.kiid), m.info(scratch, o.kiid)));
+      const diff: DiffItem[] = ops.map((o) => diffBetween(m, o.kiid, this.h, scratch));
       const netChanges = this.sideChanges(scratch, r.ops ?? [], planned, diff);
       const plan = this.finishPlan({ mode: "mcad", source, ops, diff, conflicts, netChanges, t0 });
       this.plans.set(plan.id, { data: m.save(scratch), at: Date.now() });
@@ -1611,7 +1620,7 @@ export class DocSession {
 
       // ---- compare: the diff of version N against now, no ops
       if (mode === "compare") {
-        const diff: DiffItem[] = [...before].map(([kiid, s]) => diffItem(kiid, s.info, m.info(this.h, kiid)));
+        const diff: DiffItem[] = [...before].map(([kiid, s]) => diffBetween(m, kiid, s, this.h));
         lap("states");
         cursors[0]?.keep();
         return this.finishPlan({ mode, target, ops: [], diff, conflicts, netChanges: [], phases, t0 });
@@ -1655,7 +1664,7 @@ export class DocSession {
       lap("apply");
       if (!r.ok) throw new Error(`${planWhat(source)}: ${r.error}`);
       const planned = new Set(ops.map((o) => o.kiid));
-      const diff: DiffItem[] = ops.map((o) => diffItem(o.kiid, m.info(this.h, o.kiid), m.info(scratch, o.kiid)));
+      const diff: DiffItem[] = ops.map((o) => diffBetween(m, o.kiid, this.h, scratch));
       const netChanges: NetChange[] = [];
       for (const c of r.ops ?? []) {
         if (c.kind === "remove" || !planned.has(c.kiid)) continue;
@@ -1682,10 +1691,9 @@ export class DocSession {
     const { t0, ...rest } = p;
     const counts = { added: 0, removed: 0, changed: 0 };
     let bbox: Box | null = null;
-    for (const d of p.diff) {
-      counts[d.change]++;
-      for (const b of [d.before, d.after]) if (b) bbox = union(bbox, b);
-    }
+    const made = p.diff.filter((d) => !d.follows);
+    for (const d of made) counts[d.change]++;
+    for (const d of made.length ? made : p.diff) for (const b of [d.before, d.after]) if (b) bbox = union(bbox, b);
     return { id: randomUUID(), doc: this.id, seq: this.seq, ...rest, counts, bbox, ms: +(performance.now() - t0).toFixed(1) };
   }
 

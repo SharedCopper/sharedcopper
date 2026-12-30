@@ -292,16 +292,6 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Why it matters:** the next schema change through `auth:schema` picks it up unasked, rebuilding `apikey` in an
   unrelated migration. The plugin sets the values on each key, so nothing behaves differently meanwhile.
 
-## History names an edit by the zone refill it carried
-
-- **What:** 2026-12-12, pic_programmer with "Refill zones after edits" on (since a8344e6). Alex changed R20's value
-  (a through-hole part on the bottom pour). The pour's refill joined the edit's version, and History listed that
-  version as "zone" instead of the footprint edit. Comparing an earlier version with live then counted the pour as
-  changed, and Zoom to changes framed the whole board.
-- **Repro:** `app/test/site-shots.mjs` scene (c) without its `autofill(false)` around the R20 edit
-  (`result.versions`, `result.compare`); or on the demo, change R20's value and look at History.
-- **Why it matters:** the History entry hides what the person did, and a compare's zoom loses the actual change.
-
 ## Board Setup's two-browser test fails a different step each run
 
 - **What:** 2026-12-16 (M11 c4 gate, sentinel tree `df2b7d74`, the same build twice): the first run failed B19 on

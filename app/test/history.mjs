@@ -168,13 +168,29 @@ try {
   step({
     name: "History panel: newest first, authors, summaries, Alice's two quick moves grouped, the upload last",
     ok:
-      head.seq === V + 1 && /Alice/.test(head.text) && /Moved 1 footprint/.test(head.text) &&
-      rows.some((r) => r.seq === V && /Bob/.test(r.text) && /Edited 1 footprint/.test(r.text)) &&
+      head.seq === V + 1 && /Alice/.test(head.text) && /Moved 1 footprint(?! and)/.test(head.text) &&
+      rows.some((r) => r.seq === V && /Bob/.test(r.text) && /Edited 1 footprint(?! and)/.test(r.text)) &&
       rows.some((r) => /Alice/.test(r.text) && /2 versions/.test(r.text)) &&
       /Uploaded board/.test(rows[rows.length - 1].text) &&
       rows.every((r) => / (AM|PM) P[SD]T/.test(r.text)),
     note: rows.map((r) => `${r.seq}: ${r.text.replace(/\s+/g, " ")}`).join(" | "),
   });
+  // What the moves did to the pours isn't what changed: it's told apart, and the zoom leaves it out
+  {
+    const res = await ev(A, async ([id, seq]) => {
+      const r = await fetch(`/api/boards/${id}/history/plan`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode: "compare", seq }) });
+      return r.json();
+    }, [id, V]);
+    const { counts, diff, bbox } = res;
+    const made = diff.filter((d) => !d.follows);
+    const zones = diff.filter((d) => d.type === "ZONE");
+    const largest = Math.max(0, ...zones.map((z) => z.after?.[2] ?? 0));
+    step({
+      name: "comparing counts what was done, not the zones it refilled",
+      ok: made.length === 1 && made[0].kiid === F1 && counts.changed === 1 && !counts.added && !counts.removed && zones.every((z) => z.follows) && (!largest || bbox[2] < largest),
+      note: JSON.stringify({ counts, zones: zones.map((z) => z.follows), bbox, largest }),
+    });
+  }
   await A.page.locator("#history-panel").screenshot({ path: join(out, "panel.png") });
 
   // ---- preview: Alice holds an edit of her own (pending), then looks at version V

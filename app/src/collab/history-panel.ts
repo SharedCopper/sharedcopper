@@ -22,7 +22,7 @@
 import type { CoreClient } from "../client";
 import { iconSvg } from "../icons";
 import type { BoardView } from "../view";
-import { conflictText, diffLists, isHistoryOp, netChangeText, opDrcReport, reportSummary, sourceText, versionsText, type OpDrcReport } from "./history-report";
+import { conflictText, diffLists, followsText, isHistoryOp, netChangeText, opDrcReport, reportSummary, sourceText, versionsText, type OpDrcReport } from "./history-report";
 import { Segmented } from "./controls";
 import { PopupMenu } from "./menu";
 import type { Box, DrcMarker, HistoryPage, HistoryPlan, PlanRequest, VersionInfo, VersionName } from "./protocol";
@@ -513,7 +513,7 @@ export class HistoryPanel {
     ];
     const counts = el("ul", { className: "history-counts" });
     for (const [k, label] of kinds) {
-      const items = p.diff.filter((d) => d.change === k);
+      const items = p.diff.filter((d) => d.change === k && !d.follows);
       const li = el("li", { className: `diff-${k}` }, el("span", { className: "diff-swatch" }), el("strong", {}, `${label}: ${items.length}`));
       if (items.length) {
         const names = items.slice(0, LIST_MAX).map((d) => d.label + (d.side ? " (net from connected pads)" : ""));
@@ -522,6 +522,8 @@ export class HistoryPanel {
       counts.append(li);
     }
     sec.append(counts);
+    const follows = followsText(p);
+    if (follows) sec.append(el("p", { className: "empty-note" }, `Also ${follows}.`));
     if (p.netChanges.length) {
       sec.append(el("h4", {}, plural(p.netChanges.length, "net change")));
       const ul = el("ul", { className: "history-netchanges" });
@@ -775,6 +777,8 @@ export class HistoryPanel {
         if (!p.counts[k]) continue;
         counts.append(el("span", { className: `diff-${k}` }, el("span", { className: "diff-swatch" }), `${p.counts[k]} ${k}`));
       }
+      const follows = followsText(p);
+      if (!counts.childElementCount && follows) counts.append(el("span", {}, `Only ${follows}`));
       if (!counts.childElementCount) counts.append(p.mode === "compare" ? `No changes since version ${p.target}` : "Nothing to change");
       const skipped = p.conflicts.filter((c) => !c.taken).length;
       if (skipped) counts.append(el("span", { className: "diff-conflict" }, el("span", { className: "diff-swatch" }), p.mode === "replay" ? (skipped === p.conflicts.length ? `${plural(skipped, "conflict")} skipped` : `${skipped} of ${plural(p.conflicts.length, "conflict")} skipped`) : `${skipped} skipped`));
