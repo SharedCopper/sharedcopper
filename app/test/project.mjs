@@ -509,6 +509,8 @@ try {
     await projectReady(page);
     const split = await page.locator('#view-switch [data-mode="split"]').isVisible();
     await page.click('#view-switch [data-mode="sch"]');
+    // (The panels are under the canvas, one at a time: app/src/phone-panes.ts)
+    await page.click('.pane-tabs [data-pane="sheets"]');
     const tree = page.locator("#sheet-tree [role=treeitem]").nth(1);
     await tree.scrollIntoViewIfNeeded();
     await tree.click();

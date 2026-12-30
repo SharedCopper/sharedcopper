@@ -12,6 +12,7 @@ import { button } from "../schematic/find-panel";
 import { group, panelFrame } from "../schematic/update-panel";
 import { Switch } from "./controls";
 import type { CollabSession } from "./session";
+import { reveal } from "../phone-panes";
 
 const OPTIONS_KEY = "sharedcopper.boardstats.options";
 
@@ -100,7 +101,7 @@ export class BoardStatsPanel {
 
   async show() {
     this.host.hidden = false;
-    this.host.scrollIntoView({ block: "nearest" });
+    reveal(this.host);
     await this.refresh();
   }
 

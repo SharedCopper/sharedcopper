@@ -510,6 +510,7 @@ try {
     const phone = await open("Phone", board.url, { width: 390, height: 844 }, true);
     await ev(phone, (k) => window.sharedcopper.collab.tool.select([k]), footprints[0].kiid);
     const details = phone.page.locator("#all-props");
+    await phone.page.locator('.pane-tabs [data-pane="inspector"]').tap();
     await details.locator("> summary").scrollIntoViewIfNeeded();
     if (!(await details.evaluate((d) => d.open))) await details.locator("> summary").tap();
     await phone.page.waitForFunction(() => window.sharedcopper.collab.itemProperties.shown.length > 0, null, { timeout: 30000 });

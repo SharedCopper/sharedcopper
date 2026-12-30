@@ -13,6 +13,7 @@ import { localTime, plural, utcTime, type HistoryPanel } from "./history-panel";
 import type { AgentProposal, HistoryPlan } from "./protocol";
 import type { CollabSession } from "./session";
 import "./proposals-panel.css";
+import { reveal } from "../phone-panes";
 
 export interface ProposalsDeps {
   session: CollabSession;
@@ -84,7 +85,7 @@ export class ProposalsPanel {
     this.deps.section.hidden = false;
     this.deps.reveal();
     await this.load();
-    this.deps.section.scrollIntoView({ block: "start" });
+    reveal(this.deps.section, "start");
     this.deps.root.querySelector<HTMLElement>(".proposal-card button")?.focus();
   }
 

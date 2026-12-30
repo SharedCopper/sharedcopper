@@ -54,149 +54,151 @@
         </span>
       </div>
 
-      <div id="collab-tools" class="collab-tools" hidden>
-        <div class="tool-group" role="group" aria-label="Tool">
-          <button id="tool-select" type="button" aria-pressed="true" data-tip="Select and move" data-key="Esc">
-            <svg data-icon="select"></svg>
-            <span>Select</span>
-          </button>
-          <button id="tool-lasso" type="button" aria-pressed="false" data-tip="Lasso Select">
-            <svg data-icon="lasso"></svg>
-            <span>Lasso</span>
-          </button>
-          <button id="tool-route" type="button" aria-pressed="false" data-tip="Route tracks" data-key="X">
-            <svg data-icon="route"></svg>
-            <span>Route</span>
-          </button>
-          <button id="tool-zone" type="button" aria-pressed="false" data-tip="Draw a filled zone" data-key="Z">
-            <svg data-icon="zone"></svg>
-            <span>Zone</span>
-          </button>
-          <button id="tool-draw" type="button" aria-pressed="false" aria-haspopup="menu" aria-expanded="false" data-tip="Draw shapes, text, dimensions, and vias" aria-label="Draw graphic shapes: lines, arcs, rectangles, circles, polygons, Bézier curves, ellipses, and elliptical arcs">
-            <svg data-icon="draw"></svg>
-            <span id="tool-draw-label">Draw</span>
-          </button>
-          <button id="add-footprint" type="button" data-tip="Add a footprint from a library" data-key="A">
-            <svg data-icon="footprint"></svg>
-            <span>Add part</span>
-          </button>
-          <button id="arrange-btn" type="button" aria-haspopup="menu" aria-expanded="false" data-tip="Align, distribute, position, and array" aria-label="Arrange: align, distribute, position, array">
-            <svg data-icon="alignLeft"></svg>
-            <span>Arrange</span>
-          </button>
+      <div class="toolbar-strip">
+        <div id="collab-tools" class="collab-tools" hidden>
+          <div class="tool-group" role="group" aria-label="Tool">
+            <button id="tool-select" type="button" aria-pressed="true" data-tip="Select and move" data-key="Esc">
+              <svg data-icon="select"></svg>
+              <span>Select</span>
+            </button>
+            <button id="tool-lasso" type="button" aria-pressed="false" data-tip="Lasso Select">
+              <svg data-icon="lasso"></svg>
+              <span>Lasso</span>
+            </button>
+            <button id="tool-route" type="button" aria-pressed="false" data-tip="Route tracks" data-key="X">
+              <svg data-icon="route"></svg>
+              <span>Route</span>
+            </button>
+            <button id="tool-zone" type="button" aria-pressed="false" data-tip="Draw a filled zone" data-key="Z">
+              <svg data-icon="zone"></svg>
+              <span>Zone</span>
+            </button>
+            <button id="tool-draw" type="button" aria-pressed="false" aria-haspopup="menu" aria-expanded="false" data-tip="Draw shapes, text, dimensions, and vias" aria-label="Draw graphic shapes: lines, arcs, rectangles, circles, polygons, Bézier curves, ellipses, and elliptical arcs">
+              <svg data-icon="draw"></svg>
+              <span id="tool-draw-label">Draw</span>
+            </button>
+            <button id="add-footprint" type="button" data-tip="Add a footprint from a library" data-key="A">
+              <svg data-icon="footprint"></svg>
+              <span>Add part</span>
+            </button>
+            <button id="arrange-btn" type="button" aria-haspopup="menu" aria-expanded="false" data-tip="Align, distribute, position, and array" aria-label="Arrange: align, distribute, position, array">
+              <svg data-icon="alignLeft"></svg>
+              <span>Arrange</span>
+            </button>
+          </div>
+
+          <span class="toolbar-sep"></span>
+
+          <div class="icon-actions" role="group" aria-label="Edit actions">
+            <button id="undo" type="button" class="icon-btn" disabled data-tip="Undo" data-key="Ctrl+Z" aria-label="Undo">
+              <svg data-icon="undo"></svg>
+            </button>
+            <button id="redo" type="button" class="icon-btn" disabled data-tip="Redo" data-key="Ctrl+Shift+Z" aria-label="Redo">
+              <svg data-icon="redo"></svg>
+            </button>
+            <button id="delete" type="button" class="icon-btn danger-hover" disabled data-tip="Delete" data-key="Del" aria-label="Delete">
+              <svg data-icon="trash"></svg>
+            </button>
+          </div>
         </div>
 
-        <span class="toolbar-sep"></span>
-
-        <div class="icon-actions" role="group" aria-label="Edit actions">
-          <button id="undo" type="button" class="icon-btn" disabled data-tip="Undo" data-key="Ctrl+Z" aria-label="Undo">
-            <svg data-icon="undo"></svg>
+        <div class="toolbar-right">
+          <button id="fit" type="button" class="icon-btn" disabled data-tip="Zoom to fit" data-key="Home" aria-label="Zoom to fit">
+            <svg data-icon="fit"></svg>
           </button>
-          <button id="redo" type="button" class="icon-btn" disabled data-tip="Redo" data-key="Ctrl+Shift+Z" aria-label="Redo">
-            <svg data-icon="redo"></svg>
+
+          <button id="drc" type="button" class="collab-only drc-btn" hidden data-tip="Design Rule Check">
+            <svg data-icon="rulesCheck"></svg>
+            <span>DRC</span>
+            <span id="drc-badge" class="drc-badge" hidden></span>
           </button>
-          <button id="delete" type="button" class="icon-btn danger-hover" disabled data-tip="Delete" data-key="Del" aria-label="Delete">
-            <svg data-icon="trash"></svg>
+
+          <button id="mcad" type="button" class="drc-btn" hidden data-tip="Sync with MCAD" aria-label="MCAD">
+            <svg data-icon="mcad"></svg>
+            <span>MCAD</span>
+            <span id="mcad-badge" class="drc-badge"></span>
           </button>
-        </div>
-      </div>
 
-      <div class="toolbar-right">
-        <button id="fit" type="button" class="icon-btn" disabled data-tip="Zoom to fit" data-key="Home" aria-label="Zoom to fit">
-          <svg data-icon="fit"></svg>
-        </button>
-
-        <button id="drc" type="button" class="collab-only drc-btn" hidden data-tip="Design Rule Check">
-          <svg data-icon="rulesCheck"></svg>
-          <span>DRC</span>
-          <span id="drc-badge" class="drc-badge" hidden></span>
-        </button>
-
-        <button id="mcad" type="button" class="drc-btn" hidden data-tip="Sync with MCAD" aria-label="MCAD">
-          <svg data-icon="mcad"></svg>
-          <span>MCAD</span>
-          <span id="mcad-badge" class="drc-badge"></span>
-        </button>
-
-        <button id="proposals" type="button" class="drc-btn" hidden data-tip="Agent proposals" aria-label="Agent proposals">
-          <svg data-icon="bot"></svg>
-          <span>Proposals</span>
-          <span class="drc-badge"></span>
-        </button>
-
-        <button id="autoroute" type="button" class="collab-only drc-btn" hidden aria-haspopup="menu" aria-expanded="false" data-tip="Autoroute on the server" aria-label="Autoroute on the server">
-          <svg data-icon="autoroute"></svg>
-          <span id="autoroute-label">Autoroute</span>
-          <span id="autoroute-badge" class="drc-badge" hidden></span>
-        </button>
-
-        <span class="download collab-only" hidden>
-          <button id="download" type="button" class="primary-btn" data-tip="Download the board">
-            <svg data-icon="download"></svg>
-            <span>Export</span>
+          <button id="proposals" type="button" class="drc-btn" hidden data-tip="Agent proposals" aria-label="Agent proposals">
+            <svg data-icon="bot"></svg>
+            <span>Proposals</span>
+            <span class="drc-badge"></span>
           </button>
-          <select id="download-format" aria-label="Download format">
-            <option value="kicad10" selected>KiCad 10</option>
-            <option value="native">Nightly</option>
-          </select>
-        </span>
 
-        <button id="share-btn" type="button" class="drc-btn share-btn" hidden aria-haspopup="dialog" data-tip="Share and access" aria-label="Share and access">
-          <svg data-icon="share"></svg>
-          <span id="share-btn-label">Share</span>
-        </button>
-
-        <button id="doc-menu-btn" type="button" class="icon-btn" aria-haspopup="menu" aria-expanded="false" data-tip="More actions" aria-label="More actions" hidden>
-          <svg data-icon="more"></svg>
-        </button>
-
-        <button id="feedback-btn" type="button" class="drc-btn feedback-btn" hidden aria-haspopup="dialog" data-tip="Send feedback" aria-label="Send feedback">
-          <svg data-icon="feedback"></svg>
-          <span>Feedback</span>
-        </button>
-
-        <button id="help-btn" type="button" class="icon-btn" aria-haspopup="dialog" aria-keyshortcuts="?" data-tip="Keyboard shortcuts and help" data-key="?" aria-label="Keyboard shortcuts and help">
-          <svg data-icon="help"></svg>
-        </button>
-
-        <div class="settings-wrap">
-          <button id="settings-btn" type="button" class="icon-btn" aria-expanded="false" aria-controls="settings-popover" data-tip="Settings" aria-label="Settings">
-            <svg data-icon="settings"></svg>
+          <button id="autoroute" type="button" class="collab-only drc-btn" hidden aria-haspopup="menu" aria-expanded="false" data-tip="Autoroute on the server" aria-label="Autoroute on the server">
+            <svg data-icon="autoroute"></svg>
+            <span id="autoroute-label">Autoroute</span>
+            <span id="autoroute-badge" class="drc-badge" hidden></span>
           </button>
-          <div id="settings-popover" class="settings-popover" hidden>
-            <div class="popover-section">
-              <div class="popover-title">Appearance</div>
-              <div class="popover-field">
-                <span class="popover-label">PCB</span>
-                <div id="theme-pcb"></div>
+
+          <span class="download collab-only" hidden>
+            <button id="download" type="button" class="primary-btn" data-tip="Download the board">
+              <svg data-icon="download"></svg>
+              <span>Export</span>
+            </button>
+            <select id="download-format" aria-label="Download format">
+              <option value="kicad10" selected>KiCad 10</option>
+              <option value="native">Nightly</option>
+            </select>
+          </span>
+
+          <button id="share-btn" type="button" class="drc-btn share-btn" hidden aria-haspopup="dialog" data-tip="Share and access" aria-label="Share and access">
+            <svg data-icon="share"></svg>
+            <span id="share-btn-label">Share</span>
+          </button>
+
+          <button id="doc-menu-btn" type="button" class="icon-btn" aria-haspopup="menu" aria-expanded="false" data-tip="More actions" aria-label="More actions" hidden>
+            <svg data-icon="more"></svg>
+          </button>
+
+          <button id="feedback-btn" type="button" class="drc-btn feedback-btn" hidden aria-haspopup="dialog" data-tip="Send feedback" aria-label="Send feedback">
+            <svg data-icon="feedback"></svg>
+            <span>Feedback</span>
+          </button>
+
+          <button id="help-btn" type="button" class="icon-btn" aria-haspopup="dialog" aria-keyshortcuts="?" data-tip="Keyboard shortcuts and help" data-key="?" aria-label="Keyboard shortcuts and help">
+            <svg data-icon="help"></svg>
+          </button>
+
+          <div class="settings-wrap">
+            <button id="settings-btn" type="button" class="icon-btn" aria-expanded="false" aria-controls="settings-popover" data-tip="Settings" aria-label="Settings">
+              <svg data-icon="settings"></svg>
+            </button>
+            <div id="settings-popover" class="settings-popover" hidden>
+              <div class="popover-section">
+                <div class="popover-title">Appearance</div>
+                <div class="popover-field">
+                  <span class="popover-label">PCB</span>
+                  <div id="theme-pcb"></div>
+                </div>
+                <div class="popover-field">
+                  <span class="popover-label">Schematic</span>
+                  <div id="theme-sch"></div>
+                </div>
+                <div id="theme-sync"></div>
+                <div id="tool-pointers"></div>
               </div>
-              <div class="popover-field">
-                <span class="popover-label">Schematic</span>
-                <div id="theme-sch"></div>
+              <div class="popover-section">
+                <div class="popover-title">Display</div>
+                <label class="popover-row">
+                  <span>Renderer</span>
+                  <select id="renderer" aria-label="Renderer" title="Software canvas (Cairo) or GPU canvas (WebGPU)">
+                    <option value="webgpu">WebGPU (GPU)</option>
+                    <option value="cairo">Cairo (software)</option>
+                  </select>
+                </label>
+                <div class="popover-meta">
+                  <span id="renderer-status"></span>
+                </div>
+                <div class="popover-meta mono" id="frame"></div>
               </div>
-              <div id="theme-sync"></div>
-              <div id="tool-pointers"></div>
-            </div>
-            <div class="popover-section">
-              <div class="popover-title">Display</div>
-              <label class="popover-row">
-                <span>Renderer</span>
-                <select id="renderer" aria-label="Renderer" title="Software canvas (Cairo) or GPU canvas (WebGPU)">
-                  <option value="webgpu">WebGPU (GPU)</option>
-                  <option value="cairo">Cairo (software)</option>
-                </select>
-              </label>
-              <div class="popover-meta">
-                <span id="renderer-status"></span>
+              <div class="popover-section collab-only" hidden>
+                <div class="popover-title">Session</div>
+                <div id="collab-status" class="popover-meta mono"></div>
+                <ul id="peers" class="peers"></ul>
               </div>
-              <div class="popover-meta mono" id="frame"></div>
+              <div id="popover-links-section" class="popover-section" hidden></div>
             </div>
-            <div class="popover-section collab-only" hidden>
-              <div class="popover-title">Session</div>
-              <div id="collab-status" class="popover-meta mono"></div>
-              <ul id="peers" class="peers"></ul>
-            </div>
-            <div id="popover-links-section" class="popover-section" hidden></div>
           </div>
         </div>
       </div>
@@ -521,10 +523,14 @@
             <h2 id="sheets-title">Sheets</h2>
           </div>
           <div id="sheet-tree" class="sheet-tree" role="tree" aria-labelledby="sheets-title"></div>
-          <div id="sch-info" class="sch-info" aria-live="polite"></div>
-          <section id="sch-props" class="sch-props" aria-label="Properties" hidden></section>
-          <div class="dock-subhead" id="sch-filter-title">Selection Filter</div>
-          <div id="sch-filter" class="chips" role="group" aria-labelledby="sch-filter-title"></div>
+          <div id="sch-details" class="sheets-part">
+            <div id="sch-info" class="sch-info" aria-live="polite"></div>
+            <section id="sch-props" class="sch-props" aria-label="Properties" hidden></section>
+          </div>
+          <div id="sch-filters" class="sheets-part">
+            <div class="dock-subhead" id="sch-filter-title">Selection Filter</div>
+            <div id="sch-filter" class="chips" role="group" aria-labelledby="sch-filter-title"></div>
+          </div>
         </div>
 
         <div id="view3d-panel" class="dock-section view3d-panel">

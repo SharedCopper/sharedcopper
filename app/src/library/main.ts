@@ -35,6 +35,7 @@ import { LibraryHistory } from "./history";
 import type { LibraryPage, PageTools } from "./page";
 import { saveCopy } from "./save-copy";
 import { symbolPage } from "./symbol-page";
+import { PhonePanes } from "../phone-panes";
 
 const params = new URLSearchParams(location.search);
 const encodePath = (p: string) => p.split("/").map(encodeURIComponent).join("/");
@@ -45,6 +46,19 @@ const loading = new LoadingScreen($("stage"), $("placeholder"), "library");
 client.on("sharedcopper.core.v1.LoadProgress", (p) => loading.download(p));
 
 tooltipsOf(document.querySelector<HTMLElement>(".toolbar")!);
+const layout = document.querySelector<HTMLElement>(".lib-layout")!;
+new PhonePanes(
+  layout,
+  $("stage"),
+  "library",
+  [
+    { id: "parts", label: "Library", els: [layout.querySelector<HTMLElement>(".lib-side")!] },
+    { id: "details", label: "Details", els: ["fp-check", "item-info", "part-info", "part-designs"].map((id) => $(id)) },
+    { id: "layers", label: "Layers", els: [$("layers")] },
+    { id: "history", label: "History", els: [$("history")] },
+  ],
+  "parts",
+);
 
 /** The kinds of library this page opens. */
 const PAGES = [symbolPage({ client, status }), footprintPage({ client, status })];

@@ -9,6 +9,7 @@
 import { Segmented, Switch } from "../collab/controls";
 import type { CollabSession } from "../collab/session";
 import { group, panelFrame } from "./update-panel";
+import { reveal } from "../phone-panes";
 
 export interface ExportDeps {
   /** The project's API root (/api/projects/<id>). */
@@ -150,7 +151,7 @@ export class SchematicPlotPanel {
 
   show() {
     this.host.hidden = false;
-    this.host.scrollIntoView({ block: "nearest" });
+    reveal(this.host);
   }
 
   toggle() {
@@ -264,7 +265,7 @@ export class SchematicNetlistPanel {
 
   show() {
     this.host.hidden = false;
-    this.host.scrollIntoView({ block: "nearest" });
+    reveal(this.host);
   }
 
   toggle() {

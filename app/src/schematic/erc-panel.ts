@@ -14,6 +14,7 @@ import type { ErcViolation } from "../collab/protocol";
 import { iconSvg } from "../icons";
 import type { SchErcReport } from "../protocol";
 import { helpLink } from "../help";
+import { reveal } from "../phone-panes";
 
 export interface ErcPanelHost {
   /** Show a violation's marker: its sheet, centred and zoomed in on it. */
@@ -132,7 +133,7 @@ export class ErcPanel {
     // A server report from before this page opened: shown at once
     if (!this.report && this.session.erc) await this.showServer();
     this.render();
-    this.host.scrollIntoView({ block: "nearest" });
+    reveal(this.host);
   }
 
   hide() {

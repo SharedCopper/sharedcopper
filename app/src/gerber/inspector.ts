@@ -11,6 +11,7 @@ import type { GerberDoc } from "./doc";
 import { apertureCode, apertureText, fileName, functionTitle, itemTitle, layerTitle, lengthText, unitName } from "./names";
 import type { MeasureTool } from "./tools";
 import type { GerberHighlight, GerberItem, GerberLayer, Vec } from "./types";
+import { tapText } from "../fingers";
 
 type Tab = "nets" | "components" | "functions" | "apertures";
 type Row = { h: GerberHighlight; title: string; note?: string; items: number; search: string; color?: string };
@@ -135,7 +136,7 @@ export class GerberInspector {
             this.line("Y", lengthText(m.dy, units, true), h("span", { className: "unit", text: `\u00a0${unitName(units)}` })),
             this.line("Angle", angle!, h("span", { className: "unit", text: "°" })),
           ]
-        : [h("p", { className: "empty-note", text: "Click two points, or drag between them. The ends snap to centers, line ends, and corners." })]),
+        : [h("p", { className: "empty-note", text: tapText("Click two points, or drag between them. The ends snap to centers, line ends, and corners.") })]),
       h("p", { className: "empty-note", text: "Hold Ctrl to measure without snapping, or Shift for 45° steps." }),
     );
   }
@@ -155,7 +156,7 @@ export class GerberInspector {
     const { item, picked, at } = doc;
     this.itemCard.hidden = !item && !this.rulerCard.hidden;
     if (!item) {
-      this.itemCard.replaceChildren(this.head("Selection", ""), h("p", { className: "empty-note", text: "Click anything in the files to see its net, part, and size." }));
+      this.itemCard.replaceChildren(this.head("Selection", ""), h("p", { className: "empty-note", text: tapText("Click anything in the files to see its net, part, and size.") }));
       return;
     }
     const layer = doc.layer(item.layer);

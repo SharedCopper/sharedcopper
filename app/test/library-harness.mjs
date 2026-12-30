@@ -9,8 +9,7 @@ import { createRequire } from "node:module";
 import { WEBGPU_FLAGS } from "./webgpu-flags.mjs";
 import { TEST_ORG, signedIn, testSession, withTestAccount } from "../../server/test/test-org.ts";
 
-const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
-
+const playwright = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
 
 const args = process.argv.slice(2);
 export const opt = (name, dflt) => {
@@ -19,6 +18,8 @@ export const opt = (name, dflt) => {
 };
 export const out = opt("out");
 export const renderer = opt("renderer", "cairo");
+/** chromium, firefox, or webkit. */
+export const engine = opt("browser", "chromium");
 const port = Number(opt("port", "8778"));
 const only = opt("only", "") && new RegExp(`^(T1|T2|${opt("only")})$`);
 export const runs = (id) => !only || only.test(id);
@@ -80,8 +81,13 @@ await start();
 export const base = `http://127.0.0.1:${port}`;
 
 export const result = { renderer, steps: [] };
-export const browser = await chromium.launch({ headless: true, args: renderer === "webgpu" ? WEBGPU_FLAGS : [] });
-result.browser = `chromium ${browser.version()}`;
+export const browser = await playwright[engine].launch({
+  headless: true,
+  args: renderer === "webgpu" && engine === "chromium" ? WEBGPU_FLAGS : [],
+  // (Playwright grants Chromium the clipboard for each page)
+  firefoxUserPrefs: { "dom.events.testing.asyncClipboard": true },
+});
+result.browser = `${engine} ${browser.version()}`;
 /** A step passes when every named check is exactly true. */
 export const step = (name, checks, info = {}) => {
   const failed = Object.entries(checks).filter(([, v]) => v !== true).map(([k]) => k);
@@ -95,7 +101,15 @@ export const site = { projectId: "", projectUrl: "", library: "", libraryUrl: ""
 /** The core's requests of the library's kind: "sharedcopper.symlibdoc.v1". */
 let requests = "";
 
-export const context = (name, o = {}) => browser.newContext(signedIn({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: 1, ...o }, name));
+/** Without what @a o asks that the browser doesn't have. */
+function supported({ permissions, isMobile, ...o }) {
+  return { ...o, ...(permissions && engine === "chromium" ? { permissions } : {}), ...(isMobile && engine !== "firefox" ? { isMobile } : {}) };
+}
+/** Let @a ctx's pages read and write the clipboard, where that's a permission (Firefox's is a setting, above). */
+export const allowClipboard = async (ctx) => {
+  if (engine === "chromium") await ctx.grantPermissions(["clipboard-read", "clipboard-write"], { origin: base });
+};
+export const context = (name, o = {}) => browser.newContext(signedIn(supported({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: 1, ...o }), name));
 export function watch(name, page) {
   page.on("pageerror", (e) => pageErrors.push(`${name}: ${e.message}`));
   page.on("console", (m) => /error|warn/i.test(m.type()) && logs.push(`${name} ${m.type()}: ${m.text()}`));

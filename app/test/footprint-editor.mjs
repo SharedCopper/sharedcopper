@@ -53,7 +53,7 @@ import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { testAccount } from "../../server/test/test-org.ts";
 import {
-  action, api, at, base, clickAt, closed, context, converge, crashed, createProject, dataDir, demo, dialog, dragBetween, ev, fileOf, fill, finish, git,
+  action, allowClipboard, api, at, base, clickAt, closed, context, converge, crashed, createProject, dataDir, demo, dialog, dragBetween, ev, fileOf, fill, finish, git,
   has, importLog, listed, MM, moveTo, openLibrary, out, pageErrors, pick, picture, pointerIs, ready, renderer, row, runs, settled, shown, site,
   sleep, start, status, step, stop, submit, until, unzipSync, upload, viewer, watch, WRITE_AFTER_MS, written, PROJECT,
 } from "./library-harness.mjs";
@@ -268,7 +268,7 @@ try {
 
   // T1 from the project's dialog
   const aliceCtx = await context("Alice");
-  await aliceCtx.grantPermissions(["clipboard-read", "clipboard-write"], { origin: base });
+  await allowClipboard(aliceCtx);
   let alice;
   {
     const project = await manageLibraries(aliceCtx, "Alice (project)");

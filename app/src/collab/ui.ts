@@ -107,6 +107,8 @@ import { ZonePropertiesDialog } from "./zone-dialog";
 import { PlacementAreasDialog } from "./placement-areas-dialog";
 import { RepeatLayoutCommands } from "./repeat-layout";
 import { ZoneManagerPanel } from "./zone-manager";
+import { tapText } from "../fingers";
+import type { PhonePanes } from "../phone-panes";
 
 /** KiCad's PCB editor grid list (APP_SETTINGS_BASE::DefaultGridSizeList), nm. */
 const GRIDS: [string, number][] = [
@@ -134,6 +136,8 @@ export interface CollabPage {
   viewHooks: ViewCallbacks;
   openBoard(name: string, pcb: ArrayBuffer, pro?: ArrayBuffer): Promise<{ board: number; view: BoardView }>;
   status(text: string): void;
+  /** Which panel is under the canvas on a phone. */
+  panes: PhonePanes;
   /** The document is gone: show @a text ("This board was deleted") as the page's notice, for good. */
   deleted(text: string): void;
   /** Tint these layers (board layer names) in the layer list: where the selection is. */
@@ -1349,7 +1353,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     zoneTool.similarTo = null;
     zoneTool.cutoutOf = kiid;
     syncZoneHint();
-    zoneStatus.textContent = "Zone cutout: click corners, double-click to close";
+    zoneStatus.textContent = tapText("Zone cutout: click corners, double-click to close");
     page.status("Zone cutout: click corners to cut out, double-click to close (Esc to stop)");
   };
   /** pcbnew's Add a Similar Zone: the zone tool draws zones with that one's settings. */
@@ -1358,7 +1362,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     zoneTool.cutoutOf = null;
     zoneTool.similarTo = kiid;
     syncZoneHint();
-    zoneStatus.textContent = "Similar zone: click corners, double-click to close";
+    zoneStatus.textContent = tapText("Similar zone: click corners, double-click to close");
     page.status("Similar zone: click corners to outline, double-click to close (Esc to stop)");
   };
   hintsEl.textContent = TOOL_HINTS.select;
@@ -2351,14 +2355,18 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   });
   await display.init();
   await constraints.init(saved.constraints?.always ?? false, saved.constraints?.auto ?? true);
+  /** What a panel needs when it opens. */
+  const loads: Record<string, () => unknown> = {
+    "history-panel": () => history.open(),
+    "mcad-panel": () => mcad.load(),
+    "proposals-panel": () => proposals.load(),
+    "assistant-panel": () => assistant.load(),
+  };
   const panels = new CollapsiblePanels(
     ["inspector-card", "route-panel", "zone-panel", "view3d-panel", "layers-panel", "display-panel", "selection-panel", "history-panel", "mcad-panel", "proposals-panel", "assistant-panel"].map((id) => $(id)),
     (id, collapsed) => {
       viewState.patch({ collapsed: { ...viewState.state.collapsed, [id]: collapsed } });
-      if (id === "history-panel" && !collapsed) void history.open();
-      if (id === "mcad-panel" && !collapsed) void mcad.load();
-      if (id === "proposals-panel" && !collapsed) void proposals.load();
-      if (id === "assistant-panel" && !collapsed) void assistant.load();
+      if (!collapsed) void loads[id]?.();
     },
   );
   // The Display, History and Assistant panels start collapsed (the layer list needs the room) until the user
@@ -2369,6 +2377,11 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   mcad.render();
   proposals.render();
   if (!collapsed["history-panel"]) void history.open();
+  // (On a phone a panel's button opens it, which says nothing of how the user wants the dock on a larger screen)
+  page.panes.onOpen((pane) => {
+    panels.set(`${pane}-panel`, false);
+    void loads[`${pane}-panel`]?.();
+  });
   if (saved.flipped) await page.setFlipped(true);
   if (saved.layers) await page.applyLayerVisibility(saved.layers);
   page.setLayersListener(() => viewState.patch({ layers: page.layerVisibility(), flipped: page.flipped() }));

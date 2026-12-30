@@ -14,6 +14,7 @@ import type { CollabSession } from "../collab/session";
 import type { ChangeSymbolsInfo, ChangeSymbolsOptions, ChangeSymbolsRequest, ReportLine, SchSymbolPick } from "../protocol";
 import type { SymbolLibrary } from "./symbol-chooser";
 import { ReportView, group, panelFrame } from "./update-panel";
+import { reveal } from "../phone-panes";
 
 export interface ChangeSymbolsDeps {
   core: CoreClient;
@@ -215,7 +216,7 @@ export class ChangeSymbolsPanel {
     this.report.set("", []);
     this.status.textContent = "";
     await this.setMode(mode);
-    this.host.scrollIntoView({ block: "nearest" });
+    reveal(this.host);
     this.applyButton.focus();
   }
 

@@ -713,6 +713,7 @@ try {
   // ---- S13 phone width
   {
     await A.page.setViewportSize({ width: 390, height: 844 });
+    await A.page.click('.pane-tabs [data-pane="selection"]');
     const layout = await ev(A, () => {
       const panel = document.getElementById("selection-filter").getBoundingClientRect();
       return { scrollW: document.documentElement.scrollWidth, clientW: document.documentElement.clientWidth, panelRight: panel.right };
@@ -729,7 +730,7 @@ try {
     await shot(A, "s13-phone-menu");
     await A.page.keyboard.press("Escape");
     step({ name: "S13 phone width: no sideways scroll, the filter wraps, the menu stays on the board",
-      ok: layout.scrollW <= layout.clientW && layout.panelRight <= layout.clientW && !!fit?.inside, layout, fit });
+      ok: layout.scrollW <= layout.clientW && layout.panelRight > 0 && layout.panelRight <= layout.clientW && !!fit?.inside, layout, fit });
     await A.page.setViewportSize({ width: 1400, height: 900 });
   }
 

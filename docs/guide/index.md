@@ -83,6 +83,8 @@ Follow these steps to bring a KiCad design into SharedCopper, edit it with a tea
 - [AI agents](agents.md): connecting Claude Code or another MCP agent through the browser or with an API token; what
   agents can read, check, and edit; reviewing their edits in **Agent proposals**; requiring review; and revoking
   access under **Connected apps**.
+- [Phones and tablets](touch.md): moving the view, selecting, moving, and drawing with your fingers, and the panels on a
+  small screen.
 - [Keyboard shortcuts](shortcuts.md): complete shortcut tables for global actions, each editor, the 3D view, and the
   Gerber viewer.
 - [Sending feedback](feedback.md): the **Feedback** button, screenshots with highlight and black-out boxes, pointing at

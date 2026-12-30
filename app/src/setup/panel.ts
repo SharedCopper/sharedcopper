@@ -15,6 +15,7 @@ import { PopupMenu } from "../collab/menu";
 import type { HelpTopic } from "../help";
 import type { EditResult, SeverityRow } from "../protocol";
 import { group, panelFrame } from "../schematic/update-panel";
+import { reveal } from "../phone-panes";
 
 export type Json = unknown;
 export type State = Record<string, Json>;
@@ -266,7 +267,7 @@ export abstract class SetupPanel<P extends string> {
       this.pager.set(page);
     }
     await this.refresh();
-    this.host.scrollIntoView({ block: "nearest" });
+    reveal(this.host);
   }
 
   toggle() {

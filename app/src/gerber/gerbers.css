@@ -595,11 +595,7 @@ body.gv-page:not(.gv-empty) .inspector {
   margin-bottom: 6px;
 }
 
-.gv-panes {
-  display: none;
-}
-
-/* ---- On a phone: the canvas, and one panel under it ---- */
+/* ---- On a phone ---- */
 
 @media (max-width: 760px) {
   .gv-sep {
@@ -619,60 +615,6 @@ body.gv-page:not(.gv-empty) .inspector {
     width: auto;
     height: auto;
     clip-path: none;
-  }
-
-  .gv-layout {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 11fr) auto minmax(0, 9fr);
-  }
-
-  .gv-empty .gv-layout {
-    grid-template-rows: minmax(0, 1fr);
-  }
-
-  .gv-stage {
-    order: 1;
-    min-height: 0;
-  }
-
-  .gv-page:not(.gv-empty) .gv-panes {
-    order: 2;
-    display: block;
-    padding: 6px 10px;
-    border-top: 1px solid var(--border);
-    background: var(--panel);
-  }
-
-  .gv-layout .right-dock {
-    order: 3;
-    height: auto;
-    border-left: 0;
-    overflow-y: auto;
-  }
-
-  .gv-layout .right-dock > section,
-  .gv-layout .right-dock > details {
-    border: 0;
-  }
-
-  .gv-page:is([data-pane="layers"], [data-pane="display"]) .gv-layout .inspector,
-  .gv-page[data-pane="inspect"] .gv-layout .right-dock,
-  .gv-page[data-pane="layers"] .gv-display,
-  .gv-page[data-pane="display"] .gv-layers-section,
-  .gv-display summary {
-    display: none;
-  }
-
-  .gv-layout .inspector {
-    order: 3;
-    max-height: none;
-    border-right: 0;
-  }
-
-  .gv-layers-section,
-  .gv-display {
-    flex: none;
-    overflow: visible;
   }
 
   .gv-layers {

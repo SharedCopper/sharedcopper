@@ -442,7 +442,7 @@ Pin and gate swaps belong to the router's thread.
 ### Steps
 
 - [x] a. Look around, select, move, and draw by touch, on the board, the schematic, the libraries, the Gerbers, and the drawing sheet (`app/test/touch.mjs`, gate step `touch`; KiCad patch 0193)
-- [ ] b. Edit by touch: a bar at the bottom of the canvas with what needs a key (Rotate, Flip, Delete, Cancel, Finish), and adding to a selection (`app/src/touch-bar.ts`); more room for the canvas on a phone
+- [x] b. Edit by touch: a bar at the bottom of the canvas with what needs a key (Rotate, Flip, Delete, Cancel, Finish), and adding to a selection (`app/src/touch-bar.ts`); one panel at a time on a phone (`app/src/phone-panes.ts`); hints that say what a finger does (`app/src/fingers.ts`)
 - [ ] c. Safari and Firefox: the suites with Playwright's WebKit and Firefox. Safari has no COEP `credentialless`
 - [ ] d. Load time and size: eeschema's frames, modules loaded when needed, the phase 0 benchmark again
 - [ ] Guide, Gemini review, the gate, merge
@@ -459,10 +459,15 @@ Pin and gate swaps belong to the router's thread.
 - **A finger reaches further than a mouse**: KiCad finds items within 5 device pixels, less than 2 CSS pixels on a phone. The reach is 5 CSS pixels for a mouse and 16 for a finger, in the core (`KIGFX::PointerReach()`), so clicks, handles, and the choice among several items agree.
 - The view glides on after a flick. A touch that stops it is not a tap.
 - **The bar's buttons press the keys**, so each editor has one place that says what R or Esc does. It shows while fingers are in use, and goes when a mouse is.
+- **On a phone the canvas has the screen, and one panel at a time opens under it**, from a bar with a button for each panel. It starts folded, opens and folds with a tap or by dragging the bar, and each page remembers it on that device. A panel that something asks for (Properties, DRC) opens; a selection only changes which panel shows when one is open already. Desktop layouts are as they were.
+- **Hints follow the pointer**: "Tap" for "Click", no key names, "Touch and hold" for "Right-click", as soon as a finger touches the page (`tapText()`), so each text is written once.
+- **The page makes the modules' memory** (`app/src/module-memory.ts`): up to 4 GB as they are built, and 2 GB, 1 GB, or 512 MB where a browser refuses that. An iPhone sets aside a shared memory's whole maximum when it is made (WebKit bug 255103).
 - **Select More** makes a tap add to the selection or take away, as Ctrl+click does, until the selection is cleared or a tool starts.
 
 ## Findings
 
+- **Firefox has all the editors need** (isolation, shared memory, a canvas in a Worker, WebGPU): the library and drawing sheet tests pass in it (`--browser firefox`). Playwright's WebKit for Windows has no `OffscreenCanvas`, which Safari has, so it can't run the editors here; its WebKit for Linux, in the test image, does. The server sends COEP `require-corp`, so Safari's missing `credentialless` doesn't matter.
+- KiCad's canvas keeps the middle of the view when its size changes. Moving the view for a panel that opens does it twice.
 - **Undoing Group with the group selected left its members marked as selected**, hidden and impossible to select. It is on the site today; fixed on this branch (`SelectionReleaseGroup` when an edit removes a group).
 - **Looking up an id that isn't on the board scans all of it**, so an edit that adds many items took their number times the board's size: on a large board, Repeat Layout took 5.9 s and applying it on another copy 14.6 s. With `ITEM_LOOKUP_SCOPE` (KiCad patch 0186) it is about 1 s and 0.3 s. Every large edit and undo gains.
 - KiCad's own bugs found in 9c4, fixed by patches and listed in `docs/upstream/README.md`: the IDF export's user origin in the wrong unit (0188), Update Linked Layouts losing the link (0190), IDF files' month one too low (0191).

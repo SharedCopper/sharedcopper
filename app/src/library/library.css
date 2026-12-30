@@ -102,9 +102,11 @@
   padding: 4px 8px;
   border-radius: 5px;
   cursor: pointer;
-  /* (Libraries of thousands of symbols: only the rows in view are laid out) */
+  line-height: 18px;
+  /* (Libraries of thousands of symbols: only the rows in view are laid out. The height is a line's, without the padding:
+     where it's wrong, a row moves away from under the pointer as those above it come into view, in Safari) */
   content-visibility: auto;
-  contain-intrinsic-height: auto 26px;
+  contain-intrinsic-height: auto 18px;
 }
 
 .lib-part:hover {
@@ -192,7 +194,7 @@
 
 .lib-tree-found {
   display: block;
-  contain-intrinsic-height: auto 42px;
+  contain-intrinsic-height: auto 36px;
 }
 
 .lib-tree-where {
@@ -472,10 +474,6 @@
     min-height: 40px;
   }
 
-  .lib-part {
-    contain-intrinsic-height: auto 40px;
-  }
-
   .lib-history > summary {
     line-height: 40px;
   }
@@ -581,11 +579,6 @@ button.lib-layer-name[aria-pressed="true"] {
 
 /* On a phone: the canvas over the list, over the panel */
 @media (max-width: 760px) {
-  .lib-layout {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 5fr) minmax(0, 3fr) minmax(0, 3fr);
-  }
-
   /* The units and the pins' buttons share a row, over the drawing tools */
   .lib-bar-part {
     gap: 4px 8px;
@@ -610,24 +603,6 @@ button.lib-layer-name[aria-pressed="true"] {
   .lib-draw-scrolls .draw-group {
     flex: none;
     flex-wrap: nowrap;
-  }
-
-  .lib-stage {
-    grid-row: 1;
-    border-bottom: 1px solid var(--border);
-  }
-
-  .lib-side:first-child {
-    border-right: 0;
-  }
-
-  .lib-panel {
-    border-top: 1px solid var(--border);
-    border-left: 0;
-  }
-
-  .lib-failed .lib-layout {
-    grid-template-rows: minmax(0, 1fr);
   }
 
   .lib-title {

@@ -17,6 +17,12 @@
 //   E4  the route tool's bar: Finish, Undo, Via, Switch Layer, Cancel, then Done
 //   E5  the schematic's bar
 //   E6  the drawing sheet's bar
+//   P1  the board's panels (app/src/phone-panes.ts): the canvas has the screen, a panel opens under it and folds away
+//   P2  the bar follows a finger, folds when it's dragged down, and is as it was after a reload
+//   P3  Properties of the edit bar's menu opens the Inspector; a panel that is asked for opens
+//   P4  the schematic's, a library's and the drawing sheet's panels
+//   P5  hints say what a finger does
+//   M1  a browser that has no 4 GB of memory to share, as an iPhone, opens the board with less (app/src/module-memory.ts)
 //   G1  the schematic: move the sheet, tap, move a symbol, a selection box; no wire starts from a tap on a pin
 //   G2  the drawing sheet: the same
 //
@@ -548,7 +554,9 @@ try {
       await select([]);
       const at = await place(part);
       await tap(p, at);
-      await selection();
+      const tapped = await selection();
+      // (It shows once the page has the selection's details)
+      await until(async () => (await bar()) !== "", 5000);
       const byTouch = await bar();
       await sleep(800);
       await p.page.mouse.move(at.x, at.y);
@@ -564,7 +572,7 @@ try {
       const during = await place(part);
       await p.page.mouse.up();
       const boxed = await selection();
-      step("F9 a mouse clicks and draws a box as ever", { clicks: on.length === 1, box: boxed.includes(part.kiid), viewStays: near(during, at, 1), noBar: byTouch !== "" && byMouse === "" }, { on, boxed, byTouch, byMouse });
+      step("F9 a mouse clicks and draws a box as ever", { clicks: on.length === 1, box: boxed.includes(part.kiid), viewStays: near(during, at, 1), noBar: byTouch !== "" && byMouse === "" }, { on, tapped, at, boxed: boxed.length, byTouch, byMouse });
     }
     await p.page.close();
   }
@@ -735,6 +743,216 @@ try {
       deletes: left === 1 && gone === "",
     }, { bar, left, gone, at, panned, none, tapped, s0, s1, moved, boxed });
     await p.page.close();
+  }
+  if (["P1", "P2", "P3", "P4", "P5"].some(runs)) {
+    // (Which panel is open is remembered: a browser of its own)
+    const phone = await context("Alice", PHONE);
+    const p = watch("Alice", await phone.newPage());
+    const S = (fn, arg) => ev(p, fn, arg);
+    const openBoard = async () => {
+      // (The page may get another process, which the old session's touches don't reach)
+      cdp.delete(p.page);
+      await p.page.goto(`${base}${site.projectUrl}?name=Alice&renderer=${renderer}&view=board`);
+      await p.page.waitForFunction(() => window.sharedcopper?.collab?.session?.connected && window.sharedcopper.project?.session, null, { timeout: 180000 });
+      await S(() => window.sharedcopper.project.setMode("board"));
+      await sleep(500);
+    };
+    /** What's on the screen: the canvas's height, the panel's, the panel's text, the bar's buttons, and which is open. */
+    const screen = (q = p) =>
+      ev(q, () => {
+        const layout = document.querySelector(".with-panes");
+        const shown = [...layout.querySelectorAll(":scope > :not(.pane-stage, .pane-bar)")].filter((e) => e.checkVisibility());
+        return {
+          canvas: document.querySelector(".pane-stage").getBoundingClientRect().height,
+          panel: shown.reduce((n, e) => n + e.getBoundingClientRect().height, 0),
+          panels: shown.length,
+          says: shown.map((e) => e.innerText).join(" ").replace(/\s+/g, " ").slice(0, 200),
+          names: [...document.querySelectorAll(".pane-tabs button")].map((b) => b.textContent),
+          open: [...document.querySelectorAll('.pane-tabs [aria-expanded="true"]')].map((b) => b.textContent).join(),
+          wide: document.documentElement.scrollWidth,
+          widest: [...document.querySelectorAll("body *")].filter((e) => e.checkVisibility() && e.getBoundingClientRect().right > 391 && !e.closest(".toolbar-strip, .pane-tabs, .sch-draw, .lib-draw")).slice(0, 4).map((e) => `${e.tagName}#${e.id}.${e.className}`),
+          toolbar: document.querySelector(".toolbar").getBoundingClientRect().height,
+        };
+      });
+    const pane = (name, q = p) => q.page.locator(".pane-tabs button", { hasText: new RegExp(`^${name}$`) }).tap();
+    const grip = async (q = p) => {
+      const r = await q.page.locator(".pane-bar").boundingBox();
+      return { x: r.x + r.width / 2, y: r.y + 6 };
+    };
+    await openBoard();
+
+    if (runs("P1")) {
+      /** Where the board is that's in the middle of the canvas. */
+      const middleOf = async () => {
+        await sleep(300);
+        await S(() => window.sharedcopper.collab.view.drawn());
+        return S(() => {
+          const r = document.getElementById("stage").getBoundingClientRect();
+          return window.sharedcopper.collab.view.worldAt(r.width / 2, r.height / 2);
+        });
+      };
+      const first = await screen();
+      const m0 = await middleOf();
+      await shot(p, "p1-folded");
+      await pane("Layers");
+      const m1 = await middleOf();
+      const layers = await screen();
+      await shot(p, "p1-layers");
+      await pane("Inspector");
+      const inspector = await screen();
+      await shot(p, "p1-inspector");
+      await pane("Inspector");
+      const folded = await screen();
+      // The phone on its side
+      await p.page.setViewportSize({ width: 844, height: 390 });
+      await sleep(500);
+      const side = await screen();
+      await pane("Layers");
+      const sideOpen = await screen();
+      await sleep(300);
+      await shot(p, "p1-side");
+      await pane("Layers");
+      await p.page.setViewportSize(PHONE.viewport);
+      step("P1 the canvas has the screen, and one panel at a time opens under it", {
+        room: first.canvas > 500 && first.open === "" && first.panels === 0,
+        names: ["Inspector", "Layers", "Display", "Selection Filter", "History"].every((n) => first.names.includes(n)) && !first.names.includes("Sheets"),
+        layers: layers.open === "Layers" && layers.panels === 1 && layers.panel > 200 && /top_copper/.test(layers.says) && !/Selection/.test(layers.says),
+        inspector: inspector.open === "Inspector" && inspector.panels === 1 && /Ratsnest/.test(inspector.says),
+        middle: near(m0, m1, 1e6),
+        folds: folded.open === "" && folded.canvas === first.canvas,
+        side: side.canvas > 200 && side.wide <= 844 && sideOpen.panels === 1 && sideOpen.canvas > 90,
+        fits: [first, layers, inspector].every((s) => s.wide <= 390 && s.toolbar < 100),
+      }, { first, layers, inspector, folded, side, sideOpen, m0, m1 });
+    }
+
+    if (runs("P2")) {
+      await pane("Layers");
+      const at = await grip();
+      const before = await screen();
+      await drag(p, at, off(at, 0, -140));
+      const higher = await screen();
+      await shot(p, "p2-higher");
+      await openBoard();
+      const again = await screen();
+      const low = await grip();
+      await drag(p, low, { x: low.x, y: 770 });
+      const folded = await screen();
+      const from = await grip();
+      await drag(p, from, off(from, 0, -200));
+      const pulled = await screen();
+      step("P2 the bar follows a finger, folds, and is remembered", {
+        higher: Math.abs(higher.panel - before.panel - 140) < 4 && higher.open === "Layers",
+        remembered: Math.abs(again.panel - higher.panel) < 4 && again.open === "Layers",
+        folds: folded.open === "" && folded.panels === 0,
+        pulls: pulled.open === "Layers" && Math.abs(pulled.panel - 200) < 12,
+      }, { before, higher, again, folded, pulled });
+      await pane("Layers");
+    }
+
+    if (runs("P3")) {
+      const kiid = await S(async () => (await window.sharedcopper.collab.client.request("sharedcopper.pcbfind.v1.Find", { find: "R", values: false, texts: false, markers: false, nets: false })).hits[0].kiid);
+      await S((k) => window.sharedcopper.collab.tool.select([k]), kiid);
+      const stage = await p.page.locator("#stage").boundingBox();
+      await down(p, { x: 200, y: stage.y + 40 });
+      await glideless(p, { x: 200, y: stage.y + 40 }, { x: 210, y: stage.y + 70 });
+      await up(p);
+      await pressBar(p, "#stage", "More");
+      await p.page.getByRole("menuitem", { name: /^Properties/ }).first().tap();
+      await sleep(400);
+      const inspector = await screen();
+      const typing = await S(() => document.activeElement?.tagName === "INPUT");
+      await shot(p, "p3-properties");
+      await pane("Inspector");
+      await p.page.locator("#drc").tap();
+      await p.page.locator("#drc-panel").waitFor({ timeout: 10000 });
+      const drc = await screen();
+      await shot(p, "p3-drc");
+      await pane("Inspector");
+      await p.page.locator("#settings-btn").tap();
+      await sleep(200);
+      const settings = await p.page.locator("#settings-popover").boundingBox();
+      await shot(p, "p3-settings");
+      await p.page.locator("#settings-btn").tap();
+      step("P3 a panel that's asked for opens", {
+        properties: inspector.open === "Inspector" && !typing,
+        drc: drc.open === "Inspector",
+        settings: settings.x >= 0 && settings.x + settings.width <= 390 && settings.y > 0 && settings.y + settings.height <= 780,
+      }, { inspector, typing, drc, settings });
+    }
+
+    if (runs("P5")) {
+      await S(() => window.sharedcopper.project.setMode("board"));
+      await p.page.locator("#tool-zone").tap();
+      await sleep(300);
+      const zone = await S(() => [...document.querySelectorAll("#stage .draw-hint-text")].filter((e) => e.checkVisibility()).map((e) => e.textContent).join(" "));
+      await shot(p, "p5-zone");
+      await p.page.locator("#tool-select").tap();
+      const status = await S(() => document.getElementById("status").textContent);
+      step("P5 a hint says tap", { zone: /Tap the first corner/.test(zone) && !/click/i.test(zone) }, { zone, status });
+    }
+
+    if (runs("P4")) {
+      await S(() => window.sharedcopper.project.setMode("sch"));
+      await sleep(800);
+      const sch = await screen();
+      await pane("Sheets");
+      const sheets = await screen();
+      await shot(p, "p4-sheets");
+      await pane("Properties");
+      const properties = await screen();
+      await shot(p, "p4-sch-properties");
+      await pane("Properties");
+      const s = watch("Alice", await phone.newPage());
+      await s.page.goto(`${base}${site.projectUrl}/-/drawing-sheets/${SHEET}?name=Alice`);
+      await s.page.waitForFunction(() => window.sharedcopperSheet || document.body.classList.contains("lib-failed"), null, { timeout: 120000 });
+      await sleep(300);
+      const items = await screen(s);
+      await shot(s, "p4-sheet");
+      await pane("Items", s);
+      const wks = await screen(s);
+      const l = watch("Alice", await phone.newPage());
+      await l.page.goto(`${base}${site.projectUrl}/-/footprints?kicad=Resistor_SMD&name=Alice`);
+      await l.page.waitForFunction(() => document.querySelectorAll("#parts [role=option]").length || document.body.classList.contains("lib-failed"), null, { timeout: 120000 });
+      await l.page.locator("#parts [role=option]").first().tap();
+      await sleep(800);
+      const parts = await screen(l);
+      await shot(l, "p4-library");
+      await pane("Details", l);
+      const details = await screen(l);
+      await shot(l, "p4-library-details");
+      const one = (x, name) => x.open === name && x.panels === 1 && x.wide <= 390;
+      step("P4 the other editors' panels", {
+        schematic: sch.open === "" && sch.canvas > 480 && ["Sheets", "Properties", "Selection Filter"].every((n) => sch.names.includes(n)) && !sch.names.includes("Layers"),
+        sheets: one(sheets, "Sheets") && !/Selection/i.test(sheets.says),
+        properties: one(properties, "Properties"),
+        sheet: one(items, "Items") && wks.open === "" && wks.canvas > 500,
+        library: one(parts, "Library") && one(details, "Details") && parts.canvas > 300,
+      }, { sch, sheets, properties, items, wks, parts, details });
+      await s.page.close();
+      await l.page.close();
+    }
+    await phone.close();
+  }
+  if (runs("M1")) {
+    const small = await context("Alice", PHONE);
+    await small.route("**/core.worker*", async (route) => {
+      const r = await route.fetch();
+      const refuse = `{ const Memory = WebAssembly.Memory; WebAssembly.Memory = new Proxy(Memory, { construct(M, [d]) {
+        const mb = d.maximum / 16;
+        console.log("memory", mb);
+        if (mb > 1024) throw new RangeError("Out of memory");
+        return new M(d);
+      } }); }\n`;
+      await route.fulfill({ response: r, body: refuse + (await r.text()) });
+    });
+    const p = watch("Alice", await small.newPage());
+    const asked = [];
+    p.page.on("console", (m) => /^memory \d/.test(m.text()) && asked.push(Number(m.text().slice(7))));
+    await p.page.goto(`${base}${site.projectUrl}?name=Alice&renderer=${renderer}&view=board`);
+    await p.page.waitForFunction(() => window.sharedcopper?.collab?.session?.connected, null, { timeout: 180000 });
+    const found = await ev(p, async () => (await window.sharedcopper.collab.client.request("sharedcopper.pcbfind.v1.Find", { find: "R", values: false, texts: false, markers: false, nets: false })).hits.length);
+    step("M1 a browser that refuses 4 GB of shared memory opens the board with less", { asked: asked.join() === "4096,2048,1024", found: found > 0 }, { asked, found });
+    await small.close();
   }
   step("no page errors", { none: pageErrors.length === 0 }, { pageErrors });
 } catch (e) {

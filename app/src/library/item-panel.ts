@@ -9,6 +9,7 @@ import { PopupMenu } from "../collab/menu";
 import { h } from "../pages/ui";
 import type { SymArcEditMode, SymEditEvent, SymToolReply } from "../protocol";
 import { PropertyRows } from "../schematic/property-rows";
+import { reveal, showInstead } from "../phone-panes";
 
 export interface ItemPanelDeps {
   client: CoreClient;
@@ -69,6 +70,7 @@ export class ItemPanel {
 
   /** The panel's first control, for the keyboard. */
   focus() {
+    reveal(this.d.host);
     this.d.host.querySelector<HTMLElement>("input, button")?.focus();
   }
 
@@ -99,7 +101,10 @@ export class ItemPanel {
     const { host } = this.d;
     const n = this.selection.length;
     // (It may be scrolled to the history, below)
-    if (n && host.hidden) host.closest(".lib-panel")?.scrollTo(0, 0);
+    if (n && host.hidden) {
+      host.closest(".lib-panel")?.scrollTo(0, 0);
+      showInstead(host);
+    }
     host.hidden = !n;
     if (!n) return host.replaceChildren();
     const p = this.shown;

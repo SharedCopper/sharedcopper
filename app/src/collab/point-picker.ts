@@ -9,6 +9,7 @@ import { h } from "../pages/ui";
 import type { BoardView, ToolHandler } from "../view";
 import { MoveQueue } from "./route";
 import { modsOf } from "./tools";
+import { tapText } from "../fingers";
 
 type Point = { x: number; y: number };
 
@@ -46,7 +47,8 @@ export class StepHint {
     return !this.el.hidden;
   }
 
-  show(text: string, actions: Record<string, HintAction>) {
+  show(says: string, actions: Record<string, HintAction>) {
+    const text = tapText(says);
     if (this.text.textContent !== text) this.text.textContent = text;
     // (The same buttons stay: one of them may have the keyboard)
     const same = Object.keys(actions).join() === Object.keys(this.runs).join();

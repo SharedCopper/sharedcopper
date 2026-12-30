@@ -15,6 +15,7 @@ import { textEntry } from "../schematic/find-panel";
 import { panelFrame } from "../schematic/update-panel";
 import { PopupMenu } from "./menu";
 import type { CollabSession } from "./session";
+import { reveal } from "../phone-panes";
 
 export interface ZoneManagerHost {
   /** Select a zone on the board and bring it into view. */
@@ -168,7 +169,7 @@ export class ZoneManagerPanel {
 
   async show() {
     this.host.hidden = false;
-    this.host.scrollIntoView({ block: "nearest" });
+    reveal(this.host);
     this.followSelection();
     await this.refresh();
   }

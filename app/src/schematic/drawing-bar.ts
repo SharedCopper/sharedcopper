@@ -18,6 +18,7 @@ import { shownKey } from "../shortcut-key";
 import { attachTooltip } from "../tooltip";
 import { DRAW_TOOLS, isChain, isShape, type SchematicDrawing } from "./drawing";
 import type { SchematicTools } from "./tools";
+import { tapText } from "../fingers";
 
 /** (The other tools' icons have the tool's name.) */
 const toolIcon = (tool: SchDrawToolName): IconName => (tool === "" ? "select" : tool === "lines" ? "line" : tool);
@@ -272,7 +273,7 @@ export class DrawingBar {
     const { moving, holding } = this.tools;
     const only = (text: string, cancel: string) => {
       this.hint.hidden = false;
-      this.hintText.textContent = text;
+      this.hintText.textContent = tapText(text);
       for (const el of this.actions.children as HTMLCollectionOf<HTMLElement>) el.hidden = el !== this.cancel;
       this.cancel.textContent = cancel;
     };
@@ -289,7 +290,7 @@ export class DrawingBar {
     const [idle, busy] = HINTS[s.tool] ?? ["", ""];
     const click = stepHint(s.tool, { busy: s.drawing, step: s.step, arcMode: s.arcMode }) ?? ((s.drawing || s.placing) && busy ? busy : idle);
     const name = DRAW_TOOLS.find((t) => t.tool === s.tool)?.label ?? "";
-    this.hintText.textContent = s.tool ? `${name}: ${click}` : "";
+    this.hintText.textContent = s.tool ? tapText(`${name}: ${click}`) : "";
     this.lineMode.el.hidden = !lines;
     this.arcMode.hidden = !arc;
     this.arcMode.textContent = `Mode: ${ARC_MODES.find((m) => m.mode === s.arcMode)?.label ?? ""}`;

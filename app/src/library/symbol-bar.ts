@@ -11,6 +11,7 @@ import { ToolBar, type BarTool } from "../collab/tool-bar";
 import { h } from "../pages/ui";
 import type { PcbArcMode } from "../protocol";
 import type { SymbolTool, SymbolTools } from "./symbol-tools";
+import { tapText } from "../fingers";
 
 const IMPORT: BarTool<SymbolTool | "importGraphics"> = {
   tool: "importGraphics",
@@ -94,7 +95,7 @@ export class SymbolBar {
     }
     const { label, hints } = SYMBOL_TOOLS.find((t) => t.tool === tool)!;
     const arc = tool === "arc";
-    this.text.textContent = `${label}: ${stepHint(tool, { busy, step, arcMode }) ?? ((busy && hints?.[1]) || hints?.[0])}`;
+    this.text.textContent = tapText(`${label}: ${stepHint(tool, { busy, step, arcMode }) ?? ((busy && hints?.[1]) || hints?.[0])}`);
     this.arcMode.hidden = !arc;
     this.arcMode.textContent = `Mode: ${ARC_MODES.find((m) => m.mode === arcMode)?.label ?? ""}`;
     this.direction.hidden = !(arc && busy);

@@ -11,6 +11,7 @@ import type { ConstraintResult, ConstraintRow } from "../protocol";
 import { panelFrame } from "../schematic/update-panel";
 import type { ConstraintTool } from "./constraints";
 import type { CollabSession } from "./session";
+import { reveal } from "../phone-panes";
 
 export interface ConstraintsPanelHost {
   /** Bring what a row selected into view. */
@@ -81,7 +82,7 @@ export class ConstraintsPanel {
 
   async show() {
     this.host.hidden = false;
-    this.host.scrollIntoView({ block: "nearest" });
+    reveal(this.host);
     await this.refresh();
   }
 

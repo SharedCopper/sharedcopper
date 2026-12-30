@@ -675,6 +675,7 @@ try {
     await phone.page.locator('#sch-draw-hint button:has-text("Done")').tap();
     await idle(phone);
     checks["a rectangle by taps"] = added(before, await items(phone, "SCH_SHAPE")).length === 1;
+    await phone.page.locator('.pane-tabs [data-pane="sheets"]').tap();
     checks["every sheet is listed"] = await ev(phone, () => ((t) => t.childElementCount === 3 && t.scrollHeight <= t.clientHeight + 1)(document.getElementById("sheet-tree")));
     checks["the page doesn't scroll sideways"] = await ev(phone, () => document.documentElement.scrollWidth <= innerWidth);
     await shot(phone, "phone");

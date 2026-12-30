@@ -475,7 +475,7 @@ try {
     await shot(phone, "phone-item");
     const pane = () => ev(phone, () => ["parts", "item-info", "history"].filter((id) => document.getElementById(id).getBoundingClientRect().height > 100).join());
     const listed = await pane();
-    await phone.page.click('#panes [data-value="properties"]');
+    await phone.page.click('.pane-tabs [data-pane="properties"]');
     const chosen = await pane();
     await shot(phone, "phone-properties");
     const back = await phone.page.locator("#back").isVisible();

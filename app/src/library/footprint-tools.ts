@@ -39,6 +39,7 @@ import { CANCEL, forSelection, inHand, TouchBar } from "../touch-bar";
 import type { BoardView } from "../view";
 import { RenumberPads } from "./renumber-pads";
 import { ToolBar, type BarTool, type ToolFlyout } from "../collab/tool-bar";
+import { tapText } from "../fingers";
 
 const MM = 1e6;
 const MIL = 25_400;
@@ -479,7 +480,8 @@ export class FootprintTools {
     this.d.hint.hidden = !now;
     this.angleChoice.hidden = this.tool !== "ruleArea";
     if (now) {
-      if (this.hintText.textContent !== now.text) this.hintText.textContent = now.text;
+      const text = tapText(now.text);
+      if (this.hintText.textContent !== text) this.hintText.textContent = text;
       // (The same buttons stay, one of them may have the keyboard)
       const labels = Object.keys(now.actions);
       if ([...this.hintActions.children].map((b) => b.textContent).join() !== labels.join()) {

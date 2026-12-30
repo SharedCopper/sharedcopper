@@ -14,6 +14,7 @@ import { PopupMenu } from "../collab/menu";
 import type { CollabSession } from "../collab/session";
 import type { EditResult, SchVariantEditRequest, SchVariants } from "../protocol";
 import { group, panelFrame } from "./update-panel";
+import { reveal } from "../phone-panes";
 
 export interface VariantsDeps {
   core: CoreClient;
@@ -96,7 +97,7 @@ export class VariantsPanel {
   async show() {
     this.host.hidden = false;
     await this.refresh();
-    this.host.scrollIntoView({ block: "nearest" });
+    reveal(this.host);
   }
 
   toggle() {

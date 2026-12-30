@@ -683,18 +683,18 @@ try {
     const canvas = await phone.locator("#canvas").boundingBox();
     const panels = async () => {
       const [layers, inspect, display] = await Promise.all([".gv-layers", "#inspector", "#display"].map((s) => phone.locator(s).first().isVisible()));
-      const tab = await phone.locator('#panes [aria-checked="true"]').textContent();
+      const tab = await phone.locator('.pane-tabs [aria-expanded="true"]').textContent();
       return { layers, inspect, display, tab };
     };
     const first = await panels();
     const fits = await wide();
     await shot("F1", phone);
-    await phone.locator("#panes [role=radio]", { hasText: "Display" }).click();
+    await phone.locator(".pane-tabs button", { hasText: "Display" }).click();
     const display = await panels();
     const fitsDisplay = await wide();
     await phone.waitForTimeout(300); // (the tabs' colors fade)
     await shot("F1-display", phone);
-    await phone.locator("#panes [role=radio]", { hasText: "Layers" }).click();
+    await phone.locator(".pane-tabs button", { hasText: "Layers" }).click();
     const dialogs = {};
     for (const t of ["Compare Two Layers…", "Make a Board…"]) {
       await more(t, phone);

@@ -36,7 +36,7 @@ choose another size with the **Grid** button.
 
 Drag over an empty part of the page to select several items. The list on the left has every item, including those that
 aren't on the page shown. When items overlap, hold `Alt` and click again to select the next one below. On a phone,
-**Items**, **Properties**, and **History** are tabs under the page.
+the panels are under the page: see [Phones and tablets](touch.md).
 
 `Ctrl+C` and `Ctrl+V` also copy items to and from another drawing sheet, in SharedCopper or desktop KiCad.
 

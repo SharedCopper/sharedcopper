@@ -13,6 +13,7 @@ import { button, textEntry } from "../schematic/find-panel";
 import { group, panelFrame } from "../schematic/update-panel";
 import { Switch } from "./controls";
 import type { CollabSession } from "./session";
+import { reveal } from "../phone-panes";
 
 export interface FindPanelHost {
   /** Centre the view on a shown hit (zooming out when it doesn't fit, as FindItem does). */
@@ -112,7 +113,7 @@ export class BoardFindPanel {
       this.find = text;
       this.findInput.value = text;
     }
-    this.host.scrollIntoView({ block: "nearest" });
+    reveal(this.host);
     this.findInput.focus();
     this.findInput.select();
   }

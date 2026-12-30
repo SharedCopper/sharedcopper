@@ -20,6 +20,7 @@ import { Switch } from "./controls";
 import { NetColorDialog } from "./net-color-dialog";
 import { PopupMenu } from "./menu";
 import type { CollabSession } from "./session";
+import { reveal } from "../phone-panes";
 
 export interface NetInspectorHost {
   /** Highlight a net on this page (0: none). */
@@ -150,7 +151,7 @@ export class NetInspectorPanel {
 
   async show() {
     this.host.hidden = false;
-    this.host.scrollIntoView({ block: "nearest" });
+    reveal(this.host);
     await this.refresh();
   }
 

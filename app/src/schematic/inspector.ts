@@ -20,6 +20,7 @@ import type { EditResult, SchAttribute, SchCommandName, SchLink, SchProperties, 
 import { iconSvg, type IconName } from "../icons";
 import { attachTooltip } from "../tooltip";
 import { PropertyRows, addChooseButton, entry, labelled } from "./property-rows";
+import { reveal } from "../phone-panes";
 
 /** What the selection's actions run (the page's tools and panels). */
 export interface InspectorActions {
@@ -203,7 +204,7 @@ export class SchematicInspector {
       this.status(`Select one symbol to edit its ${name.toLowerCase()}.`);
       return;
     }
-    input.scrollIntoView({ block: "nearest" });
+    reveal(input);
     input.focus();
     input.select();
   }

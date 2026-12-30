@@ -12,6 +12,7 @@ import type { CollabSession } from "../collab/session";
 import { iconSvg } from "../icons";
 import type { SchSheetPinLists, SchSheetPinsRequest, SchLabelShape } from "../protocol";
 import { helpLink } from "../help";
+import { reveal } from "../phone-panes";
 
 export interface SheetPinsHost {
   /** Show a sheet and start the hierarchical label tool with this text and shape (Add Label). */
@@ -76,7 +77,7 @@ export class SheetPinsPanel {
   async show(path?: string) {
     this.host.hidden = false;
     await this.refresh(path);
-    this.host.scrollIntoView({ block: "nearest" });
+    reveal(this.host);
   }
 
   hide() {

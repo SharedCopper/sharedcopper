@@ -17,6 +17,7 @@ import type { CollabSession } from "../collab/session";
 import { iconSvg } from "../icons";
 import type { CvpcbFilters, CvpcbFootprintList, CvpcbSymbol, CvpcbSymbols, EditResult, FootprintPreview, LibraryScope } from "../protocol";
 import { helpLink } from "../help";
+import { reveal } from "../phone-panes";
 
 /** Rows the footprint list shows at once (CvPcb's list is virtual; this one grows on request). */
 const PAGE = 300;
@@ -333,7 +334,7 @@ export class FootprintsPanel {
   async show() {
     this.allowDuplicateSheetNames = false;
     this.host.hidden = false;
-    this.host.scrollIntoView({ block: "nearest" });
+    reveal(this.host);
     await this.refresh();
     this.symbols.el.focus();
   }

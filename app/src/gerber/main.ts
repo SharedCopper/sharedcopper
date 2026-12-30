@@ -8,7 +8,6 @@
 import "../feedback/errors";
 import "./gerbers.css";
 import { CoreClient } from "../client";
-import { Segmented } from "../collab/controls";
 import { boardFabFiles } from "../collab/fab-outputs";
 import { PopupMenu } from "../collab/menu";
 import { savedRenderer, startCore } from "../core-start";
@@ -31,6 +30,7 @@ import { apertureCode, fileName, filesTitle, functionTitle, layerTitle, lengthTe
 import { MeasureTool, SelectTool } from "./tools";
 import type { NamedFile } from "./doc";
 import type { GerberMessage } from "./types";
+import { PhonePanes, showInstead } from "../phone-panes";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const status = (text: string) => ($("status").textContent = text);
@@ -98,26 +98,18 @@ function highlighted() {
   pill.replaceChildren(h("span", {}, `Highlighting ${kind} `, h("strong", { text: name })), clear);
 }
 
-// On a phone there's room for one panel under the canvas: which one
-type Pane = "layers" | "inspect" | "display";
-const panes = new Segmented<Pane>(
-  "Panel",
+// On a phone there's room for one panel under the canvas
+const panes = new PhonePanes(
+  document.querySelector<HTMLElement>(".gv-layout")!,
+  $("stage"),
+  "gerbers",
   [
-    ["layers", "Layers"],
-    ["inspect", "Inspect"],
-    ["display", "Display"],
+    { id: "layers", label: "Layers", els: [$("layers")] },
+    { id: "inspect", label: "Inspect", els: [$("inspector")] },
+    { id: "display", label: "Display", els: [$("display")] },
   ],
   "layers",
-  (p) => showPane(p),
 );
-$("panes").append(panes.el);
-function showPane(p: Pane) {
-  panes.set(p);
-  document.body.dataset.pane = p;
-  // (Its heading, which folds it, isn't shown there)
-  if (p === "display") ($("display") as HTMLDetailsElement).open = true;
-}
-showPane("layers");
 
 // ---- Tools
 const pointer = new ToolPointer(host, themes, "pcb", () => (view?.panning ? "grabbing" : measuring() ? "measure" : "select"));
@@ -144,7 +136,7 @@ function useTool(tool: "select" | "measure") {
   view.tool = tool === "measure" ? measure : select;
   $("tool-select").setAttribute("aria-pressed", String(tool === "select"));
   $("tool-measure").setAttribute("aria-pressed", String(tool === "measure"));
-  if (!was && tool === "measure") showPane("inspect");
+  if (!was && tool === "measure") showInstead($("inspector"));
   if (was && tool === "select") void measure.clear().catch(failed);
   measured();
   pointer.refresh();
@@ -276,7 +268,7 @@ const openBoard = () =>
 doc.onChange((what) => {
   if (what === "layers") showing();
   if (what === "highlight") highlighted();
-  if (what === "picked" && doc.item) showPane("inspect");
+  if (what === "picked" && doc.item) showInstead($("inspector"));
   // A picked item, and what's compared, are gone with a layer
   if (what === "options") {
     $("flip").setAttribute("aria-pressed", String(!!doc.options.flip));
@@ -385,7 +377,7 @@ window.addEventListener("keydown", (e) => {
   if (ctrl && e.shiftKey && key === "m") return does(() => useTool("measure"));
   if (ctrl && e.shiftKey && key === "r" && (board || doc.reloadable)) return does(reload);
   if (ctrl && !e.shiftKey && key === "c" && measuring() && measure.measured) return does(() => void navigator.clipboard.writeText(inspector.rulerText).then(() => status("Measurement copied"), failed));
-  if (ctrl && !e.shiftKey && key === "f") return does(() => (showPane("inspect"), inspector.find("nets")));
+  if (ctrl && !e.shiftKey && key === "f") return does(() => (panes.show("inspect"), inspector.find("nets")));
   if (ctrl || e.altKey) return;
   if (key === "Escape") return does(() => void escape().catch(failed));
   if (key === "Home") return does(() => view.fit());

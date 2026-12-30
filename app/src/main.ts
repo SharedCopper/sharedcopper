@@ -64,6 +64,8 @@ import type { ViewState } from "./viewstate";
 import type { Export3DDialog } from "./export3d/dialog";
 import type { Pane3D } from "./view3d/pane";
 import type { SceneFootprint } from "./view3d/scene";
+import { tapText } from "./fingers";
+import { PhonePanes } from "./phone-panes";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const statusEl = $("status");
@@ -73,6 +75,30 @@ const fitButton = $<HTMLButtonElement>("fit");
 const toolbar = document.querySelector<HTMLElement>(".toolbar")!;
 fitToolbar(toolbar);
 tooltipsOf(toolbar);
+for (const p of $("inspector-empty").querySelectorAll(".empty-note")) p.textContent = tapText(p.textContent!);
+const panes = new PhonePanes(
+  document.querySelector<HTMLElement>(".layout")!,
+  $("stages"),
+  "design",
+  [
+    { id: "inspector", label: "Inspector", els: [$("inspector")] },
+    { id: "sheets", label: "Sheets", els: [$("sheets-panel").querySelector<HTMLElement>(".dock-head")!, $("sheet-tree")] },
+    { id: "properties", label: "Properties", els: [$("sch-details")] },
+    { id: "sheet-filter", label: "Selection Filter", els: [$("sch-filters")] },
+    // (A panel of the dock is its id's, "layers-panel")
+    ...Object.entries({
+      view3d: "3D View",
+      layers: "Layers",
+      display: "Display",
+      selection: "Selection Filter",
+      history: "History",
+      mcad: "MCAD",
+      proposals: "Proposals",
+      assistant: "Assistant",
+    }).map(([id, label]) => ({ id, label, els: [$(`${id}-panel`)] })),
+  ],
+  null,
+);
 /** The status bar's coordinates: X/Y, dx/dy/dist from the local origin, r/θ when polar is on. */
 const coords = new CursorReadout($("cursor"), $<HTMLButtonElement>("polar-toggle"));
 
@@ -264,7 +290,7 @@ const ready = coreModule()
   });
 
 function status(text: string) {
-  statusEl.textContent = text;
+  statusEl.textContent = tapText(text);
 }
 
 /** The page's document didn't open: why, in the status bar and on the stage, in place of the loading screen. */
@@ -1012,6 +1038,7 @@ async function showProject(info: ProjectInfo, user: string, board: BoardSide | n
 }
 
 const collabPage: CollabPage = {
+  panes,
   client,
   ready,
   stage,

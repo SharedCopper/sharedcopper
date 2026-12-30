@@ -7,10 +7,11 @@ import { plural } from "./collab/history-panel";
 import type { CollabSession } from "./collab/session";
 import type { LoadingScreen } from "./loading";
 import { h } from "./pages/ui";
+import { tapText } from "./fingers";
 
 export const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
-export const status = (text: string) => ($("status").textContent = text);
+export const status = (text: string) => ($("status").textContent = tapText(text));
 
 /** The page can't go on: why, in place of the canvas's loading screen. */
 export function failed(loading: LoadingScreen, text: string) {

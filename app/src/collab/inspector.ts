@@ -12,6 +12,8 @@ import { DECOUPLES_FIELD } from "./decoupling-dialog";
 import { onRotationAngle, rotationAngle } from "./rotation";
 import type { CollabSession } from "./session";
 import type { SelectMoveTool } from "./tools";
+import { fingers } from "../fingers";
+import { reveal } from "../phone-panes";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const mmStr = (nm: number | undefined) => (nm === undefined ? "" : String(+(nm / 1e6).toFixed(4)));
@@ -139,6 +141,9 @@ export class PropertiesInspector {
 
   /** Focus the primary editable field (called on double-click or E shortcut). */
   focusPrimary() {
+    reveal($("inspector-card"));
+    // (A finger's keyboard would cover what the user looks at; they tap the field they want)
+    if (fingers.on) return;
     if (!this.fpBox.hidden) {
       this.refInput.focus();
       this.refInput.select();

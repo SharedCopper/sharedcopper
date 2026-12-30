@@ -41,6 +41,8 @@ import { openPageDialog, pageName } from "./preview-page";
 import { pageFor, rememberPage } from "./remembered-page";
 import { GRIDS, SheetTools, type SheetTool } from "./tools";
 import { SheetView } from "./view";
+import { tapText } from "../fingers";
+import { PhonePanes, showInstead } from "../phone-panes";
 
 const NM = 1e6;
 const IMAGES = ".png,.jpg,.jpeg,.bmp,.gif";
@@ -193,19 +195,22 @@ async function open() {
   const nm = (b: Box) => b.map((v) => Math.round(v * NM)) as Box;
 
   // On a phone, one at a time under the page: the items, the properties, or the history
-  type Pane = "items" | "properties" | "history";
-  const showPane = (pane: Pane) => {
-    panes.set(pane);
-    document.querySelector<HTMLElement>(".lib-layout")!.dataset.pane = pane;
-    if (pane === "history") $<HTMLDetailsElement>("history").open = true;
-  };
-  const panes = new Segmented<Pane>("Under the page", [["items", "Items"], ["properties", "Properties"], ["history", "History"]], "items", showPane);
-  $("panes").append(panes.el);
-  showPane("items");
+  const layout = document.querySelector<HTMLElement>(".lib-layout")!;
+  const panes = new PhonePanes(
+    layout,
+    $("stage"),
+    "sheet",
+    [
+      { id: "items", label: "Items", els: [layout.querySelector<HTMLElement>(".lib-side")!] },
+      { id: "properties", label: "Properties", els: [$("item-info")] },
+      { id: "history", label: "History", els: [$("history")] },
+    ],
+    "items",
+  );
   /** Items are being picked in the list, which stays. */
   let listing = false;
   const focusPanel = () => {
-    showPane("properties");
+    panes.show("properties");
     panel.focus();
   };
 
@@ -229,7 +234,7 @@ async function open() {
       pointer.refresh();
       showSelection();
       list.reveal();
-      if (tools.selection.length && !listing) showPane("properties");
+      if (tools.selection.length && !listing) showInstead($("item-info"));
     },
     onTool: () => {
       bar.sync(tools.tool);
@@ -246,7 +251,7 @@ async function open() {
       status(`Grid: ${step} mm`);
     },
     onEditText: () => {
-      showPane("properties");
+      panes.show("properties");
       panel.editText();
     },
     onMenu: (e, under) => contextMenu(e, under),
@@ -448,7 +453,7 @@ async function open() {
             ? "Add Text: click where it goes"
             : "";
     $("draw-hint").hidden = !says;
-    hintText.textContent = says;
+    hintText.textContent = tapText(says);
     hintEnd.textContent = busy ? "Cancel" : "Done";
   }
   bar.sync("");

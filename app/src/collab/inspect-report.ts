@@ -12,6 +12,7 @@ import type { InspectionReport } from "../protocol";
 import { button } from "../schematic/find-panel";
 import { group, panelFrame } from "../schematic/update-panel";
 import { Segmented } from "./controls";
+import { reveal } from "../phone-panes";
 
 export interface InspectReportHost {
   /** The page's active layer (a PCB_LAYER_ID), as the frame's. */
@@ -119,7 +120,7 @@ export class InspectReportPanel {
     this.head.querySelector(".icon-btn:not(.help-btn)")?.setAttribute("aria-label", `Close ${TITLES[kind]}`);
     this.head.querySelector(".help-btn")?.setAttribute("aria-label", `Guide for ${TITLES[kind]} (opens in a new tab)`);
     this.host.hidden = false;
-    this.host.scrollIntoView({ block: "nearest" });
+    reveal(this.host);
   }
 
   /** Clearance Resolution on the selection: two items report, fewer start picking. */

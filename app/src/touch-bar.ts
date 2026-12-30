@@ -5,6 +5,7 @@
 // is the one place that says what it does. A drawing tool's own card (.sch-draw-hint) has its buttons already.
 
 import { iconSvg, type IconName } from "./icons";
+import { fingers } from "./fingers";
 import { selectMore } from "./touch";
 
 export interface TouchButton {
@@ -54,7 +55,6 @@ function press(keys: string) {
 
 export class TouchBar {
   private readonly el = document.createElement("div");
-  private touching = false;
   private shown = "";
   private buttons: TouchButton[] = [];
 
@@ -68,18 +68,11 @@ export class TouchBar {
     this.el.setAttribute("aria-label", "Edit");
     this.el.hidden = true;
     host.append(this.el);
-    window.addEventListener(
-      "pointerdown",
-      (e) => {
-        this.touching = e.pointerType === "touch";
-        this.refresh();
-      },
-      true,
-    );
+    window.addEventListener("pointerdown", () => this.refresh(), true);
   }
 
   refresh() {
-    const buttons = (this.touching && this.state()) || [];
+    const buttons = (fingers.on && this.state()) || [];
     if (selectMore.on && !buttons.some((b) => b.on !== undefined)) selectMore.on = false;
     this.buttons = buttons;
     // (This is called for each move of the pointer)

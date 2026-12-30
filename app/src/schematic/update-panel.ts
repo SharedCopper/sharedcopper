@@ -17,6 +17,7 @@ import { acrossDocuments, type CollabSession } from "../collab/session";
 import { iconSvg } from "../icons";
 import type { ReportLine, UpdatePcbOptions, UpdatePcbResult, UpdateSchematicOptions, UpdateSchematicResult } from "../protocol";
 import { helpLink, type HelpTopic } from "../help";
+import { reveal } from "../phone-panes";
 
 const SEVERITIES: [ReportLine["severity"], string][] = [
   ["error", "Errors"],
@@ -204,7 +205,7 @@ export class UpdatePcbPanel {
     this.removeFields.set(o.removeExtraFields);
     this.allowDuplicateSheetNames = false;
     this.host.hidden = false;
-    this.host.scrollIntoView({ block: "nearest" });
+    reveal(this.host);
     this.updateButton.focus();
     await this.preview();
   }
@@ -407,7 +408,7 @@ export class UpdateSchematicPanel {
     this.pinSwaps.set(o.preferPinSwaps);
     this.sync();
     this.host.hidden = false;
-    this.host.scrollIntoView({ block: "nearest" });
+    reveal(this.host);
     this.updateButton.focus();
     await this.preview();
   }

@@ -11,6 +11,7 @@ import { h } from "../pages/ui";
 import type { EditResult, FpCleanupOptions, FpViolation, LibFootprintRow } from "../protocol";
 import type { LibraryEditor } from "./editor";
 import { iconButton, plural } from "./properties-parts";
+import { reveal } from "../phone-panes";
 
 export class FootprintChecker {
   /** What it lists. */
@@ -34,7 +35,7 @@ export class FootprintChecker {
     this.row = row;
     this.host.hidden = false;
     await this.refresh(row);
-    this.host.scrollIntoView({ block: "nearest" });
+    reveal(this.host);
   }
 
   close() {

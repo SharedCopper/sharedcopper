@@ -51,7 +51,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { testAccount } from "../../server/test/test-org.ts";
 import {
-  action, api, at, base, boxAll, clickAt, closed, context, converge, crashed, createProject, dataDir, demo, dialog,
+  action, allowClipboard, api, at, base, boxAll, clickAt, closed, context, converge, crashed, createProject, dataDir, demo, dialog,
   dragBetween, ev, fileOf, fill, finish, git, has, importLog, listed, moveTo, openLibrary, out, pageErrors, pick,
   picture, pointerIs, PROJECT, ready, renderer, row, runs, settled, shown, site, sleep, start, status, step, stop, submit, until,
   unzipSync, upload, viewer, watch, WRITE_AFTER_MS, written,
@@ -203,7 +203,7 @@ try {
 
   // T1 from the project's dialog
   const aliceCtx = await context("Alice");
-  await aliceCtx.grantPermissions(["clipboard-read", "clipboard-write"], { origin: base });
+  await allowClipboard(aliceCtx);
   let alice;
   {
     const project = watch("Alice (project)", await aliceCtx.newPage());
@@ -1657,6 +1657,10 @@ try {
       return { scroll: document.documentElement.scrollWidth, width: innerWidth, canvas: [canvas.width, canvas.height], cut };
     });
     await phone.page.screenshot({ path: join(out, "phone.png"), fullPage: true });
+    const pane = (name) => phone.page.locator(`.pane-tabs button:text-is("${name}")`).tap();
+    await pane("Details");
+    fit.cut.push(...(await ev(phone, () => [...document.querySelectorAll("#part-info button")].filter((e) => !e.offsetParent || e.getBoundingClientRect().right > innerWidth + 1).map((e) => e.textContent))));
+    await pane("Library");
     await row(phone, "TwoStyles").scrollIntoViewIfNeeded();
     await row(phone, "TwoStyles").tap();
     const picked = await until(async () => (await shown(phone)) === "TwoStyles", 15000);
@@ -1682,7 +1686,6 @@ try {
     await ev(phone, () => window.sharedcopperLibrary.view.drawn());
     await phone.page.locator(toolButton("Pin Table…")).tap();
     const table = await width(TABLE);
-    await phone.page.locator("#canvas").scrollIntoViewIfNeeded();
     const c = await at(phone, ...middle(await pinIn(phone, "Pins", "1")));
     await phone.page.touchscreen.tap(c.x, c.y);
     const tapped = await selects(phone, 1);

@@ -15,6 +15,7 @@ import type { SchFindMatch, SchFindOptions, SchNetNavigatorNet } from "../protoc
 import type { SchematicPane } from "./pane";
 import type { SchematicTools } from "./tools";
 import { group, panelFrame } from "./update-panel";
+import { reveal } from "../phone-panes";
 
 export interface FindDeps {
   core: CoreClient;
@@ -135,7 +136,7 @@ export class SchematicFindPanel {
       this.find = text;
       this.findInput.value = text;
     }
-    this.host.scrollIntoView({ block: "nearest" });
+    reveal(this.host);
     this.findInput.focus();
     this.findInput.select();
   }
@@ -290,7 +291,7 @@ export class NetNavigatorPanel {
     this.host.hidden = false;
     await this.refresh();
     if (net) await this.open(net);
-    this.host.scrollIntoView({ block: "nearest" });
+    reveal(this.host);
   }
 
   toggle() {

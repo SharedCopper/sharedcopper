@@ -14,6 +14,7 @@ import { FootprintKind } from "./footprints";
 import { LayersPanel } from "./layers";
 import { kicadLibrary, type LibraryPage, type PageDeps, type PageParts, type PageTools } from "./page";
 import { padTable } from "./pad-table";
+import { reveal, showInstead } from "../phone-panes";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -132,13 +133,19 @@ async function footprintTools(kind: FootprintKind, { client, editor, view, sessi
     status,
     onSelection: (items) => {
       // (The panel may be scrolled to the history, below)
-      if (items.length && itemInfo.hidden) itemInfo.closest(".lib-panel")?.scrollTo(0, 0);
+      if (items.length && itemInfo.hidden) {
+        itemInfo.closest(".lib-panel")?.scrollTo(0, 0);
+        showInstead(itemInfo);
+      }
       panel.select(items.map((i) => i.kiid));
     },
     onTool: (tool) => renumberBtn.setAttribute("aria-pressed", String(tool === "renumber")),
     onLayer: (layer) => layers.setActive(layer),
     onGrid: (label) => (gridBtn.textContent = `Grid: ${label}`),
-    focusProperties: () => itemInfo.querySelector<HTMLElement>("input, button")?.focus(),
+    focusProperties: () => {
+      reveal(itemInfo);
+      itemInfo.querySelector<HTMLElement>("input, button")?.focus();
+    },
     editCorners: () => void panel.editCorners().catch(failed),
     padTable: () => void openPadTable(),
   });

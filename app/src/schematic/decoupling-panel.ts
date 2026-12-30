@@ -15,6 +15,8 @@ import { iconSvg } from "../icons";
 import type { SchDecouplingLink, SchHit } from "../protocol";
 import type { SchematicPicker, SchematicTools } from "./tools";
 import { helpLink } from "../help";
+import { reveal } from "../phone-panes";
+import { tapText } from "../fingers";
 
 type Point = { x: number; y: number };
 
@@ -126,7 +128,7 @@ export class DecouplingPanel {
   async open() {
     this.el.hidden = false;
     await this.refresh();
-    this.el.scrollIntoView({ block: "nearest" });
+    reveal(this.el);
   }
 
   hide() {
@@ -193,7 +195,7 @@ export class DecouplingPanel {
     const symbol = hit?.symbol && !hit.symbol.power ? hit.symbol : null;
     if (!step.cap) {
       if (!symbol) {
-        this.status.textContent = "That's not a symbol. Click a capacitor.";
+        this.status.textContent = tapText("That's not a symbol. Click a capacitor.");
         return;
       }
       step.cap = { ref: symbol.reference, uuid: symbol.uuid };
@@ -201,7 +203,7 @@ export class DecouplingPanel {
       return;
     }
     if (!symbol || symbol.reference === step.cap.ref) {
-      this.status.textContent = `Click a pin on the symbol ${step.cap.ref} decouples, or the symbol itself.`;
+      this.status.textContent = tapText(`Click a pin on the symbol ${step.cap.ref} decouples, or the symbol itself.`);
       return;
     }
     const claim = hit?.pin ? `${symbol.reference}:${hit.pin.number}` : symbol.reference;
@@ -219,14 +221,14 @@ export class DecouplingPanel {
     this.status.textContent = !p
       ? this.summary()
       : !p.cap
-        ? "Click a capacitor on the schematic (Esc cancels)."
-        : `Click the pin ${p.cap.ref} decouples, or the target symbol for its nearest supply pin (Esc cancels).`;
+        ? tapText("Click a capacitor on the schematic (Esc cancels).")
+        : tapText(`Click the pin ${p.cap.ref} decouples, or the target symbol for its nearest supply pin (Esc cancels).`);
   }
 
   private summary() {
     const n = this.links.length;
     const problems = this.links.filter((l) => l.problem).length;
-    if (!n) return "No decoupling links yet. Click Link Capacitor, or set a capacitor's Decouples field.";
+    if (!n) return tapText("No decoupling links yet. Click Link Capacitor, or set a capacitor's Decouples field.");
     return `${n} link${n === 1 ? "" : "s"}${problems ? `, ${problems} with a problem` : ""}.`;
   }
 

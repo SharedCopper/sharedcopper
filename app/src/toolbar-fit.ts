@@ -26,7 +26,8 @@ function contentRight(group: Element): number {
 function fits(bar: HTMLElement): boolean {
   const name = bar.querySelector(".board-name");
   if (name && name.clientWidth < Math.min(name.scrollWidth, NAME_MIN)) return false;
-  const groups = [...bar.children].filter((g) => g.getBoundingClientRect().width > 0);
+  // (The strip is a box of its own only when all else fails: style.css)
+  const groups = [...bar.children].flatMap((g) => (g.classList.contains("toolbar-strip") ? [...g.children] : [g])).filter((g) => g.getBoundingClientRect().width > 0);
   const end = bar.getBoundingClientRect().right - parseFloat(getComputedStyle(bar).paddingRight);
   return groups.every((g, i) => {
     const next = groups[i + 1];

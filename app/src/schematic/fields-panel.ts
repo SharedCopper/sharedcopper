@@ -17,6 +17,7 @@ import type { CollabSession } from "../collab/session";
 import { iconSvg } from "../icons";
 import type { BomFormat, BomPreset, BomPresets, EditResult, FieldsAction, FieldsColumn, FieldsRow, FieldsScope, FieldsTable } from "../protocol";
 import { helpLink } from "../help";
+import { reveal } from "../phone-panes";
 
 const VIEW_KEY = "sharedcopper.fields.view";
 
@@ -302,7 +303,7 @@ export class FieldsPanel {
 
   async show() {
     this.host.hidden = false;
-    this.host.scrollIntoView({ block: "nearest" });
+    reveal(this.host);
     if (!this.table) await this.open();
     else await this.refresh();
   }

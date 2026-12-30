@@ -18,6 +18,7 @@ import { saveBlob } from "../save-blob";
 import { copyPng, RenderDialog } from "./render-dialog";
 import { readScene, type SceneFootprint } from "./scene";
 import { Board3D, HALF_ANGLE, SHOWN, type CameraState, type Grid, type ModelsState, type Projection, type Shown } from "./view";
+import { reveal } from "../phone-panes";
 
 /** What a user's view state keeps of the 3D view of a board (viewstate.ts). */
 export interface View3DState {
@@ -103,7 +104,7 @@ export class Pane3D {
     this.note.type = "button";
     this.note.className = "note-3d";
     this.note.hidden = true;
-    this.note.addEventListener("click", () => this.missing.scrollIntoView({ block: "nearest", behavior: "smooth" }));
+    this.note.addEventListener("click", () => reveal(this.missing));
     this.tools.className = "tools-3d";
     stage.append(this.message, this.tools, this.note);
     this.tools.append(this.cube.el);

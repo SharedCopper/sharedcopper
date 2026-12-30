@@ -12,6 +12,7 @@ import type { CollabSession } from "../collab/session";
 import { iconSvg } from "../icons";
 import type { SchAnnotateMessage, SchAnnotateOptions } from "../protocol";
 import { helpLink } from "../help";
+import { reveal } from "../phone-panes";
 
 export class AnnotatePanel {
   private options: SchAnnotateOptions | null = null;
@@ -156,7 +157,7 @@ export class AnnotatePanel {
     this.reused.set(o.reusedSheets);
     this.sync();
     this.host.hidden = false;
-    this.host.scrollIntoView({ block: "nearest" });
+    reveal(this.host);
     this.annotateButton.focus();
   }
 

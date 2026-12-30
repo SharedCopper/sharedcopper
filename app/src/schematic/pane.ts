@@ -18,6 +18,7 @@ import { schematicPointer } from "../pointers/when";
 import type { ThemeController } from "../theme";
 import { forSelection, inHand, TouchBar } from "../touch-bar";
 import { SchematicTools } from "./tools";
+import { tapText } from "../fingers";
 
 type Point = { x: number; y: number };
 
@@ -611,7 +612,7 @@ export class SchematicPane {
       card.push(
         Object.assign(document.createElement("p"), {
           className: "empty-note",
-          textContent: "Click an item to inspect it. Double-click a sheet to enter it.",
+          textContent: tapText("Click an item to inspect it. Double-click a sheet to enter it."),
         }),
       );
     this.info.replaceChildren(...card);

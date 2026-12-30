@@ -16,6 +16,7 @@ import type { DrcViolation, PcbDrcReport } from "./protocol";
 import { Switch } from "./controls";
 import { PopupMenu, type MenuItem } from "./menu";
 import type { CollabSession } from "./session";
+import { reveal } from "../phone-panes";
 
 export interface DrcPanelHost {
   /** Centre the view on a violation's marker and select its items. */
@@ -229,7 +230,7 @@ export class DrcPanel {
     // A server report from before this page opened: shown at once
     if (!this.report && this.session.drc?.report) await this.showServer();
     this.render();
-    this.host.scrollIntoView({ block: "nearest" });
+    reveal(this.host);
   }
 
   hide() {

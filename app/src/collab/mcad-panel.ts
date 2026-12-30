@@ -18,6 +18,7 @@ import { PopupMenu } from "./menu";
 import type { Box, DrcMarker, HistoryPlan, McadNotice, McadPeerInfo, McadPeerStatus, McadReview, McadReviewChange } from "./protocol";
 import type { CollabSession } from "./session";
 import "./mcad-panel.css";
+import { reveal } from "../phone-panes";
 
 /** A message of the sync log (GET .../mcad/<peer>/messages). */
 interface McadMessage {
@@ -202,7 +203,7 @@ export class McadPanel {
     this.deps.section.hidden = false;
     this.deps.reveal();
     await this.load();
-    this.deps.section.scrollIntoView({ block: "start" });
+    reveal(this.deps.section, "start");
     this.deps.root.querySelector<HTMLElement>(".mcad-card [role=checkbox]:not([aria-disabled=true]), .mcad-card button")?.focus();
   }
 

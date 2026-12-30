@@ -469,7 +469,7 @@ export class BoardView {
     });
   }
 
-  /** Tell the Worker the canvas's size, if it isn't what it was. */
+  /** Tell the Worker the canvas's size, if it isn't what it was. (What is in the middle stays there) */
   private async takeSize() {
     const { w, h } = this.pixelSize();
     if (w === this.size.w && h === this.size.h) return;

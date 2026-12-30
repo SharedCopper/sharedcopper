@@ -18,7 +18,7 @@ To check a SharedCopper board, choose **Fabrication Outputs…** from the board 
 - **Zoom**: scroll, or pinch on a touchscreen. `Home` fits all the layers in view.
 - **Look from the back** (`F`): mirrors the board, as you'd see it when you turn it over.
 
-On a phone, **Layers**, **Inspect**, and **Display** under the canvas switch between the panels. **Inspect** is the left panel on a larger screen.
+On a phone, the panels are under the canvas: see [Phones and tablets](touch.md). **Inspect** is the left panel on a larger screen.
 
 ## Layers
 
