@@ -75,7 +75,9 @@ import { footprintsPlaced } from "./footprints-placed";
 import { DesignBlockChooser, saveDesignBlock, type BlockDialogDeps } from "./design-block-dialogs";
 import { DesignBlockLibrary } from "./design-blocks";
 import { GroupHint, groupingKey } from "./groups";
+import type { HistoryDock } from "./history-dock";
 import { HistoryPanel } from "./history-panel";
+import { boardSubject } from "./history-subject";
 import { McadPanel } from "./mcad-panel";
 import { ProposalsPanel } from "./proposals-panel";
 import { AssistantPanel } from "./assistant-panel";
@@ -141,6 +143,8 @@ export interface CollabPage {
   status(text: string): void;
   /** Which panel is under the canvas on a phone. */
   panes: PhonePanes;
+  /** The dock's History section. */
+  history: HistoryDock;
   /** The document is gone: show @a text ("This board was deleted") as the page's notice, for good. */
   deleted(text: string): void;
   /** Tint these layers (board layer names) in the layer list: where the selection is. */
@@ -1654,7 +1658,6 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   $("collab-panel").hidden = false;
   $("selection-panel").hidden = false;
   $("display-panel").hidden = false;
-  $("history-panel").hidden = false;
   for (const el of document.querySelectorAll<HTMLElement>(".collab-only")) el.hidden = false;
 
   $("undo").addEventListener("click", () => void session.undo());
@@ -1958,16 +1961,27 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     return tool.selection.length ? forSelection(["rotate", "flip"], () => contextMenu.openSelection()) : null;
   });
   pointer.onRefresh = () => touchBar.refresh();
+  const historyBody = page.history.body("board");
   const history = new HistoryPanel({
-    client: page.client,
+    subject: boardSubject({
+      client: page.client,
+      session,
+      view,
+      stage: page.stage,
+      doc,
+      name: welcome.name,
+      // Its own copy: the one above went to the Worker with the board
+      pro: welcome.pro ? fromB64(welcome.pro).buffer : undefined,
+      status: page.status,
+      focusMarkers(markers) {
+        overlay.focus = markers;
+        overlay.draw();
+      },
+    }),
     session,
-    view,
     stage: page.stage,
-    root: $("history-body"),
+    root: historyBody,
     doc,
-    name: welcome.name,
-    // Its own copy: the one above went to the Worker with the board
-    pro: welcome.pro ? fromB64(welcome.pro).buffer : undefined,
     user: name,
     colorFor,
     status: page.status,
@@ -1975,15 +1989,9 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       historyReadOnly = on;
       applyReadOnly();
     },
-    focusMarkers(markers) {
-      overlay.focus = markers;
-      overlay.draw();
-    },
-    reveal() {
-      panels.set("history-panel", false);
-      viewState.patch({ collapsed: { ...viewState.state.collapsed, "history-panel": false } });
-    },
+    reveal: () => page.history.reveal("board"),
   });
+  page.history.add("board", historyBody, () => history.open());
 
   // ---- MCAD (plans/mcad-sync.md, docs/design/mcad-panel.md): the linked MCAD tools and their proposals, under
   // History; its preview is History's
@@ -2357,7 +2365,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   await constraints.init(saved.constraints?.always ?? false, saved.constraints?.auto ?? true);
   /** What a panel needs when it opens. */
   const loads: Record<string, () => unknown> = {
-    "history-panel": () => history.open(),
+    "history-panel": () => page.history.load(),
     "mcad-panel": () => mcad.load(),
     "proposals-panel": () => proposals.load(),
     "assistant-panel": () => assistant.load(),
@@ -2373,10 +2381,14 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   // opens them; the history loads when its panel opens
   const collapsed = { "display-panel": true, "history-panel": true, "assistant-panel": true, ...saved.collapsed };
   panels.apply(collapsed);
+  page.history.opensWith((keep) => {
+    panels.set("history-panel", false);
+    if (keep) viewState.patch({ collapsed: { ...viewState.state.collapsed, "history-panel": false } });
+  });
   // (its heading's count goes in the disclosure button made just now)
   mcad.render();
   proposals.render();
-  if (!collapsed["history-panel"]) void history.open();
+  if (!collapsed["history-panel"]) page.history.load();
   // (On a phone a panel's button opens it, which says nothing of how the user wants the dock on a larger screen)
   page.panes.onOpen((pane) => {
     panels.set(`${pane}-panel`, false);

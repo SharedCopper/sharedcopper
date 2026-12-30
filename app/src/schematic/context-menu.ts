@@ -71,6 +71,8 @@ export interface SheetMenuDeps {
   readOnly(): boolean;
   selection: InspectorActions;
   view: { shown: SheetView; toggle(what: keyof SheetView): void };
+  /** Pick a version in the History panel, and restore these items to it. */
+  restoreToVersion(kiids: string[]): void;
 }
 
 export class SheetContextMenu {
@@ -165,6 +167,8 @@ export class SheetContextMenu {
       for (const { id, label, icon, key, run } of selectionActions(a, tools.selection, this.d.selection)) add(id, label, key ?? "", run, icon);
       offer("lock", "Lock", "lock");
       offer("unlock", "Unlock", "unlock");
+      line();
+      add("restore-selection", "Restore Selection to Version…", "", () => this.d.restoreToVersion([...tools.selection]), "history");
       line();
     }
     offer("selectConnection", "Select Connection", "net", "Ctrl+4");

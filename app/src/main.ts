@@ -45,6 +45,7 @@ import { ShareDialog } from "./collab/share-dialog";
 import { icon } from "./icons";
 import type { Me } from "./account-types";
 import { resolveName } from "./collab/identity";
+import { HistoryDock } from "./collab/history-dock";
 import { startCollab, type CollabPage } from "./collab/ui";
 import { libraryOrg, libraryPagesOf, PageLibraries } from "./libraries";
 import { openProject, type BoardSide, type ProjectInfo } from "./schematic/project";
@@ -120,6 +121,7 @@ let view: BoardView | null = null;
 let board = 0;
 /** What the page shows: the board, the schematic, the board in 3D, or two of them. */
 const views = new Views();
+const historyDock = new HistoryDock(views);
 /** Extra view callbacks (the collaboration layer adds its own). */
 const viewHooks: ViewCallbacks = {};
 /** Active copper layer callback (wired by collaboration routing). */
@@ -1021,6 +1023,7 @@ async function showProject(info: ProjectInfo, user: string, board: BoardSide | n
     theme: schTheme,
     themes,
     views,
+    history: historyDock,
     status,
     deleted: deletedNotice,
     describe: (text) => ($("pick").textContent = text),
@@ -1051,8 +1054,9 @@ async function showProject(info: ProjectInfo, user: string, board: BoardSide | n
     host: $("sch-canvas"),
     viewport: () => pane.viewport(),
     setViewport: (vp) => pane.setViewport(vp),
-    sheet: () => ({ sheet: pane.current?.path }),
-    showSheet: (path) => pane.showSheet(path, { remember: false }),
+    sheet: () => ({ sheet: pane.liveSheet?.path }),
+    // (A version from the history may not have it)
+    showSheet: async (path) => void (pane.sheet(path) && (await pane.showSheet(path, { remember: false }))),
   });
   const { tools } = project;
   areas.add({
@@ -1067,7 +1071,10 @@ async function showProject(info: ProjectInfo, user: string, board: BoardSide | n
     sheet: () => pane.current?.path,
   });
   showConnection(session);
-  if (!board) $("presence-pill").hidden = false;
+  if (!board) {
+    $("presence-pill").hidden = false;
+    panes.onOpen((pane) => pane === "history" && historyDock.reveal("sch", false));
+  }
   // (Board Setup's net classes and text variables are the schematic's too: its Apply updates both)
   if (board) boardSetup?.setSchematic(project.session);
   // (and the schematic follows the pins an autoroute swaps)
@@ -1076,6 +1083,7 @@ async function showProject(info: ProjectInfo, user: string, board: BoardSide | n
 
 const collabPage: CollabPage = {
   panes,
+  history: historyDock,
   client,
   ready,
   stage,

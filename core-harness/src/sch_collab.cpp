@@ -56,6 +56,7 @@
 #include <sch_io/kicad_sexpr/sch_io_kicad_sexpr.h>
 #include <sch_io/kicad_sexpr/sch_io_kicad_sexpr_parser.h>
 #include <sch_item.h>
+#include <sch_label.h>
 #include <sch_pin.h>
 #include <sch_screen.h>
 #include <sch_selection.h>
@@ -63,6 +64,8 @@
 #include <sch_sheet_path.h>
 #include <sch_sheet_pin.h>
 #include <sch_symbol.h>
+#include <sch_text.h>
+#include <sch_textbox.h>
 #include <schematic.h>
 #include <schematic_settings.h>
 #include <tool/tool_manager.h>
@@ -2321,6 +2324,96 @@ std::string SHAREDCOPPER::SchListItems( int aSch, const std::string& aFile, int 
     }
 
     return out.dump();
+}
+
+
+std::string SHAREDCOPPER::SchItemInfo( int aSch, const std::string& aKiid )
+{
+    SCHEMATIC* sch = GetSchematic( aSch );
+
+    if( !sch )
+        return "null";
+
+    if( aKiid == PROJECT_FILE_KIID )
+        return json{ { "type", "PROJECT_FILE" }, { "label", "" }, { "parent", SchProjectFileRel( *sch ) } }.dump();
+
+    if( const SCH_PROJECT_ITEM* piece = SchProjectItem( aKiid ) )
+        return json{ { "type", piece->type }, { "label", "" }, { "parent", SchProjectFileRel( *sch ) } }.dump();
+
+    LOCATED l = locate( *sch, KIID( wxString::FromUTF8( aKiid ) ) );
+
+    if( !l.item )
+        return "null";
+
+    std::optional<SCH_SHEET_PATH> path = pathOf( *sch, l.screen );
+    wxString                      label = l.item->GetFriendlyName();
+
+    // What a text says, in one line of a list
+    auto said = [&]( const wxString& aText )
+    {
+        wxString text = aText;
+        text.Replace( wxS( "\n" ), wxS( " " ) );
+        text.Trim().Trim( false );
+
+        if( text.length() > 40 )
+            text = text.Left( 39 ) + wxUniChar( 0x2026 );
+
+        return text.IsEmpty() ? label : text;
+    };
+
+    if( SCH_SYMBOL* symbol = dynamic_cast<SCH_SYMBOL*>( l.item ) )
+    {
+        // (a power symbol's reference is a number nobody knows it by)
+        if( symbol->IsPower() || !path )
+            label = said( symbol->GetField( FIELD_T::VALUE )->GetText() );
+        else
+            label = symbol->GetRef( &*path, true );
+    }
+    else if( SCH_SHEET* sheet = dynamic_cast<SCH_SHEET*>( l.item ) )
+        label = said( sheet->GetName() );
+    else if( SCH_LABEL_BASE* named = dynamic_cast<SCH_LABEL_BASE*>( l.item ) )
+        label = said( UnescapeString( named->GetText() ) );
+    else if( SCH_TEXT* text = dynamic_cast<SCH_TEXT*>( l.item ) )
+        label = said( text->GetText() );
+    else if( SCH_TEXTBOX* box = dynamic_cast<SCH_TEXTBOX*>( l.item ) )
+        label = said( box->GetText() );
+    else if( SCH_GROUP* group = dynamic_cast<SCH_GROUP*>( l.item ); group && !group->GetName().IsEmpty() )
+        label = said( group->GetName() );
+
+    // (without its fields: a text may be far from its symbol)
+    BOX2I bb = l.item->Type() == SCH_SYMBOL_T ? static_cast<SCH_SYMBOL*>( l.item )->GetBodyAndPinsBoundingBox()
+                                              : l.item->GetBoundingBox();
+
+    return json{ { "type", utf8( l.item->GetClass() ) },
+                 { "label", utf8( label ) },
+                 { "bbox", { (double) bb.GetX() * 100, (double) bb.GetY() * 100, (double) bb.GetWidth() * 100,
+                             (double) bb.GetHeight() * 100 } },
+                 { "parent", relPath( *sch, l.screen ) } }
+            .dump();
+}
+
+
+SCH_ITEM* SHAREDCOPPER::SchItemIn( SCHEMATIC& aSch, const std::string& aRel, const std::string& aKiid )
+{
+    SCH_SCREEN* screen = screenByRel( aSch, aRel );
+    KIID        id( wxString::FromUTF8( aKiid ) );
+
+    if( !screen )
+        return nullptr;
+
+    for( SCH_ITEM* item : screen->Items() )
+    {
+        if( item->m_Uuid == id && isSyncable( item ) )
+            return item;
+    }
+
+    return nullptr;
+}
+
+
+std::string SHAREDCOPPER::SchSheetFileOf( SCHEMATIC& aSch, SCH_SCREEN* aScreen )
+{
+    return relPath( aSch, aScreen );
 }
 
 

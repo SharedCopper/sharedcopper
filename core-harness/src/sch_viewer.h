@@ -85,6 +85,12 @@ std::string SchSheets( int aSchHandle );
 /// Show another sheet (its path from SchSheets), zoomed to fit; false if there is no such sheet.
 bool SchViewerShowSheet( int aViewer, const std::string& aPath );
 
+/// History's changes drawn on the sheets (ViewerShowDiff's counterpart, viewer.h): @a aJson {"added", "changed",
+/// "conflict", "removed": [KIIDs]}. The viewer's schematic is the one after; @a aBefore is the one before: what it
+/// had and this one doesn't is drawn from it, under its mark. Kept for every sheet shown until @a aBefore 0 clears
+/// it. {"ok", "shapes" (on the sheet shown), "bbox"?: [x, y, w, h] (nm)}.
+std::string SchViewerShowDiff( int aViewer, int aBefore, const std::string& aJson );
+
 /// The sheet shown: {"path","name","file","page"}.
 std::string SchViewerSheet( int aViewer );
 

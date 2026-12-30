@@ -10,7 +10,11 @@
 // the page loads the sheets as the server holds them and applies everyone's edits as they come.
 
 import type { CoreClient } from "../client";
+import type { HistoryDock } from "../collab/history-dock";
+import { HistoryPanel } from "../collab/history-panel";
+import type { OpMarker } from "../collab/history-report";
 import { Overlay } from "../collab/overlay";
+import { CollapsiblePanels } from "../collab/panels";
 import type { PresenceState } from "../collab/protocol";
 import { CollabSession } from "../collab/session";
 import { keepEdits } from "../collab/unsent";
@@ -26,6 +30,7 @@ import { ChangeSymbolsPanel } from "./change-symbols-panel";
 import { VariantsPanel } from "./variants-panel";
 import { SchematicNetlistPanel, SchematicPlotPanel } from "./export-panel";
 import { NetNavigatorPanel, SchematicFindPanel } from "./find-panel";
+import { schematicSubject } from "./history";
 import { SchematicSetupPanel, type SetupDeps } from "./setup-panel";
 import { NetClassDialog } from "./net-class-dialog";
 import { PopupMenu } from "../collab/menu";
@@ -120,6 +125,8 @@ export async function openProject(opts: {
   themes: ThemeController;
   /** What the page shows: this adds the schematic to it. */
   views: Views;
+  /** The dock's History section. */
+  history: HistoryDock;
   status(text: string): void;
   /** The project is gone: the page's notice ("This project was deleted"). */
   deleted(text: string): void;
@@ -211,8 +218,15 @@ export async function openProject(opts: {
    */
   let toBoardDepth = 0;
   let overlay: Overlay | null = null;
+  /** What ERC found after a history operation, ringed on the sheets it's on. */
+  let ringed: OpMarker[] = [];
+  const drawOverlay = () => {
+    if (!overlay) return;
+    overlay.focus = ringed.filter((m) => m.sheet === pane.current?.path);
+    overlay.draw();
+  };
   /** This user's presence on the schematic, always with the sheet it is on. */
-  const presence = (state: PresenceState) => session.presence({ ...state, sheet: pane.current?.path });
+  const presence = (state: PresenceState) => session.presence({ ...state, sheet: pane.liveSheet?.path });
 
   // ---- This user's view of the schematic: the sheet shown and its viewport, each sheet's viewport
   // (before the pane: its view reports changes while it attaches, which are not the user's and must
@@ -222,7 +236,7 @@ export async function openProject(opts: {
   const saveViewport = () => {
     if (!restored) return;
     const vp = pane.viewport();
-    const sheet = pane.current?.path;
+    const sheet = pane.liveSheet?.path;
     if (!vp || !sheet) return;
     const old = viewports[sheet];
     if (old && old.cx === vp.cx && old.cy === vp.cy && Math.abs(old.nmPerCssPixel - vp.nmPerCssPixel) < 1e-9) return;
@@ -240,9 +254,9 @@ export async function openProject(opts: {
       onSymbols: (refs) => void toBoard(refs),
       onNet: (net) => void netToBoard(net),
       onSheet: (sheet) => {
-        patch({ sheet: sheet.path });
+        if (pane.liveSheet) patch({ sheet: sheet.path });
         presence({ selection: [], boxes: [], drag: null, cursor: null });
-        overlay?.draw();
+        drawOverlay();
         opts.onViewChange?.();
         opts.status(`Sheet ${pane.sheetLabel(sheet)} (page ${sheet.page})`);
       },
@@ -284,7 +298,7 @@ export async function openProject(opts: {
       onField: (name) => void inspector?.editField(name, pane.tools?.selection ?? []),
       onProperties: async () => {
         // (A double click selects as well: the panel hasn't read the new selection yet)
-        const a = session.readOnly ? null : await client.request("sharedcopper.schselect.v1.Actions", {});
+        const a = session.locked ? null : await client.request("sharedcopper.schselect.v1.Actions", {});
         if (a?.table) selectionRuns.tableProperties(a.table);
       },
       onMenu: (world, css) => void contextMenu.open(world, css).catch((e) => opts.status(String(e))),
@@ -383,7 +397,7 @@ export async function openProject(opts: {
     },
   };
   inspector = new SchematicInspector(client, session, $("sch-props"), document.body, opts.status, selectionRuns);
-  const contextMenu = new SheetContextMenu($("sch-canvas"), { core: client, tools, readOnly: () => session.readOnly, selection: selectionRuns, view });
+  const contextMenu = new SheetContextMenu($("sch-canvas"), { core: client, tools, readOnly: () => session.locked, selection: selectionRuns, view, restoreToVersion: (kiids) => void history.pickVersion({ kiids }) });
   // eeschema's pin swap preference as this browser left it
   try {
     if (localStorage.getItem(PIN_SWAPS_KEY) === "1") await client.request("sharedcopper.schselect.v1.Configure", { allowPinSwaps: true });
@@ -526,7 +540,7 @@ export async function openProject(opts: {
     library: new DesignBlockLibrary({ core: client, project: { id: project.id, readOnly: () => session.readOnly }, user: () => opts.user }),
     half: "sheet",
     sources: () => {
-      if (session.readOnly) return [];
+      if (session.locked) return [];
       const kiids = [...tools.selection];
       const read = (kiids: string[]) => client.request("sharedcopper.blocks.v1.Sheet", { kiids });
       return [
@@ -619,18 +633,73 @@ export async function openProject(opts: {
     netlist: () => netlistPanel.toggle(),
   });
   pressView();
-  // Watching only (view-only.ts): the drawing and edit bars are off, and so are the editing keys and pastes
+  // Watching only (view-only.ts), or a version from the history on the canvas: the drawing and edit bars are off, and so
+  // are the editing keys and pastes
+  let watchOnly = false;
+  let looking = false;
+  const applyLocked = () => {
+    $("sch-draw").inert = watchOnly || looking;
+    void client.request("sharedcopper.schselect.v1.Configure", { editPoints: !watchOnly });
+  };
   followViewOnly(session, (on) => {
-    $("sch-draw").inert = on;
-    void client.request("sharedcopper.schselect.v1.Configure", { editPoints: !on });
+    watchOnly = on;
+    applyLocked();
   });
+  const historyBody = opts.history.body("sch");
+  const history = new HistoryPanel({
+    subject: schematicSubject({
+      client,
+      session,
+      pane,
+      project: project.id,
+      live: opened.sch,
+      status: opts.status,
+      focusMarkers(markers) {
+        ringed = markers;
+        drawOverlay();
+      },
+    }),
+    session,
+    stage: $("sch-canvas"),
+    root: historyBody,
+    doc: `sch:${project.id}`,
+    user: opts.user,
+    colorFor,
+    status: opts.status,
+    setReadOnly(on) {
+      looking = on;
+      applyLocked();
+      contextMenu.menu.close();
+      $("sch-canvas").classList.toggle("history-preview", on);
+      for (const el of [$("sch-props"), $("sch-filters"), ...document.querySelectorAll<HTMLElement>(".sch-panel")]) el.inert = on;
+      void pane.look(on);
+    },
+    reveal: () => opts.history.reveal("sch"),
+  });
+  opts.history.add("sch", historyBody, () => history.open());
+  if (!board) {
+    // (With a board, its page folds the dock's sections and remembers which: collab/ui.ts)
+    const id = "history-panel";
+    const keep = (collapsed: boolean) => viewState.patch({ collapsed: { ...viewState.state.collapsed, [id]: collapsed } });
+    const panels = new CollapsiblePanels([$(id)], (_id, collapsed) => {
+      keep(collapsed);
+      if (!collapsed) opts.history.load();
+    });
+    opts.history.opensWith((remember) => {
+      panels.set(id, false);
+      if (remember) keep(false);
+    });
+    const folded = viewState.state.collapsed?.[id] ?? true;
+    panels.set(id, folded);
+    if (!folded) opts.history.load();
+  }
   // Ctrl+V: the browser's paste event carries the clipboard's text, or an image (no permission needed)
   document.addEventListener("paste", (e) => {
     if (!schematicKeys()) return;
     const t = e.target as HTMLElement | null;
     if (t && t.closest("input, textarea, [contenteditable], dialog")) return;
     e.preventDefault();
-    if (session.readOnly) return;
+    if (session.locked) return;
     const image = imageIn(e.clipboardData?.files);
     const text = e.clipboardData?.getData("text/plain") ?? "";
     // (Shift held: Ctrl+Shift+V)
@@ -641,12 +710,12 @@ export async function openProject(opts: {
   // An image file dropped on the sheet goes where it's dropped
   const canvas = $("sch-canvas");
   canvas.addEventListener("dragover", (e) => {
-    if (session.readOnly || !e.dataTransfer?.types.includes("Files")) return;
+    if (session.locked || !e.dataTransfer?.types.includes("Files")) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = "copy";
   });
   canvas.addEventListener("drop", (e) => {
-    if (session.readOnly || !e.dataTransfer?.types.includes("Files")) return;
+    if (session.locked || !e.dataTransfer?.types.includes("Files")) return;
     e.preventDefault();
     const image = imageIn(e.dataTransfer.files);
     const r = canvas.getBoundingClientRect();
@@ -712,9 +781,12 @@ export async function openProject(opts: {
       if (!schematicKeys()) return;
       const t = e.target as HTMLElement | null;
       if (t && (t.closest("input, textarea, select, [contenteditable], dialog, [role=tree], [role=radiogroup], .popup-menu"))) return;
-      if (session.readOnly) {
+      if (session.locked) {
         // (Nothing edits; the board's keys stay out too)
         e.stopImmediatePropagation();
+        if (history.active && e.key === "Escape") void history.backToLive();
+        else if (!pane.lookKey(e)) return;
+        e.preventDefault();
         return;
       }
       // Ctrl+V: the browser's paste event follows (with the clipboard's text); the board's keys stay out
@@ -985,6 +1057,7 @@ export async function openProject(opts: {
     plotPanel,
     netlistPanel,
     pageSettings,
+    history,
     /** The board's copy of the project file's shared pieces (net classes, text variables). */
     boardPieces: () => client.request("sharedcopper.boardsetup.v1.Get", {}).then((r) => ({ ...r, pieces: r.pages })),
     viewState,

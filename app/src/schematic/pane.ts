@@ -79,6 +79,13 @@ export class SchematicPane {
   /** The symbols drawn selected (UUIDs on the sheet shown) and the last thing clicked. */
   selected: string[] = [];
   picked: SchHit | null = null;
+  /** A version from the history (or changes it would make) is on the canvas: nothing edits, a click only looks. */
+  private looking = false;
+  /** The live sheets, while a version's are shown. */
+  private live: SheetInfo[] | null = null;
+  /** How many changes each sheet has (by file), while the history shows some. */
+  private marks: Map<string, number> | null = null;
+  private editTool: ToolHandler | null = null;
   private history: string[] = [];
   private future: string[] = [];
   /** eeschema's tools (set by enableEditing()). */
@@ -183,7 +190,7 @@ export class SchematicPane {
     );
     this.view.onPanning = () => this.pointer?.refresh();
     const touchBar = new TouchBar(this.canvasHost, () => {
-      if (session.readOnly || tools.picker || tools.drawing.active) return null;
+      if (session.locked || tools.picker || tools.drawing.active) return null;
       // (The drawing tools' card has Cancel)
       if (tools.moving?.kind === "key") return inHand(["rotate", "mirrorH", "mirrorV"]);
       if (!tools.selection.length) return null;
@@ -191,7 +198,7 @@ export class SchematicPane {
     });
     this.pointer.onRefresh = () => touchBar.refresh();
     const viewer = this.tool();
-    this.view.tool = {
+    this.view.tool = this.editTool = {
       press: (w, c, e) => tools.press(w, c, e),
       dragStart: (w, e, held) => tools.dragStart(w, e, held),
       touchDrag: () => tools.touchDrag(),
@@ -216,12 +223,69 @@ export class SchematicPane {
     return this.sheets.find((s) => s.path === path) ?? null;
   }
 
+  /** The live sheet that is shown; null in a version when it's gone since. */
+  get liveSheet() {
+    const { current } = this;
+    return !current || !this.live ? current : (this.live.find((s) => s.path === current.path) ?? null);
+  }
+
+  /** The history has the canvas (@a on), or the live schematic's tools have it again. */
+  async look(on: boolean) {
+    this.looking = on;
+    this.picked = null;
+    if (on) {
+      // (What was being drawn or moved, then the selection)
+      for (let i = 0; i < 3 && this.tools && !(await this.tools.cancel()); i++) await this.tools.cancelMove();
+      await this.tools?.select([]);
+    }
+    if (this.looking !== on) return;
+    this.view.tool = on ? this.tool() : this.editTool;
+    if (!on) await this.tools?.refresh();
+    this.renderInfo();
+    this.pointer?.refresh();
+  }
+
+  /**
+   * Show a version of the schematic (@a which: its handle in the core, @a sheets: its sheets), or the live one again
+   * (0, null): on the same sheet, or on the nearest one above it that is there.
+   */
+  async showVersion(which: number, sheets: SheetInfo[] | null) {
+    const live = this.live ?? this.sheets;
+    const at = this.current ? this.lineage(this.current.path).map((s) => s.path) : [];
+    await this.view.showBoard(which);
+    this.live = sheets ? live : null;
+    this.sheets = sheets ?? live;
+    this.selected = [];
+    this.picked = null;
+    const path = at.findLast((p) => this.sheet(p)) ?? this.sheets[0]?.path;
+    if (path && path !== this.current?.path) {
+      this.current = null;
+      await this.showSheet(path, { remember: false });
+      return;
+    }
+    this.current = path ? this.sheet(path) : null;
+    this.renderTree();
+    this.renderCrumbs();
+    this.renderInfo();
+  }
+
+  /** Say in the Sheets panel how many changes each sheet has (by file); null: no longer. */
+  setMarks(marks: Map<string, number> | null) {
+    if (!marks && !this.marks) return;
+    this.marks = marks;
+    this.renderTree();
+  }
+
   /**
    * The hierarchy changed (a sheet added, pasted or removed, by anyone): the tree and the crumbs
    * again; a sheet shown that went leaves for its parent, or the root.
    */
   async updateSheets(sheets: SheetInfo[]) {
     const same = sheets.length === this.sheets.length && sheets.every((s, i) => JSON.stringify(s) === JSON.stringify(this.sheets[i]));
+    if (this.live) {
+      this.live = sheets;
+      return;
+    }
     if (same) return;
     this.sheets = sheets;
     const now = this.current ? this.sheet(this.current.path) : null;
@@ -255,7 +319,7 @@ export class SchematicPane {
     if (!this.sheet(path)) throw new Error(`no sheet ${path}`);
     const from = this.current?.path;
     if (path !== from) {
-      await this.tools?.cancelMove();
+      if (!this.looking) await this.tools?.cancelMove();
       const { sheet } = await this.client.request("sharedcopper.sch.v1.ShowSheet", { path });
       if (from && opts.remember !== false) {
         this.history.push(from);
@@ -269,7 +333,7 @@ export class SchematicPane {
       this.renderInfo();
       this.events.onSheet?.(sheet);
       // eeschema clears the selection on another sheet
-      await this.tools?.refresh();
+      if (!this.looking) await this.tools?.refresh();
     }
     if (opts.viewport) await this.setViewport(opts.viewport);
   }
@@ -321,7 +385,7 @@ export class SchematicPane {
   async select(uuids: string[]) {
     this.selected = uuids;
     await this.client.request("sharedcopper.sch.v1.Select", { uuids });
-    await this.tools?.refresh();
+    if (!this.looking) await this.tools?.refresh();
   }
 
   /**
@@ -415,7 +479,8 @@ export class SchematicPane {
     if (net !== this.net) await this.highlightNet(net);
     this.renderInfo();
     this.events.describe?.(describeHit(hit));
-    this.events.onSymbols?.(symbol ? [symbol.reference] : []);
+    // (A version's R5 may be another part than the board's)
+    if (!this.live) this.events.onSymbols?.(symbol ? [symbol.reference] : []);
   }
 
   private async doubleClick(css: Point) {
@@ -433,6 +498,11 @@ export class SchematicPane {
       this.events.onSymbols?.([]);
       return true;
     }
+    return this.lookKey(e);
+  }
+
+  /** The keys that change nothing: from sheet to sheet, the whole sheet, and Escape for what is highlighted. */
+  lookKey(e: KeyboardEvent): boolean {
     if (e.key === "Backspace" && e.altKey) void this.leaveSheet();
     else if (e.key === "PageUp" && !e.ctrlKey) void this.stepSheet(-1);
     else if (e.key === "PageDown" && !e.ctrlKey) void this.stepSheet(1);
@@ -465,6 +535,12 @@ export class SchematicPane {
       const page = Object.assign(document.createElement("span"), { className: "sheet-page", textContent: s.page });
       page.setAttribute("aria-label", `page ${s.page}`);
       row.append(page, name);
+      const changes = this.marks?.get(s.file);
+      if (changes) {
+        const mark = Object.assign(document.createElement("span"), { className: "sheet-marks", textContent: String(changes) });
+        mark.setAttribute("aria-label", changes === 1 ? "1 change" : `${changes} changes`);
+        row.append(mark);
+      }
       row.addEventListener("click", () => void this.showSheet(s.path));
       return row;
     });
@@ -583,7 +659,7 @@ export class SchematicPane {
     if (this.net) row("Net", this.net, true);
     const actions = Object.assign(document.createElement("div"), { className: "sch-info-actions" });
     if (hit?.sheet && this.sheet(hit.sheet.path)) actions.append(action("Enter Sheet", () => void this.showSheet(hit.sheet!.path)));
-    if (hit?.sheet && this.sheet(hit.sheet.path) && this.events.onSheetEdit) {
+    if (hit?.sheet && this.sheet(hit.sheet.path) && this.events.onSheetEdit && !this.looking) {
       const path = hit.sheet.path;
       const s = this.sheet(path)!;
       actions.append(
@@ -591,7 +667,7 @@ export class SchematicPane {
         action("Edit Page Number…", () => this.editSheet(path, "page", "Page number", s.page ?? "")),
       );
     }
-    if (this.hasBoard && hit?.symbol && !hit.symbol.power)
+    if (this.hasBoard && !this.live && hit?.symbol && !hit.symbol.power)
       actions.append(action("Show on Board", () => this.events.onSymbols?.([hit.symbol!.reference])));
     if (this.net) actions.append(action("Clear Highlight", () => void this.highlightNet("")));
     if (actions.childElementCount) card.push(actions);

@@ -83,6 +83,7 @@ export interface KiCadCore {
   schCollabStateOf(sch: number, kiid: string): string;
   /** The top-level items of a sheet file ("": all): [{kiid, class, parent, ref?, ...}] JSON. */
   schListItems(sch: number, file: string, limit: number): string;
+  schItemInfo(sch: number, kiid: string): string;
   /** Every sheet file as KiCad saves it now: JSON {"<path in the project>": text}. */
   schCollabSave(sch: number): string;
   /** New KIIDs for items whose KIID another item already has; how many. */

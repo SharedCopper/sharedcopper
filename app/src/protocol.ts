@@ -3785,7 +3785,8 @@ export interface Requests extends GerberRequests {
    * canvas the Worker owns; every frame comes back as a Frame event carrying its image. WebGPU falls
    * back to Cairo when the browser has none or the GPU canvas fails (`fallback` says why). A viewer
    * that was attached before keeps its camera, layer toggles, highlight and selection, and camera ops
-   * sent while it attaches apply to the new viewer.
+   * sent while it attaches apply to the new viewer. `board`: on the "sch" surface, a version of the schematic (0: the
+   * live one).
    */
   "sharedcopper.viewer.v1.Attach": [
     { board: number; width: number; height: number; renderer?: Renderer; theme?: CanvasTheme } & OnSurface,
@@ -3806,10 +3807,11 @@ export interface Requests extends GerberRequests {
   /**
    * History (B1b): the visual diff on the board canvas, as KiCad's diff viewer draws one (core viewer.h
    * ViewerShowDiff): the board shown is the board after, `before` the board before (removed items are
-   * drawn from it as ghosts). before 0 clears it. bbox: around every shape, nm.
+   * drawn from it as ghosts). before 0 clears it. bbox: around every shape, nm. On the "sch" surface: schematics, and
+   * the changes on the sheet shown, for every sheet shown while it's on.
    */
   "sharedcopper.viewer.v1.ShowDiff": [
-    { before: number; added?: string[]; removed?: string[]; changed?: string[]; conflict?: string[] },
+    { before: number; added?: string[]; removed?: string[]; changed?: string[]; conflict?: string[] } & OnSurface,
     { shapes: number; bbox: [number, number, number, number] | null; ms: number },
   ];
   "sharedcopper.viewer.v1.Configure": [ViewerOptions & OnSurface, Record<string, never>];
@@ -3834,6 +3836,14 @@ export interface Requests extends GerberRequests {
     { sch: number; sheets: SheetInfo[]; loadMs: number },
   ];
   "sharedcopper.sch.v1.Close": [Record<string, never>, Record<string, never>];
+  /**
+   * History: load a version of the schematic (its sheet files, as the server keeps them) beside the live one, with the
+   * project's other files as they are now. Attach the "sch" surface to it (`board`) to show it; the requests that look
+   * (ShowSheet, HitTest, HighlightNet, Select, FindSymbols, NetSheets) are then about it. Free it with CloseVersion once
+   * the live schematic is shown again.
+   */
+  "sharedcopper.sch.v1.OpenVersion": [{ sheets: ArrayBuffer }, { sch: number; sheets: SheetInfo[]; loadMs: number }];
+  "sharedcopper.sch.v1.CloseVersion": [{ sch: number }, Record<string, never>];
   /** Show another sheet on the schematic canvas, zoomed to fit (eeschema's Enter/Leave Sheet). */
   "sharedcopper.sch.v1.ShowSheet": [{ path: string }, { sheet: SheetInfo; camera: Camera }];
   /** What is under a canvas point (device pixels) of the schematic canvas. */

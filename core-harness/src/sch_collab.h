@@ -38,6 +38,7 @@
 
 class SCHEMATIC;
 class SCH_COMMIT;
+class SCH_ITEM;
 class SCH_SCREEN;
 class SCH_SHEET;
 class wxString;
@@ -107,6 +108,17 @@ int SchReplaceDuplicateKiids( int aSch );
 /// "ref"?, "pins"?, "power"?}] (nm; "ref": a symbol's reference on the first sheet showing it, a sheet's name;
 /// "pins": a symbol's unit's pins there; "power": a power symbol), at most @a aLimit (0: all).
 std::string SchListItems( int aSch, const std::string& aFile, int aLimit );
+
+/// One item as History lists it: {"type" (KiCad's class; a project piece's: its type), "label" ("R5", "GND",
+/// "Wire"; "" for a project piece, which the server names), "bbox"?: [x, y, w, h] (nm), "parent": its sheet file},
+/// or "null" if there is none.
+std::string SchItemInfo( int aSch, const std::string& aKiid );
+
+/// A top-level item of the sheet file @a aRel, and nullptr if the file has none of that KIID.
+SCH_ITEM* SchItemIn( SCHEMATIC& aSch, const std::string& aRel, const std::string& aKiid );
+
+/// A sheet file's path in the project, with '/' separators (an op's "parent").
+std::string SchSheetFileOf( SCHEMATIC& aSch, SCH_SCREEN* aScreen );
 
 /// A commit for the tools that push their edits themselves (SCH_TOOL_BASE::HostSetCommits()): Push() is SchPushCaptured(),
 /// and its ops go to @a aPushed.

@@ -19,6 +19,7 @@
 #include "sch_viewer.h"
 #include "buffer_gal.h"
 #include "color_themes.h"
+#include "sch_collab.h"
 #include "sch_decoupling.h"
 #include "sch_selection.h"
 #include "gpu_canvas.h"
@@ -28,12 +29,16 @@
 #include "sym_viewer.h"
 
 #include <connectivity/conn_navigation.h>
+#include <convert_basic_shapes_to_polygon.h>
+#include <diff_merge/diff_renderer_gal.h>
+#include <diff_merge/diff_scene.h>
 #include <drawing_sheet/ds_proxy_view_item.h>
 #include <eda_shape.h>
 #include <eeschema_settings.h>
 #include <font/font.h>
 #include <font/kicad_font_name.h>
 #include <geometry/shape_compound.h>
+#include <geometry/shape_poly_set.h>
 #include <geometry/shape_rect.h>
 #include <lib_symbol.h>
 #include <pgm_base.h>
@@ -53,6 +58,7 @@
 #include <sch_table.h>
 #include <sch_text.h>
 #include <sch_view.h>
+#include <view/view_overlay.h>
 #include <schematic.h>
 #include <schematic_settings.h>
 #include <settings/color_settings.h>
@@ -126,6 +132,13 @@ struct SCH_VIEWER
     /// The decoupling links on the sheet shown (sch_decoupling.h), on their own overlay layer
     std::unique_ptr<SHAREDCOPPER::SCH_DECOUPLING_VIEW_ITEM> decoupling;
     bool                                                showDecoupling = true;
+
+    /// History's changes (SchViewerShowDiff): the lists, and what is drawn of them on the sheet shown
+    int                                  diffBefore = 0;
+    nlohmann::json                       diff;
+    std::shared_ptr<KIGFX::VIEW_OVERLAY> diffOverlay;
+    int                                  diffShapes = 0;
+    BOX2I                                diffBox;
 
     SCH_SHEET_PATH sheet;          ///< the sheet shown (eeschema's current sheet)
     wxString       highlightNet;   ///< eeschema's highlighted connection
@@ -408,6 +421,140 @@ void applyHighlight( SCH_VIEWER& aViewer )
 }
 
 
+/// Draw History's changes on the sheet shown (SchViewerShowDiff), in KiCad's diff colours.
+void drawDiff( SCH_VIEWER& aViewer )
+{
+    aViewer.diffOverlay.reset();
+    aViewer.diffShapes = 0;
+    aViewer.diffBox = BOX2I();
+
+    SCHEMATIC* before = aViewer.diffBefore ? SHAREDCOPPER::GetSchematic( aViewer.diffBefore ) : nullptr;
+
+    if( !before || !aViewer.sheet.LastScreen() )
+        return;
+
+    const std::string                  file = SHAREDCOPPER::SchSheetFileOf( *aViewer.sch, aViewer.sheet.LastScreen() );
+    const KICAD_DIFF::DIFF_COLOR_THEME theme;
+    KICAD_DIFF::DIFF_SCENE             scene;
+
+    // An item is in one view at a time: those of a schematic another canvas shows stay there
+    const bool elsewhere = std::any_of( g_viewers.begin(), g_viewers.end(),
+                                        [&]( const auto& kv )
+                                        { return kv.second->sch == before && kv.second->view; } );
+
+    auto each = [&]( const char* aKey, auto&& aDraw )
+    {
+        if( !aViewer.diff.contains( aKey ) || !aViewer.diff[aKey].is_array() )
+            return;
+
+        for( const nlohmann::json& k : aViewer.diff[aKey] )
+        {
+            if( k.is_string() )
+                aDraw( SHAREDCOPPER::SchItemIn( *aViewer.sch, file, k.get<std::string>() ),
+                       SHAREDCOPPER::SchItemIn( *before, file, k.get<std::string>() ) );
+        }
+    };
+
+    // A little room around the item: a wire or a junction has no size of its own to see
+    auto boxOf = []( SCH_ITEM* aItem )
+    {
+        BOX2I box = aItem->Type() == SCH_SYMBOL_T ? static_cast<SCH_SYMBOL*>( aItem )->GetBodyAndPinsBoundingBox()
+                                                  : aItem->GetBoundingBox();
+        box.Inflate( schIUScale.MilsToIU( 15 ) );
+        return box;
+    };
+
+    auto shapeOf = [&]( SCH_ITEM* aItem, const COLOR4D& aColor )
+    {
+        KICAD_DIFF::SCENE_SHAPE s;
+        s.bbox = boxOf( aItem );
+        s.color = aColor;
+        s.changeId.push_back( aItem->m_Uuid );
+
+        // A wire's is a band along it: a diagonal's box would cover what is beside it
+        if( SCH_LINE* line = dynamic_cast<SCH_LINE*>( aItem ) )
+        {
+            SHAPE_POLY_SET band;
+            TransformOvalToPolygon( band, line->GetStartPoint(), line->GetEndPoint(), schIUScale.MilsToIU( 30 ),
+                                    schIUScale.MilsToIU( 1 ), ERROR_INSIDE );
+
+            for( int i = 0; i < band.OutlineCount(); ++i )
+                s.polygons.push_back( { band.COutline( i ).CPoints() } );
+        }
+
+        if( aViewer.diffShapes++ )
+            aViewer.diffBox.Merge( s.bbox );
+        else
+            aViewer.diffBox = s.bbox;
+
+        return s;
+    };
+
+    // What is gone, drawn as it was
+    auto ghost = [&]( SCH_ITEM* aItem )
+    {
+        if( !elsewhere )
+            aViewer.view->Add( aItem );
+    };
+
+    auto outline = [&]( SCH_ITEM* aItem, const COLOR4D& aColor )
+    {
+        KICAD_DIFF::DOCUMENT_POLYGON old;
+        const BOX2I                  box = boxOf( aItem );
+        old.outline = { VECTOR2I( box.GetLeft(), box.GetTop() ), VECTOR2I( box.GetRight(), box.GetTop() ),
+                        VECTOR2I( box.GetRight(), box.GetBottom() ), VECTOR2I( box.GetLeft(), box.GetBottom() ) };
+        old.filled = false;
+        old.color = aColor.WithAlpha( 0.7 );
+        scene.referenceGeometry.polygons.push_back( std::move( old ) );
+    };
+
+    each( "added",
+          [&]( SCH_ITEM* aNow, SCH_ITEM* )
+          {
+              if( aNow )
+                  scene.addedShapes.push_back( shapeOf( aNow, theme.added ) );
+          } );
+
+    each( "changed",
+          [&]( SCH_ITEM* aNow, SCH_ITEM* aWas )
+          {
+              if( aNow )
+                  scene.modifiedShapes.push_back( shapeOf( aNow, theme.modified ) );
+
+              // Where it was, if it moved
+              if( aNow && aWas && boxOf( aNow ) != boxOf( aWas ) )
+                  outline( aWas, theme.modified );
+          } );
+
+    each( "conflict",
+          [&]( SCH_ITEM* aNow, SCH_ITEM* aWas )
+          {
+              if( aNow || aWas )
+                  scene.conflictShapes.push_back( shapeOf( aNow ? aNow : aWas, theme.conflict ) );
+
+              if( !aNow && aWas )
+                  ghost( aWas );
+          } );
+
+    each( "removed",
+          [&]( SCH_ITEM*, SCH_ITEM* aWas )
+          {
+              if( aWas )
+              {
+                  scene.removedShapes.push_back( shapeOf( aWas, theme.removed ) );
+                  ghost( aWas );
+              }
+          } );
+
+    if( !aViewer.diffShapes )
+        return;
+
+    aViewer.diffOverlay = aViewer.view->MakeOverlay();
+    KICAD_DIFF::RenderSceneToOverlay( *aViewer.diffOverlay, scene );
+    aViewer.view->Update( aViewer.diffOverlay.get() );
+}
+
+
 /// Show a sheet as eeschema's frame does (DisplayCurrentSheet) with the plotter's per-sheet set-up.
 void displaySheet( SCH_VIEWER& aViewer, const SCH_SHEET_PATH& aPath )
 {
@@ -448,6 +595,8 @@ void displaySheet( SCH_VIEWER& aViewer, const SCH_SHEET_PATH& aPath )
         aViewer.view->Add( aViewer.decoupling.get() );
         aViewer.view->SetLayerVisible( SHAREDCOPPER::DECOUPLING_LAYER, aViewer.showDecoupling );
     }
+
+    drawDiff( aViewer );
 
     // Items of a shared sheet were drawn for another instance: VIEW::Clear() dropped their cached
     // drawing (KiCad patch 0033), so they are drawn again with this instance's references
@@ -1210,6 +1359,37 @@ bool SHAREDCOPPER::SchViewerShowSheet( int aViewer, const std::string& aPath )
     SchToolsSheetChanged( v->schHandle );
     SchViewerZoomFit( aViewer );
     return true;
+}
+
+
+std::string SHAREDCOPPER::SchViewerShowDiff( int aViewer, int aBefore, const std::string& aJson )
+{
+    SCH_VIEWER* v = viewer( aViewer );
+
+    if( !v || !v->sch )
+        return R"({"ok":false,"error":"bad viewer handle"})";
+
+    if( aBefore && !GetSchematic( aBefore ) )
+        return R"({"ok":false,"error":"bad schematic handle"})";
+
+    nlohmann::json diff = nlohmann::json::parse( aJson, nullptr, false );
+    const bool     was = v->diffBefore != 0;
+    v->diffBefore = diff.is_object() ? aBefore : 0;
+    v->diff = std::move( diff );
+
+    // The sheet again: the view holds what was drawn of the schematic before
+    if( was || v->diffBefore )
+    {
+        displaySheet( *v, SCH_SHEET_PATH( v->sheet ) );
+        SchToolsRedrawn( v->schHandle );
+    }
+
+    nlohmann::json r = { { "ok", true }, { "shapes", v->diffShapes } };
+
+    if( v->diffShapes )
+        r["bbox"] = bboxJson( v->diffBox );
+
+    return r.dump();
 }
 
 

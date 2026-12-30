@@ -359,7 +359,7 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
 
   touchDrag() {
     if (this.moving?.kind === "key" || this.drawing.active || this.picker) return "aim";
-    return this.selection.length && !this.session.readOnly ? "start" : "pan";
+    return this.selection.length && !this.session.locked ? "start" : "pan";
   }
 
   dragCancel() {
@@ -418,7 +418,7 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
 
   /** Take the point at @a at, if there is one. */
   private async beginPoint(at: Point, mods: number): Promise<boolean> {
-    if (!this.points || this.session.readOnly) return false;
+    if (!this.points || this.session.locked) return false;
     this.over.clear();
     await this.over.flush();
     const here = { x: at.x, y: at.y, mods };

@@ -8,7 +8,7 @@
 // (docs/design/collab-protocol.md).
 
 import type { KiCadCore } from "./core.ts";
-import { typeOfState } from "./history.ts";
+import { settingName } from "./history.ts";
 import type { LibraryPath } from "./library-docs.ts";
 
 export type DocKind = "board" | "schematic" | "library";
@@ -44,9 +44,11 @@ export interface DocModel {
 export interface ItemSummary {
   type: string;
   label: string;
-  /** KiCad's GetBoundingBox(), nm (boards). */
+  /** KiCad's GetBoundingBox(), nm. */
   bbox?: [number, number, number, number];
   net?: string;
+  /** The sheet file a schematic's item is on. */
+  sheet?: string;
 }
 
 /** The core's itemInfo (core-harness/src/collab.cpp ItemInfo), as far as the history reads it. */
@@ -152,6 +154,8 @@ export class BoardModel implements DocModel {
   }
 
   info(h: number, kiid: string): ItemSummary | null {
+    const setting = settingName(kiid);
+    if (setting) return { type: "SETTING", label: setting };
     const i = JSON.parse(this.core.itemInfo(h, kiid)) as CoreItemInfo | null;
     if (!i) return null;
     return { type: i.class, label: labelOf(i), bbox: i.bbox, ...(i.net !== undefined ? { net: i.net } : {}) };
@@ -238,10 +242,10 @@ export class SchematicModel implements DocModel {
   }
 
   info(h: number, kiid: string): ItemSummary | null {
-    const s = this.stateOf(h, kiid);
-    if (!s) return null;
-    const type = typeOfState(s.state);
-    return { type, label: type };
+    const setting = settingName(kiid);
+    if (setting) return { type: "SETTING", label: setting };
+    const i = JSON.parse(this.core.schItemInfo(h, kiid)) as { type: string; label: string; bbox: [number, number, number, number]; parent: string } | null;
+    return i && { type: i.type, label: i.label, bbox: i.bbox, sheet: i.parent };
   }
 
   free(h: number) {

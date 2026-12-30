@@ -5,8 +5,8 @@
 // operation's (by KIID, or inside a box it changed). Run: `bun test` in app/.
 
 import { expect, test } from "bun:test";
-import { conflictText, diffLists, netChangeText, opDrcReport, reportSummary, sourceText } from "../../src/collab/history-report";
-import type { DrcMarker, HistoryPlan } from "../../src/collab/protocol";
+import { conflictText, diffLists, netChangeText, opDrcReport, opErcReport, reportSummary, sourceText } from "../../src/collab/history-report";
+import type { DrcMarker, ErcResult, HistoryPlan } from "../../src/collab/protocol";
 
 const doc = "b1";
 const names = (s: number) => (s === 12 ? "Rev A" : undefined);
@@ -90,4 +90,38 @@ test("opDrcReport keeps the markers of items the plan changed or inside what it 
   expect(reportSummary(r)).toBe("1 dangling track, 1 unconnected item, and 1 other violation in changed items (version 31).");
   expect(reportSummary({ ...r, dangling: [], unconnected: [], other: [] })).toBe("No DRC violations in changed items (version 31).");
   expect(r.netChanges.length).toBe(1);
+});
+
+test("opErcReport keeps what involves a changed item, or is where one is on the same sheet", () => {
+  const mm = 1_000_000;
+  const p = plan({
+    diff: [
+      { kiid: "u1", change: "changed", type: "SCH_SYMBOL", label: "U1", sheet: "root.kicad_sch", before: [0, 0, 10 * mm, 10 * mm], after: [100 * mm, 0, 10 * mm, 10 * mm] },
+      { kiid: "w1", change: "removed", type: "SCH_LINE", label: "Wire", sheet: "amp.kicad_sch", before: [200 * mm, 0, 50 * mm, 1 * mm] },
+    ],
+  });
+  const v = (code: string, sheet: string, x: number, items: string[] = [], excluded = false) =>
+    ({ code, severity: "error", description: code, x: x * mm, y: 0, sheet, excluded, items: items.map((kiid) => ({ kiid })) }) as unknown as ErcResult["violations"][number];
+  const files: Record<string, string> = { "/r": "root.kicad_sch", "/r/a": "amp.kicad_sch", "/r/b": "amp.kicad_sch" };
+  const erc = {
+    seq: 31,
+    errors: 6,
+    warnings: 0,
+    excluded: 1,
+    ms: 1,
+    violations: [
+      v("pin_not_connected", "/r", 5000, ["u1"]),
+      v("wire_dangling", "/r/b", 220),
+      v("label_dangling", "/r", 220),
+      v("endpoint_off_grid", "/r", 105, [], true),
+      v("lib_symbol_mismatch", "/r", 105, ["u1"]),
+    ],
+  } as ErcResult;
+  const r = opErcReport(erc, p, (path) => files[path]);
+  expect(r.other.map((m) => [m.type, m.sheet])).toEqual([
+    ["pin_not_connected", "/r"],
+    ["wire_dangling", "/r/b"],
+  ]);
+  expect(reportSummary(r)).toBe("2 violations in changed items (version 31).");
+  expect(reportSummary({ ...r, other: [] })).toBe("No ERC violations in changed items (version 31).");
 });

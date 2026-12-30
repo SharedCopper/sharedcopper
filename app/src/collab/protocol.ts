@@ -336,8 +336,10 @@ export interface DiffItem {
   change: "added" | "removed" | "changed";
   /** KiCad class name, e.g. "FOOTPRINT", "PCB_TRACK". */
   type: string;
-  /** "R12", "Track · GND". */
+  /** "R12", "Track · GND"; a setting's name ("Net classes", its type "SETTING"). */
   label: string;
+  /** The sheet file it is on (a schematic's; what it's on now, or was on). */
+  sheet?: string;
   /** KiCad's bounding box on each side, nm (absent on the side it does not exist). */
   before?: Box;
   after?: Box;
@@ -356,6 +358,7 @@ export interface PlanConflict {
   kiid: string;
   type: string;
   label: string;
+  sheet?: string;
   /** "changed": a later version (or the live board) changed it; "deleted": it is gone now; "between": an
    *  unselected version between the replayed ones touched it. */
   reason: "changed" | "deleted" | "between";

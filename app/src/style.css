@@ -2264,9 +2264,16 @@ body.project:not(.showing-board):not(.showing-sch) .right-dock {
   gap: 6px;
 }
 
+/* (Never so little that no sheet is seen: then the dock scrolls) */
 .sheets-panel {
   min-height: 0;
   overflow-y: auto;
+}
+
+@media (min-width: 761px) {
+  .sheets-panel {
+    min-height: 116px;
+  }
 }
 
 /* (The panel scrolls: its parts keep their height) */

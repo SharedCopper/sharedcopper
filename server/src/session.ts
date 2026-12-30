@@ -129,7 +129,7 @@ const union = (a: Box | null, b: Box): Box => {
   return [x0, y0, Math.max(a[0] + a[2], b[0] + b[2]) - x0, Math.max(a[1] + a[3], b[1] + b[3]) - y0];
 };
 
-const labelled = (i: ItemSummary | null | undefined) => ({ type: i?.type ?? "", label: i?.label ?? "Item" });
+const labelled = (i: ItemSummary | null | undefined) => ({ type: i?.type ?? "", label: i?.label ?? "Item", ...(i?.sheet ? { sheet: i.sheet } : {}) });
 
 /** An item a plan changes: @a before and @a after are the item on each side (null: not there). */
 function diffItem(kiid: string, before: ItemSummary | null, after: ItemSummary | null): DiffItem {

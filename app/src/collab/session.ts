@@ -287,6 +287,13 @@ export class CollabSession {
   /** This page may only watch (the repo's viewer, or signed out on a public repo): the server refuses its edits.
    *  It changes while connected (a role changed). */
   readOnly = false;
+  /** Set while the canvas shows a version from the history, not the live document: why the user can't edit now. (Edits
+   *  others make still come in, and so does a history operation of this page's: applyHistory().) */
+  viewing: (() => string) | null = null;
+  /** The user can't edit now. */
+  get locked() {
+    return this.readOnly || this.viewing !== null;
+  }
   /**
    * What others keep to themselves (areas.ts), asked before each change to the document. Its answer, null when they keep
    * nothing, says once the change is made (its ops; null: a drag that begins) why it can't stand, or null.
@@ -773,6 +780,7 @@ export class CollabSession {
    * refill(). @a opts.at: it changes what is selected, or else what is at this point (for the guard).
    */
   edit<R extends EditResult>(fn: () => Promise<R>, opts: { refill?: string[] | false; at?: { x: number; y: number } } = {}): Promise<R> {
+    if (this.viewing) return Promise.resolve({ ok: false, ops: [] as CapturedOp[], error: this.viewing() } as R);
     return this.run(async () => {
       const held = await this.guard?.(opts.at);
       const r = await this.heed(held, await fn());
@@ -791,6 +799,7 @@ export class CollabSession {
    * a drag of what somebody keeps to themselves (it doesn't begin then; without this it's taken back when it ends).
    */
   beginDrag(fn: () => Promise<{ ok: boolean; error?: string }>, letGo?: () => Promise<unknown>) {
+    if (this.viewing) return Promise.resolve({ ok: false, error: this.viewing() });
     return this.run(async () => {
       let r = await fn();
       // (Asked now: the beginning may select what is under the pointer)

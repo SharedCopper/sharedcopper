@@ -1115,6 +1115,15 @@ async function historyApi(
     const zip = await (folder ? fabrication.folder(doc, seq, folder) : fabrication.of(doc, seq));
     return attachment(res, `${doc.name} ${name.replace(/[\\/:*?"<>|]/g, "-")}${folder ? ` ${folder}` : ""}.zip`, zip, { "Content-Type": "application/zip" });
   }
+  // The document as it was at a version, as this server keeps it (a schematic: its sheet files, {path: text})
+  if (rest.length === 2 && rest[1] === "document") {
+    if (req.method !== "GET") return json(res, 405, { error: "method not allowed" });
+    const seq = seqArg(rest[0]);
+    if (seq > doc.seq) throw bad(400, `no seq ${seq} (the document is at ${doc.seq})`);
+    const { data } = doc.save(seq);
+    res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Length": data.length, ...cacheHeaders("private") });
+    return void res.end(data);
+  }
   if (rest.length === 2 && rest[1] === "restore") {
     if (req.method !== "GET") return json(res, 405, { error: "method not allowed" });
     return json(res, 200, doc.restoreOps(seqArg(rest[0])));

@@ -13,7 +13,8 @@
 import { iconSvg } from "../icons";
 import type { BoardView } from "../view";
 import { Segmented, Switch } from "./controls";
-import { localRange, localTime, opDrc, plural, reportCard, UNDO_KEY, utcTime, type HistoryPanel, type ReportState } from "./history-panel";
+import { opDrc } from "./history-subject";
+import { localRange, localTime, plural, reportCard, UNDO_KEY, utcTime, type HistoryPanel, type ReportState } from "./history-panel";
 import { PopupMenu } from "./menu";
 import type { Box, DrcMarker, HistoryPlan, McadNotice, McadPeerInfo, McadPeerStatus, McadReview, McadReviewChange } from "./protocol";
 import type { CollabSession } from "./session";
@@ -1060,7 +1061,7 @@ export class McadPanel {
   /** Once the group is sequenced: DRC, and what it left where the changes went (History's card). */
   private async drcAfter(plan: HistoryPlan, name: string) {
     const t = `DRC: ${name}`;
-    this.report = { title: t, running: true };
+    this.report = { check: "DRC", title: t, running: true };
     this.deps.focusMarkers([]);
     this.render();
     const r = await opDrc(this.deps.session, plan);

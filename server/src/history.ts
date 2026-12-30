@@ -84,38 +84,78 @@ const NOUNS: Record<string, [string, string]> = {
   SchematicImage: ["image", "images"],
   SCH_RULE_AREA: ["rule area", "rule areas"],
   SchematicRuleArea: ["rule area", "rule areas"],
-  ERC_EXCLUSIONS: ["ERC exclusion list", "ERC exclusion lists"],
-  BOM_PRESETS: ["BOM preset list", "BOM preset lists"],
-  PROJECT_FILE: ["project settings", "project settings"],
   DS_LINE: ["line", "lines"],
   DS_RECT: ["rectangle", "rectangles"],
   DS_TEXT: ["text", "texts"],
   DS_POLYGON: ["shape", "shapes"],
   DS_BITMAP: ["image", "images"],
-  DS_SETUP: ["drawing sheet settings", "drawing sheet settings"],
 };
 
-/** Project settings items (one per project, set as a whole): "changed ERC exclusions". */
-const SETTINGS_PHRASES: Record<string, string> = {
-  "ERC exclusion list": "changed ERC exclusions",
-  "BOM preset list": "changed BOM presets",
-  "project settings": "changed the project settings",
-  "drawing sheet settings": "changed the margins and defaults",
+/** Settings an op sets as a whole, by its KIID (core-harness/src/project_pieces.h, board_setup.h, sch_setup.h, and
+ *  the like), as the history says them: "changed net classes". */
+const SETTINGS: Record<string, string> = {
+  "project-file": "the project settings",
+  "net-settings": "net classes",
+  "text-variables": "text variables",
+  // A schematic's
+  "erc-exclusions": "ERC exclusions",
+  "bom-presets": "BOM presets",
+  variants: "design variants",
+  annotation: "annotation settings",
+  "sch-formatting": "schematic formatting",
+  "field-templates": "field name templates",
+  "erc-severities": "ERC severities",
+  "symbol-parity": "symbol comparison settings",
+  "erc-pin-map": "the pin conflicts map",
+  "bus-aliases": "bus aliases",
+  "net-chains": "net chains",
+  "embedded-files": "embedded files",
+  "sch-page": "page settings",
+  simulation: "simulation settings",
+  // A board's
+  "board-layers": "board layers",
+  "board-stackup": "the physical stackup",
+  "board-finish": "the board finish",
+  "board-drill-chart": "the drill chart",
+  "board-defaults": "text and graphics defaults",
+  "board-formatting": "board formatting",
+  "board-constraints": "constraints",
+  "board-mask-paste": "solder mask and paste",
+  "board-sizes": "predefined sizes",
+  "board-via-stacks": "microvia stacks",
+  "board-zones": "zone defaults",
+  "board-teardrops": "teardrop settings",
+  "board-tuning": "length-tuning patterns",
+  "board-tuning-profiles": "tuning profiles",
+  "board-component-classes": "component classes",
+  "board-severities": "DRC severities",
+  "board-drc-exclusions": "DRC exclusions",
+  "design-rules": "custom rules",
+  "board-layer-pairs": "layer pairs",
+  "board-layer-presets": "layer presets",
+  "board-viewports": "viewports",
+  "board-embedded-files": "embedded files",
+  "board-page": "page settings",
 };
+
+/** Setting @a kiid's name in a list ("Net classes"); undefined: it's an item of the design. */
+export function settingName(kiid: string) {
+  const s = SETTINGS[kiid]?.replace(/^the /, "");
+  return s && s.charAt(0).toUpperCase() + s.slice(1);
+}
 
 const nounOf = (type: string): [string, string] =>
   NOUNS[type] ?? (/^PCB_DIM/.test(type) ? ["dimension", "dimensions"] : ["item", "items"]);
 
 /**
  * The item type of a journaled state: a protobuf Any's message name (field 1, the type URL), the head
- * of an s-expression state (schematic symbols and sheets), or the ERC exclusions' JSON.
+ * of an s-expression state (schematic symbols and sheets). "": neither (a setting's JSON).
  */
 export function typeOfState(state: string | undefined): string {
   if (!state) return "";
   const bytes = Buffer.from(state.slice(0, 200), "base64");
   if (!bytes.length) return "";
   if (bytes[0] === 0x28 /* ( */) return /^\((\w+)/.exec(bytes.toString("latin1"))?.[1] ?? "";
-  if (bytes[0] === 0x5b /* [ */ || bytes[0] === 0x7b /* { */) return "ERC_EXCLUSIONS";
   if (bytes[0] !== 0x0a) return "";
   // varint length of the type URL
   let len = 0;
@@ -179,7 +219,8 @@ type SummaryOp = { kind: string; kiid?: string; type?: string; props?: string[];
  *  how many other edits; sentence case, the Oxford comma). @a opts.library: the document is a library. */
 export function summarize(ops: SummaryOp[], opts: { fill?: boolean; library?: boolean } = {}) {
   if (!ops.length) return "No changes";
-  const typeOf = (op: SummaryOp) => op.type || (op.kiid === "project-file" ? "PROJECT_FILE" : typeOfState(op.state ?? op.after));
+  const typeOf = (op: SummaryOp) => op.type || typeOfState(op.state ?? op.after);
+  const settingOf = (op: SummaryOp) => (typeOf(op) === "DS_SETUP" ? "the margins and defaults" : SETTINGS[op.kiid ?? ""]);
   if (opts.library) {
     // (A rename also sets the Value field that repeats the name)
     const renamed = new Set(ops.filter((op) => verbOf(op, "", typeOf(op), true) === "renamed").map((op) => op.kiid));
@@ -189,13 +230,17 @@ export function summarize(ops: SummaryOp[], opts: { fill?: boolean; library?: bo
   const follows = new Map(ops.map((op) => [op, /^zone$/i.test(typeOf(op)) ? followsFrom(op.before, op.after) : undefined]));
   const done = ops.filter((op) => !follows.get(op));
   if (done.length) ops = done;
-  const counts = new Map<string, { verb: string; nouns: [string, string]; n: number; first: number }>();
+  const counts = new Map<string, { verb: string; nouns: [string, string]; n: number; first: number; setting?: string }>();
   ops.forEach((op, i) => {
+    const setting = settingOf(op);
+    if (setting) {
+      counts.set(setting, { verb: "changed", nouns: [setting, setting], n: 1, first: i, setting });
+      return;
+    }
     const type = typeOf(op);
     const nouns = nounOf(type);
     let verb = verbOf(op, nouns[0], type, !!opts.library);
     if (nouns[0] === "zone" && verb === "edited" && (opts.fill || follows.get(op) === "fill")) verb = "filled";
-    if (SETTINGS_PHRASES[nouns[0]]) verb = "changed";
     const key = `${verb} ${nouns[0]}`;
     const c = counts.get(key);
     if (c) c.n++;
@@ -211,7 +256,7 @@ export function summarize(ops: SummaryOp[], opts: { fill?: boolean; library?: bo
       if (p.verb === "renamed" && was && now) return `renamed ${was} to ${now}`;
       if (now || was) return `${p.verb} ${now || was}`;
     }
-    return SETTINGS_PHRASES[p.nouns[0]] ?? `${p.verb} ${p.n} ${p.n === 1 ? p.nouns[0] : p.nouns[1]}`;
+    return p.setting ? `changed ${p.setting}` : `${p.verb} ${p.n} ${p.n === 1 ? p.nouns[0] : p.nouns[1]}`;
   };
   const shown = parts.slice(0, 2).map(phrase);
   const rest = parts.slice(2).reduce((s, p) => s + p.n, 0);

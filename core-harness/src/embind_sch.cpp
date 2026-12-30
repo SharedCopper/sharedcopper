@@ -344,6 +344,8 @@ EMSCRIPTEN_BINDINGS( kicad_web_sch )
     emscripten::function( "schCollabFingerprints", &SHAREDCOPPER::SchCollabFingerprints );
     emscripten::function( "schFidelity", &SHAREDCOPPER::SchFidelityReport );
     emscripten::function( "schListItems", &SHAREDCOPPER::SchListItems );
+    emscripten::function( "schItemInfo", &SHAREDCOPPER::SchItemInfo );
+    emscripten::function( "schViewerShowDiff", &SHAREDCOPPER::SchViewerShowDiff );
     emscripten::function( "schExportOlder", &SHAREDCOPPER::SchExportOlder );
     emscripten::function( "schReplaceDuplicateKiids", &SHAREDCOPPER::SchReplaceDuplicateKiids );
     emscripten::function( "schEditSetProps", &SHAREDCOPPER::SchEditSetProps );

@@ -92,6 +92,9 @@ interface KiCadCore extends CanvasCore {
     unlink(path: string): void;
     rmdir(path: string): void;
     readdir(path: string): string[];
+    readFile(path: string): Uint8Array;
+    stat(path: string): { mode: number };
+    isDir(mode: number): boolean;
     analyzePath(path: string): { exists: boolean };
   };
   init(configJson: string): number;
@@ -370,6 +373,7 @@ interface KiCadCore extends CanvasCore {
   schCollabStateOf(sch: number, kiid: string): string;
   schCollabSave(sch: number): string;
   schListItems(sch: number, file: string, limit: number): string;
+  schViewerShowDiff(viewer: number, before: number, json: string): string;
   fpLibLoad(json: string): number;
   fpLibError(): string;
   fpLibFree(lib: number): void;
@@ -560,6 +564,23 @@ function putFiles(root: string, files: Record<string, ArrayBuffer>, remove: stri
   }
 }
 
+/** The files of schematic @a s's project as it has them now, by path, without its sheets. */
+function projectFilesOf(s: number) {
+  const { FS, schProjectDir } = need();
+  const files: Record<string, Uint8Array> = {};
+  const root = schProjectDir(s);
+  const read = (dir: string) => {
+    for (const name of FS.readdir(dir)) {
+      if (name === "." || name === "..") continue;
+      const path = `${dir}/${name}`;
+      if (FS.isDir(FS.stat(path).mode)) read(path);
+      else if (!name.endsWith(".kicad_sch")) files[path.slice(root.length + 1)] = FS.readFile(path);
+    }
+  };
+  read(root);
+  return files;
+}
+
 let core: KiCadCore | null = null;
 let board = 0;
 /** The point editor shows handles on the board (point_edit.h). */
@@ -568,6 +589,9 @@ let pointEditShown = false;
 let boardShown = 0;
 /** The open schematic (a project's sheet hierarchy), drawn on the "sch" surface. */
 let sch = 0;
+let schRoot = "";
+/** What that surface draws: the live one, or a version from its history (0: nothing yet). */
+let schShown = 0;
 /** The open symbol library, one symbol of which the "symbol" surface draws. */
 let symLib = 0;
 /** The open drawing sheet's document (the drawing sheet editor). */
@@ -586,8 +610,8 @@ interface SurfaceState extends CanvasState {
     sheet?: string;
     schNet?: string;
     selected?: string[];
-    /** The history's visual diff on the board shown (ShowDiff), for a new viewer of the same board. */
-    diff?: { board: number; before: number; json: string };
+    /** The history's visual diff on the document shown (ShowDiff), for a new viewer of the same one. */
+    diff?: { shown: number; before: number; json: string };
     /** The board's geometric constraint tool is up. */
     constraints?: boolean;
     /** The board's grid (SetGrid). */
@@ -643,6 +667,9 @@ function needSch(): number {
   if (!sch) throw new Error("no schematic open");
   return sch;
 }
+
+/** The schematic on the canvas: the live one, or a version of it. */
+const shownSch = () => schShown || needSch();
 
 function needSymLib(): number {
   if (!symLib) throw new Error("no symbol library open");
@@ -770,14 +797,36 @@ function restoreViewer(c: KiCadCore, s: SurfaceState, previous: Camera | null, w
   for (const [layer, visible] of st.layers) c.viewerSetLayerVisible(s.viewer, layer, visible);
   if (st.preview >= 0) c.viewerPreviewLayer(s.viewer, st.preview);
   if (s.id === "board" && st.net > 0) c.viewerHighlightNet(s.viewer, st.net);
-  if (s.id === "board" && st.diff) {
-    if (st.diff.board === boardShown) c.viewerShowDiff(s.viewer, st.diff.before, st.diff.json);
+  if (st.diff) {
+    if (st.diff.shown === (s.id === "sch" ? shownSch() : boardShown)) drawDiff(s, st.diff.before, st.diff.json);
     else delete st.diff;
   }
   if (previous) {
     const nmpp = previous.nmPerPixel;
     c.viewerSetViewport(s.viewer, previous.centerX - (width / 2) * nmpp, previous.centerY - (height / 2) * nmpp, nmpp);
   }
+}
+
+/** The changes from @a before to what @a s shows, drawn on it (before 0: none). */
+function drawDiff(s: SurfaceState, before: number, json: string) {
+  const c = need();
+  const r = JSON.parse(s.id === "sch" ? c.schViewerShowDiff(needViewer(s), before, json) : c.viewerShowDiff(needViewer(s), before, json)) as {
+    ok: boolean;
+    error?: string;
+    shapes?: number;
+    bbox?: [number, number, number, number];
+  };
+  if (!r.ok) throw new Error(`ShowDiff: ${r.error}`);
+  return r;
+}
+
+/** Document @a handle is about to close: a diff drawn from it goes with it. */
+function dropDiffFrom(s: SurfaceState, handle: number) {
+  if (s.state.diff?.before !== handle) return;
+  delete s.state.diff;
+  if (!s.viewer) return;
+  drawDiff(s, 0, "");
+  scheduleFrame(s, true);
 }
 
 /** The project's drawing sheets (.kicad_wks) by path. Each open board has them in its folder too, as in KiCad, where the
@@ -888,12 +937,7 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
     // Never the live board, nor the one the canvas draws: the page shows the live board again first
     if (b === board) throw new Error("CloseVersion: that is the live board");
     if (surfaces.board.viewer && b === boardShown) throw new Error("CloseVersion: the canvas still shows that board");
-    // A diff drawn from it goes with it
-    if (surfaces.board.state.diff?.before === b) {
-      delete surfaces.board.state.diff;
-      if (surfaces.board.viewer) need().viewerShowDiff(surfaces.board.viewer, 0, "");
-      scheduleFrame(surfaces.board, true);
-    }
+    dropDiffFrom(surfaces.board, b);
     need().freeBoard(b);
     openBoards.delete(b);
     return {};
@@ -2273,8 +2317,9 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
     const { board: b, width, height, renderer = "cairo" } = p;
     const c = need();
     const s = surfaceOf(p);
-    const doc = s.id === "sch" ? needSch() : s.id === "symbol" ? needSymLib() : b;
+    const doc = s.id === "sch" ? b || needSch() : s.id === "symbol" ? needSymLib() : b;
     if (s.id === "board") boardShown = b;
+    if (s.id === "sch") schShown = doc;
     // A new viewer for the document already shown keeps the view as the UI left it
     const { previous, fallback } = await frames.attach(
       s,
@@ -2347,19 +2392,15 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
     return {};
   },
 
-  "sharedcopper.viewer.v1.ShowDiff"({ before, added, removed, changed, conflict }) {
+  "sharedcopper.viewer.v1.ShowDiff"(p) {
     const t = performance.now();
+    const s = surfaceOf(p);
+    const { before, added, removed, changed, conflict } = p;
     const json = JSON.stringify({ added, removed, changed, conflict });
-    if (before) surfaces.board.state.diff = { board: boardShown, before, json };
-    else delete surfaces.board.state.diff;
-    const r = JSON.parse(need().viewerShowDiff(needViewer(), before, json)) as {
-      ok: boolean;
-      error?: string;
-      shapes?: number;
-      bbox?: [number, number, number, number];
-    };
-    if (!r.ok) throw new Error(`ShowDiff: ${r.error}`);
-    scheduleFrame(surfaces.board, true);
+    if (before) s.state.diff = { shown: s.id === "sch" ? shownSch() : boardShown, before, json };
+    else delete s.state.diff;
+    const r = drawDiff(s, before, json);
+    scheduleFrame(s, true);
     return { shapes: r.shapes ?? 0, bbox: r.bbox ?? null, ms: performance.now() - t };
   },
 
@@ -2400,6 +2441,8 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
     const bytes: Record<string, Uint8Array> = {};
     for (const [path, data] of Object.entries(files)) bytes[path] = new Uint8Array(data);
     sch = c.schLoad(bytes, root);
+    schRoot = root;
+    schShown = 0;
     takeDrawingSheets(files, [...drawingSheets.keys()].filter((path) => !(path in files)));
     attachDecoupling();
     return { sch, sheets: JSON.parse(c.schSheets(sch)) as SheetInfo[], loadMs: performance.now() - t };
@@ -2411,6 +2454,24 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
       resetSurface(surfaces.sch);
       sch = 0;
     }
+    return {};
+  },
+
+  "sharedcopper.sch.v1.OpenVersion"({ sheets }) {
+    const c = need();
+    const t = performance.now();
+    const files = projectFilesOf(needSch());
+    const enc = new TextEncoder();
+    for (const [path, text] of Object.entries(JSON.parse(new TextDecoder().decode(sheets)) as Record<string, string>)) files[path] = enc.encode(text);
+    const version = c.schLoad(files, schRoot);
+    return { sch: version, sheets: JSON.parse(c.schSheets(version)) as SheetInfo[], loadMs: performance.now() - t };
+  },
+
+  "sharedcopper.sch.v1.CloseVersion"({ sch: version }) {
+    if (version === sch) throw new Error("CloseVersion: that is the live schematic");
+    if (surfaces.sch.viewer && version === schShown) throw new Error("CloseVersion: the canvas still shows that version");
+    dropDiffFrom(surfaces.sch, version);
+    need().schFree(version);
     return {};
   },
 
@@ -2441,18 +2502,18 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
     // The cross-probe target is eeschema's selection (its selection tool), as eeschema selects it
     const s = surfaces.sch;
     needViewer(s);
-    need().schSelectionSet(needSch(), JSON.stringify(uuids));
+    need().schSelectionSet(shownSch(), JSON.stringify(uuids));
     s.state.selected = uuids;
     scheduleFrame(s);
     return {};
   },
 
   "sharedcopper.sch.v1.FindSymbols"({ refs }) {
-    return { symbols: JSON.parse(need().schFindSymbols(needSch(), JSON.stringify(refs))) as SymbolPlace[] };
+    return { symbols: JSON.parse(need().schFindSymbols(shownSch(), JSON.stringify(refs))) as SymbolPlace[] };
   },
 
   "sharedcopper.sch.v1.NetSheets"({ net }) {
-    return { sheets: (JSON.parse(need().schNetSheets(needSch(), net)) as { sheets: string[] }).sheets };
+    return { sheets: (JSON.parse(need().schNetSheets(shownSch(), net)) as { sheets: string[] }).sheets };
   },
 };
 

@@ -1,32 +1,30 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// The History panel (B1, plans/parity.md): every version of the board, newest first (one per op group
-// the server sequenced, with who made it, when and what it did), named versions marked, consecutive
-// changes by one person within a few minutes grouped. Clicking a version shows the board as it was
-// then, read-only, in place of the live board, with a bar that says so; the live board keeps
+// The History panel (B1, plans/parity.md): every version of a board or a schematic (history-subject.ts),
+// newest first (one per op group the server sequenced, with who made it, when and what it did), named
+// versions marked, consecutive changes by one person within a few minutes grouped. Clicking a version
+// shows the design as it was then, read-only, in place of the live one, with a bar that says so; the live one keeps
 // receiving everyone's edits meanwhile (this page's own edits that are still on their way stay
 // pending), and nobody else sees anything. From the bar: name the version, restore it (as a new
-// change everyone gets, which Ctrl+Z undoes), compare it with the live board, or go back to it.
+// change everyone gets, which Ctrl+Z undoes), compare it with the live one, or go back to that.
 //
 // B1b: each row's menu compares that version with now, reverts it, or starts choosing versions to
 // replay; the canvas's context menu restores the area of a box selection, or the selection, to a
-// version picked here. Every one of them shows its visual diff first (the board it makes, drawn with
+// version picked here. Every one of them shows its visual diff first (the design it makes, drawn with
 // KiCad's diff colours, removed items as ghosts; the counts, skipped items and conflicts in the panel)
-// and asks inline; once its group is sequenced the page runs DRC and the panel says what the
+// and asks inline; once its group is sequenced the page runs DRC (or ERC) and the panel says what the
 // operation left (dangling tracks, unconnected items, net changes), ringed on the canvas.
 //
 // Server side: GET /api/boards/<id>/history (pages), PUT/DELETE .../history/names/<seq>, POST
-// .../history/plan (every operation's ops and diff), GET .../history/plans/<id>/board (its result); a
-// version's board is .../download?format=native&seq=<seq> (docs/design/collab-protocol.md, "History").
+// .../history/plan (every operation's ops and diff), GET .../history/plans/<id>/board (its result)
+// (docs/design/collab-protocol.md, "History").
 
-import type { CoreClient } from "../client";
 import { iconSvg } from "../icons";
-import type { BoardView } from "../view";
-import { versionFabFiles } from "./fab-outputs";
-import { conflictText, diffLists, followsText, isHistoryOp, netChangeText, opDrcReport, reportSummary, sourceText, versionsText, type OpDrcReport } from "./history-report";
+import { conflictText, diffLists, followsText, isHistoryOp, netChangeText, reportSummary, sourceText, versionsText, type OpMarker, type OpReport } from "./history-report";
+import { documentFrom, type HistorySubject, type PlacedItem } from "./history-subject";
 import { Segmented } from "./controls";
 import { PopupMenu } from "./menu";
-import type { Box, DrcMarker, HistoryPage, HistoryPlan, PlanRequest, VersionInfo, VersionName } from "./protocol";
+import type { Box, HistoryPage, HistoryPlan, PlanRequest, VersionInfo, VersionName } from "./protocol";
 import type { CollabSession } from "./session";
 import "./history-panel.css";
 
@@ -35,6 +33,8 @@ const GROUP_MS = 5 * 60_000;
 const PAGE = 50;
 /** Items listed per kind of change before "and N more". */
 const LIST_MAX = 6;
+/** Items listed on one sheet before "and N more". */
+const PLACE_MAX = 12;
 
 // ---- Times: local first, 12-hour with the zone; UTC one tap away
 
@@ -95,25 +95,20 @@ export function groupVersions(versions: VersionInfo[]) {
 }
 
 export interface HistoryDeps {
-  client: CoreClient;
+  subject: HistorySubject;
   session: CollabSession;
-  view: BoardView;
-  /** The board's stage: the bar goes over its canvas. */
+  /** The canvas's stage: the bar goes over its canvas. */
   stage: HTMLElement;
   /** Where the list goes (the panel's body). */
   root: HTMLElement;
+  /** The document as its history names it ("sch:<project>"). */
   doc: string;
-  /** The board's file stem, and its project file, to load a version as the live board was. */
-  name: string;
-  pro?: ArrayBuffer;
   /** This user's name (who named a version). */
   user: string;
   colorFor(name: string): string;
   status(text: string): void;
   /** While a version is shown the page's editing is off (tools, keys, panels). */
   setReadOnly(on: boolean): void;
-  /** Ring these DRC markers on the canvas (what an operation left), or none. */
-  focusMarkers(markers: DrcMarker[]): void;
   /** Open the panel (it may be collapsed) and load it. */
   reveal(): void;
 }
@@ -130,59 +125,32 @@ export interface ExternalPlan {
   apply: { label: string; run(): void };
 }
 
-/** A plan on screen: the request (null: another panel's plan), the server's answer, and the board loaded beside the live one. */
+/** A plan on screen: the request (null: another panel's plan), the server's answer, and the document loaded beside the live one. */
 interface PlanView {
   req: PlanRequest | null;
   plan: HistoryPlan | null;
-  /** The plan's result board (or, comparing, the version's board) in the core, 0 while loading. */
+  /** The plan's result (or, comparing, the version) in the core, 0 while loading. */
   board: number;
   external?: ExternalPlan;
 }
 
-export type ReportState = (OpDrcReport & { title: string }) | { title: string; running: true };
+export type ReportState = (OpReport & { title: string }) | { check: OpReport["check"]; title: string; running: true };
 
-/**
- * Once an operation's group is sequenced: DRC (the server's job, everyone gets the result), then what it found
- * where the operation made changes. null: DRC didn't start (not connected); `error`: it failed or took too long.
- */
-export async function opDrc(s: CollabSession, plan: HistoryPlan): Promise<OpDrcReport | { error: string } | null> {
-  await s.settled(20_000);
-  const seq = s.serverSeq;
-  const prior = s.drc;
-  if (!s.runDrc()) return null;
-  const drc = await new Promise<NonNullable<CollabSession["drc"]> | null>((resolve) => {
-    const timer = setTimeout(() => (off(), resolve(null)), 180_000);
-    const off = s.onChange(() => {
-      const d = s.drc;
-      if (d && d !== prior && d.seq >= seq) {
-        clearTimeout(timer);
-        off();
-        resolve(d);
-      } else if (s.job?.status === "error") {
-        clearTimeout(timer);
-        off();
-        resolve(null);
-      }
-    });
-  });
-  if (!drc) return { error: s.job?.error ?? "" };
-  return opDrcReport(drc, plan);
-}
-
-/** The card saying what an operation left (DRC after it), with its Dismiss button. */
-export function reportCard(r: ReportState, dismiss: () => void) {
+/** The card saying what an operation left (DRC or ERC after it), with its Dismiss button. @a goTo: a marker's row goes
+ *  to it. */
+export function reportCard(r: ReportState, dismiss: () => void, goTo?: (m: OpMarker) => void) {
   const sec = el("section", { className: "history-report" });
-  sec.setAttribute("aria-label", "DRC after the change");
+  sec.setAttribute("aria-label", `${r.check} after the change`);
   sec.setAttribute("aria-live", "polite");
   sec.append(el("h3", {}, r.title));
   if ("running" in r) {
-    sec.append(el("p", { className: "empty-note" }, "Running DRC…"));
+    sec.append(el("p", { className: "empty-note" }, `Running ${r.check}…`));
     return sec;
   }
   sec.append(el("p", { className: "history-report-summary" }, reportSummary(r)));
   const ul = el("ul", { className: "history-report-list" });
   for (const m of [...r.dangling, ...r.unconnected, ...r.other].slice(0, 12))
-    ul.append(el("li", { className: m.severity === "error" ? "sev-error" : "sev-warning" }, m.description));
+    ul.append(el("li", { className: m.severity === "error" ? "sev-error" : "sev-warning" }, goTo ? placeButton(m.description, () => goTo(m)) : m.description));
   if (ul.childElementCount) sec.append(ul);
   // Net changes are not DRC violations: the nets KiCad's commit set, listed apart
   if (r.netChanges.length) {
@@ -204,14 +172,21 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLEl
   return e;
 };
 
+/** Something in a list that is somewhere on the canvas: pressing it goes there. */
+function placeButton(label: string, go: () => void) {
+  const b = el("button", { type: "button", className: "history-place" }, label);
+  b.addEventListener("click", go);
+  return b;
+}
+
 export class HistoryPanel {
-  /** The version shown instead of the live board, or null. */
+  /** The version shown instead of the live document, or null. */
   previewing: number | null = null;
   /** A plan's diff on screen (restore, revert, replay, compare), or null. */
   planView: PlanView | null = null;
   /** Choosing: the version an area or a selection goes back to, or the versions to replay. */
   choosing: { kind: "pick"; scope: RestoreScope } | { kind: "replay"; seqs: Set<number> } | null = null;
-  /** What DRC found after the last operation of this page's, until dismissed. */
+  /** What DRC (or ERC) found after the last operation of this page's, until dismissed. */
   report: ReportState | null = null;
   versions: VersionInfo[] = [];
   /** The last diff drawn: shapes, the Worker's time to draw it and the server's to plan it, ms (tests). */
@@ -222,9 +197,8 @@ export class HistoryPanel {
   private loaded = false;
   private loading: Promise<void> | null = null;
   private readonly expanded = new Set<number>();
-  /** The version board the canvas shows, and the live one to go back to. */
-  private versionBoard = 0;
-  private readonly liveBoard: number;
+  /** The version the core has beside the live document. */
+  private beside = 0;
   private token = 0;
   private readonly bar: HTMLElement;
   private barMode: "view" | "confirm" | "name" = "view";
@@ -232,6 +206,7 @@ export class HistoryPanel {
   private busy = false;
   private readOnly = false;
   private readonly deps: HistoryDeps;
+  readonly subject: HistorySubject;
   private readonly api: string;
   private readonly menu = new PopupMenu(document.body);
   /** What the section over the list showed last: a new one scrolls the panel to it. */
@@ -239,8 +214,8 @@ export class HistoryPanel {
 
   constructor(deps: HistoryDeps) {
     this.deps = deps;
-    this.api = `/api/boards/${encodeURIComponent(deps.doc)}/history`;
-    this.liveBoard = deps.view.shownBoard;
+    this.subject = deps.subject;
+    this.api = deps.subject.api;
     this.bar = el("div", { className: "history-bar", hidden: true });
     this.bar.setAttribute("role", "region");
     this.bar.setAttribute("aria-label", "Version preview");
@@ -272,7 +247,7 @@ export class HistoryPanel {
     });
   }
 
-  /** A version or a diff is on screen instead of the live board's editing. */
+  /** A version or a diff is on screen instead of the live document's editing. */
   get active() {
     return this.previewing !== null || this.planView !== null;
   }
@@ -441,6 +416,7 @@ export class HistoryPanel {
     button.setAttribute("aria-expanded", "true");
     const done = () => button.setAttribute("aria-expanded", "false");
     const upload = v.seq === 0;
+    const actions = this.subject.actions?.(v) ?? [];
     this.menu.open({
       at: { x: r.left, y: r.bottom + 2 },
       label: `Version ${v.seq}`,
@@ -452,42 +428,21 @@ export class HistoryPanel {
         { id: "replay", label: "Choose versions to replay…", disabled: upload },
         "separator",
         { id: "view", label: "View this version" },
-        // (Kept with every version that has a name: what was sent to a fab can be fetched again)
-        ...(v.name ? (["separator", { id: "fab", label: "Download fabrication files" }, { id: "gerbers", label: "Open in Gerber viewer" }] as const) : []),
+        ...(actions.length ? (["separator", ...actions.map(({ id, label }) => ({ id, label }))] as const) : []),
       ],
       onChoose: (id) => {
         done();
         if (id === "compare") void this.plan({ mode: "compare", seq: v.seq });
         else if (id === "revert") void this.plan({ mode: "revert", seqs: [v.seq] });
         else if (id === "replay") this.startReplay(v.seq);
-        else if (id === "fab") void this.fabrication(v);
-        else if (id === "gerbers") this.openGerbers(v.seq);
-        else void this.preview(v.seq);
+        else if (id === "view") void this.preview(v.seq);
+        else void actions.find((a) => a.id === id)?.run();
       },
       onCancel: done,
     });
   }
 
-  /** Named version @a v's fabrication files, downloaded. */
-  private async fabrication(v: VersionInfo) {
-    const what = `fabrication files for ${v.name}`;
-    this.deps.status(`Downloading ${what}…`);
-    try {
-      const { name, blob } = await versionFabFiles(this.deps.doc, v.seq);
-      const a = el("a", { href: URL.createObjectURL(blob), download: name });
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-      this.deps.status(`Downloaded ${name}.`);
-    } catch (e) {
-      this.deps.status(`Couldn't download ${what}: ${e instanceof Error ? e.message : e}`);
-    }
-  }
-
-  private openGerbers(seq: number) {
-    if (!window.open(`/gerbers?board=${encodeURIComponent(this.deps.doc)}&version=${seq}`, "_blank")) this.deps.status("Your browser blocked the new tab. Allow pop-ups for this site and try again.");
-  }
-
-  /** The section over the list: choosing, the plan on screen (counts, conflicts), or the DRC report. */
+  /** The section over the list: choosing, the plan on screen (counts, conflicts), or the check's report. */
   private headSection(): HTMLElement | null {
     const c = this.choosing;
     if (c) {
@@ -502,13 +457,14 @@ export class HistoryPanel {
         const n = c.seqs.size;
         const replay = this.button(n ? `Preview replay (${n})` : "Preview replay", () => void this.plan({ mode: "replay", seqs: [...c.seqs] }), "primary-btn", "replay-go");
         replay.disabled = !n;
-        box.append(el("p", {}, "Choose versions to re-apply onto the live board."), el("div", { className: "history-mode-actions" }, replay, this.button("Cancel", () => this.stopChoosing(), "", "cancel-choose")));
+        box.append(el("p", {}, `Choose versions to re-apply onto the live ${this.subject.noun}.`), el("div", { className: "history-mode-actions" }, replay, this.button("Cancel", () => this.stopChoosing(), "", "cancel-choose")));
       }
       return box;
     }
     // (another panel's plan: that panel lists its changes)
     if (this.planView && !this.planView.external) return this.changesSection(this.planView);
-    if (this.report) return reportCard(this.report, () => this.dismissReport());
+    const places = this.subject.places;
+    if (this.report) return reportCard(this.report, () => this.dismissReport(), places && ((m) => void places.goToMarker(m)));
     return null;
   }
 
@@ -539,13 +495,14 @@ export class HistoryPanel {
     for (const [k, label] of kinds) {
       const items = p.diff.filter((d) => d.change === k && !d.follows);
       const li = el("li", { className: `diff-${k}` }, el("span", { className: "diff-swatch" }), el("strong", {}, `${label}: ${items.length}`));
-      if (items.length) {
+      if (items.length && !this.subject.places) {
         const names = items.slice(0, LIST_MAX).map((d) => d.label + (d.side ? " (net from connected pads)" : ""));
         li.append(el("span", { className: "history-count-items" }, items.length > LIST_MAX ? `${names.join(", ")}, and ${items.length - LIST_MAX} more` : names.join(", ")));
       }
       counts.append(li);
     }
     sec.append(counts);
+    if (this.subject.places) sec.append(...this.placesList(p));
     const follows = followsText(p);
     if (follows) sec.append(el("p", { className: "empty-note" }, `Also ${follows}.`));
     if (p.netChanges.length) {
@@ -559,7 +516,7 @@ export class HistoryPanel {
       sec.append(el("h4", {}, replay ? plural(p.conflicts.length, "conflict") : `${plural(p.conflicts.length, "item")} skipped`));
       const ul = el("ul", { className: "history-conflicts" });
       for (const c of p.conflicts) {
-        const li = el("li", { className: "diff-conflict" }, el("span", { className: "diff-swatch" }), el("strong", {}, c.label), el("span", {}, conflictText(c, localTime)));
+        const li = el("li", { className: "diff-conflict" }, el("span", { className: "diff-swatch" }), this.placed(c), el("span", {}, conflictText(c, localTime)));
         if (replay) {
           // Skip it or take it anyway
           const seg = new Segmented<"skip" | "take">(`${c.label}: keep live or apply replay`, [["skip", "Keep live"], ["take", "Apply replay"]], c.taken ? "take" : "skip", (v) =>
@@ -580,9 +537,35 @@ export class HistoryPanel {
     return sec;
   }
 
+  /** An item's name, which goes to it where the canvas has it. */
+  private placed(item: PlacedItem & { label: string }) {
+    const { places } = this.subject;
+    return places && item.sheet ? placeButton(item.label, () => void places.goTo(item)) : el("strong", {}, item.label);
+  }
+
+  /** A plan's items by where they are, each a button that goes there. */
+  private placesList(p: HistoryPlan): HTMLElement[] {
+    const by = new Map<string, HistoryPlan["diff"]>();
+    for (const d of p.diff) {
+      if (d.follows) continue;
+      const at = this.subject.places!.of(d);
+      by.set(at, [...(by.get(at) ?? []), d]);
+    }
+    return [...by].flatMap(([at, items]) => {
+      const ul = el("ul", { className: "history-places" });
+      for (const d of items.slice(0, PLACE_MAX)) {
+        const li = el("li", { className: `diff-${d.change}` }, el("span", { className: "diff-swatch" }), this.placed(d));
+        li.dataset.kiid = d.kiid;
+        ul.append(li);
+      }
+      if (items.length > PLACE_MAX) ul.append(el("li", { className: "empty-note" }, `and ${items.length - PLACE_MAX} more`));
+      return [el("h4", {}, at), ul];
+    });
+  }
+
   dismissReport() {
     this.report = null;
-    this.deps.focusMarkers([]);
+    this.subject.focusMarkers([]);
     this.render();
   }
 
@@ -617,10 +600,12 @@ export class HistoryPanel {
   private setReadOnly(on: boolean) {
     if (on === this.readOnly) return;
     this.readOnly = on;
+    const what = () => (this.previewing !== null ? `version ${this.previewing}` : "changes");
+    this.deps.session.viewing = on ? () => `You're viewing ${what()}. Go back to live to edit.` : null;
     this.deps.setReadOnly(on);
   }
 
-  /** Show version @a seq read-only in place of the live board. */
+  /** Show version @a seq read-only in place of the live document. */
   async preview(seq: number) {
     const token = ++this.token;
     await this.leavePlan();
@@ -630,15 +615,15 @@ export class HistoryPanel {
     this.render();
     this.setReadOnly(true);
     try {
-      const board = await this.openVersion(seq);
+      const version = await this.subject.open(seq);
       if (token !== this.token) {
-        await this.closeBoard(board);
+        await this.subject.close(version);
         return;
       }
-      const old = this.versionBoard;
-      await this.deps.view.showBoard(board);
-      this.versionBoard = board;
-      if (old) await this.closeBoard(old);
+      const old = this.beside;
+      await this.subject.show(version);
+      this.beside = version;
+      if (old) await this.subject.close(old);
       if (token === this.token) this.renderBar();
     } catch (e) {
       if (token !== this.token) return;
@@ -647,51 +632,34 @@ export class HistoryPanel {
     }
   }
 
-  /** Load version @a seq's board (its canonical save) into the core beside the live board. */
-  private async openVersion(seq: number) {
-    const res = await fetch(`/api/boards/${encodeURIComponent(this.deps.doc)}/download?format=native&seq=${seq}`);
-    if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `HTTP ${res.status}`);
-    return this.openBytes(await res.arrayBuffer());
-  }
-
-  private async openBytes(pcb: ArrayBuffer) {
-    // A copy of the project file: the request hands its buffers over to the Worker
-    const pro = this.deps.pro?.slice(0);
-    const { board } = await this.deps.client.request("sharedcopper.board.v1.OpenVersion", { name: this.deps.name, pcb, pro });
-    return board;
-  }
-
-  private closeBoard(board: number) {
-    return this.deps.client.request("sharedcopper.board.v1.CloseVersion", { board });
-  }
-
-  /** Back to the live board (the page's editing comes back). */
+  /** Back to the live document (the page's editing comes back). */
   async backToLive() {
     if (!this.active) return;
     ++this.token;
     this.previewing = null;
     this.planView = null;
     this.bar.hidden = true;
-    await this.leaveBoards();
+    await this.leave();
     this.setReadOnly(false);
     this.render();
   }
 
-  /** Leave a plan's diff (to show something else): the live board on the canvas, read-only as it is. */
+  /** Leave a plan's diff (to show something else): the live document on the canvas, read-only as it is. */
   private async leavePlan() {
     if (!this.planView) return;
     this.planView = null;
-    await this.leaveBoards();
+    await this.leave();
   }
 
-  /** The live board on the canvas again, with no diff, and the other board closed. */
-  private async leaveBoards() {
-    const old = this.versionBoard;
-    this.versionBoard = 0;
-    if (this.deps.view.shownBoard !== this.liveBoard) await this.deps.view.showBoard(this.liveBoard);
-    // Closing the board a diff was drawn from clears that diff (the Worker's CloseVersion)
-    if (old) await this.closeBoard(old);
-    else await this.deps.client.request("sharedcopper.viewer.v1.ShowDiff", { before: 0 });
+  /** The live document on the canvas again, with no diff, and the other one closed. */
+  private async leave() {
+    const old = this.beside;
+    this.beside = 0;
+    void this.subject.planned?.(null);
+    if (this.subject.shown !== this.subject.live) await this.subject.show(this.subject.live);
+    // Closing what a diff was drawn from clears that diff (the Worker's CloseVersion)
+    if (old) await this.subject.close(old);
+    else await this.subject.showChanges(0);
   }
 
   private setBarMode(mode: HistoryPanel["barMode"]) {
@@ -735,7 +703,7 @@ export class HistoryPanel {
     const actions = el("div", { className: "history-bar-actions" });
     if (this.barMode === "confirm") {
       actions.append(
-        el("span", { className: "history-bar-question" }, `Replace the live board with version ${seq} for everyone? This adds a new version. Undo with ${UNDO_KEY}.`),
+        el("span", { className: "history-bar-question" }, `Replace the live ${this.subject.noun} with version ${seq} for everyone? This adds a new version. Undo with ${UNDO_KEY}.`),
         this.barButton("Restore for everyone", () => void this.restore(seq), "primary-btn", loading),
         this.barButton("Cancel", () => this.setBarMode("view"), "", loading),
       );
@@ -782,7 +750,7 @@ export class HistoryPanel {
         return `Revert changes from ${v(req.seqs![0])}?`;
       case "replay": {
         const seqs = [...(req.seqs ?? [])].sort((a, b) => a - b);
-        return `Replay changes from ${versionsText(seqs, this.nameOf)} onto the live board?`;
+        return `Replay changes from ${versionsText(seqs, this.nameOf)} onto the live ${this.subject.noun}?`;
       }
     }
   }
@@ -817,7 +785,7 @@ export class HistoryPanel {
       const verb = p.mode === "restore" ? "Restore" : p.mode === "revert" ? "Revert" : "Replay";
       const go = this.barButton(`${verb} for everyone`, () => void this.applyPlan(), "primary-btn", !p.ops.length);
       actions.append(
-        el("span", { className: "history-bar-question" }, p.ops.length ? `Applies to the live board for everyone as a new version. Undo with ${UNDO_KEY}.` : ""),
+        el("span", { className: "history-bar-question" }, p.ops.length ? `Applies to the live ${this.subject.noun} for everyone as a new version. Undo with ${UNDO_KEY}.` : ""),
         go,
         zoom,
         this.barButton("Cancel", () => void this.backToLive()),
@@ -856,7 +824,7 @@ export class HistoryPanel {
   }
 
   /**
-   * Show another panel's @a plan (the MCAD panel's proposal) as History shows its own: the board it makes on the
+   * Show another panel's @a plan (the MCAD panel's proposal) as History shows its own: the design it makes on the
    * canvas, read-only, drawn with the diff colours, under History's bar with @a ext's title and apply.
    */
   async showExternal(plan: HistoryPlan, ext: ExternalPlan) {
@@ -865,7 +833,7 @@ export class HistoryPanel {
     this.barMode = "view";
     if (this.previewing !== null) {
       this.previewing = null;
-      await this.leaveBoards();
+      await this.leave();
     }
     if (token !== this.token) return;
     // A plan on screen already: the new one replaces it once loaded (no flash of the live board between)
@@ -891,12 +859,8 @@ export class HistoryPanel {
 
   /** Fit the canvas to what the plan changes. */
   async zoomToChanges() {
-    const b = this.planView?.plan?.bbox;
-    if (!b) return;
-    const r = this.deps.stage.getBoundingClientRect();
-    const margin = 1.3;
-    const nm = Math.max((b[2] * margin) / Math.max(1, r.width), (b[3] * margin) / Math.max(1, r.height), 2000);
-    await this.deps.view.setViewport(b[0] + b[2] / 2 - (r.width / 2) * nm, b[1] + b[3] / 2 - (r.height / 2) * nm, nm);
+    const { plan } = this.planView ?? {};
+    if (plan) await this.subject.zoomToChanges(plan);
   }
 
   // ---- Plans: restore an area or a selection, revert, replay, compare
@@ -909,8 +873,8 @@ export class HistoryPanel {
   }
 
   /**
-   * Work out @a req on the server and show its diff: the canvas shows the board it makes (comparing: the
-   * live board) with KiCad's diff colours, the bar its question, the panel its counts and conflicts.
+   * Work out @a req on the server and show its diff: the canvas shows the design it makes (comparing: the
+   * live one) with KiCad's diff colours, the bar its question, the panel its counts and conflicts.
    */
   async plan(req: PlanRequest) {
     const token = ++this.token;
@@ -918,11 +882,11 @@ export class HistoryPanel {
     this.barMode = "view";
     if (this.previewing !== null) {
       this.previewing = null;
-      await this.leaveBoards();
+      await this.leave();
     } else await this.leavePlan();
     if (token !== this.token) return;
     this.planView = { req, plan: null, board: 0 };
-    // A new operation: the last one's DRC report goes
+    // A new operation: the last one's report goes
     if (this.report) this.dismissReport();
     this.setReadOnly(true);
     this.renderBar();
@@ -940,30 +904,24 @@ export class HistoryPanel {
     }
   }
 
-  /** Put @a plan on screen (its boards loaded, the diff drawn). */
+  /** Put @a plan on screen (the other document loaded, the diff drawn). */
   private async showPlan(plan: HistoryPlan, token: number) {
     const lists = diffLists(plan);
-    let board: number;
-    if (plan.mode === "compare") {
-      // Before: version N; after: the live board, which the canvas shows
-      board = await this.openVersion(plan.target!);
-      if (token !== this.token) return void (await this.closeBoard(board));
-      if (this.deps.view.shownBoard !== this.liveBoard) await this.deps.view.showBoard(this.liveBoard);
-      this.lastDiff = { ...(await this.deps.client.request("sharedcopper.viewer.v1.ShowDiff", { before: board, ...lists })), planMs: plan.ms };
-    } else {
-      // Before: the live board; after: the board the plan makes, which the canvas shows
-      const res = await fetch(`${this.api}/plans/${plan.id}/board`);
-      if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `HTTP ${res.status}`);
-      board = await this.openBytes(await res.arrayBuffer());
-      if (token !== this.token) return void (await this.closeBoard(board));
-      await this.deps.view.showBoard(board);
-      this.lastDiff = { ...(await this.deps.client.request("sharedcopper.viewer.v1.ShowDiff", { before: this.liveBoard, ...lists })), planMs: plan.ms };
-    }
-    const old = this.versionBoard;
-    this.versionBoard = board;
-    if (old && old !== board) await this.closeBoard(old);
+    const { subject } = this;
+    const comparing = plan.mode === "compare";
+    // Comparing, before is version N, and after the live document, which the canvas shows. Else before is the live
+    // document, and after what the plan makes, which the canvas shows.
+    const other = comparing ? await subject.open(plan.target!) : await subject.openResult(await documentFrom(`${this.api}/plans/${plan.id}/board`));
+    if (token !== this.token) return void (await subject.close(other));
+    const [before, after] = comparing ? [other, subject.live] : [subject.live, other];
+    if (subject.shown !== after) await subject.show(after);
+    this.lastDiff = { ...(await subject.showChanges(before, lists)), planMs: plan.ms };
+    await subject.planned?.(plan);
+    const old = this.beside;
+    this.beside = other;
+    if (old && old !== other) await subject.close(old);
     const req = this.planView!.req;
-    this.planView = { ...this.planView!, req: req && plan.mode === "replay" ? { ...req, take: plan.conflicts.filter((c) => c.taken).map((c) => c.kiid) } : req, plan, board };
+    this.planView = { ...this.planView!, req: req && plan.mode === "replay" ? { ...req, take: plan.conflicts.filter((c) => c.taken).map((c) => c.kiid) } : req, plan, board: other };
     this.renderBar();
     this.render();
   }
@@ -1001,7 +959,7 @@ export class HistoryPanel {
     return JSON.stringify([p.diff.map((d) => `${d.change}:${d.kiid}`).sort(), p.conflicts.map((c) => `${c.taken}:${c.kiid}`).sort()]);
   }
 
-  /** Apply the plan on screen for everyone: one group of this page's (one Ctrl+Z), then DRC. */
+  /** Apply the plan on screen for everyone: one group of this page's (one Ctrl+Z), then the check. */
   async applyPlan() {
     const pv = this.planView;
     let plan = pv?.plan;
@@ -1016,12 +974,12 @@ export class HistoryPanel {
       for (let attempt = 0; attempt < 4; attempt++) {
         await this.deps.session.settled(15_000);
         if (attempt > 0) {
-          // The board moved on: the same change still, or the user looks again
+          // The document moved on: the same change still, or the user looks again
           plan = await this.fetchPlan(req);
           if (HistoryPanel.signature(plan) !== seen) {
             this.busy = false;
             await this.showPlan(plan, this.token);
-            this.deps.status("Nothing was applied — the live board changed. Review the changes again.");
+            this.deps.status(`Nothing was applied — the live ${this.subject.noun} changed. Review the changes again.`);
             return;
           }
         }
@@ -1031,12 +989,12 @@ export class HistoryPanel {
           const title = this.doneTitle(plan);
           await this.backToLive();
           this.deps.status(`${title} for everyone (${plural(r.ops, "item")} changed). Press ${UNDO_KEY} to undo.`);
-          void this.drcAfter(plan, title);
+          void this.checkAfter(plan, title);
           return;
         }
         if (!r.stale) throw new Error(r.error);
       }
-      throw new Error("the board kept changing. Try again");
+      throw new Error(`the ${this.subject.noun} kept changing. Try again`);
     } catch (e) {
       this.busy = false;
       this.renderBar();
@@ -1049,24 +1007,25 @@ export class HistoryPanel {
   }
 
   /**
-   * Once the operation's group is sequenced: DRC (the server's job, everyone gets the result), then
+   * Once the operation's group is sequenced: DRC or ERC (the server's job, everyone gets the result), then
    * what it found where the operation made changes, in the panel and ringed on the canvas.
    */
-  private async drcAfter(plan: HistoryPlan, title: string) {
-    const t = `DRC — ${title}`;
-    this.report = { title: t, running: true };
-    this.deps.focusMarkers([]);
+  private async checkAfter(plan: HistoryPlan, title: string) {
+    const { check } = this.subject;
+    const t = `${check} — ${title}`;
+    this.report = { check, title: t, running: true };
+    this.subject.focusMarkers([]);
     this.render();
-    const r = await opDrc(this.deps.session, plan);
+    const r = await this.subject.runCheck(plan);
     if (!this.report || !("running" in this.report) || this.report.title !== t) return;
     if (!r || "error" in r) {
       this.report = null;
       this.render();
-      if (r) this.deps.status(`DRC after the change failed${r.error ? `: ${r.error}` : ""}.`);
+      if (r) this.deps.status(`${check} after the change failed${r.error ? `: ${r.error}` : ""}.`);
       return;
     }
     this.report = { ...r, title: t };
-    this.deps.focusMarkers([...r.dangling, ...r.unconnected, ...r.other]);
+    this.subject.focusMarkers([...r.dangling, ...r.unconnected, ...r.other]);
     this.render();
   }
 
@@ -1133,14 +1092,14 @@ export class HistoryPanel {
           this.deps.status(
             r.ops
               ? `Restored version ${seq} for everyone (${plural(r.ops, "item")} changed). Press ${UNDO_KEY} to undo.`
-              : `The live board already matches version ${seq}.`,
+              : `The live ${this.subject.noun} already matches version ${seq}.`,
           );
-          if (r.ops) void this.drcAfter(plan, this.doneTitle(plan));
+          if (r.ops) void this.checkAfter(plan, this.doneTitle(plan));
           return;
         }
         if (!r.stale) throw new Error(r.error);
       }
-      throw new Error("the board kept changing. Try again");
+      throw new Error(`the ${this.subject.noun} kept changing. Try again`);
     } catch (e) {
       this.busy = false;
       this.barMode = "view";
