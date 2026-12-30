@@ -368,7 +368,13 @@ Pin and gate swaps belong to the router's thread.
 - Its dialog lists the new references as the choices change, in place of KiCad's report. A reference that only the schematic uses isn't given out.
 - **Append Board** takes one of the person's other boards or a file (converted first if another tool made it), and follows the pointer like a paste. Layers it needs are added in the same undo step. Nets with the same name join, automatic ones stay apart. References stay, and the dialog names the ones both boards use.
 - **Settings from another board** shows how much of each group differs before anything changes, where KiCad only fills the pages of Board Setup. It is one undo step for the board and the schematic. Layers, stackup, and finish go together, and what a missing layer would delete is said first. A board without its project file or rules file only turns those groups off.
-- Zone tools, thieving, and placement rule areas were already there. Repeat Layout has KiCad patch 0162 to build on.
+- Zone tools, thieving, and placement rule areas were already there.
+- **Repeat Layout's dialog sits beside the board and dims nothing** (`look-around.ts`): the board shows the copies as a preview, on this page only, and can be moved and zoomed meanwhile. Collaborators get one edit at the end. Circuits go by their sheets' names.
+- Edit Teardrops was there but for the highlighted net, which it now starts with.
+- **VRML and IDF are KiCad's own exporters**, only in the module with OpenCASCADE that Export 3D loads. IDF's two files come in one zip. VRML's choice of parts works by hiding the other models on the worker's copy.
+- GLU's tessellator, which VRML needs, is built from Mesa's sources (`build_glu` in `scripts/wasm/deps.sh`) and replaces the stub.
+- **A block stands where a part's 3D model is missing**, on by default and left out of saved images. KiCad shows nothing there. Bounding boxes are KiCad's, off by default.
+- Overlapping courtyards always show during a move, as in KiCad.
 
 ### Steps in 9c4
 
@@ -379,13 +385,18 @@ Pin and gate swaps belong to the router's thread.
 - [x] b2: append a board: core (`BoardAppendPreview`, `EditAppendDrag`), dialog, guide, a core test (`board-append-smoke`), a browser test (`board-append`), gate steps
 - [x] b3: settings from another board: core (`BoardProjectPiecesSet`), dialog, guide, a core test (in `saved-views-smoke`), a browser test (`import-settings`), a gate step
 - [x] b2, b3: Gemini review of both dialogs
-- [ ] c: Repeat Layout
-- [ ] d: Edit Teardrops' remaining options
-- [ ] e: VRML and IDF export, bounding boxes, missing model markers, courtyard conflicts during moves
+- [x] c: Repeat Layout (KiCad patches 0185, 0186, 0190): core, dialog, guide, a core test (`repeat-layout-smoke`), a browser test (`repeat-layout`), gate steps
+- [x] d: Edit Teardrops starts with the highlighted net
+- [x] e: VRML and IDF export (KiCad patches 0187 to 0189, 0191; `export-3d-smoke`, `view3d` D15), bounding boxes and missing model blocks (`view3d` D18), courtyard conflicts during moves (`board-moves` V11, `board-moves-smoke`)
+- [ ] c, e: Gemini review
 - [ ] The gate (with 9c1's), merge
 
 ## Findings
 
+- **Undoing Group with the group selected left its members marked as selected**, hidden and impossible to select. It is on the site today; fixed on this branch (`SelectionReleaseGroup` when an edit removes a group).
+- **Looking up an id that isn't on the board scans all of it**, so an edit that adds many items took their number times the board's size: on a large board, Repeat Layout took 5.9 s and applying it on another copy 14.6 s. With `ITEM_LOOKUP_SCOPE` (KiCad patch 0186) it is about 1 s and 0.3 s. Every large edit and undo gains.
+- KiCad's own bugs found in 9c4, fixed by patches and listed in `docs/upstream/README.md`: the IDF export's user origin in the wrong unit (0188), Update Linked Layouts losing the link (0190), IDF files' month one too low (0191).
+- The gate's `library-tables` and `project-sync` failures were the checks' own: a design block may be older than the project, and Update PCB has had eight switches since M12 e.
 - The first whole-branch gate (`all1`, on `b0899f3a`, so M12 e/f, M13, M14, M17, M16, 9a, and 9b) found gaps in the checks themselves: `convert` compared schematics byte for byte, though KiCad's importers order them by memory address (now `canon-project.py`); its DipTrace sample loses connections in KiCad's importer (`ISSUES.md`); `import-graphics` has the same order question in one DXF; the board setup oracle didn't know the page settings piece; `library-tables` expected design block libraries in the wrong order.
 - **A page applied each of its own board edits a second time when the server sent them back.** An item's state names its board's id, which was random on every copy, so the echo never matched. A small edit cost little; placing a 9,000-item board took over a minute and crashed pages. Every board now has the same fixed id (`nameBoard()` in `harness.cpp`), and the page skips an echo that matches what it has. Schematics never had this.
 - Zones pasted or placed with their fills weren't connected until a refill: their triangles are made now too (`TriangulateFills()`).
@@ -404,7 +415,7 @@ Pin and gate swaps belong to the router's thread.
 - A Zoom to Fit right after a panel came or went fitted the canvas's old size. `BoardView.fit()` now tells the Worker the size first; the board editor has it too.
 - KiCad's reader ignores a chosen drill format when the file's header gives the units, so Drill File Format is offered only for what a file leaves out.
 - `parity.md` says M12 f needs P1; accounts, organizations, and folders are there.
-- `upstream/kicad` in this worktree starts at KiCad's own `master`, not at the patched branch. Patches go on the branch `m12e-web` (0184 is the last patch).
+- `upstream/kicad` in this worktree starts at KiCad's own `master`, not at the patched branch. Patches go on the branch `m12e-web` (0191 is the last patch).
 
 - An edit in a library's editor reaches the project's files about 20 seconds later. `GET /api/projects/<id>/library/files?path=` writes it first, so an update back never takes the old part.
 - **Checks without the build host:** the published core, fonts, and a few libraries, downloaded to `.cache/live`, run any step that doesn't need new core code, headless on this machine: `node app/test/library-loop.mjs --server server/src/main.ts --core .cache/live/core --fonts .cache/live/fonts --symlib .cache/live/symlib --fplib .cache/live/fplib --app app/dist --demos upstream/kicad/demos --out .cache/out/x --only 'U1|U2' --port 8781`, with `PLAYWRIGHT_DIR` set. Two at a time on different ports is fine.
