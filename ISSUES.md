@@ -113,19 +113,6 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Repro:** none known; rerun `scripts/selection-test.sh` and look for S16.
 - **Why it matters:** a red step that goes green on the rerun hides a real regression the same way.
 
-## Core asserts in the browser console
-
-- **What:** opening vme-wren or the ESP-XB2 head in the app logs KiCad asserts as console errors on
-  both renderers: `library_manager.cpp(712): assert "settings" failed in maintainPcmLibraries()` once,
-  then `pcb_group.h(104): ... PCB_GROUP::GetLayer() isn't well-defined. Don't call it.` (28 times in
-  one run of both boards). Loading a project's schematic adds `wx/string.h(1570): assert "!empty()" failed
-  in Last(): wxString: index out of bounds` and `arrstr.cpp(542): assert "nIndex < m_nCount" failed in
-  RemoveAt()` (three each, in the browser and under Node; `scripts/project-test.sh` `logs`).
-- **Repro:** `node app/test/run.mjs ... vme-wren esp-xb2-head` (see `docs/build/m3-results.md`),
-  `consoleErrors` in `results.json`.
-- **Why it matters:** each assert is a code path KiCad says shouldn't run, and the noise hides real
-  errors in the console.
-
 ## The source offer leans on third-party hosts for the code we serve
 
 - **What:** `/source` points at our commit, but that commit names the rest of the corresponding
@@ -137,16 +124,6 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Why it matters:** GPLv3 §6(d) makes us responsible for the source staying available for as
   long as we serve the binary, wherever it is hosted. A third-party repo (PCBJam's fork above
   all) can disappear or force-push without notice.
-
-## A board item's protobuf state differs between two loads of the same board
-
-- **What:** every top-level item's state (`collabStateOf`) ends in a field holding a UUID that is new on
-  every load of the board (the same for all items of one load), so the same item has a different state in
-  two handles of one save (371 of 371 items of the ESP-XB2 head). The s-expression (`fp`) is the same.
-- **Repro:** load one canonical save twice (`loadBoardNamed`) and compare `collabStateOf` of any item.
-- **Why it matters:** anything that compares states across handles sees every item as changed: B1's
-  `restoreOps` sends a modify for every item the journal touched since the target, even unchanged ones, and
-  a footprint's modify replaces it (it moves to the end of KiCad's list). The import (B3a) compares `fp`.
 
 ## Project-sync's two-browser test can fail U4 and U5 on WebGPU
 
@@ -166,17 +143,6 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Repro:** `bash scripts/placement-test.sh` on sentinel; seen once.
 - **Why it matters:** the placement step fails without testing anything on vme-wren, so a red run there says
   nothing about placement.
-
-## A footprint drag in the layout test's B1 sent nothing after F1 placed elsewhere
-
-- **What:** 2026-12-12 (m4-followups, item 10): with Z7 and Z8 added before F1, F1's footprint landed at another spot
-  (it places at the view's centre, which those steps had moved). B1 then clicked a pad of it (the hit test said the
-  footprint was under the pointer; the click selected another item, `22b9329e…`) and dragged 70 px: no edit was made
-  at all, on Alice's copy either. Putting the views back before F1 made B1 pass again.
-- **Repro:** in `app/test/layout.mjs`, zoom Alice's and Bob's views to the right of zone Z (12 mm across) before F1,
-  then `scripts/layout-test.sh`: B1 times out waiting for Bob.
-- **Why it matters:** a drag from a pad that silently does nothing is what a user would see too, if the geometry there
-  is what stops it.
 
 ## The auth schema is behind the API key plugin's options
 

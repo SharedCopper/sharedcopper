@@ -200,9 +200,26 @@ namespace
 
 /// An item's state names its board (the API's "parent"), whose id is made anew for each BOARD: with one id for all, the
 /// state of an item is the same in every copy of a document, and a copy knows its own edit when the server sends it back.
+/// The shapes a custom pad is made of have ids in its state, too, but none in the file: theirs come from the pad's.
 void nameBoard( BOARD& aBoard )
 {
     aBoard.SetUuidDirect( KIID( "5ca1ab1e-0000-4000-8000-000000000001" ) );
+
+    for( FOOTPRINT* footprint : aBoard.Footprints() )
+    {
+        for( PAD* pad : footprint->Pads() )
+        {
+            pad->Padstack().ForEachUniqueLayer(
+                    [&]( PCB_LAYER_ID aLayer )
+                    {
+                        const std::string prefix = pad->m_Uuid.AsStdString() + "/" + std::to_string( aLayer ) + "/";
+                        int               index = 0;
+
+                        for( const std::shared_ptr<PCB_SHAPE>& shape : pad->GetPrimitives( aLayer ) )
+                            shape->SetUuidDirect( KIID::FromName( prefix + std::to_string( index++ ) ) );
+                    } );
+        }
+    }
 }
 
 } // namespace

@@ -22,6 +22,7 @@
 #include <libraries/library_manager.h>
 #include <pcbnew_settings.h>
 #include <pgm_base.h>
+#include <settings/kicad_settings.h>
 #include <settings/settings_manager.h>
 
 
@@ -118,6 +119,9 @@ bool SHAREDCOPPER::StartHeadless( int aArgc, char** aArgv, wxString* aError )
 
     if( !StartHeadlessProgram( g_program, aArgc, aArgv, aError ) )
         return false;
+
+    // The program's own settings: the library manager asks them whether to add the packages' libraries
+    Pgm().GetSettingsManager().RegisterSettings( new KICAD_SETTINGS );
 
     g_kiway = new HEADLESS_KIWAY;
     Pgm().GetSettingsManager().SetKiway( g_kiway );

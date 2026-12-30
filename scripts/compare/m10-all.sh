@@ -230,6 +230,7 @@ step zones-smoke bash "$S/zones/smoke.sh"
 step zone-edits bash "$S/zones/edits.sh"
 step basics-smoke bash "$S/basics/smoke.sh"
 step board-module-smoke bash "$S/board-module/smoke.sh"
+step asserts-smoke bash "$S/asserts/smoke.sh"
 step selection-smoke bash "$S/selection/smoke.sh"
 step placement-smoke bash "$S/placement/smoke.sh"
 # browser suites

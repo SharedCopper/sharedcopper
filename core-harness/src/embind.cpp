@@ -293,7 +293,7 @@ std::map<int, std::string> g_stems;
 
 int init( std::string aConfigJson )
 {
-    static char  arg0[] = "kicad-web-core";
+    static char  arg0[] = "/usr/bin/kicad-web-core";
     static char* argv[] = { arg0, nullptr };
     wxString     err;
 

@@ -1110,7 +1110,7 @@ try {
         const p = api.toClient(x, y);
         if (p.x < st.left + 5 || p.y < st.top + 5 || p.x > st.right - 5 || p.y > st.bottom - 5) continue;
         const h = await api.view.hitTest(p.x - st.left, p.y - st.top);
-        if (h && h.top === k) return p;
+        if (h && h.top === k && h.type !== "Text") return p; // a text of the footprint is dragged on its own
       }
       return null;
     }, placed);
@@ -1491,7 +1491,12 @@ try {
     result.b4.afterPaste = await ev(A, () => document.getElementById("status").textContent);
     result.b4.log = (await ev(A, () => window.sharedcopper.collab.session.log)).slice(-2);
     await waitIn(B, (n) => window.sharedcopper.collab.list("FOOTPRINT").then((l) => l.length === n + 1), n0);
-    const group = await ev(A, () => window.sharedcopper.collab.session.lastOps.map((o) => o.kind));
+    // (a zone the copy lands in is refilled in the same change)
+    const group = await ev(A, async () => {
+      const api = window.sharedcopper.collab;
+      const zones = new Set((await api.list("ZONE")).map((z) => z.kiid));
+      return api.session.lastOps.filter((o) => !zones.has(o.kiid)).map((o) => o.kind);
+    });
     step({ name: "B4 Ctrl+C / Ctrl+V, a click: the copy lands there in one change (KiCad's clipboard format); Bob has it",
       ok: held.following === "move" && held.atBob === n0 && group.filter((k) => k === "add").length === 1 && !group.includes("modify"),
       group, ...(await converged("B4")) });

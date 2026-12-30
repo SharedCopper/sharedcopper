@@ -1,0 +1,76 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Wed, 30 Dec 2026 10:35:10 -0800
+Subject: [PATCH] common: start quietly where no program can be started
+
+PGM_BASE::InitPgm() makes the plugin manager, which reads the plugin schema at once, and looks for a Python with two
+calls of "which". A build for the browser has neither: every start logs that the schema file isn't there and that fork
+failed, twice.
+
+Read the schema when plugins are first loaded, which only happens with the API server on, and don't look for a Python
+in an Emscripten build.
+
+Assisted-by: Claude Code
+---
+ common/api/api_plugin_manager.cpp | 17 ++++++++++-------
+ common/api/python_manager.cpp     |  5 +++++
+ 2 files changed, 15 insertions(+), 7 deletions(-)
+
+diff --git a/common/api/api_plugin_manager.cpp b/common/api/api_plugin_manager.cpp
+index dbc9bc6e0406867e8eba6875e117e7e32a7aee91..133f2f6edf98ade42a04f789919d09d94090041e 100644
+--- a/common/api/api_plugin_manager.cpp
++++ b/common/api/api_plugin_manager.cpp
+@@ -167,13 +167,6 @@ API_PLUGIN_MANAGER::API_PLUGIN_MANAGER( wxEvtHandler* aEvtHandler ) :
+         m_lastPid( 0 ),
+         m_raiseTimer( nullptr )
+ {
+-    // Read and store pcm schema
+-    wxFileName schemaFile( PATHS::GetStockDataPath( true ), wxS( "api.v1.schema.json" ) );
+-    schemaFile.Normalize( FN_NORMALIZE_FLAGS | wxPATH_NORM_ENV_VARS );
+-    schemaFile.AppendDir( wxS( "schemas" ) );
+-
+-    m_schema_validator = std::make_unique<JSON_SCHEMA_VALIDATOR>( schemaFile );
+-
+     Bind( EDA_EVT_PLUGIN_MANAGER_JOB_FINISHED, &API_PLUGIN_MANAGER::processNextJob, this );
+ }
+ 
+@@ -219,6 +212,16 @@ void API_PLUGIN_MANAGER::ReloadPlugins( std::optional<wxString> aDirectoryToScan
+     m_menuBindings.clear();
+     m_readyPlugins.clear();
+ 
++    // Read and store the plugin schema, once there are plugins to load
++    if( !m_schema_validator )
++    {
++        wxFileName schemaFile( PATHS::GetStockDataPath( true ), wxS( "api.v1.schema.json" ) );
++        schemaFile.Normalize( FN_NORMALIZE_FLAGS | wxPATH_NORM_ENV_VARS );
++        schemaFile.AppendDir( wxS( "schemas" ) );
++
++        m_schema_validator = std::make_unique<JSON_SCHEMA_VALIDATOR>( schemaFile );
++    }
++
+     PLUGIN_TRAVERSER loader(
+             [&]( const wxFileName& aFile )
+             {
+diff --git a/common/api/python_manager.cpp b/common/api/python_manager.cpp
+index 8e3409191e0a267070d5835f485c6f7503ef0ada..da68e19c56de779e603d021589a2a45fc7f31f3e 100644
+--- a/common/api/python_manager.cpp
++++ b/common/api/python_manager.cpp
+@@ -269,6 +269,10 @@ long PYTHON_MANAGER::ExecuteSync( const std::vector<wxString>& aArgs,
+ 
+ wxString PYTHON_MANAGER::FindPythonInterpreter()
+ {
++#ifdef __EMSCRIPTEN__
++    // A web page can't start a program, so there is none to look for
++    return wxEmptyString;
++#else
+     // First, attempt to use a Python we distribute with KiCad
+ #if defined( __WINDOWS__ )
+     wxFileName pythonExe = FindKicadFile( "pythonw.exe" );
+@@ -312,6 +316,7 @@ wxString PYTHON_MANAGER::FindPythonInterpreter()
+ #endif
+ 
+     return wxEmptyString;
++#endif
+ }
+ 
+ 

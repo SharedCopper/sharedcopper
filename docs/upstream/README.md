@@ -337,6 +337,9 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
   names; and `SetImportPlacement( false )`, routes only: a router's rounded placement no longer
   nudges every footprint).
 - **0195** A browser build has no OpenGL canvas, so `OPENGL_GAL` and its loader aren't linked (half a megabyte).
+- **0200** Every start of a browser build logs three errors: `InitPgm()` reads the plugin schema, which only plugins
+  need, and runs `which` twice to find a Python. The schema is read when plugins are loaded, and Emscripten looks for
+  no Python.
 
 ## 4. Applies only to SharedCopper
 

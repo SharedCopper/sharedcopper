@@ -73,6 +73,12 @@ const text = new TextDecoder().decode(core.saveBoard(S));
 const fpUuids = [...text.matchAll(/\n\t\(footprint "[^"]*"\n(?:\t\t\(.*\n)*?\t\t\(uuid "([0-9a-f-]+)"\)/g)].map((m) => m[1]);
 const trackUuids = [...text.matchAll(/\n\t\(segment\n(?:\t\t\(.*\n)*?\t\t\(uuid "([0-9a-f-]+)"\)/g)].map((m) => m[1]);
 check("found footprints and tracks", fpUuids.length > 2 && trackUuids.length > 2, { fps: fpUuids.length, tracks: trackUuids.length });
+{
+  // One item's state is the same bytes in every load of the board, so states can be compared between copies
+  const kiids = J(core.listItems(S, "", 0)).map((i) => i.kiid).filter((k) => k && core.collabStateOf(S, k) !== "null");
+  const other = kiids.filter((k) => core.collabStateOf(S, k) !== core.collabStateOf(A, k));
+  check("every item's state is the same in two loads", kiids.length > 2 && !other.length, { items: kiids.length, differ: other.length, first: other[0] });
+}
 const [F1, F2] = fpUuids;
 const [T1] = trackUuids;
 

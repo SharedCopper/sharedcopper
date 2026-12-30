@@ -59,7 +59,7 @@ void setEnv( std::string aName, std::string aValue )
 
 int init()
 {
-    static char  arg0[] = "kicad-web-gerber";
+    static char  arg0[] = "/usr/bin/kicad-web-gerber";
     static char* argv[] = { arg0, nullptr };
     wxString     err;
 
