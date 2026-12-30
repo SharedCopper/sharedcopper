@@ -127,6 +127,8 @@ try {
     const turned = await until(async () => (await mode(alice)) === "sch", 8000);
     await goTo(bob, 100e6, 80e6, 60000, "sch");
     const sheet = await caughtUp(alice, bob, "sch");
+    // (While her view is still on its way to where he was)
+    await goTo(bob, 60e6, 60e6, 30000, "sch");
     await ev(bob, (path) => window.sharedcopper.project.showSheet(path), sheets[1]);
     const entered = await until(async () => (await seen(alice, "sch")).sheet === sheets[1], 8000);
     await goTo(bob, 120e6, 90e6, 50000, "sch");

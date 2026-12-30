@@ -104,7 +104,7 @@ export class Follow {
   /** The name of the person followed. */
   private name = "";
   /** Where each canvas is going, and those on their way. */
-  private readonly targets = new Map<FollowPlace, Viewport>();
+  private readonly targets = new Map<FollowPlace, { vp: Viewport; sheet?: string; drawing?: string }>();
   private readonly moving = new Set<FollowPlace>();
   /** What each canvas was last set to, with its size then: a view that is elsewhere was moved by this user. */
   private readonly left = new Map<FollowPlace, { vp: Viewport; w: number; h: number; sheet?: string }>();
@@ -269,23 +269,28 @@ export class Follow {
   private async move(place: FollowPlace, seen: NonNullable<Person["seen"][FollowPlace["id"]]>) {
     const { clientWidth: w, clientHeight: h } = place.host;
     if (!w || !h) return;
-    this.targets.set(place, viewportFor(seen.view, w, h));
+    this.targets.set(place, { vp: viewportFor(seen.view, w, h), sheet: seen.sheet, drawing: seen.drawing });
     if (this.moving.has(place)) return;
     this.moving.add(place);
     const arrived = (vp: Viewport) => this.left.set(place, { vp, w, h, sheet: place.sheet?.().sheet });
     try {
-      const here = place.sheet?.();
-      if (seen.sheet && place.showSheet && here && (seen.sheet !== here.sheet || seen.drawing !== here.drawing)) {
-        await place.showSheet(seen.sheet, seen.drawing);
-        // (Another sheet isn't a place to glide from)
-        const to = this.targets.get(place);
-        if (to) await place.setViewport(to);
-      }
       for (let then = performance.now(); ; ) {
-        const to = this.targets.get(place);
+        const target = this.targets.get(place);
+        if (!target || !this.tab_) break;
+        const { vp: to, sheet, drawing } = target;
+        // (They may turn to another sheet while this canvas is on its way. It isn't a place to glide from)
+        const here = place.sheet?.();
+        if (sheet && place.showSheet && here && (sheet !== here.sheet || drawing !== here.drawing)) {
+          await place.showSheet(sheet, drawing);
+          const last = this.targets.get(place);
+          if (!last || (last === target && place.sheet?.().sheet !== sheet)) break;
+          await place.setViewport(last.vp);
+        }
         const from = place.viewport();
-        if (!to || !from || !this.tab_) break;
+        if (!from) break;
         if (same(from, to)) {
+          // (Unless they went on meanwhile)
+          if (this.targets.get(place) !== target) continue;
           arrived(from);
           break;
         }
