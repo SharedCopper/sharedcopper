@@ -126,7 +126,7 @@ export class PluginsView {
     else
       this.offers.replaceChildren(
         title,
-        h("p", { className: "plugins-note", text: "The plugins there that have been tried here and work." }),
+        h("p", { className: "plugins-note", text: "Plugins from KiCad's catalog that have been tested in SharedCopper and work." }),
         h("ul", {}, ...packages.map((p) => this.offer(p))),
       );
   }

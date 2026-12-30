@@ -10,7 +10,7 @@ Choose **Plugins…** in the `⋯` (**More actions**) menu of an editor, or open
 2. Read what the plugin will be able to do.
 3. If you trust where you got it, click **Turn on**.
 
-**In KiCad's catalog** lists the plugins from KiCad's Plugin and Content Manager that have been tried here and work. Click **Install**, and then review and turn it on as above. When the catalog has a newer version, the plugin's row offers it.
+**In KiCad's catalog** lists the plugins from KiCad's Plugin and Content Manager that have been tested in SharedCopper and work. Click **Install** on a plugin, then review what it can do and click **Turn on**, as above. When the catalog has a newer version, an **Update to** button appears in the plugin's row.
 
 A plugin you install stays in this browser, for you alone. **Remove…** takes it out, with everything it keeps.
 
