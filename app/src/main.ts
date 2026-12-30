@@ -39,6 +39,7 @@ import type { BoardStatsPanel } from "./collab/board-stats";
 import type { InspectReportPanel } from "./collab/inspect-report";
 import type { TeardropsDialog } from "./collab/teardrops-dialog";
 import { UpdateFilesDialog } from "./collab/update-files";
+import { AddSchematicDialog, boardAdded, newBoardPane } from "./new-board";
 import { ShareDialog } from "./collab/share-dialog";
 import { icon } from "./icons";
 import type { Me } from "./account-types";
@@ -1108,6 +1109,7 @@ async function startBoard(projectInfo: ProjectInfo | null) {
     const meta = (await boardMeta)!;
     info = meta.project ? await fetchJson<ProjectInfo>(`/api/projects/${encodeURIComponent(meta.project)}`) : null;
     if (!meta.project && meta.projectFile) projectFileDownload = () => void api.downloadProjectFile(docMenuBtn);
+    if (!meta.project && !api.session.readOnly) addSchematicDialog = new AddSchematicDialog(doc, status);
     offerDelete(info ? projectTarget(info) : { kind: "board", id: doc, name: meta.title || meta.name || doc });
   }
   if (!info) {
@@ -1145,11 +1147,13 @@ function failed(err: unknown, what: string) {
 }
 
 // ---- The page's document menu (⋯ in the toolbar): Board Setup…, Page Settings…, Find…, Net Inspector, Edit Track & Via Properties…, Edit Text and Graphics Properties…,
-// Fabrication Outputs…, Export 3D…, and Link MCAD tool… (a live board), Manage Symbol and Footprint Libraries… and Update Files… (a project), Make a Copy… (signed in), Delete board… or Delete project…
+// Fabrication Outputs…, Export 3D…, and Link MCAD tool… (a live board), Manage Symbol and Footprint Libraries… and Update Files… (a project), Add a Schematic… (a board alone), Make a Copy… (signed in), Delete board… or Delete project…
 const docMenuBtn = $<HTMLButtonElement>("doc-menu-btn");
 const docMenu = new PopupMenu(document.body);
 let deleteDialog: DeleteDialog | null = null;
 let updateFilesDialog: UpdateFilesDialog | null = null;
+/** Add a Schematic (a board alone, for whoever can edit it). */
+let addSchematicDialog: AddSchematicDialog | null = null;
 /** Manage Symbol Libraries, Manage Footprint Libraries, and Manage Design Block Libraries (a project's page). */
 let manageLibraries: ((kind: TableKind) => void) | null = null;
 let fabOutputs: FabOutputsDialog | null = null;
@@ -1254,6 +1258,7 @@ function openDocMenu() {
       [
         ...(projectFileDownload ? [{ id: "project-file", label: "Download Project File" }] : []),
         ...(updateFilesDialog ? [{ id: "update-files", label: "Update Files…" }] : []),
+        ...(addSchematicDialog ? [{ id: "add-schematic", label: "Add a Schematic…" }] : []),
         ...(repoInfo && signedInMe?.user ? [{ id: "copy", label: "Make a Copy…" }] : []),
         ...(dialog ? [{ id: "delete", label: `Delete ${dialog.kind}…`, danger: true, icon: "trash" as const }] : []),
       ],
@@ -1293,6 +1298,7 @@ function openDocMenu() {
       else if (id === "browse-symbols") window.open(browserAt("symbols")!, "_blank", "noopener");
       else if (id === "browse-footprints") window.open(browserAt("footprints")!, "_blank", "noopener");
       else if (id === "update-files") updateFilesDialog?.open();
+      else if (id === "add-schematic") addSchematicDialog?.open();
       else dialog?.open();
     },
     onCancel: done,
@@ -1323,12 +1329,20 @@ async function startProject(id: string) {
     user: () => pageUser,
     updatePcb: info.board ? () => void project?.updatePcb.show() : null,
   });
+  const updateFiles = updateFilesDialog;
   if (info.board) {
     params.set("doc", info.board);
     await startBoard(info);
   } else {
     await showProject(info, await resolveName(params), null);
+    // (Whoever can only view the project isn't shown a board it doesn't have)
+    if (!project!.session.readOnly) {
+      newBoardPane(stage, info, (files) => updateFiles.open(files));
+      views.offerNewBoard();
+    }
   }
+  // Back with the board Create Board made: the schematic's parts go on it next
+  if (boardAdded() && info.sheets.some((s) => s.symbols)) void project?.updatePcb.show();
   // Back after the reload an import caused: its last step (Update PCB from Schematic)
   const after = UpdateFilesDialog.afterReload();
   if (after !== null) void updateFilesDialog.reopenAfterImport(after);

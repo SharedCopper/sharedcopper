@@ -2,7 +2,7 @@
 
 This page explains how to start an empty KiCad project or one from a template, upload KiCad projects and standalone boards, convert designs
 from other tools and older KiCad versions, download designs back to desktop KiCad, bring in desktop edits with
-**Update Files…**, and delete items to the server trash.
+**Update Files…**, add the board or the schematic a design is missing, and delete items to the server trash.
 
 ## Starting an empty project
 
@@ -248,6 +248,25 @@ preview.
 
 For automated imports or Git-based workflows, see [Git and mirrors](git.md) and the HTTP API documentation in
 [Running SharedCopper as a service](../deploy.md#importing-files-into-a-project-b3a).
+
+## Adding the board or the schematic later
+
+A project uploaded without a board opens with its schematic. To add the board, switch to **Board** in the toolbar:
+
+- **Create Board** adds an empty board with the project's design rules and net classes. If the schematic has parts, [Update
+  PCB from Schematic](sync.md#update-pcb-from-schematic) opens to place them.
+- If you already have the board, drop its `.kicad_pcb` file there. It gets the project's name.
+
+You can also add `<name>.kicad_pcb` with **Update Files…**, in [Project Files](#project-files), or with a [git
+push](git.md).
+
+To add a schematic to a [standalone board](#standalone-boards), open the board and choose **Add a Schematic…** from the
+`⋯` menu. The board becomes a project with an empty schematic, and keeps its address, its history, and its design rules.
+KiCad can't draw a schematic from a board, so you add the symbols yourself. From then on, the project also has a [Git
+repository](git.md).
+
+Either way, everyone who has the design open sees both after an automatic reload. Adding a board or a schematic takes the
+**Editor** or **Owner** role.
 
 ## Project Files
 

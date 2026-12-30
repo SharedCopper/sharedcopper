@@ -209,13 +209,26 @@ export class BoardStore {
       checkpointEvery: this.opts.checkpointEvery,
       checkpointReplayMs: this.opts.checkpointReplayMs,
       seqOf: (doc) => this.seqOf(doc),
-      libraries: async () => ({ libraries: meta.project ? await this.projectFootprints?.(meta.project) : undefined, orgLibraries: await this.orgFootprints?.(id) }),
-      sheets: async () => (meta.project && (await this.projectSheets?.(meta.project))) || {},
+      // (Asked each time: a board uploaded alone may get a schematic, which makes it a project's)
+      libraries: async () => {
+        const { project } = this.meta(id);
+        return { libraries: project ? await this.projectFootprints?.(project) : undefined, orgLibraries: await this.orgFootprints?.(id) };
+      },
+      sheets: async () => {
+        const { project } = this.meta(id);
+        return (project && (await this.projectSheets?.(project))) || {};
+      },
       log,
     });
     const from = session.startedFrom ? `save at seq ${session.startedFrom}` : "base";
     this.log(`board ${id} (${meta.name}) opened at seq ${session.seq} from ${from} + journal in ${(performance.now() - t0).toFixed(0)} ms`);
     return session;
+  }
+
+  /** A board uploaded without a project file gets @a pro. (An open document has it once it's opened again.) */
+  async giveProjectFile(id: string, pro: Uint8Array) {
+    await this.opts.blobs.put(`boards/${id}/upload.kicad_pro`, pro);
+    this.opts.db.setBoardHasPro(id);
   }
 
   /** The board as a deleted item names it. */

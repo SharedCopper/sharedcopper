@@ -12,6 +12,8 @@ export type Beside = "sch" | "3d";
 const STAGES: Record<View, string> = { board: "stage", sch: "sch-stage", "3d": "stage-3d" };
 
 export class Views {
+  /** The project has no board: its place says so, with what adds one (new-board.ts). */
+  boardless = false;
   /** What is asked for: Split on a page too narrow for it shows one of the two. */
   private wanted: ViewMode = "board";
   beside: Beside = "sch";
@@ -52,6 +54,12 @@ export class Views {
     this.apply(false);
   }
 
+  /** Offer the board's place in a project that has no board. */
+  offerNewBoard() {
+    this.boardless = true;
+    this.offer("board");
+  }
+
   has(view: View) {
     return this.offered.has(view);
   }
@@ -59,6 +67,7 @@ export class Views {
   /** What is shown. */
   get mode(): ViewMode {
     const has = (v: View) => this.offered.has(v);
+    if (this.wanted === "split" && this.boardless) return "sch";
     if (this.wanted === "split") {
       const beside = this.partner;
       if (has("board") && beside) return this.narrow.matches ? beside : "split";
@@ -105,7 +114,7 @@ export class Views {
     this.root.hidden = this.offered.size < 2;
     for (const b of this.buttons) {
       const m = b.dataset.mode as ViewMode;
-      b.hidden = m === "split" ? !this.offered.has("board") : !this.offered.has(m);
+      b.hidden = m === "split" ? !this.offered.has("board") || this.boardless : !this.offered.has(m);
       b.setAttribute("aria-checked", String(m === mode));
       b.tabIndex = m === mode ? 0 : -1;
     }
@@ -119,7 +128,7 @@ export class Views {
     }
     document.body.classList.toggle("showing-sch", this.shows("sch"));
     // (A part picked in 3D is a part of the board: its properties are beside both)
-    document.body.classList.toggle("showing-board", this.shows("board") || this.shows("3d"));
+    document.body.classList.toggle("showing-board", (this.shows("board") && !this.boardless) || this.shows("3d"));
     document.body.classList.toggle("showing-3d", this.shows("3d"));
     document.body.classList.toggle("only-3d", mode === "3d");
     for (const fn of this.listeners) fn(byUser);

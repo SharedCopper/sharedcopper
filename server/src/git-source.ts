@@ -11,7 +11,7 @@ import type { KiCadCore } from "./core.ts";
 import type { DocHost, DocLease } from "./doc-host.ts";
 import { GitError, type GitName, type GitProjectSource, type GitRenders, type PreviousRenders, type PushInput, type PushOutcome } from "./git.ts";
 import { copperLayersOf, MODEL_FILES, modelFileName, RENDER_FILES, RENDER_VERSION, stableSvg, statMm, type BoardSummary, type CoarserModel, type ModelsSummary } from "./git-readme.ts";
-import { sameState, timeline, uploadCommit, type GitImport, type GitState, type GitStep, type GitVersion } from "./git-plan.ts";
+import { addsBoard, sameState, timeline, uploadCommit, type GitImport, type GitState, type GitStep, type GitVersion } from "./git-plan.ts";
 import { ImportError, type ImportResult } from "./import.ts";
 import type { JobRunner, PcbExportOptions } from "./jobs.ts";
 import type { ItemRow } from "./model.ts";
@@ -275,7 +275,7 @@ export class ProjectGitSource implements GitProjectSource {
 
   initial(id: string) {
     return this.withDocs(id, ({ meta, sch, board }) => {
-      const state: GitState = { schematic: 0, board: board ? 0 : null, imports: 0 };
+      const state: GitState = { schematic: 0, board: board && !this.projects.imports(id).some((r) => addsBoard(r.files)) ? 0 : null, imports: 0 };
       const name = sch.names().find((n) => n.seq === 0)?.name ?? board?.names().find((n) => n.seq === 0)?.name;
       return { state, plan: uploadCommit({ state, at: meta.createdAt, by: meta.uploadedBy, title: meta.title || meta.name, name }) };
     });
@@ -291,7 +291,7 @@ export class ProjectGitSource implements GitProjectSource {
         .imports(id)
         .filter((r) => r.n > from.imports && r.n <= to.imports)
         .map((r) => ({ n: r.n, at: r.at, author: r.author, source: r.source, versions: r.versions, seqsBefore: r.seqsBefore, files: r.files.map((f) => ({ path: f.path, action: f.action })) }));
-      return timeline(from, versions(sch, "schematic", from.schematic, to.schematic), versions(board, "board", from.board, to.board), imports);
+      return timeline(from, versions(sch, "schematic", from.schematic, to.schematic), versions(board, "board", from.board ?? 0, to.board), imports);
     });
   }
 
@@ -392,8 +392,7 @@ export class ProjectGitSource implements GitProjectSource {
       const kind = kindOf(path);
       const removed = !push.changed.has(path);
       if (kind === "project" && path !== `${meta.name}.kicad_pro`) problems.push(`${path}: wrong project file; this project uses ${meta.name}.kicad_pro.`);
-      else if (kind === "board" && (path !== `${meta.name}.kicad_pcb` || !meta.board))
-        problems.push(meta.board ? `${path}: wrong PCB file; this project uses ${meta.name}.kicad_pcb.` : `${path}: this project has no PCB, and a push can't add one yet.`);
+      else if (kind === "board" && path !== `${meta.name}.kicad_pcb`) problems.push(`${path}: wrong PCB file; this project uses ${meta.name}.kicad_pcb.`);
       else if (removed && (kind === "project" || kind === "board")) problems.push(`${path}: required project file; can't be deleted.`);
       else if (removed && kind !== "schematic") removedFiles.push(path);
     }
@@ -479,11 +478,14 @@ export class ProjectGitSource implements GitProjectSource {
       ...(result.versions.schematic !== undefined ? [`schematic version ${result.versions.schematic}`] : []),
       ...(result.versions.board !== undefined ? [`PCB version ${result.versions.board}`] : []),
     ];
-    const files = result.files.filter((f) => f.action !== "unchanged").length;
+    const newBoard = addsBoard(result.files);
+    if (newBoard) made.push("a PCB");
+    const files = result.files.filter((f) => f.action !== "unchanged" && f.kind !== "board").length;
     if (files) made.push(`${files} library, settings, or 3D model file${files === 1 ? "" : "s"}`);
     return {
       ok: true,
-      state: this.stateOf(id, d),
+      // (@a d was opened before the project had its board)
+      state: { ...this.stateOf(id, d), ...(newBoard ? { board: 0 } : {}) },
       lines: [`SharedCopper: imported ${sha}: ${listText(made)}.`, ...result.warnings.map((w) => `  warning: ${w}`), ...others],
     };
   }

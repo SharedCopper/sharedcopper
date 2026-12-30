@@ -48,7 +48,7 @@ import { join, posix } from "node:path";
 import { putAddressed, sha256, type BlobStore } from "./blobs.ts";
 import type { KiCadCore } from "./core.ts";
 import type { MetaDb, StoredFile } from "./db.ts";
-import type { DocHost, DocLease } from "./doc-host.ts";
+import { withDoc, type DocHost, type DocLease } from "./doc-host.ts";
 import {
   describePlan,
   diffDocument,
@@ -78,12 +78,20 @@ import {
   writeRecord,
   type LibraryRecord,
 } from "./library-docs.ts";
+import { emptyBoardFile, emptyProjectFiles, projectName } from "./new-project.ts";
 import { mainAuthor, openLibrarySession, planLibrary, type OpenLibrary } from "./library-session.ts";
 import { splitRules, withRules } from "./rules.ts";
 import { decodeSheets, encodeSheets, PROJECT_FILE_KIID, PROJECT_PIECE_KIIDS, SchematicModel, type LibraryModel } from "./model.ts";
 import { DocSession } from "./session.ts";
 import { ID_RE, type BoardStore } from "./store.ts";
 import type { DeletedItem, Trash, TrashEntry } from "./trash.ts";
+
+/** A project's first board, from an import: its file, the .kicad_pro it goes with, and what to tell open pages. */
+interface AddedBoard {
+  pcb: Uint8Array;
+  pro: Uint8Array;
+  change: { import: number; files: string[]; by: string };
+}
 
 /** A project's schematic document id: "sch:<project id>". */
 export const SCH_DOC_PREFIX = "sch:";
@@ -821,7 +829,10 @@ export class ProjectStore {
           current = await this.readFiles(id, forSchematic);
           // (Someone may open another library meanwhile)
         } while (notTaken().length);
-        return this.importNow(id, input, sch.doc, board?.doc ?? null, current, libraries.map((l) => l.open));
+        const added: { board?: AddedBoard } = {};
+        const result = this.importNow(id, input, sch.doc, board?.doc ?? null, current, libraries.map((l) => l.open), added);
+        if (added.board) await this.addBoard(id, sch.doc, added.board, result.author);
+        return result;
       } finally {
         for (const l of libraries) l.lease.release();
         board?.release();
@@ -831,7 +842,8 @@ export class ProjectStore {
   }
 
   /** importFiles() once the files are read (@a current: the schematic's, forSchematic()) and stored. @a libraries: the
-   *  library documents that take their files' changes (none for a library's own write-out). */
+   *  library documents that take their files' changes (none for a library's own write-out). @a added: takes the
+   *  project's first board, if the files have it, for the caller to make a document of (addBoard()). */
   private importNow(
     id: string,
     input: ImportInput,
@@ -839,6 +851,7 @@ export class ProjectStore {
     board: DocSession | null,
     current: Map<string, Uint8Array>,
     libraries: OpenLibrary[],
+    added: { board?: AddedBoard } = {},
   ): ImportResult {
     const meta = this.meta(id);
     const stored = new Map(this.db.projectFiles(id).map((f) => [f.path, f]));
@@ -890,7 +903,6 @@ export class ProjectStore {
         else pro = data;
       } else if (kind === "board") {
         if (p !== `${meta.name}.kicad_pcb`) warnings.push(`skipped ${p}: the project's board is ${meta.name}.kicad_pcb`);
-        else if (!meta.board) warnings.push(`skipped ${p}: this project has no board (an import cannot add one yet)`);
         else pcb = data;
       } else others.set(p, { data, kind });
     }
@@ -930,6 +942,17 @@ export class ProjectStore {
     if (pro && this.isDownloadedPro(sch, board?.pro ?? null, pro)) {
       fileChanges.push({ path: `${meta.name}.kicad_pro`, kind: "project", action: "unchanged", bytes: pro.length });
       pro = null;
+    }
+
+    // ---- The project's first board: checked here, and a document of its own once the rest is in (addBoard)
+    const firstBoard = pcb && !board ? { pcb, pro: pro ?? this.liveProject(meta, sch) } : null;
+    if (firstBoard) {
+      try {
+        DocSession.baseOf(this.core, firstBoard.pcb, firstBoard.pro, meta.name);
+      } catch (e) {
+        throw new ImportError(422, `KiCad couldn't read the imported board${loadError(e, /^loadBoard: /)}`);
+      }
+      fileChanges.push({ path: `${meta.name}.kicad_pcb`, kind: "board", action: "added", bytes: firstBoard.pcb.length });
     }
 
     // ---- The schematic: the live sheets and .kicad_pro with the imported ones in place
@@ -1076,6 +1099,8 @@ export class ProjectStore {
     const recorded: ImportRecord["files"] = [];
     const byPath = new Map<string, StoredFile>(stored);
     for (const f of changedFiles) {
+      // (The project's first board is one of the documents' files, below)
+      if (f.kind === "board") continue;
       const old = stored.get(f.path);
       const previous = old?.sha256;
       if (f.action === "removed") {
@@ -1130,14 +1155,126 @@ export class ProjectStore {
       }
       (sch.model as SchematicModel).setProjectFiles(now);
       const change = { import: n, files: changedFiles.map((f) => f.path), by: author };
-      sch.filesChanged(change);
-      board?.filesChanged(change);
+      // (Open pages reload for a new board: once it's there)
+      if (firstBoard) added.board = { ...firstBoard, change };
+      else {
+        sch.filesChanged(change);
+        board?.filesChanged(change);
+      }
     }
     this.log(
       `project ${id}: import ${n} by ${author}${source ? ` (${source})` : ""}: ` +
         `schematic ${result.versions.schematic ?? "unchanged"}, board ${result.versions.board ?? "unchanged"}, ${changedFiles.length} file(s)`,
     );
     return result;
+  }
+
+  /** The project's .kicad_pro as its schematic @a sch holds it now. */
+  private liveProject(meta: ProjectMeta, sch: DocSession): Uint8Array {
+    const text = decodeSheets(sch.save().data)[`${meta.name}.kicad_pro`];
+    if (text === undefined) throw new Error(`project ${meta.id} has no project file`);
+    return new TextEncoder().encode(text);
+  }
+
+  /** The project's first board (importNow()), as a document with the project's custom rules. Then open pages reload. */
+  private async addBoard(id: string, sch: DocSession, { pcb, pro, change }: AddedBoard, author: string) {
+    const meta = this.meta(id);
+    const rules = await this.rules(id);
+    const board = await this.boards.create({
+      pcb,
+      pro: rules === null ? pro : withRules(this.core, pro, rules),
+      fileName: `${meta.name}.kicad_pcb`,
+      title: meta.title,
+      uploadedBy: author,
+      repo: meta.repo,
+      project: id,
+    });
+    this.db.setProjectBoard(id, board.id);
+    this.log(`project ${id}: board ${board.id} added by ${author}`);
+    sch.filesChanged(change);
+  }
+
+  /** Give a project that has none an empty board. ImportError 409 when it has one. */
+  async newBoard(id: string, author: string): Promise<ImportResult> {
+    const has = () => {
+      if (this.meta(id).board) throw new ImportError(409, "This project already has a board.");
+    };
+    has();
+    const meta = this.meta(id);
+    const pro = await withDoc(this.host, `${SCH_DOC_PREFIX}${id}`, (doc) => this.liveProject(meta, doc));
+    if (!pro) throw new ImportError(404, `no project ${id}`);
+    const files = new Map([[`${meta.name}.kicad_pcb`, emptyBoardFile(this.core, pro, meta.name)]]);
+    // (Someone else's may have come first: never an empty board over theirs)
+    return this.importFiles(id, { files, author, source: "New board", accept: has });
+  }
+
+  /**
+   * Make a project of board @a boardId, uploaded alone: an empty schematic of the board's name beside it, and its
+   * project settings as the project's. The board stays the document it is, with its history. Open pages reload.
+   * ImportError 409 when it has a schematic.
+   */
+  async addSchematic(boardId: string, author: string): Promise<ProjectMeta> {
+    const alone = () => {
+      const b = this.boards.meta(boardId);
+      if (b.project) throw new ImportError(409, "This board already has a schematic.");
+      return b;
+    };
+    const board = alone();
+    const name = projectName(board.name);
+    if (name instanceof Error) throw new ImportError(400, name.message);
+    const now = await withDoc(this.host, boardId, (doc) => ({ pcb: doc.save().data, pro: doc.pro }));
+    if (!now) throw new ImportError(404, `no board ${boardId}`);
+
+    const empty = emptyProjectFiles(this.core, name);
+    const root = `${name}.kicad_sch`;
+    const own = now.pro ? splitRules(this.core, now.pro) : null;
+    const pro = own ? own.pro : empty.get(`${name}.kicad_pro`)!;
+    const contents: [string, FileKind, Uint8Array][] = [
+      [`${name}.kicad_pcb`, "board", now.pcb],
+      [`${name}.kicad_pro`, "project", pro],
+      [root, "schematic", empty.get(root)!],
+    ];
+    if (own?.rules) contents.push([`${name}.kicad_dru`, "settings", new TextEncoder().encode(own.rules)]);
+    const h = this.core.schLoad({ [`${name}.kicad_pro`]: pro, [root]: empty.get(root)! }, root);
+    let sheets: SheetInfo[];
+    try {
+      sheets = JSON.parse(this.core.schSheets(h)) as SheetInfo[];
+    } finally {
+      this.core.schFree(h);
+    }
+
+    const id = randomBytes(8).toString("hex").slice(0, 10);
+    const files: StoredFile[] = [];
+    for (const [path, kind, data] of contents) files.push({ path, bytes: data.length, kind, sha256: await putAddressed(this.blobs, `projects/${id}/blobs`, data) });
+    files.sort((a, b) => a.path.localeCompare(b.path));
+    const meta: ProjectMeta = {
+      id,
+      repo: board.repo,
+      dirPath: "",
+      name,
+      title: board.title,
+      // The project is the board, grown: its history starts where the board's does
+      createdAt: board.createdAt,
+      uploadedBy: board.uploadedBy,
+      root,
+      files: files.map(({ sha256: _, ...f }) => f),
+      skipped: [],
+      sheets,
+      ...fileVersionOf(empty.get(root)!),
+      board: boardId,
+    };
+    alone();
+    if (!own) await this.boards.giveProjectFile(boardId, pro);
+    this.db.transaction(() => {
+      alone();
+      this.db.addProject(meta, files);
+      this.db.setBoardProject(boardId, id);
+    });
+    this.log(`project ${id} made of board ${boardId} by ${author}: ${name}`);
+    this.host.peek(boardId)?.filesChanged({ import: 0, files: [root], by: author });
+    // (An open document has the project file it was opened with)
+    if (!own) this.host.reopen(boardId);
+    return meta;
   }
 
   /**

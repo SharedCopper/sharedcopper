@@ -7,7 +7,7 @@ editing fields and BOMs, managing design variants and setup, searching nets, and
 
 A KiCad project opens at `/<org>/<repo>`. On a project with a board, use the **Board**, **Schematic**, **3D**, and
 **Split** controls in the top toolbar to switch views (Split is available on screens wider than 900 px). A project
-without a board opens the schematic alone. In Split view, keyboard shortcuts go to whichever canvas you last clicked.
+without a board opens the schematic, and **Board** is where you [add one](projects.md#adding-the-board-or-the-schematic-later). In Split view, keyboard shortcuts go to whichever canvas you last clicked.
 
 - **Zoom and pan**: scroll the mouse wheel to zoom around the pointer, middle- or right-drag to pan, and press `Home`
   (or click **Zoom to fit**) to fit the sheet.

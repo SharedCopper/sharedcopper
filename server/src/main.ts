@@ -114,7 +114,8 @@
 // (repo-urls.ts); the lists and each document's info give theirs (url; a project's board alone: boardUrl).
 // GET /api/boards; POST /api/boards (multipart: pcb, pro?, dru? (custom rules, kept with the board), title?, by?, org); GET /api/boards/<id> (info); GET /api/boards/<id>/compat?target=10.0;
 // GET /api/boards/<id>/download?format=kicad10|native[&force=1][&seq=N];
-// DELETE /api/boards/<id> (409 for a project's board: delete the project).
+// DELETE /api/boards/<id> (409 for a project's board: delete the project);
+// POST /api/boards/<id>/schematic (an empty schematic for a board alone: 201, the project it is now; 409 if it has one).
 // GET /api/boards/<id>/export/<command>?<options> (M11 g: `kicad-cli pcb export <command>` on the board at the current
 // seq: gerbers, drill, pos, ipc2581, odb, ipcd356, gencad, hyperlynx, svg, dxf, pdf, ps, png, stats, stackup, bom;
 // kicad-cli's options by their long names, a switch as name=true, a repeated option repeated, define-var=NAME=value;
@@ -136,6 +137,7 @@
 // list of each file's path in a dropped folder); title?, by?, org; or JSON {name, title?, org?, folder?, template?}: a
 // new project, empty (new-project.ts) or from one of KiCad's templates (templates.ts)); GET /api/projects/<id> (info);
 // GET /api/projects/<id>/files (what the repository has now); GET /api/projects/<id>/files/<path> (a file as uploaded or last imported);
+// POST /api/projects/<id>/board (an empty board for a project without one: 201 {board, import}; 409 if it has one);
 // POST /api/projects/<id>/files (B3a: import changed files; multipart: zip, or files (+ paths); base, source,
 // author, force, dryRun, remove; see docs/deploy.md); GET /api/projects/<id>/imports (the import log);
 // GET /api/projects/<id>/imports/blobs/<sha256> (a file version an import recorded);
@@ -1238,7 +1240,7 @@ async function boardsApi(req: IncomingMessage, res: ServerResponse, parts: strin
     return mcadApi(mcad, json, req, res, id, parts.slice(4), query, null, feedbackHttp && ((peer, rq, rs) => peerReport(feedbackHttp!, peer, rq, rs)));
   const deleting = req.method === "DELETE" && parts[3] !== "history" && parts[3] !== "mcad";
   const mutating = req.method !== "GET" && req.method !== "HEAD";
-  const need: Level = deleting ? "admin" : parts[3] === "mcad" && mutating ? "write" : "read";
+  const need: Level = deleting ? "admin" : (parts[3] === "mcad" || parts[3] === "schematic") && mutating ? "write" : "read";
   const { viewer, repo } = await allowed(req, fileDocs.has(id) ? null : (store?.has(id) ? store.meta(id).repo : null), need, "board");
   if (parts[3] === "mcad") {
     // Outside withDoc: an exchange holds the board only while it takes a snapshot or applies a group
@@ -1257,6 +1259,20 @@ async function boardsApi(req: IncomingMessage, res: ServerResponse, parts: strin
       });
     }
     return json(res, 200, deletedBody(store.remove(id)));
+  }
+  if (parts[3] === "schematic" && parts.length === 4) {
+    // An empty schematic for a board alone, which makes it a project
+    if (req.method !== "POST") return json(res, 405, { error: "method not allowed" });
+    if (!projects || !repo || !store?.has(id)) return json(res, 404, { error: "no such board" });
+    await checkRepoStorage(repo.id, 0);
+    try {
+      const meta = await projects.addSchematic(id, viewer?.name ?? "someone");
+      quotas?.storageChanged(repo.id);
+      return json(res, 201, (await projectsWithUrls([meta]))[0]);
+    } catch (e) {
+      if (e instanceof ImportError) return json(res, e.status, e.body);
+      throw e;
+    }
   }
   const write = !repo || (await access!.can(viewer, repo, "write"));
   const found = await withDoc(host, id, (doc) => boardApi(req, res, id, doc, parts, query, { viewer, write }));
@@ -1910,6 +1926,21 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
     } catch (e) {
       if (e instanceof ImportError) return json(res, e.status, e.body);
       if (e instanceof OtherFilesError) return json(res, e.status, { error: e.message });
+      throw e;
+    }
+  }
+
+  if (what === "board" && parts.length === 4) {
+    // An empty board for a project that has none. (One with something on it: import its .kicad_pcb)
+    if (req.method !== "POST") return json(res, 405, { error: "method not allowed" });
+    await checkRepoStorage(db!.projectRepo(id), 0);
+    try {
+      const result = await projects.newBoard(id, viewer?.name ?? "someone");
+      quotas?.storageChanged(meta.repo);
+      mirrors?.soon(id);
+      return json(res, 201, { board: projects.meta(id).board, import: result.import });
+    } catch (e) {
+      if (e instanceof ImportError) return json(res, e.status, e.body);
       throw e;
     }
   }

@@ -725,11 +725,15 @@ Core board and project endpoints (see the feature sections below for exports, au
 - `GET /api/boards/<id>`, `GET /api/boards/<id>/compat?target=10.0`
 - `GET /api/boards/<id>/download?format=kicad10|native[&force=1][&seq=N]`
 - `GET /api/boards/<id>/project-file?format=kicad10|native|held[&force=1][&seq=N]` (the `.kicad_pro`)
+- `POST /api/boards/<id>/schematic` (an empty schematic for a board uploaded alone, which makes it a project: `201` with
+  the project; `409` if it has one)
 - `GET /api/projects`, `POST /api/projects` (multipart: `zip`, or `files` with `paths`, a JSON list of each file's path
   in the folder; `title`, and `by`)
 - `GET /api/projects/<id>`, `GET /api/projects/<id>/files/<path>` (as uploaded)
 - `GET /api/projects/<id>/files` (every file of the repository as it is now: `{files: [{path, kind, bytes, special?}]}`,
   `kind` being `project`, `schematic`, `board`, `library`, `settings`, `model`, or `other` for a file that isn't KiCad's)
+- `POST /api/projects/<id>/board` (an empty board for a project without one: `201` with `{board, import}`; `409` if it has
+  one. To add one with something on it, import its `<name>.kicad_pcb`)
 - `GET /api/projects/<id>/schematic[?seq=N]` (the schematic document's sheet files now, or rebuilt at an earlier seq:
   `{seq, files}`)
 - `GET /api/projects/<id>/download?format=kicad10|native[&force=1][&path=<file>]` (a zip; with `path`, one sheet or the

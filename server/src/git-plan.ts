@@ -82,6 +82,9 @@ export function gitName(name: string | null | undefined) {
 
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
 
+/** Did an import with these files give the project its board? (It starts at 0 there: no version of it is the import's.) */
+export const addsBoard = (files: { path: string; action: string }[]) => files.some((f) => f.action === "added" && /\.kicad_pcb$/i.test(f.path));
+
 /**
  * The steps from @a from on: each version of the schematic (@a sch) and the board (@a board), oldest
  * first, merged by time, with each import (@a imports, oldest first, those after @a from) as one step
@@ -106,7 +109,7 @@ export function timeline(from: GitState, sch: GitVersion[], board: GitVersion[],
         else b++;
       }
       state.schematic = imp.versions.schematic ?? state.schematic;
-      state.board = imp.versions.board ?? state.board;
+      state.board = imp.versions.board ?? state.board ?? (addsBoard(imp.files) ? 0 : null);
       state.imports = imp.n;
       steps.push({ kind: "import", at: imp.at, state: { ...state }, import: imp, versions });
       k++;
@@ -114,7 +117,8 @@ export function timeline(from: GitState, sch: GitVersion[], board: GitVersion[],
     }
     // A group after a pending import's seqs waits for it
     const cs = sch[s] && !(imp && sch[s].seq > imp.seqsBefore.schematic) ? sch[s] : null;
-    const cb = board[b] && !(imp && imp.seqsBefore.board !== null && board[b].seq > imp.seqsBefore.board) ? board[b] : null;
+    // (and the board's wait for the import that added it)
+    const cb = state.board !== null && board[b] && !(imp && imp.seqsBefore.board !== null && board[b].seq > imp.seqsBefore.board) ? board[b] : null;
     if (!cs && !cb) throw new Error(`the history does not reach import ${imp?.n}'s versions (schematic ${imp?.seqsBefore.schematic}, PCB ${imp?.seqsBefore.board})`);
     const v = !cb || (cs && cs.at <= cb.at) ? cs! : cb;
     if (v.doc === "schematic") {

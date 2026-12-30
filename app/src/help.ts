@@ -61,6 +61,7 @@ export const HELP = {
   "derived-symbols": "libraries#derived-symbols",
   "convert-formats": "projects#supported-files",
   "update-files": "projects#updating-files-edited-in-desktop-kicad",
+  "add-schematic": "projects#adding-the-board-or-the-schematic-later",
   annotate: "schematic-editor#annotate-schematic",
   erc: "schematic-editor#electrical-rules-checker-erc-and-exclusions",
   "symbol-fields": "schematic-editor#symbol-fields-table-and-bom-export",

@@ -430,6 +430,9 @@ export async function openProject(opts: {
       toBoardDepth++;
       try {
         await board.select(kiids);
+        // (Beside the board, or on a new empty one: anywhere)
+        const infos = (await Promise.all(kiids.map((k) => board.info(k)))).filter((i): i is ItemInfo => !!i);
+        await focusBoard(infos.map((i) => i.bbox), 1.2, true);
       } finally {
         toBoardDepth--;
       }
@@ -675,7 +678,8 @@ export async function openProject(opts: {
   views.onChange((byUser) => {
     // The schematic's viewer (and with it eeschema's selection filter) exists once it is shown
     if (views.shows("sch")) void filterPanel.refresh();
-    if (byUser) patch({ mode: views.mode, beside: views.beside });
+    // (Not a look at where the board would be)
+    if (byUser && !views.boardless) patch({ mode: views.mode, beside: views.beside });
   });
 
   // Keys for the schematic when it is the active canvas, before the board's own handlers
@@ -764,7 +768,9 @@ export async function openProject(opts: {
     return boardNets ?? new Map<string, number>();
   };
 
-  const focusBoard = async (boxes: [number, number, number, number][]) => {
+  /** Bring @a boxes into view on the board, with @a room times their size around them. @a unlessShown: not when they all
+   *  are already. */
+  const focusBoard = async (boxes: [number, number, number, number][], room = 3, unlessShown = false) => {
     if (!board || !views.shows("board") || !boxes.length) return;
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const [x, y, w, h] of boxes) {
@@ -775,7 +781,14 @@ export async function openProject(opts: {
     }
     const r = $("stage").getBoundingClientRect();
     if (!r.width || !r.height) return;
-    const k = Math.max(Math.max((x1 - x0) / r.width, (y1 - y0) / r.height) * 3, 2000);
+    if (unlessShown) {
+      const a = board.view.worldToCss(x0, y0);
+      const b = board.view.worldToCss(x1, y1);
+      // (Seen flipped, the corners swap sides)
+      const inside = (p: { x: number; y: number } | null) => !!p && p.x >= 0 && p.y >= 0 && p.x <= r.width && p.y <= r.height;
+      if (inside(a) && inside(b)) return;
+    }
+    const k = Math.max(Math.max((x1 - x0) / r.width, (y1 - y0) / r.height) * room, 2000);
     await board.view.setViewport((x0 + x1) / 2 - (r.width / 2) * k, (y0 + y1) / 2 - (r.height / 2) * k, k);
   };
 

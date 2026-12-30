@@ -84,18 +84,20 @@ export function emptyProjectFiles(core: KiCadCore, name: string): Map<string, Ui
   }
   if (sch === undefined) throw new Error(`the core's save of a new schematic has no ${root}`);
 
-  const pcbStub = utf8.encode(`(kicad_pcb (version ${STUB_PCB_VERSION}) (generator "pcbnew") (generator_version "10.0")\n)\n`);
-  const b = core.loadBoardNamed(pcbStub, pro, name);
-  let pcb: Uint8Array;
-  try {
-    pcb = core.saveBoard(b);
-  } finally {
-    core.freeBoard(b);
-  }
-
   return new Map([
     [`${name}.kicad_pro`, pro],
     [root, utf8.encode(sch)],
-    [`${name}.kicad_pcb`, pcb],
+    [`${name}.kicad_pcb`, emptyBoardFile(core, pro, name)],
   ]);
+}
+
+/** The .kicad_pcb of an empty board, for the project whose .kicad_pro is @a pro. */
+export function emptyBoardFile(core: KiCadCore, pro: Uint8Array, name: string): Uint8Array {
+  const stub = new TextEncoder().encode(`(kicad_pcb (version ${STUB_PCB_VERSION}) (generator "pcbnew") (generator_version "10.0")\n)\n`);
+  const b = core.loadBoardNamed(stub, pro, name);
+  try {
+    return core.saveBoard(b);
+  } finally {
+    core.freeBoard(b);
+  }
 }

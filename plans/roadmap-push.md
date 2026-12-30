@@ -410,7 +410,7 @@ Pin and gate swaps belong to the router's thread.
 - [x] a: git side: list, add, delete, and copy the repository's other files (`FileGitBridge`), checks in `git-overlay-test`
 - [x] b: Make a Copy: server (`copy-project.ts`, `copyApi`), New repository (`/new?copy=`), menu, guide, checks in `project` (P22), `access-test`, and `git-overlay-test`
 - [x] c: Project Files: server, page (`pages/files.ts`, `pages/file-list.ts`), guide, tests (`project-files`, unit `file-list`). A project file exactly as downloaded no longer counts as a change of settings, in Update Files too
-- [ ] d: add a board or a schematic: server, page, guide, tests
+- [x] d: add a board or a schematic: server (`newBoard`, `addSchematic`; an import or a push may add the board), page (`new-board.ts`), guide, tests (`other-half`)
 - [ ] Gemini review
 - [ ] The gate, merge
 

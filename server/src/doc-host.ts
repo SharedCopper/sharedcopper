@@ -46,6 +46,8 @@ export interface DocHost {
   flush(id: string): void;
   /** The document was deleted: its clients are told @a what and it is closed. */
   drop(id: string, what: DeletedItem): void;
+  /** What the document opens with changed: it's closed, and its clients open it again as they reconnect. */
+  reopen(id: string): void;
   /**
    * Access may have changed for the connections @a match picks (by document and who): each is checked again
    * (DocGate.recheck) and made watch-only, allowed to edit again, or closed. Resolves once every check is done.
@@ -323,6 +325,15 @@ export class LocalDocHost implements DocHost {
     if (!e) return;
     this.docs.delete(id);
     e.doc.deleted(what);
+    for (const f of this.closeListeners) f(id);
+  }
+
+  reopen(id: string) {
+    const e = this.docs.get(id);
+    if (!e) return;
+    this.flush(id);
+    this.docs.delete(id);
+    e.doc.close();
     for (const f of this.closeListeners) f(id);
   }
 

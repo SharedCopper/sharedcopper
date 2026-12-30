@@ -14,8 +14,8 @@ git pull
 git push
 ```
 
-Git repositories are currently available for projects only; a standalone board uploaded without a project does not
-have a Git repository yet. If a repository is renamed or transferred, its old `.git` URL redirects automatically and
+Git repositories are currently available for projects only; a standalone board has one once you [add a
+schematic](projects.md#adding-the-board-or-the-schematic-later). If a repository is renamed or transferred, its old `.git` URL redirects automatically and
 Git follows the redirect.
 
 ### Authentication

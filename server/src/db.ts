@@ -183,6 +183,15 @@ export class MetaDb {
     return this.d.select().from(t.boards).where(isNull(t.boards.trash)).orderBy(desc(t.boards.createdAt)).all().map((r) => this.boardMeta(r));
   }
 
+  /** Board @a id, uploaded alone, is project @a project's now. */
+  setBoardProject(id: string, project: string) {
+    this.d.update(t.boards).set({ project }).where(eq(t.boards.id, id)).run();
+  }
+
+  setBoardHasPro(id: string) {
+    this.d.update(t.boards).set({ hasPro: true }).where(eq(t.boards.id, id)).run();
+  }
+
   boardCount() {
     return this.count(t.boards, isNull(t.boards.trash));
   }
@@ -315,6 +324,11 @@ export class MetaDb {
         .insert(t.projectFiles)
         .values(files.map((f, ord) => ({ projectId: id, path: f.path, ord, kind: f.kind, bytes: f.bytes, sha256: f.sha256 })))
         .run();
+  }
+
+  /** Project @a id has board @a board now. */
+  setProjectBoard(id: string, board: string) {
+    this.d.update(t.projects).set({ board }).where(eq(t.projects.id, id)).run();
   }
 
   setSheets(id: string, sheets: SheetInfo[]) {

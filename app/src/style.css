@@ -573,7 +573,8 @@ body.collab.project:not(.showing-board) .layout {
   grid-template-columns: 1fr 236px;
 }
 
-body.collab .viewer-only {
+body.collab .viewer-only,
+body.project .viewer-only {
   display: none;
 }
 
@@ -1556,6 +1557,34 @@ body:not(.collab) .inspector {
   max-width: 48ch;
 }
 
+/* Where the board would be, in a project without one (new-board.ts): nothing beside it, as no panel is about it */
+body.project:not(.showing-board):not(.showing-sch) .layout {
+  grid-template-columns: 1fr;
+}
+
+body.project:not(.showing-board):not(.showing-sch) .right-dock {
+  display: none;
+}
+
+.no-board {
+  align-content: center;
+  justify-items: center;
+  gap: 12px;
+}
+
+.no-board .dlg-error:empty {
+  display: none;
+}
+
+.no-board .dlg-note {
+  color: inherit;
+}
+
+.no-board.over {
+  outline: 3px dashed var(--accent);
+  outline-offset: -6px;
+}
+
 .stage.dragover {
   outline: 3px dashed var(--accent);
   outline-offset: -6px;
@@ -1997,7 +2026,7 @@ body.project:not(.showing-board) #selection-panel {
 body:not(.showing-3d) #view3d-panel,
 body:not(.only-3d) .hints-3d,
 body.only-3d #tool-hints,
-body.showing-sch:not(.showing-board) #tool-hints,
+body.project:not(.showing-board) #tool-hints,
 body:not(.showing-sch) .hints-sch,
 body.showing-board .hints-sch,
 body.only-3d .collab-tools > :not(.icon-actions),

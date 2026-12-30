@@ -42,11 +42,16 @@ interface Outcome {
   libraries: boolean;
   /** A board file was among the files. */
   board: boolean;
+  /** The project had no board before. */
+  newBoard: boolean;
   reloaded: boolean;
 }
 
+const addsBoard = (files: { kind: string; action: string }[]) => files.some((f) => f.kind === "board" && f.action === "added");
+
 export class UpdateFilesDialog {
   private readonly shell: DialogShell;
+  private readonly intro: HTMLParagraphElement;
   private readonly drop: HTMLDivElement;
   private readonly dropText: HTMLSpanElement;
   private readonly filesInput: HTMLInputElement;
@@ -64,7 +69,7 @@ export class UpdateFilesDialog {
     this.shell = new DialogShell("update-files-dialog", "Update Files", "Check Files", () => this.submit(), "update-files");
     this.shell.dialog.classList.add("update-files-dialog");
 
-    const intro = document.createElement("p");
+    const intro = (this.intro = document.createElement("p"));
     intro.className = "dlg-note";
     intro.textContent =
       "Bring in files you changed in desktop KiCad: schematic sheets, the PCB, libraries, 3D models, or the project file. " +
@@ -124,9 +129,11 @@ export class UpdateFilesDialog {
     return m ? Number(m[1] || 0) : null;
   }
 
-  open() {
+  /** @a files: chosen already (dropped on the page). */
+  open(files: Chosen[] = []) {
     this.reset();
     this.shell.open();
+    if (files.length) this.choose(files);
   }
 
   /** Back after the reload import @a n caused: what it made, and the next step. */
@@ -150,6 +157,7 @@ export class UpdateFilesDialog {
       versions: record?.versions ?? {},
       libraries: record ? record.files.some((f) => f.kind !== "schematic" && f.kind !== "board" && f.kind !== "project") : true,
       board: !!record?.files.some((f) => f.kind === "board"),
+      newBoard: !!record && addsBoard(record.files),
       reloaded: true,
     });
   }
@@ -158,7 +166,7 @@ export class UpdateFilesDialog {
     this.chosen = [];
     this.plan = null;
     this.step = "pick";
-    this.drop.hidden = false;
+    this.drop.hidden = this.shell.cancel.hidden = this.intro.hidden = false;
     this.dropText.textContent = "Drop KiCad files or your project folder here";
     this.preview.replaceChildren();
     this.next.hidden = true;
@@ -265,6 +273,7 @@ export class UpdateFilesDialog {
         versions: r.versions,
         libraries: r.files.some((f) => f.action !== "unchanged"),
         board: this.chose(/\.kicad_pcb$/i),
+        newBoard: addsBoard(r.files),
         reloaded: false,
       });
     } catch (err) {
@@ -287,9 +296,11 @@ export class UpdateFilesDialog {
     this.drop.hidden = true;
     this.shell.ok.disabled = false;
     this.shell.ok.textContent = "Close";
+    // (Nothing left to cancel, or to explain)
+    this.shell.cancel.hidden = this.intro.hidden = true;
     const made = [o.versions.schematic !== undefined ? `schematic version ${o.versions.schematic}` : "", o.versions.board !== undefined ? `PCB version ${o.versions.board}` : ""].filter(Boolean);
-    const what = made.length ? `Files updated: ${made.join(" and ")}.` : o.libraries ? "Files updated: libraries, 3D models, or settings replaced." : "Files updated.";
-    this.preview.replaceChildren(this.note(o.reloaded ? `${what} The page reloaded for the new settings.` : what, "dlg-question"));
+    const what = o.newBoard ? "Files updated: the project has a board now." : made.length ? `Files updated: ${made.join(" and ")}.` : o.libraries ? "Files updated: libraries, 3D models, or settings replaced." : "Files updated.";
+    this.preview.replaceChildren(this.note(o.reloaded && !o.newBoard ? `${what} The page reloaded for the new settings.` : what, "dlg-question"));
     this.next.replaceChildren();
     this.next.hidden = true;
     const schematic = o.versions.schematic !== undefined;
