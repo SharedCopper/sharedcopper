@@ -1977,8 +1977,7 @@ try {
     await toolIs(phone, "padTht");
     const wide = () =>
       ev(phone, () =>
-        [...document.querySelectorAll("#canvas-tools button, .sch-draw-hint button, #draw-hint button, #item-info input, #item-info button")]
-          // (The drawing tools are a row that scrolls: not they)
+        [...document.querySelectorAll(".sch-draw-hint button, #draw-hint button, #item-info input, #item-info button")]
           .filter((e) => e.offsetParent && (e.getBoundingClientRect().right > innerWidth + 1 || e.getBoundingClientRect().left < -1))
           .map((e) => e.ariaLabel || e.textContent || e.id),
       );
@@ -1987,6 +1986,14 @@ try {
     await phone.page.touchscreen.tap(spot.x, spot.y);
     const placed = await until(async () => (await padsOf(phone, "Header")).length === before + 1);
     fit.cut.push(...(await wide()));
+    // The tools over the canvas are one row, which scrolls: its end is within reach
+    const reach = await ev(phone, () => {
+      const bar = document.querySelector(".lib-canvas-bar");
+      bar.scrollLeft = bar.scrollWidth;
+      const { left, right } = [...bar.querySelectorAll("#canvas-tools button")].filter((e) => e.offsetParent).at(-1).getBoundingClientRect();
+      bar.scrollLeft = 0;
+      return left >= 0 && right <= innerWidth + 1;
+    });
     await phone.page.screenshot({ path: join(out, "phone-pad.png") });
     await phone.page.locator('.board-draw-hint button:text-is("Done")').tap();
     const done = await toolIs(phone, "");
@@ -2001,6 +2008,7 @@ try {
       scroll: fit.scroll <= fit.width + 1,
       canvas: fit.canvas[0] >= 300 && fit.canvas[1] >= 200,
       cut: fit.cut.length === 0,
+      reach,
       picked,
       placed,
       done,

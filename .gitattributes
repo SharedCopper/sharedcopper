@@ -8,3 +8,4 @@ server/git-hooks/* text eol=lf
 server/drizzle/** text eol=lf
 # Dockerfiles: a sha256 of their bytes names their images (scripts/lib/common.sh image_tag, scripts/bases.sh)
 docker/**/*.Dockerfile text eol=lf
+python.lock text eol=lf
