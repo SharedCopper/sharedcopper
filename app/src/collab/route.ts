@@ -104,8 +104,6 @@ export class RouteTool implements ToolHandler {
   readonly timings: { kind: string; ms: number }[] = [];
 
   private readonly moves: MoveQueue;
-  private lastPresence = 0;
-  private presenceTimer: ReturnType<typeof setTimeout> | null = null;
   private busy: Promise<unknown> = Promise.resolve();
   /** Router calls queued or running (a start may still be on its way when Escape comes). */
   private inFlight = 0;
@@ -410,7 +408,7 @@ export class RouteTool implements ToolHandler {
       await this.session.endDrag(async (): Promise<EditResult | Record<string, never>> =>
         ops.length ? { ok: true, ops } : {},
       );
-      this.sendPresence(null, true);
+      this.session.presence({ route: null });
       this.update(r);
       // Route Selected: the next anchor
       if (r.state?.routeSelected) return this.runSelected(() => this.call("sharedcopper.router.v1.RouteSelectedNext", {}));
@@ -425,19 +423,6 @@ export class RouteTool implements ToolHandler {
     if (r.state) this.state = r.state;
     if (r.state && this.info) this.info.activeLayer = r.state.layer;
     this.callbacks.onState?.(this.state, r.ok ? r.state?.failure : r.error);
-    if (this.routing) this.sendPresence(routePresence(r.state), false);
-  }
-
-  /** At most every 30 ms, the last state always goes out. */
-  private sendPresence(route: ReturnType<typeof routePresence>, now: boolean) {
-    if (this.presenceTimer) clearTimeout(this.presenceTimer);
-    this.presenceTimer = null;
-    const t = performance.now();
-    if (now || t - this.lastPresence >= 30) {
-      this.lastPresence = t;
-      this.session.presence({ route });
-    } else {
-      this.presenceTimer = setTimeout(() => this.sendPresence(route, true), 30 - (t - this.lastPresence));
-    }
+    if (this.routing) this.session.presence({ route: routePresence(r.state) });
   }
 }

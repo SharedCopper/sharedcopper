@@ -275,7 +275,6 @@ export class SelectMoveTool implements ToolHandler {
   /** follow() waits for the end of its move. */
   private ended: ((how: MoveEnd) => void) | null = null;
   private areaMoves: MoveQueue | null = null;
-  private lastPresence = 0;
   /** The page's panels have the latest selection (setSelection() publishes asynchronously). */
   private published: Promise<void> = Promise.resolve();
   /** Clipboard text (KiCad's format) of the last copy here, if the system clipboard is unavailable. */
@@ -483,9 +482,6 @@ export class SelectMoveTool implements ToolHandler {
 
   /** A move's items at (dx, dy) from where they began, to the other clients. */
   private showDrag(d: MoveDrag, dx: number, dy: number) {
-    const now = performance.now();
-    if (now - this.lastPresence <= 30) return;
-    this.lastPresence = now;
     this.session.presence({ drag: { kiids: d.kiids, bbox: d.box, dx, dy } });
   }
 
@@ -1220,14 +1216,10 @@ export class SelectMoveTool implements ToolHandler {
       if (!(await began)) return;
       const r = await this.core.request("sharedcopper.router.v1.DragMove", p);
       this.routerDragState = r.state ?? null;
-      const now = performance.now();
-      if (now - this.lastPresence > 30) {
-        this.lastPresence = now;
-        const fp = r.state?.footprint;
-        if (fp) box ??= this.boxOf([fp.kiid]);
-        const drag = fp && box ? { kiids: [fp.kiid], bbox: await box, dx: fp.dx, dy: fp.dy } : null;
-        this.session.presence({ route: routePresence(r.state), drag });
-      }
+      const fp = r.state?.footprint;
+      if (fp) box ??= this.boxOf([fp.kiid]);
+      const drag = fp && box ? { kiids: [fp.kiid], bbox: await box, dx: fp.dx, dy: fp.dy } : null;
+      this.session.presence({ route: routePresence(r.state), drag });
     });
     began = this.session
       .beginDrag(async () => {

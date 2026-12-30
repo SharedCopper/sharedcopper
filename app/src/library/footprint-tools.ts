@@ -133,7 +133,7 @@ export interface FootprintToolsDeps {
   painters: ((ctx: CanvasRenderingContext2D) => void)[];
   /** A footprint is shown, and it can be edited. */
   editable(): boolean;
-  presence(state: PresenceState, often?: boolean): void;
+  presence(state: PresenceState): void;
   redraw(): void;
   status(text: string): void;
   onSelection(items: ItemInfo[]): void;
@@ -210,7 +210,7 @@ export class FootprintTools {
       onHold: () => this.toolPointer?.refresh(),
       onGroup: () => this.syncHint(),
       onProperties: () => void this.properties(),
-      onHover: (w) => d.presence({ cursor: { x: Math.round(w.x), y: Math.round(w.y) } }, true),
+      onHover: (w) => d.presence({ cursor: { x: Math.round(w.x), y: Math.round(w.y) } }),
       onContextMenu: (world, css) => void this.openMenu(world, css).catch((e) => status(String(e))),
     });
     this.menu = new PopupMenu(d.canvas);

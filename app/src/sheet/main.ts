@@ -188,19 +188,7 @@ async function open() {
   };
 
   // ---- What others see of this page
-  let told: PresenceState = {};
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const presence = (state: PresenceState, soon = false) => {
-    told = { ...told, ...state };
-    const send = () => {
-      clearTimeout(timer);
-      timer = undefined;
-      session.presence(told);
-      told = {};
-    };
-    if (soon) timer ??= setTimeout(send, 50);
-    else send();
-  };
+  const presence = (state: PresenceState) => session.presence(state);
   const nm = (b: Box) => b.map((v) => Math.round(v * NM)) as Box;
 
   // On a phone, one at a time under the page: the items, the properties, or the history
@@ -248,9 +236,9 @@ async function open() {
     },
     onPointer: (p) => {
       showPointer();
-      presence({ cursor: p && { x: Math.round(p.x * NM), y: Math.round(p.y * NM) } }, true);
+      presence({ cursor: p && { x: Math.round(p.x * NM), y: Math.round(p.y * NM) } });
     },
-    onMoving: (d) => presence({ drag: d && { kiids: d.kiids, bbox: nm(d.box), dx: Math.round(d.dx * NM), dy: Math.round(d.dy * NM) } }, !!d),
+    onMoving: (d) => presence({ drag: d && { kiids: d.kiids, bbox: nm(d.box), dx: Math.round(d.dx * NM), dy: Math.round(d.dy * NM) } }),
     onGrid: (step) => {
       showGrid();
       status(`Grid: ${step} mm`);

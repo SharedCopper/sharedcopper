@@ -204,14 +204,8 @@ export async function openProject(opts: {
    */
   let toBoardDepth = 0;
   let overlay: Overlay | null = null;
-  let lastPresence = 0;
-  /** This user's presence on the schematic, always with the sheet it is on (throttled when @a often). */
-  const presence = (state: PresenceState, often = false) => {
-    const now = performance.now();
-    if (often && now - lastPresence < 30) return;
-    lastPresence = now;
-    session.presence({ ...state, sheet: pane.current?.path });
-  };
+  /** This user's presence on the schematic, always with the sheet it is on. */
+  const presence = (state: PresenceState) => session.presence({ ...state, sheet: pane.current?.path });
 
   // ---- This user's view of the schematic: the sheet shown and its viewport, each sheet's viewport
   // (before the pane: its view reports changes while it attaches, which are not the user's and must
@@ -255,7 +249,7 @@ export async function openProject(opts: {
         void inspector?.select(r.selection);
         groupHint?.sync(r.group ?? null);
       },
-      onPointer: (w) => presence({ cursor: { x: Math.round(w.x), y: Math.round(w.y) } }, true),
+      onPointer: (w) => presence({ cursor: { x: Math.round(w.x), y: Math.round(w.y) } }),
       onMoving: (from, to) => {
         const boxes = pane.tools?.boxes ?? [];
         if (!to || !boxes.length) return presence({ drag: null });
@@ -266,7 +260,7 @@ export async function openProject(opts: {
           x1 = Math.max(x1, x + w);
           y1 = Math.max(y1, y + h);
         }
-        presence({ drag: { kiids: pane.tools?.selection ?? [], bbox: [x0, y0, x1 - x0, y1 - y0], dx: to.x - from.x, dy: to.y - from.y } }, true);
+        presence({ drag: { kiids: pane.tools?.selection ?? [], bbox: [x0, y0, x1 - x0, y1 - y0], dx: to.x - from.x, dy: to.y - from.y } });
       },
       onDrawState: (s) => {
         drawingBar?.sync(s);

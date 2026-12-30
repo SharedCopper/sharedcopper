@@ -127,7 +127,7 @@ async function footprintTools(kind: FootprintKind, { client, editor, view, sessi
     hint: $("draw-hint"),
     painters,
     editable,
-    presence: (state, often) => editor.presence(state, often),
+    presence: (state) => editor.presence(state),
     redraw,
     status,
     onSelection: (items) => {

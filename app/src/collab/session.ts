@@ -79,6 +79,8 @@ export class DocumentDeletedError extends Error {}
 /** Heartbeat period, and how long a ping may go unanswered before the socket counts as dead. */
 const PING_EVERY_MS = 15_000;
 const PING_TIMEOUT_MS = 10_000;
+/** How often the others hear of a moving cursor, a drag, or a shape being drawn, at most. */
+const PRESENCE_MS = 30;
 /** Reconnect backoff: first retry, ceiling. */
 const RETRY_FIRST_MS = 500;
 const RETRY_MAX_MS = 10_000;
@@ -302,6 +304,10 @@ export class CollabSession {
   private pingAt = 0;
   /** This client's presence as last sent, to restore it after a reconnect. */
   private readonly myPresence: PresenceState = {};
+  /** What changed in it and hasn't gone out yet. */
+  private presenceDue: PresenceState | null = null;
+  private presenceSentAt = -Infinity;
+  private presenceTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly core: CoreClient;
   private queue: Promise<unknown> = Promise.resolve();
   private pending: PendingGroup[] = [];
@@ -852,9 +858,25 @@ export class CollabSession {
   // ---------------------------------------------------------------------------------------------
   // Presence, jobs, saves
 
+  /** Tell the others: at most every PRESENCE_MS, and the last state always goes out. The end of something (a drag,
+   *  a shape) goes out at once, so that it doesn't arrive after the edit it became. */
   presence(state: PresenceState) {
+    const ended = (Object.keys(state) as (keyof PresenceState)[]).some((k) => state[k] === null && this.myPresence[k]);
     Object.assign(this.myPresence, state);
-    if (this.connected) this.sendNow({ t: "presence", ...state });
+    Object.assign((this.presenceDue ??= {}), state);
+    const wait = ended ? 0 : this.presenceSentAt + PRESENCE_MS - performance.now();
+    if (wait <= 0) this.sendPresence();
+    else this.presenceTimer ??= setTimeout(() => this.sendPresence(), wait);
+  }
+
+  private sendPresence() {
+    if (this.presenceTimer) clearTimeout(this.presenceTimer);
+    this.presenceTimer = null;
+    const due = this.presenceDue;
+    this.presenceDue = null;
+    if (!due || !this.connected) return;
+    this.presenceSentAt = performance.now();
+    this.sendNow({ t: "presence", ...due });
   }
 
   /** Start a job on the server; false (and nothing sent) while not connected. */

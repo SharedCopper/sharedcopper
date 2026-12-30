@@ -1549,15 +1549,9 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   });
 
   // ---- Presence & Session rendering
-  let lastCursor = 0;
   page.viewHooks.onViewChange = () => overlay.draw();
   page.viewHooks.onFrame = () => overlay.draw();
-  page.viewHooks.onCursor = (p) => {
-    const now = performance.now();
-    if (now - lastCursor < 30) return;
-    lastCursor = now;
-    session.presence({ cursor: p });
-  };
+  page.viewHooks.onCursor = (p) => session.presence({ cursor: p });
 
   let seenSeq = session.serverSeq;
   session.reloadWhenNeeded(page.status, page.deleted);

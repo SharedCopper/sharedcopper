@@ -52,7 +52,6 @@ export class ZoneDrawTool implements ToolHandler {
   similarTo: string | null = null;
   private busy: Promise<unknown> = Promise.resolve();
   private readonly moves: MoveQueue;
-  private lastPresence = 0;
 
   constructor(
     private readonly core: CoreClient,
@@ -208,9 +207,7 @@ export class ZoneDrawTool implements ToolHandler {
   private update(r: ZoneDrawState) {
     if (r.ok || r.drawing !== undefined) this.state = r;
     this.callbacks.onState?.(this.state, r.ok ? r.warning : r.error);
-    const now = performance.now();
-    if (this.drawing && now - this.lastPresence > 30) {
-      this.lastPresence = now;
+    if (this.drawing) {
       this.session.presence({
         polygon: { layerName: "", points: r.points ?? [], leader: [...(r.leader ?? []), ...(r.loop ?? [])] },
       });

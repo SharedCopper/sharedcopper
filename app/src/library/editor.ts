@@ -87,7 +87,6 @@ export class LibraryEditor<Row extends PartRow> {
   private seq = -1;
   private refreshing: Promise<void> | null = null;
   private again = false;
-  private lastPresence = 0;
   /** Where the part shown is in the rows: when it goes, the one that takes its place is shown. */
   private at = 0;
   /** The part this user is deleting: that it's gone is no news to them. */
@@ -485,10 +484,7 @@ export class LibraryEditor<Row extends PartRow> {
 
   // ---- Presence: `sheet` is the part shown
 
-  presence(state: PresenceState, often = false) {
-    const now = performance.now();
-    if (often && now - this.lastPresence < 30) return;
-    this.lastPresence = now;
+  presence(state: PresenceState) {
     this.d.session?.presence({ ...state, sheet: this.current?.kiid ?? "", drawing: this.d.kind.drawing });
   }
 }

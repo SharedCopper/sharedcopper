@@ -23,7 +23,6 @@ export class PointEditor {
   private queue: Promise<unknown> = Promise.resolve();
   private drags: MoveQueue | null = null;
   private held = false;
-  private lastPresence = 0;
 
   constructor(
     private readonly core: CoreClient,
@@ -74,9 +73,7 @@ export class PointEditor {
       });
     });
     const showOthers = (r: PointEditResult) => {
-      const now = performance.now();
-      if (!r.outline?.length || now - this.lastPresence < 30) return;
-      this.lastPresence = now;
+      if (!r.outline?.length) return;
       this.session.presence({ polygon: { layerName: "", points: [...r.outline, r.outline[0]], leader: [] } });
     };
     // The drag's moves go after the press

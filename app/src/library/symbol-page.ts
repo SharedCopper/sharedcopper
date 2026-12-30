@@ -113,7 +113,7 @@ function symbolTools(kind: SymbolKind, { client, editor, view, session, stage, t
       editor.presence({ selection: r.selection, boxes: r.boxes ?? [], drag: null });
       void panel.show(r.selection, r.points?.arcEditMode).catch((e) => status(String(e)));
     },
-    onPointer: (w) => editor.presence({ cursor: { x: Math.round(w.x), y: Math.round(w.y) } }, true),
+    onPointer: (w) => editor.presence({ cursor: { x: Math.round(w.x), y: Math.round(w.y) } }),
     onMoving: (from, to) => {
       const boxes = tools.boxes;
       if (!dragBox && boxes.length) {
@@ -122,7 +122,7 @@ function symbolTools(kind: SymbolKind, { client, editor, view, session, stage, t
         dragBox = { kiids: tools.selection, bbox: [x, y, Math.max(...boxes.map((b) => b[0] + b[2])) - x, Math.max(...boxes.map((b) => b[1] + b[3])) - y] };
       }
       const drag = to && dragBox ? { ...dragBox, dx: Math.round(to.x - from.x), dy: Math.round(to.y - from.y) } : null;
-      editor.presence({ drag, ...(to ? { cursor: { x: Math.round(to.x), y: Math.round(to.y) } } : {}) }, !!to);
+      editor.presence({ drag, ...(to ? { cursor: { x: Math.round(to.x), y: Math.round(to.y) } } : {}) });
       if (!to) dragBox = null;
     },
     pinDialog: askPin,

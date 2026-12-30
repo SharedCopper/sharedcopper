@@ -185,7 +185,6 @@ export class PcbDrawingTool implements ToolHandler {
   private pointer: Point = { x: 0, y: 0 };
   private readonly motions: MoveQueue;
   private queue: Promise<unknown> = Promise.resolve();
-  private lastPresence = 0;
   private dialogOpen = false;
   /** Place Reference Images' file picker is open. */
   private picking = false;
@@ -561,16 +560,12 @@ export class PcbDrawingTool implements ToolHandler {
   private publish(r: PcbDrawResult) {
     if (r.tool !== undefined) this.state = r;
     this.events.onState?.(this.state);
-    const now = performance.now();
     // (Place Vias' via and a pad to add follow the pointer before any click)
     const shape = (r.inProgress || r.preview?.via || r.preview?.pad) && r.preview ? { layerName: r.layerName ?? "", lines: r.preview.lines } : null;
     // A tuning pattern being placed: its tuned path, as a route in progress
     const tuned = r.inProgress && r.tuning?.tracks?.length ? r.tuning : null;
     const route = tuned ? { net: tuned.net ?? "", layerName: r.layerName ?? "", tracks: tuned.tracks!, vias: [] } : null;
-    if ((!shape && !route) || now - this.lastPresence > 30) {
-      this.lastPresence = now;
-      this.session.presence({ shape, route });
-    }
+    this.session.presence({ shape, route });
   }
 
   private serial<T>(fn: () => Promise<T>): Promise<T> {
