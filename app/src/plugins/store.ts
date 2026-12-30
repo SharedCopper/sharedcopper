@@ -3,6 +3,7 @@
 // What the browser keeps of plugins (IndexedDB), each person's apart ("" when nobody is signed in): the packages that they
 // installed, which plugins they turned on, and what plugins keep for them (keep.ts).
 
+import type { CatalogPackage } from "../catalog-types";
 import type { Permission } from "./manifest";
 import type { Bytes } from "./package";
 
@@ -12,7 +13,11 @@ export interface PackageRow {
   id: [string, string];
   manifest: string;
   version: string;
+  /** The package of KiCad's catalog that it came in. */
+  catalog?: CatalogOrigin;
 }
+/** Which package of KiCad's catalog, and what was in it. */
+export type CatalogOrigin = Pick<CatalogPackage, "identifier" | "sha256">;
 export interface FileRow {
   /** The person, the plugin's identifier, and the file's path in the package. */
   id: [string, string, string];

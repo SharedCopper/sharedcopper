@@ -9,7 +9,7 @@ import type { ProjectPlugins } from "../account-types";
 import { readManifest, type Manifest, type Permission } from "./manifest";
 import { versionOf, type Bytes, type Files, type PluginPackage } from "./package";
 import { scriptOf } from "./python";
-import { get, getAll, within, write, type ChoiceRow, type FileRow, type PackageRow } from "./store";
+import { get, getAll, within, write, type CatalogOrigin, type ChoiceRow, type FileRow, type PackageRow } from "./store";
 
 /** A plugin that can run. */
 export interface Installed {
@@ -32,6 +32,8 @@ export interface Listed extends Installed {
   stopped: boolean;
   /** (A project's) The person had turned it on, and then somebody changed it. */
   changed: boolean;
+  /** (One of the person's own) The package of KiCad's catalog that it came in. */
+  catalog?: CatalogOrigin;
 }
 
 /** The open project. */
@@ -129,7 +131,7 @@ export class PluginList {
     });
   }
 
-  private own({ id: [user, key], manifest, version }: PackageRow, chosen: Map<string, ChoiceRow>): Listed[] {
+  private own({ id: [user, key], manifest, version, catalog }: PackageRow, chosen: Map<string, ChoiceRow>): Listed[] {
     const m = readManifest(manifest);
     if (!m.ok) return [];
     const file = async (path: string) => {
@@ -137,7 +139,7 @@ export class PluginList {
       if (!row) throw missing(path);
       return row.data;
     };
-    return [{ key, manifest: m.manifest, version, from: "own", ...this.choice(chosen.get(key), m.manifest, version), script: () => scriptOf(m.manifest, file), file, files: async () => (await getAll("files", within(user, key))).map((r) => r.id[2]) }];
+    return [{ key, manifest: m.manifest, version, from: "own", catalog, ...this.choice(chosen.get(key), m.manifest, version), script: () => scriptOf(m.manifest, file), file, files: async () => (await getAll("files", within(user, key))).map((r) => r.id[2]) }];
   }
 
   private offer(project: string, p: ProjectPlugins["plugins"][number], chosen: Map<string, ChoiceRow>): Listed[] {
@@ -209,8 +211,9 @@ export class PluginList {
     await this.changed();
   }
 
-  /** Keep @a pkg in this browser, in place of the one there is. It stays on when it asks for nothing more. */
-  async install(pkg: PluginPackage): Promise<Listed> {
+  /** Keep @a pkg in this browser, in place of the one there is. It stays on when it asks for nothing more. @a catalog: where
+   *  it's from, when it's from KiCad's catalog. */
+  async install(pkg: PluginPackage, catalog?: CatalogOrigin): Promise<Listed> {
     const { identifier: id } = pkg.manifest;
     const ours = this.all.find((p) => p.from === "ours" && p.key === id);
     if (ours) throw new Error(`Couldn't install: the identifier "${id}" belongs to ${ours.manifest.name}, which comes with SharedCopper`);
@@ -220,7 +223,7 @@ export class PluginList {
     await write(["packages", "files", "choices"], (at) => {
       at("files").delete(within(user, id));
       for (const [path, data] of pkg.files) at("files").put({ id: [user, id, path], data } satisfies FileRow);
-      at("packages").put({ id: [user, id], manifest: utf8(pkg.files.get("plugin.json")!), version: pkg.version } satisfies PackageRow);
+      at("packages").put({ id: [user, id], manifest: utf8(pkg.files.get("plugin.json")!), version: pkg.version, ...(catalog ? { catalog } : {}) } satisfies PackageRow);
       at("choices").put({ id: [user, id], on: stays, version: pkg.version, allowed: stays ? pkg.manifest.permissions : [] } satisfies ChoiceRow);
     });
     await this.changed();

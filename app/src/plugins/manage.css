@@ -22,6 +22,7 @@
 }
 
 .plugins-rows,
+.plugins-catalog:not([hidden]),
 .plugins-rows > section {
   display: grid;
   gap: 8px;
@@ -31,13 +32,13 @@
   gap: 16px;
 }
 
-.plugins-rows h4 {
+.plugins-view h4 {
   font-size: 12px;
   font-weight: 600;
   color: var(--muted);
 }
 
-.plugins-rows section > ul {
+.plugins-view section > ul {
   display: grid;
   gap: 8px;
   padding: 0;
@@ -79,6 +80,15 @@
   gap: 2px;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.plugins-note,
+.plugin-row-text p + p {
+  color: var(--muted);
+}
+
+.plugins-view :is(.plugin-row-text, .plugins-note) a {
+  color: inherit;
 }
 
 .plugin-row-text b {
@@ -176,7 +186,8 @@
   justify-content: flex-end;
 }
 
-.plugins-view :is(.plugin-ask-buttons, .plugins-install-buttons, .confirm-buttons) button {
+.plugins-view :is(.plugin-ask-buttons, .plugins-install-buttons, .confirm-buttons) button,
+.plugins-view .plugin-install {
   min-height: 30px;
   padding: 0 12px;
   border: 1px solid var(--border);

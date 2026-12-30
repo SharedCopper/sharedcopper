@@ -6,6 +6,7 @@ import { spawn } from "node:child_process";
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import { createRequire } from "node:module";
+import { fakeCatalog } from "./fake-catalog.mjs";
 import { WEBGPU_FLAGS } from "./webgpu-flags.mjs";
 import { TEST_ORG, signedIn, testSession, withTestAccount } from "../../server/test/test-org.ts";
 
@@ -47,9 +48,13 @@ async function walk(dir) {
   return files;
 }
 
+/** What is in the server's stand-in for KiCad's catalog (fake-catalog.mjs). */
+export const packages = [];
+const catalog = await fakeCatalog(packages);
+
 // ---- The server, which this test also kills and starts again
 const serverArgs = withTestAccount([
-  serverPath, "--core", opt("core"), "--fonts", opt("fonts"), "--fplib", opt("fplib"), "--symlib", opt("symlib"), "--app", opt("app"), "--port", String(port), "--data", dataDir,
+  serverPath, "--core", opt("core"), "--fonts", opt("fonts"), "--fplib", opt("fplib"), "--symlib", opt("symlib"), "--app", opt("app"), "--port", String(port), "--data", dataDir, "--catalog", catalog.url,
 ]);
 const serverLog = [];
 let server = null;

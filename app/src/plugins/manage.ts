@@ -4,13 +4,16 @@
 // editors and in the account's settings. Turning on one that nobody here has checked asks first, in its row.
 
 import "./manage.css";
+import { formatBytes } from "../bytes";
+import type { CatalogPackage } from "../catalog-types";
 import { readDrop } from "../collab/import-plan";
 import { icon } from "../icons";
 import { askInline, h } from "../pages/ui";
 import { openViewDialog } from "../view-dialog";
 import type { PluginList, Listed } from "./list";
 import type { Permission } from "./manifest";
-import { readPackage, type PluginPackage } from "./package";
+import { readPackage, type Bytes, type PluginPackage } from "./package";
+import type { CatalogOrigin } from "./store";
 
 const hosts = (permissions: Permission[]) => permissions.flatMap((p) => (p.startsWith("net:") ? [p.slice(4)] : []));
 const both = new Intl.ListFormat("en-US", { type: "conjunction" });
@@ -47,6 +50,9 @@ export class PluginsView {
   readonly el = h("div", { className: "plugins-view" });
   private readonly rows = h("div", { className: "plugins-rows" });
   private readonly status = h("p", { className: "plugins-status", role: "status" });
+  /** KiCad's catalog: its plugins that run here, why there are none, or null while they load. "off": this server has none. */
+  private catalog: { packages: CatalogPackage[] } | { wrong: string } | "off" | null = null;
+  private readonly offers = h("section", { className: "plugins-catalog", "aria-labelledby": "plugins-from-catalog" });
   /** The plugin whose row asks. */
   private asks: string | null = null;
   private readonly stop: () => void;
@@ -59,7 +65,7 @@ export class PluginsView {
       input.addEventListener("change", () => {
         const files = [...(input.files ?? [])].map((file) => ({ file, path: file.webkitRelativePath || file.name }));
         input.value = "";
-        if (files.length) void this.install(files);
+        if (files.length) void this.installFiles(files);
       });
       const text = folder ? "Choose folder…" : "Choose zip file…";
       return [h("button", { type: "button", text, onclick: () => input.click() }), input];
@@ -70,7 +76,7 @@ export class PluginsView {
       h("div", {}, h("b", { text: "Install a plugin" }), h("p", { text: "Drop a plugin zip file or folder here, or choose one. It stays in this browser, for you only." })),
       h("div", { className: "plugins-install-buttons" }, ...picker(false), ...picker(true)),
     );
-    this.el.append(this.rows, install, this.status);
+    this.el.append(this.rows, this.offers, install, this.status);
     this.el.addEventListener("dragover", (e) => {
       if (!e.dataTransfer?.types.includes("Files")) return;
       e.preventDefault();
@@ -82,11 +88,89 @@ export class PluginsView {
       e.stopPropagation();
       install.classList.remove("is-over");
       if (e.dataTransfer) void readDrop(e.dataTransfer).then((files) => {
-        if (files.length) void this.install(files.map(({ file, path }) => ({ file, path: path || file.name })));
+        if (files.length) void this.installFiles(files.map(({ file, path }) => ({ file, path: path || file.name })));
       });
     });
     this.stop = list.onChange(() => this.render());
     this.render();
+    void this.loadCatalog();
+  }
+
+  private async loadCatalog() {
+    this.catalog = null;
+    this.render();
+    try {
+      const r = await fetch("/api/catalog/plugins").catch(() => {
+        throw new Error("The server can't be reached.");
+      });
+      const body = (await r.json().catch(() => ({}))) as { packages?: CatalogPackage[]; error?: string };
+      if (r.status === 404) this.catalog = "off";
+      else if (!body.packages) throw new Error(body.error ?? "KiCad's catalog can't be reached. Try again in a few minutes.");
+      else this.catalog = { packages: body.packages };
+    } catch (e) {
+      this.catalog = { wrong: (e as Error).message };
+    }
+    this.render();
+  }
+
+  /** The catalog's plugins that the person doesn't have. */
+  private renderCatalog() {
+    const { catalog } = this;
+    const title = h("h4", { id: "plugins-from-catalog", text: "In KiCad's catalog" });
+    const had = new Set(this.list.all.flatMap((p) => (p.catalog ? [p.catalog.identifier] : [])));
+    const packages = catalog && catalog !== "off" && "packages" in catalog ? catalog.packages.filter((p) => !had.has(p.identifier)) : [];
+    this.offers.hidden = catalog === "off" || (!!catalog && "packages" in catalog && !packages.length);
+    if (!catalog) this.offers.replaceChildren(title, h("p", { className: "plugins-note", text: "Loading…" }));
+    else if (catalog !== "off" && "wrong" in catalog)
+      this.offers.replaceChildren(title, h("p", { className: "plugins-note" }, h("span", { text: `${catalog.wrong} ` }), h("button", { type: "button", className: "plugin-link", text: "Try again", onclick: () => void this.loadCatalog() })));
+    else
+      this.offers.replaceChildren(
+        title,
+        h("p", { className: "plugins-note", text: "The plugins there that have been tried here and work." }),
+        h("ul", {}, ...packages.map((p) => this.offer(p))),
+      );
+  }
+
+  private offer(p: CatalogPackage) {
+    const about = [p.author, p.license, p.version, p.bytes ? formatBytes(p.bytes) : ""].filter(Boolean).join(" · ");
+    const install = h("button", { type: "button", className: "plugin-install", text: "Install", "aria-label": `Install ${p.name}`, "data-control": "install" });
+    install.addEventListener("click", () => void this.fromCatalog(p, install));
+    return h(
+      "li",
+      { className: "plugin-row", "data-package": p.identifier },
+      h(
+        "div",
+        { className: "plugin-row-top" },
+        h("span", { className: "plugin-row-icon", "aria-hidden": "true" }, icon("plugin")),
+        h(
+          "div",
+          { className: "plugin-row-text" },
+          h("b", { text: p.name }),
+          h("p", { text: p.description }),
+          h("p", {}, h("span", { text: about }), p.url ? " · " : null, p.url ? h("a", { href: p.url, target: "_blank", rel: "noopener noreferrer", text: "Homepage" }) : null),
+        ),
+        install,
+      ),
+    );
+  }
+
+  private async fromCatalog(p: CatalogPackage, button: HTMLButtonElement) {
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
+    this.say(`Downloading ${p.name}…`);
+    try {
+      const r = await fetch(`/api/catalog/packages/${encodeURIComponent(p.identifier)}/${p.sha256}`).catch(() => {
+        throw new Error("The server can't be reached. Check your connection and try again.");
+      });
+      if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error ?? `Couldn't download ${p.name}. Try again later.`);
+      const data = new Uint8Array(await r.arrayBuffer());
+      await this.install([{ path: `${p.identifier}.zip`, data }], { identifier: p.identifier, sha256: p.sha256 });
+    } catch (e) {
+      this.say((e as Error).message, true);
+    } finally {
+      button.disabled = false;
+      button.removeAttribute("aria-busy");
+    }
   }
 
   /** The view is gone. */
@@ -110,17 +194,21 @@ export class PluginsView {
     }
   }
 
-  private install(files: { file: File; path: string }[]) {
+  private async installFiles(files: { file: File; path: string }[]) {
+    await this.install(await Promise.all(files.map(async ({ file, path }) => ({ path, data: new Uint8Array(await file.arrayBuffer()) }))));
+  }
+
+  private install(files: { path: string; data: Bytes }[], catalog?: CatalogOrigin) {
     return this.does(async () => {
       let pkg: PluginPackage;
       try {
-        pkg = await readPackage(await Promise.all(files.map(async ({ file, path }) => ({ path, data: new Uint8Array(await file.arrayBuffer()) }))));
+        pkg = await readPackage(files);
       } catch (e) {
         throw new Error(`Couldn't install: ${(e as Error).message}`);
       }
       const { name, identifier } = pkg.manifest;
       const had = this.list.all.find((p) => p.from === "own" && p.key === identifier);
-      const p = await this.list.install(pkg);
+      const p = await this.list.install(pkg, catalog);
       if (p.on) return `${name} updated.`;
       this.ask(p);
       return had?.on ? `${name} updated, and turned off because it asks for more than before. Review that to turn it on again.` : `${name} ${had ? "updated" : "installed"}. Review what it can do to turn it on.`;
@@ -135,9 +223,10 @@ export class PluginsView {
 
   private render() {
     // (A list that was read again and is the same leaves the rows alone: one of them may be asking something)
-    const shows = JSON.stringify([this.asks, this.list.project, this.list.all.map((p) => [p.key, p.from, p.version, p.on, p.stopped, p.changed])]);
+    const shows = JSON.stringify([this.asks, this.list.project, this.list.all.map((p) => [p.key, p.from, p.version, p.on, p.stopped, p.changed, p.catalog?.sha256]), this.catalog]);
     if (shows === this.shown) return;
     this.shown = shows;
+    this.renderCatalog();
     // (The focus stays on the control that it was on)
     const at = document.activeElement as HTMLElement | null;
     const [key, control] = [at?.closest<HTMLElement>(".plugin-row")?.dataset.key, at?.dataset.control];
@@ -233,6 +322,12 @@ export class PluginsView {
           there ? "Update" : "Add",
           async () => (await this.list.offerToProject(p), `${name} ${there ? "updated in" : "added to"} this project.`),
         );
+    }
+    const newer = this.catalog && this.catalog !== "off" && "packages" in this.catalog && this.catalog.packages.find((c) => c.identifier === p.catalog?.identifier && c.sha256 !== p.catalog.sha256);
+    if (newer) {
+      const b = h("button", { type: "button", className: "plugin-link", text: `Update to ${newer.version}`, "data-control": "update" });
+      b.addEventListener("click", () => void this.fromCatalog(newer, b));
+      buttons.push(b);
     }
     if (p.from === "own") button("remove", "Remove…", `Remove ${name} and its saved data from this browser?`, "Remove", async () => (await this.list.remove(p), `${name} removed.`));
     if (p.from === "project" && project?.write)

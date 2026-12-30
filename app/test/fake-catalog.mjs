@@ -8,12 +8,12 @@ import { createServer } from "node:http";
 const sha256 = (data) => createHash("sha256").update(data).digest("hex");
 
 /**
- * Serve @a packages, each {identifier, type: "colortheme" | "library" | "plugin", name, zip: Uint8Array, ...}.
+ * Serve @a packages, each {identifier, type: "colortheme" | "library" | "plugin", name, zip: Uint8Array, ...}, as they are
+ * when they're asked for (a server asks for the list once a day, and when it has started again).
  * @returns {Promise<{url: string, asked: string[], down: boolean, close: () => void}>} `down`: set it, and every request fails
  */
 export async function fakeCatalog(packages) {
   const catalog = { url: "", asked: [], down: false, close: () => server.close() };
-  const zips = new Map(packages.map((p) => [`/${p.identifier}.zip`, p.zip]));
   const server = createServer((req, res) => {
     const path = req.url.split("?")[0];
     catalog.asked.push(path);
@@ -33,7 +33,8 @@ export async function fakeCatalog(packages) {
     });
     if (path === "/repository.json") return res.end(JSON.stringify({ packages: { url: `${origin}/packages.json`, sha256: sha256(list) } }));
     if (path === "/packages.json") return res.end(list);
-    return zips.has(path) ? res.end(zips.get(path)) : res.writeHead(404).end();
+    const zip = packages.find((p) => path === `/${p.identifier}.zip`)?.zip;
+    return zip ? res.end(zip) : res.writeHead(404).end();
   });
   await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
   catalog.url = `http://127.0.0.1:${server.address().port}/repository.json`;

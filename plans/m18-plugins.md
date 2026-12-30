@@ -190,7 +190,7 @@ A `net:` permission names one public host: no wildcard, port, or address. Reques
 - **First:** ours, listed in the Plugins view, off until turned on (except the calculator, which is on).
 - **Then:** a file or a folder that a person installs for themselves. This is for people who write plugins, and the page says that nobody has checked it.
 - **Then:** a project can name the plugins it uses, so everyone in it is offered them. Each person still turns them on.
-- **Later:** KiCad's plugin catalog, showing only what can run here. Its themes and libraries need no code, so they come first.
+- **From KiCad's catalog:** only what was tried here and works. Its themes and libraries need no code.
 - A version is fixed by its content's hash. What an update does is under step e above.
 
 ## On a server
@@ -207,7 +207,11 @@ Some plugins can't run in a browser: those with native code, those that start ot
 - [x] f. Python: Pyodide in the box, `kicad-python` unchanged, tried on real plugins from KiCad's catalog. Reviewed with Gemini, nearly all of it taken
 - [ ] f2. The open project's files where KiCad's API says they are, for the plugins that read them from the disk
 - [x] g. The simulator (M15): [m15-simulator.md](m15-simulator.md)
-- [ ] h. KiCad's catalog: themes and libraries first, then plugins that can run here
+- [x] h. KiCad's catalog, through this server (`server/src/catalog.ts`):
+  - Themes: **Color Themes…** in Settings, a theme for each canvas, and KiCad's own theme files. All 20 of the catalog's load.
+  - Libraries: **Add from KiCad's Catalog…** in the library dialogs. All 17 packages are accepted by KiCad's reader. Their 3D models stay in the package, and the 3D view, exports, and renders get them from there.
+  - Plugins: the Plugins view offers the ones in `RUN_HERE`, which were tried and work: two today. More follow with the answer to question 5.
+  - Tests: `server/test/catalog-test.ts` (gate step `catalog`), `themes`, T14 of `library-tables`, and I10 of `plugin-list`. Themes and libraries are reviewed with Gemini, nearly all of it taken; the plugins part's few texts go with the next review
 - [x] The guide (`docs/guide/plugins.md`), a page for people who write plugins (`docs/guide/writing-plugins.md`, with `plugins/example` and `plugins/pack.mjs`), and Gemini reviews of both and of the Plugins view. Test: G14 of `app/test/plugin-design.mjs` packs the example, installs it, and uses it
 
 The calculator needs only a and b, and the simulator a to c, so both come early. **The simulator goes before Python (2026-12-30):** most of the plugins in KiCad's catalog that use its IPC API open wxWidgets or Qt windows ([plugin-ecosystem.md](../docs/research/plugin-ecosystem.md), section 3), which no browser runs, so Python gives people less today than a simulator does.

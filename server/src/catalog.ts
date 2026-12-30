@@ -5,6 +5,7 @@
 //
 //   GET /api/catalog/themes                       {themes: [{package, version, ...ColorTheme}]}, with their colors
 //   GET /api/catalog/libraries                    {packages: [CatalogPackage]}
+//   GET /api/catalog/plugins                      {packages: [CatalogPackage]}, only those that can run here
 //   GET /api/catalog/packages/<identifier>/<sha>  a package's zip (signed in)
 //
 // The 3D models of its libraries stay in their packages: whatever shows or renders a board gets them here (CatalogModels).
@@ -47,6 +48,10 @@ const HELD_MS = 30_000;
 const KICAD = [10, 0];
 
 export type CatalogTheme = ColorTheme & { package: string; url?: string };
+
+/** The catalog's plugins that were tried here and work (plans/m18-plugins.md, step f). Most of the others open windows of
+ *  their own, and nothing in the list tells them apart. */
+const RUN_HERE = new Set(["com.github.michaelgaylor.tracklayer", "com.github.miniprojectdiy.kicad-auto-silkscreen"]);
 
 type Kind = "colortheme" | "library" | "plugin";
 
@@ -283,10 +288,10 @@ export class Catalog {
     return this.themesOf.themes;
   }
 
-  /** Every package of @a type. */
+  /** Every package of @a type (of the plugins, the ones that run here). */
   async of(type: Kind): Promise<CatalogPackage[]> {
     return (await this.packages())
-      .filter((p) => p.type === type && p.bytes <= MAX_PACKAGE_BYTES)
+      .filter((p) => p.type === type && p.bytes <= MAX_PACKAGE_BYTES && (type !== "plugin" || RUN_HERE.has(p.identifier)))
       .map(({ type: _, download: __, ...p }) => p)
       .sort((a, b) => a.name.localeCompare(b.name, "en"));
   }
@@ -351,6 +356,7 @@ export async function catalogRoute(catalog: Catalog, req: IncomingMessage, res: 
   const [what, identifier, sha256] = parts;
   if (what === "themes" && parts.length === 1) return json(res, 200, { themes: await catalog.themes() }, FOR_A_WHILE);
   if (what === "libraries" && parts.length === 1) return json(res, 200, { packages: await catalog.of("library") }, FOR_A_WHILE);
+  if (what === "plugins" && parts.length === 1) return json(res, 200, { packages: await catalog.of("plugin") }, FOR_A_WHILE);
   if (what === "packages" && parts.length === 3) {
     if (!(await signedIn())) throw bad(401, "Sign in to add packages from KiCad's catalog.");
     const data = await catalog.package(identifier, sha256);

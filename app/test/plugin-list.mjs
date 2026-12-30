@@ -13,13 +13,15 @@
 //   I7  the page ended while it ran: it's off, and both the page and its row say so
 //   I8  the account's settings have the same view, and a change there is on the editor's page at once; a phone's width
 //   I9  removed, with what it kept
+//   I10 KiCad's catalog (a stand-in): only what runs here is offered; one is installed, asks as any other does, and runs;
+//       a newer one is offered as an update; removed, it's offered again; the catalog out of reach
 // Usage: as library-editor.mjs
 import { mkdir, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { testAccount } from "../../server/test/test-org.ts";
-import { allowClipboard, api, base, clipboardText, context, crashed, createProject, dataDir, ev, finish, out, pageErrors, renderer, runs, site, sleep, step, until, viewer, watch, zipSync } from "./library-harness.mjs";
+import { allowClipboard, api, base, clipboardText, context, crashed, createProject, dataDir, ev, finish, out, packages, pageErrors, renderer, runs, site, sleep, start, step, stop, until, viewer, watch, zipSync } from "./library-harness.mjs";
 
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
 const PANEL = ".plugin-panel";
@@ -404,6 +406,65 @@ try {
       return all.flat().filter((id) => id[1] === "com.example.hello").length;
     });
     step("I9 removed", { asks: /its saved data/.test(asks), "Escape keeps it, and the dialog": open === 1, removed: !!removed && rows === 2 && !has(await menu(alice), "Say Hello"), "nothing is left": left === 0 }, { asks, open, rows, left });
+  }
+
+  if (runs("I10")) {
+    const offer = (p) => p.page.locator(".plugins-catalog .plugin-row");
+    const entry = (identifier, version, permissions, about) => ({
+      identifier,
+      type: "plugin",
+      name: identifier.endsWith("tracklayer") ? "Hello from the Catalog" : "Never Tried",
+      description: "Says hello from a package.",
+      version,
+      zip: zipSync(bytes({ "metadata.json": "{}", "plugins/plugin.json": manifest(permissions, { identifier: "com.example.packaged", name: "Packaged Hello" }), "plugins/main.js": script, "plugins/about.txt": about })),
+    });
+    /** The server's list as it is now, and Alice's page open on it. */
+    const listed = async (...all) => {
+      await stop("SIGTERM");
+      packages.splice(0, packages.length, ...all);
+      await start();
+      await alice.page.reload();
+      await ready(alice);
+    };
+    await listed(entry("com.github.michaelgaylor.tracklayer", "1.0", ["design:read"], "first"), entry("com.example.never", "1.0", [], "x"));
+    await dialog(alice);
+    await offer(alice).first().waitFor({ timeout: 20000 });
+    const offers = await offer(alice).allInnerTexts();
+    await shot(alice, "catalog");
+    await offer(alice).locator("button").click();
+    const said = await says(alice, /Packaged Hello installed/);
+    const gone = await offer(alice).count();
+    await press(alice, "Packaged Hello", "Turn on");
+    await says(alice, /turned on/);
+    await shut(alice);
+    await pickMenu(alice, "Say Hello");
+    const ran = await text(alice);
+    await close(alice);
+    await listed(entry("com.github.michaelgaylor.tracklayer", "1.1", ["design:read"], "second"));
+    await dialog(alice);
+    await row(alice, "Packaged Hello", "Installed by you").locator('[data-control="update"]').waitFor({ timeout: 20000 });
+    await shot(alice, "catalog-update");
+    await press(alice, "Packaged Hello", "Update to 1.1");
+    const updated = await says(alice, /Packaged Hello updated/);
+    const stays = await on(alice, "Packaged Hello");
+    const again = await row(alice, "Packaged Hello").locator('[data-control="update"]').count();
+    await press(alice, "Packaged Hello", "Remove…");
+    await row(alice, "Packaged Hello").locator(".danger-btn").click();
+    await says(alice, /removed\./);
+    const back = await offer(alice).count();
+    await shut(alice);
+    await alice.page.route("**/api/catalog/plugins", (r) => r.fulfill({ status: 502, contentType: "application/json", body: '{"error":"KiCad\'s catalog can\'t be reached. Try again in a few minutes."}' }));
+    await dialog(alice);
+    const down = await until(async () => /can't be reached/.test(await alice.page.locator(".plugins-catalog").innerText()), 10000);
+    await alice.page.unroute("**/api/catalog/plugins");
+    await alice.page.locator(".plugins-catalog button", { hasText: "Try again" }).click();
+    const retried = await until(async () => (await offer(alice).count()) === 1, 10000);
+    await shut(alice);
+    step(
+      "I10 KiCad's catalog",
+      { "only what runs here": offers.length === 1 && /Hello from the Catalog[^]*Ada Example · MIT · 1\.0/.test(offers[0]), installed: !!said && gone === 0, runs: /first/.test(ran), updated: !!updated && stays && again === 0, "offered again": back === 1, down: !!down, retried: !!retried },
+      { offers, said, gone, ran, updated, stays, again, back },
+    );
   }
 
   step("no page errors", { none: !pageErrors.length }, { pageErrors });
