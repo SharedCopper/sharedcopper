@@ -1880,6 +1880,9 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
         }
         else if( p.kind == "remove" )
         {
+            if( EDA_GROUP* group = dynamic_cast<EDA_GROUP*>( p.target ) )
+                SHAREDCOPPER::SelectionReleaseGroup( aBoard, group );
+
             commit.Remove( p.target );
             gone.insert( p.target );
         }

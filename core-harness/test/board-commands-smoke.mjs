@@ -79,6 +79,15 @@ function run(name, action, picked, request, look) {
 }
 const kinds = (r) => (r.ops ?? []).map((o) => o.kind).sort().join();
 
+// ---- A group that goes while it is selected
+{
+  const r = J(core.editGroup(A, "group", JSON.stringify([id(300), id(301)]), ""));
+  const group = r.ops?.find((o) => o.kind === "add")?.kiid;
+  check("a new group is selected", r.ok && group && select(group).selection.length === 1, r);
+  undone("group", r);
+  check("its members can be selected again once it is undone", select(300, 301).selection.length === 2, select(300, 301));
+}
+
 // ---- What fits a selection
 let c = commands(300, 301);
 check("menu: two lines", ["mirror", "swap", "healShapes", "filletLines", "extendLines", "convertToPoly", "convertToZone", "convertToTracks", "outsetItems"].every((x) => c.includes(x)), c);
