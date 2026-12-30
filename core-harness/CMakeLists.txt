@@ -186,6 +186,16 @@ add_library( core_harness_import STATIC
     ${CMAKE_SOURCE_DIR}/pagelayout_editor/import_gfx/graphics_importer_pl_editor.cpp
     )
 
+# What the board's code and the schematic's share. The board module links it and nothing of eeschema (no-eeschema.cmake).
+add_library( core_harness_shared STATIC
+    src/decoupling_common.cpp
+    src/drawing_sheets.cpp
+    src/embedded_piece.cpp
+    src/project_pieces.cpp
+    # kicad-cli's `pcb export bom` (pcb_exports.cpp makes it): it includes an eeschema header, and none of its code
+    ${SHAREDCOPPER_CLI_DIR}/command_export_bom.cpp
+    )
+
 # eeschema's engine (KiCad patch "eeschema: build the schematic engine into the web core"). Its
 # harness code is compiled against eeschema's headers only: pcbnew and eeschema have headers of the
 # same names (dialogs/..., widgets/...), so one include path cannot serve both.
@@ -197,10 +207,6 @@ add_library( core_harness_sch STATIC
     src/sch_links.cpp
     src/sch_decoupling.cpp
     src/sch_design_blocks.cpp
-    src/decoupling_common.cpp
-    src/drawing_sheets.cpp
-    src/embedded_piece.cpp
-    src/project_pieces.cpp
     src/sch_drawing.cpp
     src/sch_points.cpp
     src/sch_shape_events.cpp
@@ -237,26 +243,39 @@ add_library( core_harness_sch STATIC
     src/sym_drawing.cpp
     src/wks_document.cpp
     ${KICAD_WEB_LAYER}/stubs/eeschema_headless_stubs.cpp
-    # kicad-cli's `pcb export bom` (pcb_exports.cpp makes it): it includes an eeschema header
-    ${SHAREDCOPPER_CLI_DIR}/command_export_bom.cpp
     )
 
-target_include_directories( core_harness_sch PRIVATE
-    ${CMAKE_SOURCE_DIR}/include
-    ${CMAKE_SOURCE_DIR}/common
-    ${CMAKE_SOURCE_DIR}/common/dialogs
-    ${CMAKE_SOURCE_DIR}/eeschema
-    ${CMAKE_SOURCE_DIR}/eeschema/symbol_editor
-    ${CMAKE_SOURCE_DIR}/eeschema/tools
-    ${CMAKE_SOURCE_DIR}/eeschema/widgets
-    ${CMAKE_SOURCE_DIR}/cvpcb
-    $<TARGET_PROPERTY:eeschema_kiface_objects,INTERFACE_INCLUDE_DIRECTORIES>
-    ${CMAKE_BINARY_DIR}
-    ${CMAKE_SOURCE_DIR}/kicad
+foreach( lib core_harness_shared core_harness_sch )
+    target_include_directories( ${lib} PRIVATE
+        ${CMAKE_SOURCE_DIR}/include
+        ${CMAKE_SOURCE_DIR}/common
+        ${CMAKE_SOURCE_DIR}/common/dialogs
+        ${CMAKE_SOURCE_DIR}/eeschema
+        ${CMAKE_SOURCE_DIR}/eeschema/symbol_editor
+        ${CMAKE_SOURCE_DIR}/eeschema/tools
+        ${CMAKE_SOURCE_DIR}/eeschema/widgets
+        ${CMAKE_SOURCE_DIR}/cvpcb
+        $<TARGET_PROPERTY:eeschema_kiface_objects,INTERFACE_INCLUDE_DIRECTORIES>
+        ${CMAKE_BINARY_DIR}
+        ${CMAKE_SOURCE_DIR}/kicad
+        )
+endforeach()
+
+target_link_libraries( core_harness_shared PUBLIC
+    core_harness_view
+    kiapi
+    common
+    kicommon
+    core
+    kimath
+    nlohmann_json
+    argparse::argparse
+    ${wxWidgets_LIBRARIES}
+    Boost::headers
     )
 
 target_link_libraries( core_harness_sch PUBLIC
-    core_harness_view
+    core_harness_shared
     eeschema_core
     kiapi
     common
@@ -269,6 +288,7 @@ target_link_libraries( core_harness_sch PUBLIC
     Boost::headers
     )
 
+add_dependencies( core_harness_shared eeschema_kiface_objects )
 add_dependencies( core_harness_sch eeschema_kiface_objects )
 
 # The constraint badges' icons (pcb_constraints.cpp): KiCad's own images, which pcbnew reads from an image
