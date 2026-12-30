@@ -174,7 +174,10 @@ try {
         await move(p, off(a, -5 * i, 0), off(b, 5 * i, 0));
         await wait(p, 16);
       }
-      const k1 = await C(() => window.sharedcopper.collab.view.cssPerNm());
+      // (The page takes the last motion with its next frame)
+      const scale = () => C(() => window.sharedcopper.collab.view.cssPerNm());
+      await until(async () => Math.abs((await scale()) / k0 - 2) < 0.05, 5000);
+      const k1 = await scale();
       const same = await place(part);
       // Both down, then one is lifted and the other goes on
       for (let i = 1; i <= 5; i++) {
@@ -182,6 +185,7 @@ try {
         await move(p, off(a, -40, 8 * i), off(b, 40, 8 * i));
       }
       await wait(p, 60);
+      await until(async () => near(await place(part), off(at, 0, 40), 4), 5000);
       const lower = await place(part);
       await up(p, { ...off(b, 40, 40), id: 1 });
       await wait(p, 16);

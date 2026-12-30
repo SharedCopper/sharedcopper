@@ -110,7 +110,12 @@ const items = async (p) => {
   }));
 };
 const count = (list, kind) => list.filter((i) => i.kind === kind).length;
-const selected = (p) => ev(p, () => window.sharedcopper.collab.tool.selection);
+const selected = (p) =>
+  ev(p, async () => {
+    const { tool } = window.sharedcopper.collab;
+    await tool.settledSelection();
+    return tool.selection;
+  });
 const selectedNumbers = async (p) => (await selected(p)).map((k) => Number(k.slice(-12))).sort((a, b) => a - b);
 const status = (p) => p.page.locator("#status").textContent();
 async function select(p, ...n) {
