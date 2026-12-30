@@ -119,7 +119,7 @@ head -40 "$OUT/v10-diff.txt" | tee -a "$summary"
 
 # ---- another tool's board, converted by the image's server (KiCad's importer test data)
 eagle=$BUILD/src/kicad/qa/data/pcbnew/plugins/eagle/test_eagle_23016/test_eagle.brd
-r=$(curl -s -w '\n%{http_code}' -H "Cookie: $cookie" -F "file=@$eagle" -F org=test "$base/api/convert")
+r=$(curl -s -w '\n%{http_code}' -H "Cookie: $cookie" -F "files=@$eagle" -F 'paths=["test_eagle.brd"]' -F org=test "$base/api/convert")
 [ "${r##*$'\n'}" = 201 ] || die "POST /api/convert: $r"
 note "convert (Eagle): $(python3 -c 'import json,sys; j=json.loads(sys.argv[1]); print(j["name"], j["report"]["source_format"], j["report"]["statistics"])' "${r%$'\n'*}")"
 note "deploy test passed"
