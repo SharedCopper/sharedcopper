@@ -308,7 +308,7 @@ class NumberField implements Drawn<NumberView> {
   }
 
   private say() {
-    this.row.say(this.v.label, this.v.note, this.wrong ? "This isn't a number" : this.v.problem, this.input);
+    this.row.say(this.v.label, this.v.note, this.wrong ? "This isn't a number, or its unit doesn't fit" : this.v.problem, this.input);
   }
 
   update(v: NumberView) {
@@ -502,6 +502,7 @@ class Table implements Drawn<TableView> {
 
   update(v: TableView) {
     if (same(this.v, v)) return;
+    const first = !this.v;
     this.v = v;
     const at = (document.activeElement?.closest?.("tr[data-row]") as HTMLElement | null)?.dataset.row;
     const focused = this.el.contains(document.activeElement) && at !== undefined;
@@ -539,5 +540,7 @@ class Table implements Drawn<TableView> {
       const row = this.el.querySelector<HTMLElement>(`tr[data-row="${at}"]`);
       if (row) this.focus(row);
     }
+    // (The first time: the picked one is in sight)
+    if (first) requestAnimationFrame(() => this.el.querySelector<HTMLElement>("tr[aria-selected=true]")?.scrollIntoView({ block: "nearest" }));
   }
 }

@@ -31,8 +31,8 @@ const w: Size = { key: "w", param: "w", label: "Track width (W)", short: "Width"
 const s: Size = { key: "s", param: "s", label: "Gap (S)", short: "Gap", solve: true };
 const t: Size = { key: "t", param: "t", label: "Copper thickness (T)", short: "Thickness" };
 const h: Size = { key: "h", param: "h", label: "Substrate height (H)", short: "Height" };
-const planes: Size = { key: "hs", param: "h", label: "Between the planes (H)", short: "Height" };
-export const COVER: Size = { key: "hTop", param: "hTop", label: "Height of a cover", short: "Cover", empty: "Empty: no cover" };
+const planes: Size = { key: "hs", param: "h", label: "Plane spacing (H)", short: "Height" };
+export const COVER: Size = { key: "hTop", param: "hTop", label: "Cover height", short: "Cover", empty: "Empty: no cover" };
 export const OFFSET: Size = { key: "a", param: "a", label: "Track to nearest plane (A)", short: "Distance", empty: "Empty: in the middle" };
 const single = { key: "z0", param: "z0", label: "Impedance (Z\u2080)" };
 /** Of two lines: the engine has the impedance of the odd mode, which is half of the difference's. */

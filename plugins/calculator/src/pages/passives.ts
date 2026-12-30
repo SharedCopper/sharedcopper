@@ -5,7 +5,7 @@
 
 import { choice, columns, drawing, FREQUENCY, group, RESISTANCE, results, table, text, type Items, type Shape } from "@sharedcopper/plugin";
 import { SERIES, type Leg, type Series } from "../engine";
-import { DECIBEL, dot, ground, LONG, port, resistor, row, si, TIME, VOLTAGE, wire, type Page } from "../form";
+import { DECIBEL, DIELECTRICS, dot, ground, LONG, off, port, resistor, row, si, TIME, VOLTAGE, wire, type Page } from "../form";
 
 const { sqrt, log10 } = Math;
 
@@ -13,14 +13,6 @@ const { sqrt, log10 } = Math;
 function ohms(v: number) {
   const [scale, unit] = v >= 1e9 ? [1e9, "G\u03a9"] : v >= 1e6 ? [1e6, "M\u03a9"] : v >= 1e3 ? [1e3, "k\u03a9"] : v >= 1 ? [1, "\u03a9"] : [1e-3, "m\u03a9"];
   return `${Number((v / scale).toPrecision(6))}\u00a0${unit}`;
-}
-/** How far off it is; @a error is relative. */
-function off(error: number) {
-  const percent = error * 100;
-  if (!Number.isFinite(percent)) return "\u2013";
-  if (Math.abs(percent) < 1e-9) return "Exact";
-  if (Math.abs(percent) < 0.01) return "<\u00a00.01\u00a0%";
-  return `${percent > 0 ? "+" : "\u2212"}${Math.abs(percent).toFixed(2)}\u00a0%`;
 }
 const series = (from: number, to: number) => SERIES.slice(from, to).map((s) => [s, s] as const);
 
@@ -32,7 +24,8 @@ const spelled = (name: string) =>
     .replace(/(\d+)([RKM])(\d*)/g, (_, a: string, unit: string, b: string) => ohms(Number(b ? `${a}.${b}` : a) * { R: 1, K: 1e3, M: 1e6 }[unit]!))
     .replace(/\(\s*/g, "(")
     .replace(/\s*\)/g, ")")
-    .replace(/\s*([+|])\s*/g, " $1 ");
+    .replace(/\s*\+\s*/g, " + ")
+    .replace(/\s*\|\s*/g, " || ");
 
 export const resistors: Page = {
   id: "resistors",
@@ -48,7 +41,7 @@ export const resistors: Page = {
           f.number("ohms", "Resistance", { units: RESISTANCE, unit: "k\u03a9", problem: wanted && !possible ? "From 2.5 \u03a9 to 4 M\u03a9" : undefined }),
           f.choice("series", "Series", series(0, 5)),
         ]),
-        group(undefined, [f.number("not1", "Without this value", { units: RESISTANCE, unit: "k\u03a9" }), f.number("not2", "And without this one", { units: RESISTANCE, unit: "k\u03a9" })]),
+        group(undefined, [f.number("not1", "Exclude a value", { units: RESISTANCE, unit: "k\u03a9" }), f.number("not2", "Exclude another", { units: RESISTANCE, unit: "k\u03a9" })]),
       ]),
       table({
         label: "Ways to make the resistance",
@@ -58,14 +51,14 @@ export const resistors: Page = {
           return { head: true, cells: r ? [n, spelled(r.name), ohms(r.value), off(r.value / wanted - 1)] : [n, possible ? "No better than with fewer" : "\u2013", "\u2013", "\u2013"] };
         }),
       }),
-      text("+ is in series, | is in parallel. The resistance itself is never one of the resistors.", "note"),
+      text("+ is in series, || is in parallel. A single resistor of this value is left out.", "note"),
     ];
   },
 };
 
 // ---- Dividers
 
-const leg = (l: Leg) => (l.b ? `${ohms(l.a)}\u00a0${l.parallel ? "|" : "+"} ${ohms(l.b)}` : ohms(l.a));
+const leg = (l: Leg) => (l.b ? `${ohms(l.a)}\u00a0${l.parallel ? "||" : "+"} ${ohms(l.b)}` : ohms(l.a));
 
 export const dividers: Page = {
   id: "dividers",
@@ -90,7 +83,7 @@ export const dividers: Page = {
             : [f.number("ratio", "R1 / R2", { problem: far ? "From 0.000001 to 1000000" : undefined })]),
           f.choice("parallel", "Resistance of", [
             ["series", "R1 + R2"],
-            ["parallel", "R1 | R2 (output)"],
+            ["parallel", "R1 || R2 (output)"],
           ]),
           f.number("z", "Resistance", { units: RESISTANCE, unit: "k\u03a9" }),
           f.choice("series", "Series", series(1, 8)),
@@ -106,20 +99,20 @@ export const dividers: Page = {
       ]),
       table({
         label: "Dividers",
-        columns: [{ label: "R1" }, { label: "R2" }, { label: volts ? "Vout" : "R1 / R2", align: "end" }, { label: "Error", align: "end" }, { label: "Resistance", align: "end" }, { label: "Error", align: "end" }],
+        columns: [{ label: "R1" }, { label: "R2" }, { label: volts ? "Vout" : "R1 / R2", align: "end" }, { label: volts ? "Vout error" : "Ratio error", align: "end" }, { label: "Resistance", align: "end" }, { label: "Resistance error", align: "end" }],
         rows: found.map((d) => {
           const [r1, r2] = [d.top, d.bottom].map((l) => (l.b ? (l.parallel ? (l.a * l.b) / (l.a + l.b) : l.a + l.b) : l.a));
           return { cells: [leg(d.top), leg(d.bottom), volts ? { value: (vin * r2) / (r1 + r2), unit: "V" } : { value: r1 / r2 }, off(d.error), ohms(d.impedance), off(d.impedanceError)] };
         }),
       }),
-      text("+ is in series, | is in parallel. Those with two resistors come first, then those with three that are closer.", "note"),
+      text("+ is in series, || is in parallel. Those with two resistors come first, then those with three that are closer.", "note"),
     ];
   },
 };
 
 // ---- E series
 
-const TOLERANCE: Record<Series, string> = { E1: "", E3: "", E6: "20", E12: "10", E24: "5", E48: "2", E96: "1", E192: "0.5 and closer" };
+const TOLERANCE: Record<Series, string> = { E1: "", E3: "", E6: "\u00b120\u00a0%", E12: "\u00b110\u00a0%", E24: "\u00b15\u00a0%", E48: "\u00b12\u00a0%", E96: "\u00b11\u00a0%", E192: "\u00b10.5\u00a0% and tighter" };
 
 export const eseries: Page = {
   id: "eseries",
@@ -138,8 +131,8 @@ export const eseries: Page = {
     const one = (label: string, v: number | undefined) => row(label, v === undefined ? NaN : `${ohms(v)} (${off(v / near - 1)})`);
     return [
       f.choice("series", "Series", series(0, 8)),
-      TOLERANCE[name] !== "" && text(`Usual for resistors of ${TOLERANCE[name]} %.`),
-      columns([group("Closest to a value", [f.number("near", "Value", { units: RESISTANCE, unit: "k\u03a9" }), results([one("The one below", below), one("The one above", above)])])]),
+      TOLERANCE[name] !== "" && text(`Usual for a tolerance of ${TOLERANCE[name]}.`),
+      columns([group("Closest to a value", [f.number("near", "Value", { units: RESISTANCE, unit: "k\u03a9" }), results([one("Nearest below", below), one("Nearest above", above)])])]),
       group("All of its values", [
         table({
           label: `The values of ${name}`,
@@ -226,18 +219,18 @@ export const colors: Page = {
             onChange: (v) => (f.s.tolerance = Number(v)),
           }),
         ]),
-        group("Colors", [
-          ...bands.slice(0, possible ? count : 0).map((_, i) => digit(i)),
-          possible &&
+        possible &&
+          group("Colors", [
+            ...bands.map((_, i) => digit(i)),
             choice({
               id: "colors.times",
               label: "Multiplier",
               value: String(power),
-              options: [[-2, SILVER] as const, [-1, GOLD] as const, ...COLORS.map((c, i) => [i, c] as const)].map(([p, [name]]) => ({ value: String(p), label: `${name}: \u00d7 ${ohms(10 ** p)}` })),
+              options: [[-2, SILVER] as const, [-1, GOLD] as const, ...COLORS.map((c, i) => [i, c] as const)].map(([p, [name]]) => ({ value: String(p), label: `${name}: \u00d7 ${p < 0 ? `${10 ** p}\u00a0\u03a9` : ohms(10 ** p)}` })),
               onChange: (v) => set(digits, Number(v)),
             }),
-          possible && results([row("Lowest", ohms(digits * 10 ** power * (1 - tolerance / 100))), row("Highest", ohms(digits * 10 ** power * (1 + tolerance / 100)))]),
-        ]),
+            results([row("Lowest", ohms(digits * 10 ** power * (1 - tolerance / 100))), row("Highest", ohms(digits * 10 ** power * (1 + tolerance / 100)))]),
+          ]),
       ]),
     ];
   },
@@ -263,13 +256,13 @@ const CIRCUITS: Record<string, { label: string; what: string; names: string[]; s
     shapes: [...port([60, 28], "Zin", "left"), wire([62.5, 28], [110, 28]), ...resistor([110, 28], [210, 28], "R2"), wire([210, 28], [257.5, 28]), ...port([260, 28], "Zout", "right"), dot([110, 28]), dot([210, 28]), ...resistor([110, 28], [110, 96], "R1"), ...resistor([210, 28], [210, 96], "R3"), ...ground([110, 96]), ...ground([210, 96])],
   },
   tee: {
-    label: "Tee",
+    label: "T",
     what: "R1 and R3 in a row from the input to the output, R2 from between them to ground",
     names: ["R1", "R2", "R3"],
     shapes: [...port([60, 28], "Zin", "left"), ...resistor([62.5, 28], [160, 28], "R1"), ...resistor([160, 28], [257.5, 28], "R3"), ...port([260, 28], "Zout", "right"), dot([160, 28]), ...resistor([160, 28], [160, 96], "R2"), ...ground([160, 96])],
   },
   bridged: {
-    label: "Bridged tee",
+    label: "Bridged T",
     what: "Two resistors of the impedance in a row from the input to the output, R1 over both, R2 from between them to ground",
     names: ["R1", "R2"],
     shapes: [...port([50, 56], "Z\u2080", "left"), wire([52.5, 56], [85, 56]), wire([85, 56], [85, 20]), ...resistor([85, 20], [235, 20], "R1"), wire([235, 20], [235, 56]), dot([85, 56]), dot([235, 56]), ...resistor([85, 56], [160, 56], "Z\u2080"), ...resistor([160, 56], [235, 56], "Z\u2080"), wire([235, 56], [267.5, 56]), ...port([270, 56], "Z\u2080", "right"), dot([160, 56]), ...resistor([160, 56], [160, 112], "R2"), ...ground([160, 112])],
@@ -314,13 +307,13 @@ export const attenuators: Page = {
       }
     }
     // (At the least loss one of them is no resistor at all: nothing, or a wire)
-    const shown = (v: number | undefined) => (v === undefined ? NaN : Math.abs(v) > 1e7 * zin || (type === "pi" && v < 0) ? "None (open)" : Math.abs(v) < 1e-6 * zin ? "None (a wire)" : v);
+    const shown = (v: number | undefined) => (v === undefined ? NaN : Math.abs(v) > 1e7 * zin || (type === "pi" && v < 0) ? "Open (leave it out)" : Math.abs(v) < 1e-6 * zin ? "Short (a wire)" : v);
     return [
       f.choice("type", "Circuit", Object.entries(CIRCUITS).map(([id, c]) => [id, c.label] as const)),
       columns([
         group(undefined, [
           type === "splitter"
-            ? f.number("db", "Attenuation", { units: DECIBEL, computed: true, value: db, note: "Always, between any two ports" })
+            ? f.number("db", "Attenuation", { units: DECIBEL, computed: true, value: db, note: "Fixed, between any two ports" })
             : f.number("db", "Attenuation", { units: DECIBEL, problem: possible || !Number.isFinite(db + least) ? undefined : `At least ${least.toFixed(2)} dB for these impedances` }),
           f.number("zin", two ? "Input impedance" : "Impedance", { units: RESISTANCE }),
           two && f.number("zout", "Output impedance", { units: RESISTANCE }),
@@ -353,17 +346,17 @@ export const wavelength: Page = {
           f.number("medium", "Wavelength in the material", { units: LONG, value: speed / frequency, set: (v) => set(speed / v) }),
         ]),
         group("Material", [
-          f.number("er", "Dielectric constant (\u03b5r)"),
+          f.number("er", "Dielectric constant (\u03b5r)", { presets: DIELECTRICS }),
           f.number("mur", "Permeability (\u03bcr)"),
           results([
-            si("Speed", speed, "m/s"),
-            row("Of the speed of light", (speed / LIGHT) * 100, "%"),
+            row("Speed", speed * 1e-6, "mm/ns"),
+            row("Velocity factor", (speed / LIGHT) * 100, "%"),
             row("Delay", 1e10 / speed, "ps/cm"),
-            si("Quarter wave in it", speed / frequency / 4, "m"),
+            si("Quarter wavelength", speed / frequency / 4, "m"),
           ]),
         ]),
       ]),
-      text("Type any of the values of the wave, and the others follow.", "note"),
+      text("Type any of the values of the wave, and the others follow. For a track on an outer layer, part of the wave is in the air: use the effective \u03b5r from Transmission Lines.", "note"),
     ];
   },
 };

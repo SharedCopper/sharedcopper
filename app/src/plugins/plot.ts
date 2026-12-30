@@ -18,6 +18,9 @@ const read = (v: number, axis: Axis, digits = 4) => {
   return r.unit ? `${r.number} ${r.unit}` : r.number;
 };
 
+/** The same on an axis: 0 needs no unit. */
+const tick = (v: number, axis: Axis) => (v === 0 ? "0" : read(v, axis, 3));
+
 /** One axis: where a value goes (0 to 1), and round values on it. */
 class Scale {
   private readonly from: number;
@@ -148,7 +151,7 @@ export class Plot implements Drawn<PlotView> {
     const x = new Scale([...this.xs, ...(v.marks ?? []).map((m) => m.x)], v.x);
     const y = Scale.rounded([...v.series.flatMap((l) => l.points.map((p) => p[1])), ...(v.marks ?? []).map((m) => m.y)], v.y);
     const yTicks = y.ticks(5);
-    const names = yTicks.map((t) => read(t, v.y, 3));
+    const names = yTicks.map((t) => tick(t, v.y));
     const left = Math.min(90, 14 + 6.4 * Math.max(1, ...names.map((n) => n.length)));
     const w = Math.max(40, this.width - left - PAD.right);
     const height = HEIGHT - PAD.top - PAD.bottom;
@@ -159,7 +162,7 @@ export class Plot implements Drawn<PlotView> {
       svg.append(s("line", { x1: left, x2: left + w, y1: Y(t), y2: Y(t), class: "pv-grid" }));
       svg.append(s("text", { x: left - 7, y: Y(t), "text-anchor": "end", "dominant-baseline": "central" }, names[i]));
     });
-    for (const t of x.ticks(Math.max(2, Math.floor(w / 62)))) svg.append(s("text", { x: X(t), y: PAD.top + height + 14, "text-anchor": "middle" }, read(t, v.x, 3)));
+    for (const t of x.ticks(Math.max(2, Math.floor(w / 62)))) svg.append(s("text", { x: X(t), y: PAD.top + height + 14, "text-anchor": "middle" }, tick(t, v.x)));
     svg.append(s("text", { x: left + w / 2, y: HEIGHT - 7, "text-anchor": "middle", class: "pv-axis" }, v.x.label));
     v.series.forEach((l, i) => {
       const points = l.points.filter(([px, py]) => (!v.x.log || px > 0) && (!v.y.log || py > 0));

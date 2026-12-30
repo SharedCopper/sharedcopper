@@ -205,6 +205,11 @@
   align-items: start;
 }
 
+/* (Alone in its row: no wide gap between a label and its field) */
+.pv-columns > .pv-group:only-child {
+  max-width: 420px;
+}
+
 .pv-text {
   margin: 0;
   max-width: 72ch;
@@ -268,7 +273,7 @@
 }
 
 .pv-nav-group + .pv-nav-group {
-  margin-top: 10px;
+  margin-top: 8px;
 }
 
 .pv-nav-title {
@@ -281,7 +286,7 @@
 .pv-nav button {
   display: block;
   width: 100%;
-  padding: 4px 8px;
+  padding: 3px 8px;
   border: 0;
   background: none;
   text-align: left;
@@ -485,6 +490,8 @@
   white-space: normal;
   overflow-wrap: anywhere;
   user-select: text;
+  /* ("Copied" takes the number's place at once) */
+  transition: none;
 }
 
 .pv-value .unit {

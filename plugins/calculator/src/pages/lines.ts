@@ -4,7 +4,7 @@
 
 import { columns, drawing, FREQUENCY, group, LENGTH, plot, RESISTANCE, results, text, type Items, type Tone } from "@sharedcopper/plugin";
 import type { LineResult, Worked } from "../engine";
-import { DIELECTRICS, LONG, LOSSES, RESISTIVITIES, RESISTIVITY, row, si, sweep, type Form, type Page } from "../form";
+import { DIELECTRICS, LONG, LOSSES, OUNCES, RESISTIVITIES, RESISTIVITY, row, si, sweep, type Form, type Page } from "../form";
 import { COVER, KINDS, OFFSET, PAIR, plane, type Kind, type Size } from "./line-kinds";
 
 const ANGLE = [
@@ -40,6 +40,8 @@ function read(f: Form, k: Kind): Record<string, number> {
 }
 
 const complete = (p: Record<string, number>) => Object.values(p).every(Number.isFinite);
+/** (Of two lines, the engine measures the distance to the middle of the copper; of one, to the copper, as the page does.) */
+const work = (f: Form, k: Kind, p: Record<string, number>, target?: string) => f.engine.line(k.kind, k.kind === "coupledStripline" && p.a > 0 ? { ...p, a: p.a + p.t / 2 } : p, target);
 const impedance = (k: Kind, r: LineResult) => (r.values[k.z.param]?.value ?? NaN) * (k.z === PAIR ? 2 : 1);
 
 function misfit(p: Record<string, number>) {
@@ -51,11 +53,11 @@ function misfit(p: Record<string, number>) {
 
 /** The size that gives the impedance asked for; NaN: there is none. */
 function solve(f: Form, k: Kind, p: Record<string, number>, target: Size, wanted: number) {
-  const solved = f.engine.line(k.kind, { ...p, [k.z.param]: k.z === PAIR ? wanted / 2 : wanted, angle: 1 }, target.param);
+  const solved = work(f, k, { ...p, [k.z.param]: k.z === PAIR ? wanted / 2 : wanted, angle: 1 }, target.param);
   const size = solved.values[target.param]?.value ?? NaN;
   if (!solved.found || !(size > 0) || misfit({ ...p, [target.param]: size })) return NaN;
   // (Checked: the solver can end at a size that isn't the answer)
-  return Math.abs(impedance(k, f.engine.line(k.kind, { ...p, [target.param]: size })) / wanted - 1) < 0.01 ? size : NaN;
+  return Math.abs(impedance(k, work(f, k, { ...p, [target.param]: size })) / wanted - 1) < 0.01 ? size : NaN;
 }
 
 function view(f: Form): Items {
@@ -79,23 +81,23 @@ function view(f: Form): Items {
   }
   problem ??= misfit(p);
 
-  let r: LineResult | null = !problem && complete(p) ? f.engine.line(k.kind, p) : null;
+  let r: LineResult | null = !problem && complete(p) ? work(f, k, p) : null;
   if (r && angled) {
     p.len = (f.num("angle") * p.len) / r.values.angle.value;
-    r = Number.isFinite(p.len) ? f.engine.line(k.kind, p) : null;
+    r = Number.isFinite(p.len) ? work(f, k, p) : null;
   }
   const z = r ? impedance(k, r) : NaN;
 
   const labeled = k.sizes.map((o) =>
     o === target
       ? f.number(o.key, o.label, { units: LENGTH, computed: true, value: p[o.param], problem })
-      : f.number(o.key, o.label, { units: LENGTH, note: f.s[o.key] === null ? o.empty : undefined }),
+      : f.number(o.key, o.label, { units: LENGTH, note: f.s[o.key] === null ? o.empty : undefined, ...(o.key === "t" ? { unit: "\u00b5m", presets: OUNCES } : {}) }),
   );
   return [
     f.choice("kind", "Line", KINDS.map((o) => [o.kind, o.label] as const)),
     f.choice(finds, "Find", [["z", "Impedance"], ...k.sizes.filter((o) => o.solve).map((o) => [o.key, o.short] as const)]),
     columns([
-      group("Line", [
+      group("Dimensions", [
         drawing({ label: k.sketch.what, width: 320, height: k.sketch.height, shapes: k.kind === "coplanar" && f.is("backMetal") ? [...k.sketch.shapes, plane(94)] : k.sketch.shapes }),
         ...labeled,
         k.kind === "coplanar" && f.toggle("backMetal", "Plane under the substrate"),
@@ -120,7 +122,7 @@ function materials(f: Form, k: Kind): Items {
   const mask = k.has.includes("mask") && f.is("mask");
   return [
     f.number("er", k.kind === "twistedPair" ? "Insulation \u03b5r" : "Dielectric constant (\u03b5r)", { presets: DIELECTRICS }),
-    f.number("tand", "Loss tangent (tan \u03b4)", { presets: LOSSES }),
+    f.number("tand", "Loss tangent (tan\u00a0\u03b4)", { presets: LOSSES }),
     k.kind === "twistedPair" && f.number("erEnv", "\u03b5r around the pair"),
     f.number("rho", "Conductor resistivity", { units: RESISTIVITY, presets: RESISTIVITIES }),
     k.has.includes("rough") && f.number("rough", "Copper roughness", { units: LENGTH, unit: "\u00b5m" }),
@@ -165,7 +167,7 @@ function worked(k: Kind, p: Record<string, number>, r: LineResult | null, z: num
           skin,
         ]
       : k.kind === "waveguide"
-        ? [row("Wave impedance (TE10)", 376.730313668 / Math.sqrt(value("erEff")), "\u03a9"), si("Cutoff frequency", value("cutoff"), "Hz"), plain("Effective \u03b5r", "erEff"), ...losses, skin, ...modes]
+        ? [si("Cutoff frequency", value("cutoff"), "Hz"), plain("Effective \u03b5r", "erEff"), ...losses, skin, ...modes]
         : [
             k.kind === "coax" ? row("Effective \u03b5r", value("er")) : plain("Effective \u03b5r", "erEff"),
             row("Delay", (total / p.len) * 1e10, "ps/cm"),
@@ -177,7 +179,7 @@ function worked(k: Kind, p: Record<string, number>, r: LineResult | null, z: num
   return [
     results(rows),
     k.kind === "waveguide" && !!r && !(z > 0) && text("Nothing passes below the cutoff frequency.", "warning"),
-    Object.values(v).some((x) => x!.status !== "fine") && text("The colored values are outside the range that the formulas were made for.", "warning"),
+    Object.values(v).some((x) => x!.status !== "fine") && text("The highlighted values are outside the range that the formulas were made for.", "warning"),
   ];
 }
 
@@ -187,7 +189,7 @@ function curve(f: Form, k: Kind, size: Size, p: Record<string, number>, z: numbe
   if (k.kind === "waveguide" || !(at > 0) || !(z > 0)) return false;
   const points = sweep(at / 4, at * 4)
     .filter((x) => !misfit({ ...p, [size.param]: x }))
-    .map((x): [number, number] => [x, impedance(k, f.engine.line(k.kind, { ...p, [size.param]: x }))])
+    .map((x): [number, number] => [x, impedance(k, work(f, k, { ...p, [size.param]: x }))])
     .filter(([, y]) => Number.isFinite(y) && y > 0);
   return (
     points.length > 1 &&

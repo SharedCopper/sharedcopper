@@ -100,6 +100,15 @@ export const row = (label: string, value: number | string, unit?: string, more: 
 /** The same with an SI prefix. */
 export const si = (label: string, value: number, unit: string, more: Partial<Shown> = {}) => row(label, value, unit, { si: true, ...more });
 
+/** How far off it is; @a error is relative. */
+export function off(error: number) {
+  const percent = error * 100;
+  if (!Number.isFinite(percent)) return "\u2013";
+  if (Math.abs(percent) < 1e-9) return "Exact";
+  if (Math.abs(percent) < 0.01) return "<\u00a00.01\u00a0%";
+  return `${percent > 0 ? "+" : "\u2212"}${Math.abs(percent).toFixed(2)}\u00a0%`;
+}
+
 export const CURRENT: Unit[] = [
   { label: "A", scale: 1 },
   { label: "mA", scale: 1e-3 },
@@ -131,6 +140,13 @@ export const CELSIUS: Unit[] = [{ label: "\u00b0C", scale: 1 }];
 export const PERCENT: Unit[] = [{ label: "%", scale: 1 }];
 export const DECIBEL: Unit[] = [{ label: "dB", scale: 1 }];
 
+export const OUNCES = [
+  { label: "0.5 oz: 17.5 \u00b5m", value: 1.75e-5 },
+  { label: "1 oz: 35 \u00b5m", value: 3.5e-5 },
+  { label: "2 oz: 70 \u00b5m", value: 7e-5 },
+  { label: "3 oz: 105 \u00b5m", value: 1.05e-4 },
+];
+
 const usual = (all: [string, number][]) => all.map(([label, value]) => ({ label: `${label}: ${value}`, value }));
 
 export const RESISTIVITIES = usual([
@@ -146,7 +162,7 @@ export const RESISTIVITIES = usual([
   ["Tin", 1.24e-7],
 ]);
 export const DIELECTRICS = usual([
-  ["FR4", 4.5],
+  ["FR-4", 4.5],
   ["Isola FR408", 3.67],
   ["Isola 370HR", 4.04],
   ["Rogers RO4003C", 3.55],
@@ -165,7 +181,7 @@ export const DIELECTRICS = usual([
   ["GaAs", 12.9],
 ]);
 export const LOSSES = usual([
-  ["FR4, 1 GHz", 0.02],
+  ["FR-4, 1 GHz", 0.02],
   ["Isola FR408, 2 GHz", 0.012],
   ["Isola 370HR, 2 GHz", 0.021],
   ["Rogers RO4003C, 2.5 GHz", 0.0021],

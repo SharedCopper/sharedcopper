@@ -3,7 +3,7 @@
 // Currents: tracks, vias, cables, what melts a track, and regulators. The formulas are those of KiCad's PCB Calculator.
 
 import { button, choice, columns, drawing, entry, group, LENGTH, plot, RESISTANCE, results, text, type Items } from "@sharedcopper/plugin";
-import { CELSIUS, CURRENT, dot, ground, LONG, PERCENT, port, resistor, RESISTIVITIES, RESISTIVITY, row, si, TIME, VOLTAGE, wire, type Form, type Page } from "../form";
+import { CELSIUS, CURRENT, DIELECTRICS, dot, ground, LONG, OUNCES, PERCENT, off, port, resistor, RESISTIVITIES, RESISTIVITY, row, si, TIME, VOLTAGE, wire, type Form, type Page } from "../form";
 
 const MIL = 2.54e-5;
 const { PI, sqrt, log } = Math;
@@ -60,12 +60,6 @@ export const tracks: Page = {
     ];
   },
 };
-const OUNCES = [
-  { label: "0.5 oz: 17.5 \u00b5m", value: 1.75e-5 },
-  { label: "1 oz: 35 \u00b5m", value: 3.5e-5 },
-  { label: "2 oz: 70 \u00b5m", value: 7e-5 },
-  { label: "3 oz: 105 \u00b5m", value: 1.05e-4 },
-];
 
 // ---- Via size
 
@@ -100,7 +94,7 @@ export const vias: Page = {
               { dimension: [138, 72, 182, 72], text: "Hole" },
               { dimension: [112, 22, 208, 22], text: "Pad" },
               { dimension: [86, 138, 234, 138], text: "" },
-              { text: "Clearance hole", at: [160, 146], size: 9 },
+              { text: "Clearance hole", at: [160, 147], size: 11 },
               { dimension: [52, 44, 52, 116], text: "Length" },
             ],
           }),
@@ -127,12 +121,12 @@ export const vias: Page = {
           group("Signal", [
             f.number("z", "Line impedance", { units: RESISTANCE }),
             f.number("edge", "Rise time", { units: TIME, unit: "ns" }),
-            f.number("er", "Dielectric constant (\u03b5r)"),
+            f.number("er", "Dielectric constant (\u03b5r)", { presets: DIELECTRICS }),
             results([
               si("Capacitance", farads, "F"),
               si("Rise time it adds", (2.2 * farads * f.num("z")) / 2, "s"),
               si("Inductance", henries, "H"),
-              si("Reactance", (PI * henries) / f.num("edge"), "\u03a9"),
+              si("Inductive reactance", (PI * henries) / f.num("edge"), "\u03a9"),
             ]),
           ]),
         ]),
@@ -152,7 +146,8 @@ export const fusing: Page = {
   any: ["ambient", "melts"],
   view(f) {
     const [melts, ambient] = [f.num("melts"), f.num("ambient")];
-    const possible = melts > ambient && ambient > -273.15;
+    const cold = ambient <= -273.15;
+    const possible = melts > ambient && !cold;
     // The heat that melts it, by volume, against what its resistance makes (the mean of both ends')
     const heat = COPPER.density * ((melts - ambient) * COPPER.heat + COPPER.melting);
     const rho = (at: number) => ((at + 273.15 - 293) * COPPER.perDegree + 1) * COPPER.rho;
@@ -179,13 +174,13 @@ export const fusing: Page = {
       ]),
       columns([
         group("Track", [one("w", "Track width", { units: LENGTH }), one("t", "Copper thickness", { units: LENGTH, unit: "\u00b5m", presets: OUNCES })]),
-        group("Current", [one("current", "Current", { units: CURRENT }), one("time", "Time until it melts", { units: TIME })]),
+        group("Current", [one("current", "Current", { units: CURRENT }), one("time", "Time until it melts", { units: TIME, unit: "ms" })]),
         group("Temperature", [
-          f.number("ambient", "Ambient temperature", { units: CELSIUS, problem: possible || !Number.isFinite(melts + ambient) ? undefined : "This must be below the melting point" }),
-          f.number("melts", "Melting point", { units: CELSIUS, note: "Copper: 1084" }),
+          f.number("ambient", "Ambient temperature", { units: CELSIUS, problem: cold ? "This must be above absolute zero, \u2212273.15 \u00b0C" : melts <= ambient ? "This must be below the melting point" : undefined }),
+          f.number("melts", "Melting point", { units: CELSIUS, note: "Copper: 1084 \u00b0C" }),
         ]),
       ]),
-      slow && text("At this time the track also loses heat, so it takes more current than this.", "warning"),
+      slow && text("In this time the track also loses heat to the board and the air, so melting it takes more than this.", "warning"),
       text("An estimate: the heat that melts the copper, against the heat that the current makes in it.", "note"),
     ];
   },
@@ -221,6 +216,7 @@ export const cables: Page = {
     };
     const ohms = (rho * len) / area;
     const material = CONDUCTORS.findIndex((c) => c.rho === f.s.rho && c.perDegree === f.s.perDegree);
+    const magnetic = CONDUCTORS[material]?.label === "Iron";
     return [
       columns([
         group(undefined, [
@@ -229,10 +225,10 @@ export const cables: Page = {
             f.number("area", "Cross-section", { units: AREA, value: area, set: byArea }),
             f.number("perLength", "Resistance per length", { units: PER_LENGTH, value: rho / area, set: (v) => byArea(rho / v) }),
             f.number("ampacity", "Current it can carry", { units: CURRENT, value: area * density, set: (v) => byArea(v / density) }),
-            f.number("skin", "Full depth up to", { units: SKIN, value: rho / (PI * MU0 * (f.num("d") / 2) ** 2), set: (v) => byArea(rho / (MU0 * v)), note: "The frequency whose skin depth is the radius" }),
+            f.number("skin", "Full skin depth up to", { units: SKIN, value: rho / (PI * MU0 * (f.num("d") / 2) ** 2), set: (v) => byArea(rho / (MU0 * v)), note: magnetic ? "Far lower for iron: it is magnetic, which this leaves out" : "Above this frequency, the current leaves the middle of the wire" }),
           ]),
           group("In use", [
-            f.number("len", "Length, there and back", { units: LONG, unit: "m" }),
+            f.number("len", "Total wire length", { units: LONG, unit: "m", note: "With the wire back, if there is one" }),
             f.number("current", "Current", { units: CURRENT }),
             f.number("ohms", "Resistance", { units: SMALL_OHMS, value: ohms, set: (v) => byArea((rho * len) / v) }),
             f.number("drop", "Voltage drop", { units: VOLTAGE, value: ohms * current, set: (v) => byArea((rho * len * current) / v) }),
@@ -251,7 +247,7 @@ export const cables: Page = {
             },
           }),
           f.number("rho", "Resistivity at 20 \u00b0C", { units: RESISTIVITY }),
-          f.number("perDegree", "Change per \u00b0C"),
+          f.number("perDegree", "Temperature coefficient", { units: [{ label: "1/\u00b0C", scale: 1 }] }),
           f.number("temperature", "Temperature", { units: CELSIUS }),
           f.number("density", "Current density", { units: DENSITY }),
         ]),
@@ -318,11 +314,11 @@ export const regulators: Page = {
     else v.r1 = adjustable ? typ / ((v.vout - typ) / v.r2 - iTyp) : (v.vout / typ - 1) * v.r2;
     const none = !low && v[find] < 0;
     if (none) v[find] = NaN;
-    const off = f.num("tolerance") / 100;
+    const by = f.num("tolerance") / 100;
     // (The resistor that raises the output goes up while the other goes down)
     const ends = adjustable
-      ? [out(min, v.r1 * (1 + off), v.r2 * (1 - off), iTyp), out(max, v.r1 * (1 - off), v.r2 * (1 + off), iMax)]
-      : [out(min, v.r1 * (1 - off), v.r2 * (1 + off), 0), out(max, v.r1 * (1 + off), v.r2 * (1 - off), 0)];
+      ? [out(min, v.r1 * (1 + by), v.r2 * (1 - by), iTyp), out(max, v.r1 * (1 - by), v.r2 * (1 + by), iMax)]
+      : [out(min, v.r1 * (1 - by), v.r2 * (1 + by), 0), out(max, v.r1 * (1 + by), v.r2 * (1 - by), 0)];
     const order = min > typ || typ > max ? "These must go up: min, typical, max" : undefined;
     const one = (key: keyof typeof v, label: string, units: object[], problem?: string) =>
       f.number(key, label, { units: units as never, problem, ...(key === find ? { computed: true, value: v[key] } : {}) });
@@ -336,13 +332,13 @@ export const regulators: Page = {
         group("Regulator", [
           ...saved(f),
           f.choice("type", "Type", [
-            ["adjustable", "Adjustable, 3 pins"],
+            ["adjustable", "3 pins (LM317)"],
             ["feedback", "Feedback pin"],
           ]),
           f.number("min", "Reference, min", { units: VOLTAGE }),
           f.number("typ", "Reference, typical", { units: VOLTAGE, problem: order }),
           f.number("max", "Reference, max", { units: VOLTAGE }),
-          adjustable && f.number("iTyp", "Adjust pin current, typical", { units: MICRO }),
+          adjustable && f.number("iTyp", "Adjust pin current, typical", { units: MICRO, note: "Also taken for the lowest output" }),
           adjustable && f.number("iMax", "Adjust pin current, max", { units: MICRO, problem: iTyp > iMax ? "This can't be below the typical one" : undefined }),
         ]),
         group(undefined, [
@@ -377,8 +373,8 @@ export const regulators: Page = {
               row("Lowest", ends[0], "V"),
               row("Typical", v.vout, "V"),
               row("Highest", ends[1], "V"),
-              row("Lowest, relative", (ends[0] / v.vout - 1) * 100, "%", { digits: 3 }),
-              row("Highest, relative", (ends[1] / v.vout - 1) * 100, "%", { digits: 3 }),
+              row("Lowest, relative", off(ends[0] / v.vout - 1)),
+              row("Highest, relative", off(ends[1] / v.vout - 1)),
             ]),
           ]),
         ]),
@@ -403,7 +399,7 @@ function saved(f: Form): Items {
       id: "regulators.name",
       label: "Name",
       value: f.text("name"),
-      placeholder: "To save it",
+      placeholder: "Type one to save it",
       presets: list.map((r) => r.name),
       onChange: (v) => (f.s.name = v.slice(0, 80)),
       onPick: (i) => Object.assign(f.s, list[i]),

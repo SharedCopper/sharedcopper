@@ -12,7 +12,7 @@
 //   N7  a phone's width: the whole screen, the pages in a menu, nothing wider than the screen
 //   N8  a panel that isn't right is refused, and the one before it stays; markup is text
 //   N9  an answer that is late doesn't put back what was typed since
-//   N10 one that fails says so, and Start Again starts it; one that answers nothing for a while can be stopped, and one
+//   N10 one that fails says so, and Start again starts it; one that answers nothing for a while can be stopped, and one
 //       that was only busy goes on
 //   N11 a plugin ends when its last panel is closed; two of them stand beside each other; no more than there may be
 // Usage: as library-editor.mjs
@@ -143,7 +143,7 @@ try {
     await type(p, "Length", "0.02 m");
     step(
       "N2 units",
-      { mm: mm === "50.8", converted: converted === "2", kept: kept === "3", three: Math.abs(three / Number(inches.split(" ")[0]) - 3 / 5.08) < 0.01, wrong: wrong === "This isn't a number", none: none === "\u2013", below: below === "This must be above 0" },
+      { mm: mm === "50.8", converted: converted === "2", kept: kept === "3", three: Math.abs(three / Number(inches.split(" ")[0]) - 3 / 5.08) < 0.01, wrong: wrong === "This isn't a number, or its unit doesn't fit", none: none === "\u2013", below: below === "This must be above 0" },
       { inches, mm, converted, kept, three, wrong, none, below },
     );
     await unit(p, "Length", "mm");
@@ -205,7 +205,7 @@ try {
     const made = await rows();
     step(
       "N4 KiCad's engine",
-      { width: width > 0.3 && width < 0.4, z: Math.abs(z - 50) < 0.5, cannot: cannot.startsWith("No size gives this"), length: length > 35 && length < 45, dividers: divider.length > 2 && /^3\.\d+ V$/.test(divider[0][2]), above: above === "This must be below the input voltage", made: made[0][0] === "Two" && / [+|] /.test(made[0][1]) },
+      { width: width > 0.3 && width < 0.4, z: Math.abs(z - 50) < 0.5, cannot: cannot.startsWith("No size gives this"), length: length > 35 && length < 45, dividers: divider.length > 2 && /^3\.\d+ V$/.test(divider[0][2]), above: above === "This must be below the input voltage", made: made[0][0] === "Two" && / (\+|\|\|) /.test(made[0][1]) },
       { width, z, cannot, length, divider: divider.slice(0, 3), above, made },
     );
     await closePanel(p);
@@ -364,7 +364,7 @@ try {
     await plugin(p, `run = () => { throw new Error("no luck"); };`);
     await until(async () => /no luck/.test(await text(p)), 8000);
     const failed = await text(p);
-    await p.page.locator(`${PANEL} button`, { hasText: "Start Again" }).click();
+    await p.page.locator(`${PANEL} button`, { hasText: "Start again" }).click();
     await sleep(600);
     const again = { panels: await panels(p), text: await text(p) };
     await closePanel(p);
@@ -373,18 +373,18 @@ try {
     await plugin(p, `run = () => show([{ type: "button", id: "b", label: "Hang" }]); input = () => { for (const t = Date.now(); Date.now() - t < 4000; ); show([{ type: "button", id: "b", label: "Done" }]); input = () => { for (;;); }; };`);
     await p.page.locator(`${PANEL} .pv-button`).click();
     const message = () => p.page.locator(`${PANEL} .plugin-panel-message`).innerText();
-    const busy = await until(async () => /Test Plugin is busy/.test(await message()), 3500);
+    const busy = await until(async () => /Test Plugin isn't responding/.test(await message()), 3500);
     const goesOn = await until(async () => /Done/.test(await text(p)) && !(await message()), 8000);
     await p.page.locator(`${PANEL} .pv-button`).click();
-    await until(async () => /is busy/.test(await message()), 5000);
+    await until(async () => /isn't responding/.test(await message()), 5000);
     await shot(p, "busy");
     await p.page.locator(`${PANEL} button`, { hasText: "Stop" }).click();
-    const stopped = await until(async () => /Start Again/.test(await text(p)), 3000);
+    const stopped = await until(async () => /Start again/.test(await text(p)), 3000);
     const says = await message();
     const inert = await ev(p, () => document.querySelector(".plugin-panel-body").inert);
     await shot(p, "stopped");
-    await p.page.locator(`${PANEL} button`, { hasText: "Start Again" }).click();
-    await until(async () => !/Start Again/.test(await text(p)), 8000);
+    await p.page.locator(`${PANEL} button`, { hasText: "Start again" }).click();
+    await until(async () => !/Start again/.test(await text(p)), 8000);
     await p.page.waitForSelector(`${PANEL} .pv-button`);
     const fresh = await ev(p, () => !document.querySelector(".plugin-panel-body").inert);
     await closePanel(p);

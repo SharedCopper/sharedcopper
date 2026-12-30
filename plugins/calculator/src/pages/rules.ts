@@ -58,7 +58,7 @@ export const spacing: Page = {
           ],
         }),
       ]),
-      text("The least distance between conductors that IPC-2221C asks for. Safety from mains voltage needs more: see Spacing (IEC 60664).", "note"),
+      text("The minimum distance between conductors that IPC-2221C asks for. Safety from mains voltage needs more: see Spacing (IEC 60664).", "note"),
     ];
   },
 };
@@ -66,22 +66,22 @@ export const spacing: Page = {
 // ---- IEC 60664-1
 
 const CATEGORIES = [
-  ["1", "I: protected from overvoltages"],
-  ["2", "II: plugged into an outlet"],
-  ["3", "III: fixed installation"],
-  ["4", "IV: at the building's supply"],
+  ["1", "I: protected"],
+  ["2", "II: outlet"],
+  ["3", "III: fixed wiring"],
+  ["4", "IV: supply entry"],
 ] as const;
 const POLLUTION = [
-  ["1", "1: sealed, or a clean room"],
+  ["1", "1: sealed"],
   ["2", "2: indoors"],
-  ["3", "3: industrial, or damp"],
-  ["4", "4: outdoors, always conductive"],
+  ["3", "3: industrial"],
+  ["4", "4: outdoors"],
 ] as const;
 const MATERIALS = [
-  ["1", "I: CTI 600 and more"],
-  ["2", "II: CTI 400 to 600"],
-  ["3", "IIIa: CTI 175 to 400 (FR4)"],
-  ["4", "IIIb: CTI 100 to 175"],
+  ["1", "I: CTI 600+"],
+  ["2", "II: CTI 400\u2013599"],
+  ["3", "IIIa: CTI 175\u2013399"],
+  ["4", "IIIb: CTI 100\u2013174"],
 ] as const;
 
 export const insulation: Page = {
@@ -104,7 +104,7 @@ export const insulation: Page = {
         ]),
         group("Voltages across the insulation", [
           f.number("rms", "RMS voltage", { units: VOLTAGE }),
-          f.number("transient", "Transient overvoltage", { units: VOLTAGE, unit: "kV", note: "At least the impulse voltage, where mains gets there" }),
+          f.number("transient", "Transient overvoltage", { units: VOLTAGE, unit: "kV", note: "On mains circuits, at least the impulse voltage" }),
           f.number("peak", "Recurring peak voltage", { units: VOLTAGE }),
         ]),
         group("Insulation", [
@@ -115,6 +115,7 @@ export const insulation: Page = {
           ]),
           f.choice("pollution", "Pollution degree", POLLUTION),
           f.choice("material", "Material group", MATERIALS),
+          text("FR-4 is usually IIIa.", "note"),
           f.toggle("board", "Printed board"),
           f.number("altitude", "Highest altitude", { units: [{ label: "m", scale: 1 }, { label: "ft", scale: 0.3048 }] }),
         ]),
@@ -135,12 +136,12 @@ export const insulation: Page = {
           results([
             row("Clearance", r.clearance * 1e3, "mm"),
             row("Creepage distance", r.creepage * 1e3, "mm"),
-            row("Narrowest groove that counts", r.groove * 1e3, "mm"),
+            row("Minimum groove width", r.groove * 1e3, "mm"),
           ]),
         ]),
       ]),
-      untold && text(n("pollution") === 4 ? "With pollution degree 4 there is no creepage distance that helps." : "The standard has no distance for some of these values.", "warning"),
-      text("Up to 30 kHz, and without a coating or potting. Have an expert check what protects people.", "note"),
+      untold && text(n("pollution") === 4 ? "IEC 60664-1 has no creepage distances for pollution degree 4." : "The standard has no distance for some of these values.", "warning"),
+      text("Up to 30 kHz, and without a coating or potting. Have a safety engineer check any insulation that protects people.", "note"),
     ];
   },
 };
@@ -187,27 +188,28 @@ export const holes: Page = {
             ]),
             f.number("xMin", shape === "round" ? "Smallest diameter" : "Smallest width", { units: LENGTH, problem: xMin > xMax ? order : undefined }),
             f.number("xMax", shape === "round" ? "Largest diameter" : "Largest width", { units: LENGTH }),
-            shape === "rectangular" && f.number("yMin", "Smallest height", { units: LENGTH, problem: yMin > yMax ? order : undefined }),
-            shape === "rectangular" && f.number("yMax", "Largest height", { units: LENGTH }),
+            shape === "rectangular" && f.number("yMin", "Smallest thickness", { units: LENGTH, problem: yMin > yMax ? order : undefined }),
+            shape === "rectangular" && f.number("yMax", "Largest thickness", { units: LENGTH }),
           ]),
           group("Board", [
             f.choice("level", "Density (IPC-2222B)", Object.entries(LEVELS).map(([id, [label]]) => [id, label] as const)),
             f.number("ring", "Annular ring", { units: LENGTH }),
-            f.number("step", "Drill sizes in steps of", { units: LENGTH }),
+            f.number("step", "Drill size step", { units: LENGTH }),
             f.choice("rounding", "Round", [
               ["up", "Up"],
-              ["nearest", "To the nearest"],
+              ["nearest", "Nearest"],
             ]),
           ]),
         ]),
         group("Hole", [
           drawing({ label: "The lead in its hole and pad", width: 320, height: 150, shapes: pad > 0 ? sketch(shape, xMax, yMax, least, largest, hole, pad) : [] }),
+          text("Dashed: the smallest and the largest hole that suit the lead.", "note"),
           results([
             show("Hole", hole),
             show("Pad", pad),
             show("Smallest hole", least),
             show("Largest hole", largest),
-            show("Larger than the lead by", hole - lead[1]),
+            show("Larger than the largest lead by", hole - lead[1]),
           ]),
         ]),
       ]),
@@ -235,9 +237,9 @@ function sketch(shape: string, x: number, y: number, least: number, largest: num
 const CLASSES: [string, (number | null)[]][] = [
   ["Track width", [0.8, 0.5, 0.31, 0.21, 0.15, 0.12]],
   ["Clearance", [0.68, 0.5, 0.31, 0.21, 0.15, 0.12]],
-  ["Via: diameter less hole", [null, null, 0.45, 0.34, 0.24, 0.2]],
-  ["Plated pad: diameter less hole", [1.19, 0.78, 0.6, 0.49, 0.39, 0.35]],
-  ["Unplated pad: diameter less hole", [1.57, 1.13, 0.9, null, null, null]],
+  ["Via: diameter minus hole", [null, null, 0.45, 0.34, 0.24, 0.2]],
+  ["Plated pad: diameter minus hole", [1.19, 0.78, 0.6, 0.49, 0.39, 0.35]],
+  ["Unplated pad: diameter minus hole", [1.57, 1.13, 0.9, null, null, null]],
 ];
 
 export const classes: Page = {
@@ -245,16 +247,16 @@ export const classes: Page = {
   label: "Board Classes",
   start: { unit: "mm" },
   view: (f) => [
-    f.choice("unit", "In", [
+    f.choice("unit", "Units", [
       ["mm", "mm"],
       ["mil", "mil"],
     ]),
     table({
-      label: `The least sizes of each board class, in ${f.text("unit")}`,
-      columns: [{ label: `Least size, ${f.text("unit")}` }, ...[1, 2, 3, 4, 5, 6].map((n) => ({ label: `Class ${n}`, align: "end" as const }))],
+      label: `The minimum sizes of each board class, in ${f.text("unit")}`,
+      columns: [{ label: `Minimum, ${f.text("unit")}` }, ...[1, 2, 3, 4, 5, 6].map((n) => ({ label: `Class ${n}`, align: "end" as const }))],
       rows: CLASSES.map(([name, sizes]) => ({ head: true, cells: [name, ...sizes.map((v) => (v === null ? { value: null } : f.s.unit === "mil" ? { value: v / 0.0254, digits: 3 } : mm(v * MM)))] })),
     }),
-    text("The higher the class, the finer the board, and the fewer makers can make it.", "note"),
+    text("The higher the class, the finer the board. These six classes are for the size of the pattern. They aren't the IPC classes 1 to 3, which are for reliability.", "note"),
   ],
 };
 
@@ -333,7 +335,7 @@ export const corrosion: Page = {
         }),
         onPick: (i) => (f.s.metal = METALS[i][0]),
       }),
-      text("Where two metals touch and get damp, the one named here wears away. A third metal between them, such as an ENIG finish, keeps each step small.", "note"),
+      text("Where two metals touch and get damp, the one named here wears away. A finish between them, such as ENIG, makes each step smaller, as long as no moisture gets through it to the metal below.", "note"),
     ];
   },
 };

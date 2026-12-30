@@ -126,7 +126,7 @@ export class PluginPanel {
 
   /** The plugin answers nothing for now, because it is busy (or stuck), or does again. */
   busy(on: boolean) {
-    if (on) this.say("busy", `${this.o.plugin.name} is busy\u2026`, h("button", { type: "button", text: "Stop", onclick: () => this.o.onStop() }));
+    if (on) this.say("busy", `${this.o.plugin.name} isn't responding`, h("button", { type: "button", text: "Stop", onclick: () => this.o.onStop() }));
     else if (this.drawn) this.say();
     else this.say("starting", `Starting ${this.o.plugin.name}\u2026`);
   }
@@ -136,7 +136,7 @@ export class PluginPanel {
     cancelAnimationFrame(this.frame);
     this.room.menu.close();
     this.body.inert = true;
-    this.say("ended", why, h("button", { type: "button", text: "Start Again", onclick: () => this.o.onAgain() }));
+    this.say("ended", why, h("button", { type: "button", text: "Start again", onclick: () => this.o.onAgain() }));
   }
 
   private say(state = "", text = "", ...more: HTMLElement[]) {

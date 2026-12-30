@@ -53,8 +53,8 @@ describe("current", () => {
   test("cable: AWG 24, and what is typed drives the rest", () => {
     const p = open(cables, { d: 0.51054e-3 });
     near(p.field("Resistance per length").value, 0.0842, 5e-3);
-    near(p.field("Full depth up to").value, 68e3, 0.02);
-    for (const label of ["Cross-section", "Resistance per length", "Current it can carry", "Full depth up to", "Resistance", "Voltage drop", "Power loss"]) {
+    near(p.field("Full skin depth up to").value, 68e3, 0.02);
+    for (const label of ["Cross-section", "Resistance per length", "Current it can carry", "Full skin depth up to", "Resistance", "Voltage drop", "Power loss"]) {
       p.s.d = 0.51054e-3;
       const value = p.field(label).value;
       p.s.d = 1;
@@ -65,6 +65,10 @@ describe("current", () => {
     p.type("Cross-section", null);
     near(p.s.d as number, 0.51054e-3, 1e-9);
     near(open(cables, { temperature: 100 }).field("Resistance").value / open(cables).field("Resistance").value, 1.3144, 1e-6);
+  });
+  test("fusing: a temperature that can't be", () => {
+    expect(open(fusing, { ambient: -300 }).field("Ambient temperature").problem).toMatch(/absolute zero/);
+    expect(open(fusing, { ambient: 1200 }).field("Ambient temperature").problem).toMatch(/below the melting point/);
   });
   test("regulators: an LM317, and one with a feedback pin", () => {
     near(open(regulators, { find: "vout" }).views().find((v) => v.label === "Output voltage" && v.type === "number")!.value as number, 1.25 * 4 + 720 * 5e-5, 1e-9);
@@ -106,8 +110,8 @@ describe("signals", () => {
   test("two impedances need some loss: 75 to 50 \u03a9, 5.72 dB", () => {
     expect(open(attenuators, { zin: 75, db: 5.7 }).field("Attenuation").problem).toBe("At least 5.72 dB for these impedances");
     const least = 10 * Math.log10(2 + 2 * Math.sqrt(0.75));
-    expect(open(attenuators, { zin: 75, db: least, type: "tee" }).row("R3") as unknown).toBe("None (a wire)");
-    expect(open(attenuators, { zin: 75, db: least, type: "pi" }).row("R1") as unknown).toBe("None (open)");
+    expect(open(attenuators, { zin: 75, db: least, type: "tee" }).row("R3") as unknown).toBe("Short (a wire)");
+    expect(open(attenuators, { zin: 75, db: least, type: "pi" }).row("R1") as unknown).toBe("Open (leave it out)");
     near(open(attenuators, { zin: 75, db: 5.72, type: "tee" }).row("R1"), 43.3, 0.01);
   });
   test("wavelength: any of them drives", () => {
