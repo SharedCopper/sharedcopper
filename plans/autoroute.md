@@ -95,8 +95,8 @@ one would have helped (Cameron, same day). Using a bigger one stays parked (Came
   same as "10% reach the limit"; Freerouting's is 15.
 - **What an alert means:** a long wait says more slots (cores) help, whatever the router. The time limit and the routing
   time only say a run was slow here; the calibration says how much faster the bigger machine is.
-- **Monitoring side** (scrape, dashboard, alert rules, push notifications): the private ops repo, staged on branch
-  `sharedcopper-metrics`, not pushed. It goes out after an image with these metrics is running.
+- **Monitoring side** (scrape, dashboard, alert rules, push notifications): the private ops repo, live since
+  2026-12-29 8:49 PM PST (2026-12-30 04:49Z).
 
 **Calibration** (after the deploy; Cameron says yes before anything runs on the site's machine):
 
@@ -259,10 +259,10 @@ Tests: `scripts/project-sync/smoke.sh` with `STEPS=scripts/project-sync/swap` (t
   Live 2026-12-28 8:35 PM PST (04:35Z): `/health` lists both routers
 - [x] Autoroute metrics in the server (2026-12-27; `server/test/metrics-test.ts`, `jobs-test.ts` J10, `router-test.ts` S11
   to S13, `scripts/autoroute-test.sh`)
-- [ ] Scrape, dashboard, and alerts: staged in the ops repo, tested on a throwaway stack. Cameron, 2026-12-28:
-  yes to the push. Its alert token exists. Held 2026-12-29: the ops repo's next Cloudflare run would also delete an
-  unrelated old project, which needs Cameron's own yes. Push once that is settled
-- [ ] Calibration on both machines: waiting on the deploy and on Cameron
+- [x] Scrape, dashboard, and alerts (Cameron, 2026-12-28: yes to the push). Live 2026-12-29 8:49 PM PST (04:49Z):
+  Prometheus reads the metrics, all four alert rules evaluate and are quiet, the first heartbeat was accepted, and
+  Grafana loaded the dashboard. No run has been counted yet
+- [ ] Calibration on both machines: everything it waited for is live; waiting on Cameron
 - [x] Board rules (2026-12-28; `server/test/router-rules-test.ts`, the wasm core and the real router)
 - [x] Pin swaps (2026-12-28; `scripts/pin-swap-test.sh`, both routers)
 - [x] A router release that knows both, and its pin in ops (Cameron, 2026-12-28: yes): `build-5e2a921`
@@ -278,7 +278,7 @@ needed there). Telling that thread is Cameron's call.
 
 ## Open questions
 
-- The calibration on the site's machine. Recommended, once both routers and the monitoring are live. Needs Cameron's yes.
+- The calibration on the site's machine. Recommended: both routers and the monitoring are live. Needs Cameron's yes.
 
 ## A new SharedCopper Router version on the live site
 
