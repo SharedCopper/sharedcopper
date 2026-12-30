@@ -80,10 +80,13 @@ export interface SetupRequest {
   changes: Record<string, Json>;
 }
 
-/** Make @a requests one edit of the schematic; the board's copy of what they share takes them too (KiCad has one project file). */
+/** What the shared pages set, in messages. */
+export const SHARED_WHAT: Record<SharedSetupPage, string> = { "net-settings": "net classes", "text-variables": "text variables" };
+
+/** Make @a requests one edit of the schematic; with what the board shares, of the board too (KiCad has one project file), undone together. */
 export async function setSchematicSetup(deps: SetupDeps, requests: SetupRequest[]): Promise<SendResult> {
   let res: SendResult = { ok: false, ops: [] };
-  const r = await deps.schematic.edit(async () => {
+  const set = async () => {
     const ops: EditResult["ops"] = [];
     for (const req of requests) {
       res = await deps.core.request("sharedcopper.schsetup.v1.Set", req);
@@ -92,16 +95,24 @@ export async function setSchematicSetup(deps: SetupDeps, requests: SetupRequest[
       ops.push(...res.ops);
     }
     return { ok: true, ops };
-  });
-  if (!r.ok) return { ...r, invalid: res.invalid };
-  if (!res.ok) return { ...res, applied: true };
-  const { board } = deps;
+  };
   const shared = requests.filter((q) => (SHARED as SchSetupPage[]).includes(q.kiid));
-  for (const req of board ? shared : []) {
-    const b = await board!.edit(() => deps.core.request("sharedcopper.boardsetup.v1.Set", { kiid: req.kiid as SharedSetupPage, changes: req.changes }));
-    if (!b.ok) return { ok: false, ops: [], error: `Applied to the schematic, but updating the board failed: ${b.error ?? "unknown error"}`, applied: true };
-  }
-  return r;
+  const r: SendResult =
+    deps.board && shared.length
+      ? await deps.board.editBoth(SHARED_WHAT[shared[0].kiid as SharedSetupPage], null, async () => {
+          const s = await set();
+          if (!s.ok || !res.ok) return s;
+          const ops: EditResult["ops"] = [];
+          for (const req of shared) {
+            const b = await deps.core.request("sharedcopper.boardsetup.v1.Set", { kiid: req.kiid as SharedSetupPage, changes: req.changes });
+            if (!b.ok) return { ok: false, ops: [], schOps: s.ops, error: `The board could not follow, so nothing changed: ${b.error ?? "unknown error"}` };
+            ops.push(...b.ops);
+          }
+          return { ok: true, ops, schOps: s.ops };
+        })
+      : await deps.schematic.edit(set);
+  if (!r.ok) return { ...r, invalid: res.invalid };
+  return res.ok ? r : { ...res, applied: true };
 }
 
 export class SchematicSetupPanel extends SetupPanel<SchSetupPage> {

@@ -1129,28 +1129,31 @@ export class CollabSession {
   }
 
   /**
-   * An edit of the board that the schematic follows (`schOps`): one undo step of both. If the schematic can't
-   * (`schError`), the board's half is taken back. @a what: the edit in messages; @a source: what the
-   * schematic's history says it came from.
+   * An edit of the board that the schematic follows (`schOps`): one undo step of both. If one of them can't
+   * (`schError`; or no `ok`, with the schematic's half done), the other's half is taken back. @a what: the edit in
+   * messages; @a source: what the schematic's history says it came from (null: the user edited the schematic).
    */
-  editBoth<R extends EditResult & { schOps?: CapturedOp[]; schError?: string }>(what: string, source: string, fn: () => Promise<R>): Promise<R> {
+  editBoth<R extends EditResult & { schOps?: CapturedOp[]; schError?: string }>(what: string, source: string | null, fn: () => Promise<R>): Promise<R> {
     const { schematic } = this;
     if (!schematic) return this.edit(fn);
     return exclusiveBoth(this, schematic, async () => {
       const refuse = (r: R, error: string): R => ({ ...r, ok: false, error, ops: [] });
       const r = await fn();
-      if (!r.ok) return r;
+      if (!r.ok) {
+        const undone = r.schOps?.length ? await schematic.takeBack(r.schOps) : { ok: true };
+        return undone.ok ? r : refuse(r, `The board could not follow (${r.error}), and the schematic's changes could not be taken back. Reload the page.`);
+      }
       if (r.schError) {
         const undone = await this.takeBack(r.ops);
         return refuse(r, undone.ok ? `The schematic could not follow, so nothing changed: ${r.schError}` : `The schematic could not follow (${r.schError}), and the board's changes could not be taken back. Reload the page.`);
       }
-      const from: OpSource = { doc: this.doc, seq: this.serverSeq, what: source };
-      r.ops = await this.refill(r.ops);
+      const from: OpSource | undefined = source === null ? undefined : { doc: this.doc, seq: this.serverSeq, what: source };
+      if (r.ops.length) r.ops = await this.refill(r.ops);
       this.commitLocal(r.ops, "edit");
       if (touchesProject(r.ops)) for (const l of this.projectFileListeners) l();
       if (!r.schOps?.length) return r;
       schematic.commitLocal(r.schOps, "edit", from);
-      this.pairUp(what, r.ops, schematic, r.schOps);
+      if (r.ops.length) this.pairUp(what, r.ops, schematic, r.schOps);
       return r;
     });
   }

@@ -294,6 +294,35 @@ try {
     });
   }
 
+  // B2b undo and redo on either document take both copies along: KiCad has one project file, so one set of net classes
+  {
+    const classes = async (p) => [(await boardPieces(p))["net-settings"].classes.HighCurrent?.clearance ?? null, (await schPieces(p))["net-settings"].classes.HighCurrent?.clearance ?? null];
+    const go = async (doc, what) => {
+      await ev(alice, ([d, w]) => (d === "board" ? window.sharedcopper.collab.session : window.sharedcopper.project.session)[w](), [doc, what]);
+      await settled([alice, bob]);
+      return [await classes(alice), await classes(bob)];
+    };
+    const undone = await go("board", "undo");
+    const redone = await go("board", "redo");
+    const b0 = await boardSeq(alice);
+    const s0 = (await schServer()).seq;
+    const sent = await ev(alice, () => window.sharedcopper.project.setup.send("net-settings", { "/classes/HighCurrent/clearance": 1.5 }));
+    await settled([alice, bob]);
+    const changed = [await classes(alice), await classes(bob)];
+    const oneEach = (await boardSeq(alice)) === b0 + 1 && (await schServer()).seq === s0 + 1;
+    const schUndone = await go("schematic", "undo");
+    const all = (list, v) => list.flat().every((c) => c === v);
+    step({
+      name: "B2b a net class added in Board Setup leaves the board and the schematic with one undo and returns with one redo; so does a change from Schematic Setup, undone on the schematic",
+      ...checked({ undone: all(undone, null), redone: all(redone, 1), sent: sent.ok, changed: all(changed, 1.5), oneEach, schUndone: all(schUndone, 1) }),
+      undone,
+      redone,
+      sent,
+      changed,
+      schUndone,
+    });
+  }
+
   // B3 the server's DRC job runs with the server's project file: a clearance violation names the new class
   {
     const seq = await boardSeq(alice);
