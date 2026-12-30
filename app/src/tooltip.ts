@@ -23,10 +23,15 @@ export function attachTooltip(button: HTMLElement, text: string, host: HTMLEleme
   let timer: ReturnType<typeof setTimeout> | null = null;
   /** A finger has it open. */
   let held = false;
+  /** The whole text (it can change), while a finger's tooltip leaves out the keys. */
+  let whole: string | null = null;
   const show = () => {
     // (A finger hides what is below it, and has no keys to press)
     const above = held ? button.getBoundingClientRect().top > 80 : side === "above";
-    tip.textContent = held ? text.replace(/ \([^()]*\)$/, "") : text;
+    if (held) {
+      whole = tip.textContent;
+      tip.textContent = whole!.replace(/ \([^()]*\)$/, "");
+    }
     tip.hidden = false;
     const b = button.getBoundingClientRect();
     const h = host.getBoundingClientRect();
@@ -39,6 +44,8 @@ export function attachTooltip(button: HTMLElement, text: string, host: HTMLEleme
     if (timer) clearTimeout(timer);
     timer = null;
     tip.hidden = true;
+    if (whole !== null) tip.textContent = whole;
+    whole = null;
   };
   button.addEventListener("pointerenter", (e) => {
     if (e.pointerType !== "mouse") return;
