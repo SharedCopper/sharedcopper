@@ -388,8 +388,31 @@ Pin and gate swaps belong to the router's thread.
 - [x] c: Repeat Layout (KiCad patches 0185, 0186, 0190): core, dialog, guide, a core test (`repeat-layout-smoke`), a browser test (`repeat-layout`), gate steps
 - [x] d: Edit Teardrops starts with the highlighted net
 - [x] e: VRML and IDF export (KiCad patches 0187 to 0189, 0191; `export-3d-smoke`, `view3d` D15), bounding boxes and missing model blocks (`view3d` D18), courtyard conflicts during moves (`board-moves` V11, `board-moves-smoke`)
-- [ ] c, e: Gemini review
+- [x] c, e: Gemini review. All 15 points taken
 - [ ] The gate (with 9c1's), merge
+
+## P6: project lifecycle
+
+### Decisions
+
+- **Make a Copy** is on the project's `⋯` menu for anyone signed in who can see the project, so it also serves as a fork of a public one. It opens New repository with the copy as what to start from, where the name, the organization, and the folder are chosen. A copy takes everything as it is now, live edits and the repository's other files included, without the history.
+- A copy with another name renames what KiCad's own project Save As renames: the files named after the project, the project's name in the sheets' instances, and the root sheet's name on the board's footprints. Libraries keep their names, so that nothing that points at them breaks.
+- **Project Files** is a page of its own, `/<repo>/-/files[/<folder>]`, reached from the `⋯` menu and the repository's settings. `repo-model.md` planned the file browser at `/-/tree/<ref>`, but that shows what a commit has, and its address for the default branch already leads to the project. This page shows the project as it is now.
+- KiCad files open in their editors, other files in a new tab. Everything downloads, KiCad documents in the format of the Export button's default (KiCad 10).
+- **Files that aren't KiCad's** (README.md, firmware, datasheets) stay in the repository and nowhere else, as `repo-model.md` has it: adding or deleting one on the page is a commit by that person. `repo-model.md` also planned a staging area for them, for when git runs in a container of its own. That comes with the container.
+- KiCad files go through the import that Update Files uses, with its check of what would change.
+- Sheets, the board, and the project file can't be deleted here: they go when the design stops using them.
+- Renaming or moving a single file isn't offered: tables and footprints refer to them by path.
+- **A project without a board gets one from the empty PCB pane, and a board alone gets a schematic** from its `⋯` menu. Both keep what was there, history included.
+
+### Steps
+
+- [x] a: git side: list, add, delete, and copy the repository's other files (`FileGitBridge`), checks in `git-overlay-test`
+- [ ] b: Make a Copy: server, New repository, menu, guide, tests
+- [ ] c: Project Files: server, page, guide, tests
+- [ ] d: add a board or a schematic: server, page, guide, tests
+- [ ] Gemini review
+- [ ] The gate, merge
 
 ## Findings
 

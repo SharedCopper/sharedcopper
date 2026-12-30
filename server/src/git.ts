@@ -65,7 +65,7 @@ import { fileURLToPath } from "node:url";
 import { sha256, type BlobStore } from "./blobs.ts";
 import type { MetaDb } from "./db.ts";
 import { cacheHeaders } from "./http.ts";
-import { COMMITTER, gitName, mergeCommit, planCommits, readmeCommit, rendersCommit, sameState, type CommitKind, type CommitPlan, type GitState, type GitStep } from "./git-plan.ts";
+import { COMMITTER, gitName, mergeCommit, otherFilesCommit, planCommits, readmeCommit, rendersCommit, sameState, type CommitKind, type CommitPlan, type GitState, type GitStep } from "./git-plan.ts";
 import {
   detailsReadme,
   formatIndex,
@@ -104,7 +104,32 @@ export interface GitBridge {
   file(project: string, rev: string, path: string): Promise<{ sha: string; bytes: Buffer } | null>;
   /** A file of the project's renders (git-readme.ts): the latest (@a release null) or a release tag's; null: none. */
   renderFile(project: string, release: string | null, name: string): Promise<Uint8Array | null>;
+  /** The files outside the KiCad project in the newest commit (none while there is no repository yet), by path. */
+  otherFiles(project: string): Promise<OtherFile[]>;
+  /** Add, replace, and delete files outside the project, as a commit by @a author on the newest one. Live edits
+   *  wait for the next sync, as with a push of such files. Throws OtherFilesError for a path it can't have. */
+  changeOtherFiles(project: string, change: OtherFilesChange, author: string | null): Promise<void>;
+  /** Give project @a to the files outside the project that @a from has now, as one commit by @a author, named @a title. */
+  copyOtherFiles(from: string, to: string, author: string | null, title: string): Promise<void>;
   close(): Promise<void>;
+}
+
+/** A file of a repository that isn't the KiCad project's (B3d). */
+export interface OtherFile {
+  path: string;
+  bytes: number;
+  /** Not a regular file: a symbolic link, or another repository (a submodule). */
+  special?: "link" | "submodule";
+}
+
+export interface OtherFilesChange {
+  write: Map<string, Uint8Array>;
+  remove: string[];
+}
+
+/** Why files outside the project can't be changed as asked (a sentence for the person). */
+export class OtherFilesError extends Error {
+  readonly status = 400;
 }
 
 /** A ref of a project's repository (the branches and tags), as repo_refs keeps them for URL routing. */
@@ -120,7 +145,7 @@ export interface GitCommitRecord {
   state: GitState;
   /** render: SharedCopper's section of README.md brought up to date (B3d; the name is from when the renders
    *  were on master); merge: a mirror's commits that change only files outside the project, merged. */
-  kind: CommitKind | "push" | "mirror" | "render" | "merge";
+  kind: CommitKind | "push" | "mirror" | "render" | "merge" | "files";
   /** ms since the epoch: the commit's time (made), or when it was pushed. */
   at: number;
 }
@@ -482,7 +507,7 @@ interface TreeEntry {
 }
 
 /** A change in a commit fast-import makes: a file's bytes, an existing object, or a deletion. */
-type FiOp = { path: string; data: Uint8Array } | { path: string; delete: true };
+type FiOp = { path: string; data: Uint8Array; mode?: string } | { path: string; blob: string; mode: string } | { path: string; delete: true };
 
 /** A commit for fast-import: on @a from (a commit; null: the first one, or the previous one in the
  *  same run), its changes made when it is written (a project's files are big: one at a time). */
@@ -493,6 +518,9 @@ interface FiCommit {
 }
 
 const utf8 = new TextEncoder();
+
+/** SharedCopper's own files on master (a repository from before the renders branch has some): never listed. */
+const HIDDEN = /^\.sharedcopper\//;
 
 export class FileGitBridge implements GitBridge {
   private readonly source: GitProjectSource;
@@ -752,6 +780,88 @@ export class FileGitBridge implements GitBridge {
     return sha ? { sha, bytes: await this.readBlob(repo, sha, path) } : null;
   }
 
+  async otherFiles(project: string): Promise<OtherFile[]> {
+    const { repo } = this.paths(project);
+    const last = this.commits.last(project);
+    if (!last || !existsSync(join(repo, "HEAD"))) return [];
+    const ours = this.projectPaths(project, last.state);
+    const out = (await this.inRepo(repo, ["ls-tree", "-r", "-l", "-z", "--full-tree", last.sha])).stdout.toString("utf8");
+    const files: OtherFile[] = [];
+    for (const line of out.split("\0")) {
+      const m = /^(\d+) \w+ [0-9a-f]+ +(\d+|-)\t([^]*)$/.exec(line);
+      if (!m || ours(m[3]) || HIDDEN.test(m[3])) continue;
+      const special = m[1] === "120000" ? "link" : m[1] === "160000" ? "submodule" : null;
+      files.push({ path: m[3], bytes: Number(m[2]) || 0, ...(special ? { special } : {}) });
+    }
+    return files;
+  }
+
+  changeOtherFiles(project: string, change: OtherFilesChange, author: string | null): Promise<void> {
+    return this.locked(project, async () => {
+      const last = await this.sync(project, { live: false });
+      const { repo, dir } = this.paths(project);
+      const ours = this.projectPaths(project, last.state);
+      const have = new Map((await this.lsTree(repo, last.sha)).map((e) => [e.path, e]));
+      const removed = new Set(change.remove);
+      for (const path of removed) {
+        if (!have.has(path)) throw new OtherFilesError(`${path} isn't in the repository anymore`);
+        if (ours(path)) throw new OtherFilesError(`${path} belongs to the KiCad project`);
+      }
+      // What will be there: a file can't share its path with a folder, or git would drop the folder's files
+      const left = new Set([...have.keys()].filter((p) => !removed.has(p)));
+      const folders = new Set<string>();
+      for (const p of [...left, ...change.write.keys()]) for (let at = p.lastIndexOf("/"); at > 0; at = p.lastIndexOf("/", at - 1)) folders.add(p.slice(0, at));
+      const ops: FiOp[] = [...removed].map((path) => ({ path, delete: true as const }));
+      for (const [path, data] of [...change.write].sort(([a], [b]) => (a < b ? -1 : 1))) {
+        if (ours(path)) throw new OtherFilesError(`${path} belongs to the KiCad project`);
+        if (path.split("/").some((s) => /^\.git$/i.test(s)) || HIDDEN.test(path)) throw new OtherFilesError(`${path} can't be added: git or SharedCopper keeps its own files there`);
+        if (folders.has(path)) throw new OtherFilesError(`${path} can't be added: a folder has that name`);
+        for (let at = path.lastIndexOf("/"); at > 0; at = path.lastIndexOf("/", at - 1))
+          if (left.has(path.slice(0, at)) || change.write.has(path.slice(0, at))) throw new OtherFilesError(`${path} can't be added: ${path.slice(0, at)} is a file, not a folder`);
+        // (A script stays executable)
+        const old = have.get(path);
+        ops.push({ path, data, ...(old?.mode === "100755" ? { mode: old.mode } : {}) });
+      }
+      if (!ops.length) return;
+      await this.commitOn(project, repo, dir, last, otherFilesCommit(last.state, Date.now(), author, [...[...change.write.keys()].map((p) => [have.has(p) ? "Replaced" : "Added", p] as const), ...[...removed].map((p) => ["Deleted", p] as const)]), ops);
+    });
+  }
+
+  async copyOtherFiles(from: string, to: string, author: string | null, title: string): Promise<void> {
+    const source = this.commits.last(from);
+    const src = this.paths(from).repo;
+    if (!source || !existsSync(join(src, "HEAD"))) return;
+    const ours = this.projectPaths(from, source.state);
+    const files = (await this.lsTree(src, source.sha)).filter((e) => !ours(e.path) && !HIDDEN.test(e.path));
+    if (!files.length) return;
+    await this.locked(to, async () => {
+      const last = await this.sync(to, { live: false });
+      const { repo, dir } = this.paths(to);
+      // The files' contents, as one pack in the new repository (never through this process: they can be large)
+      const blobs = [...new Set(files.filter((e) => e.mode !== "160000").map((e) => e.blob))];
+      if (blobs.length) await this.inRepo(src, ["pack-objects", "--quiet", join(repo, "objects/pack/pack")], { input: `${blobs.join("\n")}\n` });
+      const ops: FiOp[] = files.map((e) => ({ path: e.path, blob: e.blob, mode: e.mode }));
+      // README.md with this project's section in place of the other's
+      const rm = ops.findIndex((op) => op.path === README && /^100/.test((op as TreeEntry).mode));
+      if (rm >= 0) {
+        const text = (await this.inRepo(repo, ["cat-file", "blob", files[rm].blob])).stdout.toString("utf8");
+        const mine = readmeWith(text, await this.readmeInfo(to, last.state));
+        if (mine !== null) ops[rm] = { path: README, data: utf8.encode(mine) };
+      }
+      await this.commitOn(to, repo, dir, last, otherFilesCommit(last.state, Date.now(), author, [], title), ops);
+    });
+  }
+
+  /** One commit of files outside the project on @a last, the newest (the caller holds the project's lock). */
+  private async commitOn(project: string, repo: string, dir: string, last: GitCommitRecord, plan: CommitPlan, ops: FiOp[]) {
+    const [sha] = await this.fastImport(repo, dir, last.sha, [{ plan, kind: "files", ops: async () => ops }]);
+    this.commits.append(project, { sha, state: last.state, kind: "files", at: plan.at });
+    await this.inRepo(repo, ["update-ref", "refs/heads/master", sha, last.sha]);
+    await this.inRepo(repo, ["update-ref", "-d", "refs/sharedcopper/staging"]);
+    await this.publishRefs(project, repo);
+    this.log(`git ${project}: ${ops.length} file(s) outside the project changed, master ${sha}`);
+  }
+
   /** The blob at @a path in @a rev (a ref or commit id), or null when it has none there (or not a file). */
   private async blobAt(repo: string, rev: string, path: string): Promise<string | null> {
     const obj = await this.inRepo(repo, ["rev-parse", "--verify", "--quiet", `${rev}:${path}`], { ok: [0, 1, 128] });
@@ -825,8 +935,9 @@ export class FileGitBridge implements GitBridge {
         // An overlay of the parent: only these paths change
         for (const op of ops) {
           if ("delete" in op) await write(`D ${quotePath(op.path)}\n`);
+          else if ("blob" in op) await write(`M ${op.mode} ${op.blob} ${quotePath(op.path)}\n`);
           else {
-            await write(`M 100644 inline ${quotePath(op.path)}\n`);
+            await write(`M ${op.mode ?? "100644"} inline ${quotePath(op.path)}\n`);
             await data(op.data);
           }
         }

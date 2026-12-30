@@ -262,6 +262,15 @@ export function rendersCommit(state: GitState, at: number): CommitPlan {
   };
 }
 
+/** Files outside the KiCad project added, replaced, or deleted by @a by on the Project Files page: @a changes, a verb
+ *  and a path each (@a name: the commit's title, when that isn't one of them). The state is the one it builds on. */
+export function otherFilesCommit(state: GitState, at: number, by: string | null, changes: (readonly [verb: string, path: string])[], name?: string): CommitPlan {
+  const lines = changes.map(([verb, path]) => `${verb} ${oneLine(path)}`);
+  const verbs = new Set(changes.map(([verb]) => verb));
+  const title = name ?? (lines.length === 1 ? lines[0] : `${verbs.size === 1 ? [...verbs][0] : "Changed"} ${lines.length} files`);
+  return { state, kind: "edits", author: gitName(by), at, message: message(title, lines.length === 1 ? [] : lines, trailers(state, [])) };
+}
+
 export function mergeCommit(state: GitState, at: number, label: string, branch: string): CommitPlan {
   return {
     state,

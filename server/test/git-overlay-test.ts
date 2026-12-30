@@ -437,6 +437,43 @@ try {
   source.edit("board", "Bob");
   await gitOk(c1, ["pull", "-q"]);
   check("mixed push: SharedCopper's next commit on top of it", (await gitOk(c1, ["rev-parse", "HEAD^"])).trim() === pushed7, (await subjects(c1)).slice(0, 3));
+
+  // ---- 7b. the Project Files page: files outside the project listed, added, replaced, and deleted as commits
+  const listed = await bridge.otherFiles("p1");
+  check(
+    "other files: listed with their sizes, without the project's; a link said to be one",
+    listed.filter((f) => !f.special).map((f) => f.path).join() === ["README.md", "docs/more.md", "docs/notes.md", "firmware/main.c", "scripts/build.sh"].join() &&
+      listed.find((f) => f.path === "docs/more.md")?.bytes === 5 &&
+      // (Windows without the right to make links: the commit in step 5 dropped it)
+      listed.filter((f) => f.special).map((f) => `${f.path} ${f.special}`).join() === (/^120000/m.test(await gitOk(c1, ["ls-tree", "-r", "HEAD"])) ? "notes-link link" : ""),
+    listed,
+  );
+  const text7 = (t: string) => new TextEncoder().encode(t);
+  source.edit("schematic", "Alice");
+  await bridge.changeOtherFiles("p1", { write: new Map([["docs/a b.txt", text7("spaces\n")], ["scripts/build.sh", text7("#!/bin/sh\necho bye\n")]]), remove: ["docs/more.md"] }, "Dave");
+  const log7 = (await gitOk(c1, ["fetch", "-q"]), (await gitOk(c1, ["log", "-2", "--format=%an|%s", "origin/master"])).trim().split("\n"));
+  await gitOk(c1, ["pull", "-q"]);
+  check(
+    "other files: one commit by who changed them, under the live edit that waited",
+    log7[0].startsWith("Alice|") && log7[1] === "Dave|Changed 3 files" && read(c1, "docs/a b.txt") === "spaces\n" && read(c1, "docs/more.md") === null && read(c1, "docs/notes.md") === "notes, v2\n",
+    log7,
+  );
+  check("other files: a replaced script stays executable", /^100755 blob \S+\tscripts\/build\.sh$/m.test(await gitOk(c1, ["ls-tree", "-r", "HEAD"])));
+  const refused7 = async (write: [string, string][], remove: string[] = []) => bridge.changeOtherFiles("p1", { write: new Map(write.map(([p, t]) => [p, text7(t)])), remove }, "Dave").then(() => "", (e) => String(e.message));
+  const why7 = [
+    await refused7([["fake.kicad_sch", "x"]]),
+    await refused7([["docs", "x"]]),
+    await refused7([["docs/notes.md/x", "x"]]),
+    await refused7([["a/.git/config", "x"]]),
+    await refused7([[".sharedcopper/x", "x"]]),
+    await refused7([], ["nope.txt"]),
+    await refused7([], ["fake.kicad_pcb"]),
+  ];
+  check("other files: refused with a reason: the project's own, a file where a folder is (and the reverse), git's, one that isn't there", why7.every(Boolean) && /folder has that name/.test(why7[1]) && /is a file, not a folder/.test(why7[2]), why7);
+  check("other files: a refusal changes nothing", (await bridge.otherFiles("p1")).length === listed.length && (await gitOk(c1, ["fetch", "-q"]), await head(c1, "origin/master")) === (await head(c1)));
+  await bridge.changeOtherFiles("p1", { write: new Map(), remove: ["docs/a b.txt"] }, null);
+  await gitOk(c1, ["pull", "-q"]);
+  check("other files: deleting one is named after it", (await subjects(c1))[0] === "Deleted docs/a b.txt" && read(c1, "docs/a b.txt") === null, (await subjects(c1)).slice(0, 2));
   const tip7 = await head(c1);
   await gitOk(c1, ["pull", "-q"]);
   check("and then nothing: no churn", (await head(c1)) === tip7 && source.renders === 0);

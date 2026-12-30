@@ -96,6 +96,11 @@ const git: GitBridge = {
     res.writeHead(200, { "Content-Type": "text/plain" });
     res.end("git");
   },
+  async otherFiles() {
+    return [];
+  },
+  async changeOtherFiles() {},
+  async copyOtherFiles() {},
   async renderFile() {
     return null;
   },
