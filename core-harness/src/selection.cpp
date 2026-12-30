@@ -11,6 +11,7 @@
 
 #include "selection.h"
 #include "capture.h"
+#include "drag_mods.h"
 #include "harness.h"
 #include "pcb_constraints.h"
 #include "view_controls.h"
@@ -28,6 +29,7 @@
 #include <pcb_track.h>
 #include <pcbnew_settings.h>
 #include <preview_items/selection_area.h>
+#include <tool/pointer_reach.h>
 #include <tool/selection.h>
 #include <tool/tool_manager.h>
 #include <tools/align_distribute_ops.h>
@@ -762,6 +764,23 @@ TRACK_DRAG_ACTION trackDragAction( int aBoard )
 }
 
 
+/// What is selected is under @a aWhere only as the inside of a zone: a finger there moves the view, not the zone.
+bool onlyInFill( const STATE& s, const VECTOR2I& aWhere )
+{
+    const int reach = KiROUND( s.view->ToWorld( PointerReach() ) );
+
+    for( EDA_ITEM* item : s.tool->GetSelection() )
+    {
+        const ZONE* zone = dynamic_cast<const ZONE*>( item );
+
+        if( !zone || zone->HitTestForEdge( aWhere, reach ) )
+            return false;
+    }
+
+    return !s.tool->GetSelection().Empty();
+}
+
+
 /// One step of the selection tool, with a choice preset for its clarification step (a replay).
 template <typename FN>
 std::string run( int aBoard, double aX, double aY, int aMods, std::optional<CHOICE> aChoice, FN&& aStep )
@@ -990,7 +1009,14 @@ std::string SHAREDCOPPER::SelectionDragStart( int aBoard, double aX, double aY, 
                 {
                     s.areaActive = false;
 
-                    switch( s.tool->DragStartAction( aWhere, s.dragAction, trackDragAction( aBoard ) ) )
+                    MOUSE_DRAG_ACTION action = aMods & DRAG_BOX    ? MOUSE_DRAG_ACTION::SELECT
+                                               : aMods & DRAG_HELD ? MOUSE_DRAG_ACTION::DRAG_SELECTED
+                                                                   : s.dragAction;
+
+                    if( ( aMods & DRAG_HELD ) && onlyInFill( s, aWhere ) )
+                        return { { "action", "area" } };
+
+                    switch( s.tool->DragStartAction( aWhere, action, trackDragAction( aBoard ) ) )
                     {
                     case PCB_SELECTION_TOOL::DRAG_START::AREA:
                         s.area = KIGFX::PREVIEW::SELECTION_AREA();

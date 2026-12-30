@@ -20,6 +20,7 @@ import type {
   DragAim,
   EditResult,
   Envelope,
+  Notifications,
   FootprintModels,
   Events,
   FootprintPreview,
@@ -2491,10 +2492,12 @@ self.onmessage = async (event: MessageEvent<Envelope>) => {
     }
     return;
   }
-  if (type === "sharedcopper.viewer.v1.Camera") {
+  if (type === "sharedcopper.viewer.v1.Camera" || type === "sharedcopper.viewer.v1.PointerReach") {
     try {
-      const op = payload as CameraOp;
-      frames.applyCamera(surfaceOf(op), op);
+      if (type === "sharedcopper.viewer.v1.Camera") {
+        const op = payload as CameraOp;
+        frames.applyCamera(surfaceOf(op), op);
+      } else frames.applyReach(payload as Notifications["sharedcopper.viewer.v1.PointerReach"]);
     } catch (e) {
       emit("sharedcopper.core.v1.Log", { level: "error", text: String(e) });
     }

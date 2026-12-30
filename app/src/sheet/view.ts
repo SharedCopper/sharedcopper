@@ -4,7 +4,9 @@
 // panned and zoomed as the other editors' canvases are (../view.ts), and the pointer's gestures for the tool in use.
 // Selections, handles, and what others do are drawn over it (../collab/overlay.ts), which takes nm.
 
+import { edgePan } from "../auto-pan";
 import type { SheetDrawing, SheetDrawnItem } from "../protocol";
+import { TouchGestures, type TouchDrag } from "../touch";
 import { inside, type Box, type Point } from "./geometry";
 
 const SVG = "http://www.w3.org/2000/svg";
@@ -14,17 +16,16 @@ const MIN_SCALE = 0.3;
 const MAX_SCALE = 600;
 /** (view.ts) */
 const DRAG_PX = 4;
-const AUTO_PAN_MARGIN = 24;
-const AUTO_PAN_FRACTION = 0.03;
-const AUTO_PAN_MAX = 14;
 
 /** What a left drag does, decided when it passes the threshold. */
-export type SheetDrag = "item" | "box" | "none";
+export type SheetDrag = "item" | "box" | "none" | "pan";
 
 /** The tool in use. Points are mm on the page. */
 export interface SheetInput {
   press(p: Point, e: PointerEvent): void;
-  dragStart(from: Point, e: PointerEvent): SheetDrag;
+  /** A finger's (../touch.ts): "pan" moves the view, and @a held says it was held still first, for a selection box. */
+  dragStart(from: Point, e: PointerEvent, held?: boolean): SheetDrag;
+  touchDrag(): TouchDrag;
   dragMove(p: Point, e: PointerEvent): void;
   dragEnd(p: Point, e: PointerEvent): void;
   boxMove(from: Point, to: Point, e: PointerEvent): void;
@@ -270,6 +271,52 @@ export class SheetView {
 
   // ---- The pointer
 
+  private bindTouch(panning: (on: boolean) => void) {
+    /** The tool has a drag: of what is selected, or a box from there. */
+    let taken: { box: Point | null } | null = null;
+    return new TouchGestures(this.host, this.el, {
+      pan: (dx, dy) => this.pan(dx, dy),
+      zoomAt: (factor, x, y) => this.zoomAt(factor, x, y),
+      panning,
+      drag: () => this.input?.touchDrag() ?? "pan",
+      aim: (at, e) => this.input?.hover(this.at(at), e),
+      tap: (at, e) => {
+        const p = this.at(at);
+        this.input?.hover(p, e);
+        this.input?.press(p, e);
+        this.input?.click(p, e);
+      },
+      doubleTap: (at) => {
+        this.input?.doubleClick(this.at(at));
+        return true;
+      },
+      menu: (at, e) => this.input?.contextMenu(this.at(at), e),
+      start: async (from, e, held) => {
+        const p = this.at(from);
+        this.input?.press(p, e);
+        const mode = this.input?.dragStart(p, e, held) ?? "pan";
+        if (mode !== "item" && mode !== "box") return mode;
+        taken = { box: mode === "box" ? p : null };
+        return "take";
+      },
+      move: (at, e) => {
+        if (taken?.box) this.input?.boxMove(taken.box, this.at(at), e);
+        else if (taken) this.input?.dragMove(this.at(at), e);
+      },
+      end: (at, e) => {
+        const t = taken;
+        taken = null;
+        if (t?.box) this.input?.boxEnd(t.box, this.at(at), e);
+        else if (t) this.input?.dragEnd(this.at(at), e);
+      },
+      cancel: () => {
+        taken = null;
+        this.input?.cancelled();
+      },
+      autoPan: () => !!taken?.box || !!this.input?.autoPan(),
+    });
+  }
+
   private bind() {
     const { el } = this;
     interface Drag {
@@ -301,25 +348,28 @@ export class SheetView {
       const step = () => {
         frame = 0;
         if (!pointer || drag?.mode === "pan" || !(drag?.mode === "box" || this.input?.autoPan())) return;
-        const r = this.host.getBoundingClientRect();
-        const m = Math.max(AUTO_PAN_MARGIN, AUTO_PAN_FRACTION * Math.min(r.width, r.height));
-        const axis = (v: number, size: number) => (v < m ? Math.min(m, m - v) : v > size - m ? -Math.min(m, v - (size - m)) : 0);
-        const [dx, dy] = [axis(pointer.clientX - r.left, r.width), axis(pointer.clientY - r.top, r.height)];
-        if (!dx && !dy) return;
-        this.pan((AUTO_PAN_MAX * dx) / m, (AUTO_PAN_MAX * dy) / m);
+        const by = edgePan(this.host, pointer);
+        if (!by) return;
+        this.pan(by.dx, by.dy);
         follow(pointer);
         frame = requestAnimationFrame(step);
       };
       frame = requestAnimationFrame(step);
     };
 
-    el.addEventListener("pointerdown", (e) => {
+    const touch = this.bindTouch(setPanning);
+    /** Fingers have their own way (../touch.ts). */
+    const mouse = (take: (e: PointerEvent) => void) => (e: PointerEvent) => {
+      if (e.pointerType !== "touch") take(e);
+    };
+
+    el.addEventListener("pointerdown", mouse((e) => {
       if (drag) return;
       el.setPointerCapture(e.pointerId);
       drag = { id: e.pointerId, button: e.button, x: e.clientX, y: e.clientY, start: { x: e.clientX, y: e.clientY }, from: this.at(e), mode: "pressed" };
       if (e.button === 0) this.input?.press(drag.from, e);
-    });
-    el.addEventListener("pointermove", (e) => {
+    }));
+    el.addEventListener("pointermove", mouse((e) => {
       pointer = e;
       if (drag && drag.id !== e.pointerId) return;
       if (drag?.mode === "pressed" && Math.hypot(e.clientX - drag.start.x, e.clientY - drag.start.y) > DRAG_PX) {
@@ -332,8 +382,8 @@ export class SheetView {
         drag.y = e.clientY;
       } else follow(e);
       autoPan();
-    });
-    el.addEventListener("pointerup", (e) => {
+    }));
+    el.addEventListener("pointerup", mouse((e) => {
       if (drag?.id !== e.pointerId) return;
       const d = drag;
       drag = null;
@@ -344,22 +394,22 @@ export class SheetView {
       else if (d.mode === "none") this.input?.cancelled();
       else if (d.mode === "pressed" && d.button === 0) this.input?.click(d.from, e);
       else if (d.mode === "pressed" && d.button === 2) this.input?.contextMenu(d.from, e);
-    });
-    el.addEventListener("pointercancel", (e) => {
+    }));
+    el.addEventListener("pointercancel", mouse((e) => {
       if (drag?.id !== e.pointerId) return;
       drag = null;
       setPanning(false);
       this.input?.cancelled();
-    });
-    el.addEventListener("pointerleave", () => {
+    }));
+    el.addEventListener("pointerleave", mouse(() => {
       if (drag) return;
       pointer = null;
       this.input?.hover(null, null);
-    });
+    }));
     el.addEventListener("contextmenu", (e) => e.preventDefault());
     // The middle button pans: on Linux its release also pastes
     for (const type of ["mouseup", "auxclick"] as const) el.addEventListener(type, (e) => e.button === 1 && e.preventDefault());
-    el.addEventListener("dblclick", (e) => e.button === 0 && this.input?.doubleClick(this.at(e)));
+    el.addEventListener("dblclick", (e) => e.button === 0 && !touch.recent && this.input?.doubleClick(this.at(e)));
     el.addEventListener(
       "wheel",
       (e) => {

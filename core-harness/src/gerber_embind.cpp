@@ -31,6 +31,8 @@
 
 #include <build_version.h>
 
+#include <tool/pointer_reach.h>
+
 #include <nlohmann/json.hpp>
 
 #include <emscripten/bind.h>
@@ -148,6 +150,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_gerber )
     emscripten::function( "setEnv", &setEnv );
     emscripten::function( "init", &init );
     emscripten::function( "version", &version );
+    emscripten::function( "setPointerReach", &SetPointerReach );
 
     emscripten::function( "gerberOpen", &gerberOpen );
     emscripten::function( "gerberReread", &SHAREDCOPPER::GerberReread );

@@ -1,0 +1,307 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Tue, 29 Dec 2026 19:11:23 -0800
+Subject: [PATCH] common: let the program say how far the pointer reaches
+
+An item is found within 5 pixels of a click. That number was a constant in
+four places, and counted the display's own pixels: less than 2 mm on a
+tablet, half of that on a dense display, and much less than a finger covers.
+
+SetPointerReach() sets it, with the display's density, for the pointer in
+use. The default is unchanged. An item's edit points are drawn at that
+density, and of several points within reach the nearest one is taken, not the
+first.
+
+Assisted-by: Claude Code
+---
+ common/CMakeLists.txt                 |  1 +
+ common/tool/edit_points.cpp           | 45 ++++++++++++++++++---------
+ common/tool/pointer_reach.cpp         | 45 +++++++++++++++++++++++++++
+ eeschema/tools/sch_selection_tool.cpp | 12 +++----
+ include/tool/pointer_reach.h          | 43 +++++++++++++++++++++++++
+ pcbnew/collectors.h                   |  4 ++-
+ pcbnew/tools/pcb_selection_tool.cpp   |  2 +-
+ 7 files changed, 129 insertions(+), 23 deletions(-)
+ create mode 100644 common/tool/pointer_reach.cpp
+ create mode 100644 include/tool/pointer_reach.h
+
+diff --git a/common/CMakeLists.txt b/common/CMakeLists.txt
+index e1fa8dbb064bbe024a78b64ed7e9bfd1d3fbe958..7b6a3aa24b671241cb3dcbd82d8d80e8c269214c 100644
+--- a/common/CMakeLists.txt
++++ b/common/CMakeLists.txt
+@@ -243,6 +243,7 @@ set( KICOMMON_SRCS
+     text_eval/text_eval_vcs.cpp
+ 
+     # This is basically a settings object, but for the toolbar
++    tool/pointer_reach.cpp
+     tool/ui/toolbar_configuration.cpp
+     tool/ui/toolbar_context_menu_registry.cpp
+ 
+diff --git a/common/tool/edit_points.cpp b/common/tool/edit_points.cpp
+index ba3c3f8fc469f9153761aeaaef5b2eac22f87db2..b5307e7d2373d3b0783c0cbd0fdc89ebace52526 100644
+--- a/common/tool/edit_points.cpp
++++ b/common/tool/edit_points.cpp
+@@ -28,6 +28,7 @@
+ #include <vector>
+ #include <algorithm>
+ #include "tool/edit_points.h"
++#include <tool/pointer_reach.h>
+ 
+ 
+ bool EDIT_POINT::WithinPoint( const VECTOR2I& aPoint, unsigned int aSize ) const
+@@ -54,22 +55,38 @@ EDIT_POINTS::EDIT_POINTS( EDA_ITEM* aParent ) :
+ 
+ EDIT_POINT* EDIT_POINTS::FindPoint( const VECTOR2I& aLocation, KIGFX::VIEW *aView ) // fixme: ugly
+ {
+-    unsigned size = std::abs( KiROUND( aView->ToWorld( EDIT_POINT::POINT_SIZE ) ) );
++    const double reach = std::max( EDIT_POINT::POINT_SIZE * PixelDensity(), PointerReach() );
++    unsigned     size = std::abs( KiROUND( aView->ToWorld( reach ) ) );
++
++    // The nearest one: with a long reach several are near enough
++    auto nearest =
++            [&]( auto& aCandidates ) -> EDIT_POINT*
++            {
++                EDIT_POINT* best = nullptr;
++                double      bestDist = 0.0;
++
++                for( EDIT_POINT& candidate : aCandidates )
++                {
++                    double dist = candidate.GetPosition().Distance( aLocation );
++
++                    if( candidate.WithinPoint( aLocation, size ) && ( !best || dist < bestDist ) )
++                    {
++                        best = &candidate;
++                        bestDist = dist;
++                    }
++                }
++
++                return best;
++            };
+ 
+     if( m_allowPoints )
+     {
+-        for( EDIT_POINT& point : m_points )
+-        {
+-            if( point.WithinPoint( aLocation, size ) )
+-                return &point;
+-        }
++        if( EDIT_POINT* point = nearest( m_points ) )
++            return point;
+     }
+ 
+-    for( EDIT_LINE& line : m_lines )
+-    {
+-        if( line.WithinPoint( aLocation, size ) )
+-            return &line;
+-    }
++    if( EDIT_POINT* line = nearest( m_lines ) )
++        return line;
+ 
+     return nullptr;
+ }
+@@ -286,9 +303,9 @@ void EDIT_POINTS::ViewDraw( int aLayer, KIGFX::VIEW* aView ) const
+     gal->SetIsStroke( true );
+     gal->SetLayerDepth( gal->GetMinDepth() );
+ 
+-    double size       = aView->ToWorld( EDIT_POINT::POINT_SIZE ) / 2.0;
+-    double borderSize = aView->ToWorld( EDIT_POINT::BORDER_SIZE );
+-    double hoverSize  = aView->ToWorld( EDIT_POINT::HOVER_SIZE );
++    double size       = aView->ToWorld( EDIT_POINT::POINT_SIZE * PixelDensity() ) / 2.0;
++    double borderSize = aView->ToWorld( EDIT_POINT::BORDER_SIZE * PixelDensity() );
++    double hoverSize  = aView->ToWorld( EDIT_POINT::HOVER_SIZE * PixelDensity() );
+ 
+     auto drawPoint = [&]( const EDIT_POINT& aPoint, bool aDrawCircle = false, bool aShowState = true )
+     {
+diff --git a/common/tool/pointer_reach.cpp b/common/tool/pointer_reach.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..681eeaa314f685f8cb42d699e24d186be17b8021
+--- /dev/null
++++ b/common/tool/pointer_reach.cpp
+@@ -0,0 +1,45 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software: you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License as published by the
++ * Free Software Foundation, either version 3 of the License, or (at your
++ * option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License along
++ * with this program.  If not, see <http://www.gnu.org/licenses/>.
++ */
++
++#include <tool/pointer_reach.h>
++
++#include <algorithm>
++
++
++static double s_pixelDensity = 1.0;
++static double s_pointerReach = DEFAULT_POINTER_REACH;
++
++
++double PointerReach()
++{
++    return s_pointerReach * s_pixelDensity;
++}
++
++
++double PixelDensity()
++{
++    return s_pixelDensity;
++}
++
++
++void SetPointerReach( double aPixelDensity, double aReach )
++{
++    s_pixelDensity = std::max( 1.0, aPixelDensity );
++    s_pointerReach = std::max( 1.0, aReach );
++}
+diff --git a/eeschema/tools/sch_selection_tool.cpp b/eeschema/tools/sch_selection_tool.cpp
+index 77ca0a20720457834221df30d81ffc80edddf5cb..22cf4796ba60e7acfb68375884207f7419da8a3c 100644
+--- a/eeschema/tools/sch_selection_tool.cpp
++++ b/eeschema/tools/sch_selection_tool.cpp
+@@ -58,6 +58,7 @@
+ #include <sch_rule_area.h>
+ #include <sch_sheet_pin.h>
+ #include <sch_table.h>
++#include <tool/pointer_reach.h>
+ #include <tool/tool_event.h>
+ #include <tool/tool_manager.h>
+ #include <tools/ee_grid_helper.h>
+@@ -484,9 +485,6 @@ static void passEvent( TOOL_EVENT* const aEvent, const TOOL_ACTION* const aAllow
+ }
+ 
+ 
+-#define HITTEST_THRESHOLD_PIXELS 5
+-
+-
+ SCH_SELECTION_TOOL::SCH_SELECTION_TOOL() :
+         SELECTION_TOOL( "common.InteractiveSelection" ),
+         m_frame( nullptr ),
+@@ -1850,7 +1848,7 @@ SCH_SELECTION& SCH_SELECTION_TOOL::GetSelection()
+ bool SCH_SELECTION_TOOL::CollectHits( SCH_COLLECTOR& aCollector, const VECTOR2I& aWhere,
+                                       const std::vector<KICAD_T>& aScanTypes )
+ {
+-    int pixelThreshold = KiROUND( getView()->ToWorld( HITTEST_THRESHOLD_PIXELS ) );
++    int pixelThreshold = KiROUND( getView()->ToWorld( PointerReach() ) );
+     int gridThreshold = KiROUND( getView()->GetGAL()->GetGridSize().EuclideanNorm() / 2.0 );
+     aCollector.m_Threshold = std::max( pixelThreshold, gridThreshold );
+     aCollector.m_ShowPinElectricalTypes = renderSettings()->m_ShowPinsElectricalType;
+@@ -2237,7 +2235,7 @@ void SCH_SELECTION_TOOL::GuessSelectionCandidates( SCH_COLLECTOR& collector, con
+         if( line || ( shape && shape->GetShape() == SHAPE_T::POLY )
+                  || ( shape && shape->GetShape() == SHAPE_T::ARC ) )
+         {
+-            int pixelThreshold = KiROUND( getView()->ToWorld( 6 ) );
++            int pixelThreshold = KiROUND( getView()->ToWorld( 6 * PixelDensity() ) );
+ 
+             if( item->HitTest( aPos, pixelThreshold ) )
+                 exactHits.insert( item );
+@@ -3584,7 +3582,7 @@ EDA_ITEM* SCH_SELECTION_TOOL::GetNode( const VECTOR2I& aPosition )
+     SCH_COLLECTOR collector;
+ 
+     //TODO(snh): Reimplement after exposing KNN interface
+-    int pixelThreshold = KiROUND( getView()->ToWorld( HITTEST_THRESHOLD_PIXELS ) );
++    int pixelThreshold = KiROUND( getView()->ToWorld( PointerReach() ) );
+     int gridThreshold = KiROUND( getView()->GetGAL()->GetGridSize().EuclideanNorm() );
+     int thresholdMax = std::max( pixelThreshold, gridThreshold );
+ 
+@@ -4588,7 +4586,7 @@ void SCH_SELECTION_TOOL::unhighlight( EDA_ITEM* aItem, int aMode, SELECTION* aGr
+ bool SCH_SELECTION_TOOL::selectionContains( const VECTOR2I& aPoint ) const
+ {
+     const unsigned GRIP_MARGIN = 20;
+-    int            margin = KiROUND( getView()->ToWorld( GRIP_MARGIN ) );
++    int            margin = KiROUND( getView()->ToWorld( GRIP_MARGIN * PixelDensity() ) );
+ 
+     // Check if the point is located within any of the currently selected items bounding boxes
+     for( EDA_ITEM* item : m_selection )
+diff --git a/include/tool/pointer_reach.h b/include/tool/pointer_reach.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..643bb93ec14014ef7596a4191999beb86804664f
+--- /dev/null
++++ b/include/tool/pointer_reach.h
+@@ -0,0 +1,43 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software: you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License as published by the
++ * Free Software Foundation, either version 3 of the License, or (at your
++ * option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License along
++ * with this program.  If not, see <http://www.gnu.org/licenses/>.
++ */
++
++#pragma once
++
++#include <kicommon.h>
++
++/// How far from an item the pointer still finds it, in screen pixels, on a display of normal density.
++constexpr double DEFAULT_POINTER_REACH = 5.0;
++
++/**
++ * How far from an item the pointer still finds it, in screen pixels.
++ *
++ * A pixel of a high-density display is a fraction of one the eye sees, and a finger is less exact than a mouse, so
++ * the program says how far it reaches (SetPointerReach()).
++ */
++KICOMMON_API double PointerReach();
++
++/// Screen pixels to one that looks as large as a pixel of a display of normal density.
++KICOMMON_API double PixelDensity();
++
++/**
++ * Set PixelDensity() and PointerReach() for the pointer in use.
++ *
++ * @param aReach is in pixels of a display of normal density.
++ */
++KICOMMON_API void SetPointerReach( double aPixelDensity, double aReach = DEFAULT_POINTER_REACH );
+diff --git a/pcbnew/collectors.h b/pcbnew/collectors.h
+index 41b96a594e359857d0b3726dd17170a14712db90..ecc5e646c3bd95c360caece1e393c9482502fb77 100644
+--- a/pcbnew/collectors.h
++++ b/pcbnew/collectors.h
+@@ -29,6 +29,7 @@
+ #include <collector.h>
+ #include <layer_ids.h>              // LAYER_COUNT, layer defs
+ #include <lset.h>
++#include <tool/pointer_reach.h>
+ #include <view/view.h>
+ #include <board_item.h>
+ 
+@@ -363,7 +364,8 @@ public:
+         m_ignoreZoneFills           = true;
+         m_ignoreNoNets              = false;
+ 
+-        m_onePixelInIU = abs( aView->ToWorld( one, false ).x );
++        // (A pixel of the pointer's reach, which may be many of the screen's)
++        m_onePixelInIU = abs( aView->ToWorld( one, false ).x ) * PointerReach() / DEFAULT_POINTER_REACH;
+         m_accuracy = KiROUND( 5 * m_onePixelInIU );
+     }
+ 
+diff --git a/pcbnew/tools/pcb_selection_tool.cpp b/pcbnew/tools/pcb_selection_tool.cpp
+index 67764e4c3b47ba92903b6d4bc38759ab00d4dccf..2a81305b4541fc4c8ffc1dd6f5bbe3c2fbba2c2a 100644
+--- a/pcbnew/tools/pcb_selection_tool.cpp
++++ b/pcbnew/tools/pcb_selection_tool.cpp
+@@ -4813,7 +4813,7 @@ bool PCB_SELECTION_TOOL::keepsBlockHandles() const
+ bool PCB_SELECTION_TOOL::SelectionContains( const VECTOR2I& aPoint ) const
+ {
+     const unsigned GRIP_MARGIN = 20;
+-    int            margin = KiROUND( getView()->ToWorld( GRIP_MARGIN ) );
++    int            margin = KiROUND( getView()->ToWorld( GRIP_MARGIN * PixelDensity() ) );
+ 
+     // Check if the point is located close to any of the currently selected items
+     for( EDA_ITEM* item : m_selection )

@@ -25,6 +25,9 @@ export class SelectTool implements ToolHandler {
   press() {
     return Promise.resolve(false);
   }
+  touchDrag() {
+    return "pan" as const;
+  }
   dragMove() {}
   dragEnd() {}
 
@@ -89,6 +92,10 @@ export class MeasureTool implements ToolHandler {
 
   dragEnd(world: Point, e?: PointerEvent) {
     return this.point(world, e ? modsOf(e) : 0);
+  }
+
+  dragCancel() {
+    return this.clear();
   }
 
   hover(world: Point, e: PointerEvent) {

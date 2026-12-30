@@ -4558,6 +4558,9 @@ export interface Requests extends GerberRequests {
 /** Fire-and-forget messages (id 0): camera ops, applied in order and coalesced into frames. */
 export interface Notifications {
   "sharedcopper.viewer.v1.Camera": CameraOp;
+  /** How far from an item the pointer in use finds it, in CSS pixels (a finger reaches further than a mouse), and how
+   *  many of the canvas's pixels are one of those. */
+  "sharedcopper.viewer.v1.PointerReach": { density: number; reach: number };
   /** Move the dragged items to this total offset from the drag start (nm); drawn with the next frame. */
   "sharedcopper.edit.v1.DragMove": { dx: number; dy: number };
   /** The pointer that the dragged items follow is at (x, y) (nm; mods: 1 Shift, no snapping to items; 2 Ctrl, off the

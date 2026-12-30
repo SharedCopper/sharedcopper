@@ -274,6 +274,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <tool/pointer_reach.h>
 #include <wx/string.h>
 
 // web/font/fontconfig_web.cpp
@@ -772,6 +773,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     // pcbnew's geometric constraint tool (pcb_constraints.h)
     emscripten::function( "pcbConstraints", &SHAREDCOPPER::PcbConstraints );
 
+    emscripten::function( "setPointerReach", &SetPointerReach );
     emscripten::function( "viewerCreate", &viewerCreate );
     emscripten::function( "viewerCreateGpu", &viewerCreateGpu );
     emscripten::function( "viewerGpuError", &SHAREDCOPPER::ViewerGpuError );

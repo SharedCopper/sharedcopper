@@ -126,6 +126,11 @@ export function modsOf(e: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolea
   return (e.shiftKey ? 1 : 0) | ((IS_MAC ? e.metaKey : e.ctrlKey) ? 2 : 0) | (e.altKey ? 4 : 0);
 }
 
+/** ... of a drag's start, for the core: what a finger's does isn't up to the Left drag setting (drag_mods.h, ../touch.ts). */
+export function dragModsOf(e: PointerEvent, held = false) {
+  return modsOf(e) | (e.pointerType !== "touch" ? 0 : held ? 0x200 : 0x100);
+}
+
 /** The modifiers held once @a e is over: some browsers report a modifier's own press or release without it. */
 export function modsAfterKey(e: KeyboardEvent) {
   const own = e.key === "Shift" ? 1 : e.key === (IS_MAC ? "Meta" : "Control") ? 2 : e.key === "Alt" ? 4 : 0;
@@ -320,7 +325,8 @@ export class SelectMoveTool implements ToolHandler {
     // The second press of a double click is not a click of its own (wx reports a double click)
     this.pressAt = { world, css, consumed: false, second: e.detail >= 2 };
     // pcbnew's point editor takes a press on the handle under the pointer
-    if (this.pointEditor?.hovered && !this.pressAt.second) {
+    // (For a finger dragStart() asks: nothing hovers before it)
+    if (this.pointEditor?.hovered && !this.pressAt.second && e.pointerType !== "touch") {
       this.pointDrag = true;
       void this.pointEditor.down(world, modsOf(e));
       return Promise.resolve(true);
@@ -415,7 +421,7 @@ export class SelectMoveTool implements ToolHandler {
   }
 
   /** The left drag passed the threshold: KiCad's selection tool decides what it does. */
-  async dragStart(_world: Point, e: PointerEvent): Promise<DragMode> {
+  async dragStart(_world: Point, e: PointerEvent, held = false): Promise<DragMode> {
     // The drag began after the long click's time: the long click takes the press
     const long = this.longPress.due(e);
     if (long) {
@@ -430,16 +436,26 @@ export class SelectMoveTool implements ToolHandler {
     if (this.pointDrag) return "item";
     if (!at || at.consumed) return "none";
     const start = at.world;
-    const mods = modsOf(e);
+    const mods = dragModsOf(e, held);
+    const finger = e.pointerType === "touch" && !held;
+    if (finger && this.pointEditor?.state.active) {
+      await this.pointEditor.probe(start);
+      if (this.pointEditor.hovered) {
+        this.pointDrag = true;
+        void this.pointEditor.down(start, modsOf(e));
+        return "item";
+      }
+    }
     const r = await this.step({ kind: "drag", x: start.x, y: start.y, mods }, at.css, () =>
       this.core.request("sharedcopper.select.v1.DragStart", { x: start.x, y: start.y, mods }),
     );
     // Several candidates under a drag-any start: the clarification menu is up, the gesture ends here
     if (!r || !r.action || r.pending) return "none";
+    if (r.action === "area" && finger) return "pan";
     if (r.action === "area") {
       const outline = this.lasso ? [start.x, start.y] : undefined;
       this.box = { from: start, to: start, outline, mode: "inside", additive: false, subtractive: false };
-      this.boxMods = mods;
+      this.boxMods = modsOf(e);
       this.callbacks.onBox?.();
       this.areaMoves = new MoveQueue(async (p) => {
         const a = outline
@@ -460,6 +476,17 @@ export class SelectMoveTool implements ToolHandler {
     }
     this.startRouterDrag(start, r.action === "dragFree", !!r.hover);
     return "item";
+  }
+
+  touchDrag() {
+    if (this.kbd) return "aim";
+    return this.selection.length ? "start" : "pan";
+  }
+
+  async dragCancel() {
+    if (!this.pointDrag) return this.cancelKeyboardDrag();
+    this.pointDrag = false;
+    await this.pointEditor?.cancel();
   }
 
   dragMove(world: Point) {

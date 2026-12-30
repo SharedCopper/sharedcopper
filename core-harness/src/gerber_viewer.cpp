@@ -27,6 +27,7 @@
 #include <preview_items/two_point_geom_manager.h>
 #include <settings/color_settings.h>
 #include <settings/settings_manager.h>
+#include <tool/pointer_reach.h>
 #include <view/view.h>
 #include <zoom_defines.h>
 
@@ -1056,7 +1057,7 @@ std::string SHAREDCOPPER::GerberViewerPick( int aViewer, double aSx, double aSy,
     };
 
     const VECTOR2I at( v->view->ToWorld( VECTOR2D( aSx, aSy ) ) );
-    const int      radius = KiROUND( PICK_PIXELS * nmPerPixel( *v ) / GERBER_NM_PER_IU );
+    const int      radius = KiROUND( PICK_PIXELS * PointerReach() / DEFAULT_POINTER_REACH * nmPerPixel( *v ) / GERBER_NM_PER_IU );
     json           out = json::array();
 
     for( const auto& [layer, indexes] : itemsNear( *v, at, radius ) )
@@ -1115,7 +1116,7 @@ std::string SHAREDCOPPER::GerberViewerSnap( int aViewer, double aSx, double aSy 
 
     const VECTOR2D exact = v->view->ToWorld( VECTOR2D( aSx, aSy ) );
     const VECTOR2I at( exact );
-    const int      radius = KiROUND( SNAP_PIXELS * nmPerPixel( *v ) / GERBER_NM_PER_IU );
+    const int      radius = KiROUND( std::max( SNAP_PIXELS * PixelDensity(), PointerReach() ) * nmPerPixel( *v ) / GERBER_NM_PER_IU );
 
     json   best = { { "at", point( exact ) }, { "kind", "free" } };
     double least = radius;

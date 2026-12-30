@@ -11,11 +11,13 @@
 // transform always change in the same rendering update: what is on screen is the drawn camera with
 // the ops not drawn yet, never one of them twice or neither.
 
+import { edgePan } from "./auto-pan";
 import type { CoreClient } from "./client";
 import type { Camera, CameraOp, CanvasTheme, FrameEvent, HitItem, LayerInfo, Renderer, Surface } from "./protocol";
+import { TouchGestures, type Spot, type TouchDrag } from "./touch";
 
 /** What a left drag does once it passes the drag threshold (ToolHandler.dragStart). */
-export type DragMode = "item" | "box" | "none";
+export type DragMode = "item" | "box" | "none" | "pan";
 
 /** Uniform scale + translation in CSS pixels: p' = s*p + t. */
 interface Affine {
@@ -69,9 +71,14 @@ export interface ToolHandler {
    * The left drag passed the drag threshold: what it does. KiCad's selection tool decides only
    * here (from the press point and the modifiers held now), so a tool with this method decides
    * instead of press(): "item" moves (dragMove/dragEnd follow), "box" draws a selection area
-   * (boxMove/boxEnd), "none" ignores the rest of the gesture.
+   * (boxMove/boxEnd), "none" ignores the rest of the gesture. For a finger: "pan" moves the view, and @a held says
+   * it was held still first, for a selection box (touch.ts).
    */
-  dragStart?(world: Point, e: PointerEvent): Promise<DragMode>;
+  dragStart?(world: Point, e: PointerEvent, held?: boolean): Promise<DragMode>;
+  /** What a finger's drag does (touch.ts). Without it: dragStart(), or it aims where there's none. */
+  touchDrag?(): TouchDrag;
+  /** The "item" drag dragStart() took is taken back: what it moved goes back. */
+  dragCancel?(): void | Promise<unknown>;
   /** @a e: the pointer event, when there is one (an auto-pan step replays the last). */
   dragMove(world: Point, e?: PointerEvent): void;
   /**
@@ -99,14 +106,11 @@ export interface ToolHandler {
   autoPan?(): boolean;
 }
 
-/**
- * KiCad's auto-pan (WX_VIEW_CONTROLS::handleAutoPanning): within this many CSS pixels of the canvas's
- * edge (or a fraction of its size, whichever is larger) the view pans toward that edge, faster the
- * nearer the pointer, at most AUTO_PAN_MAX pixels a frame.
- */
-const AUTO_PAN_MARGIN = 24;
-const AUTO_PAN_FRACTION = 0.03;
-const AUTO_PAN_MAX = 14;
+/** How far from an item the pointer finds it, in CSS pixels: KiCad's 5 for a mouse, and more for a finger. */
+const MOUSE_REACH = 5;
+const TOUCH_REACH = 16;
+/** What each Worker was told last (its canvases share it). */
+const reaches = new WeakMap<CoreClient, string>();
 
 export class BoardView {
   readonly canvas: HTMLCanvasElement;
@@ -147,8 +151,8 @@ export class BoardView {
     const bitmaps = this.canvas.getContext("bitmaprenderer");
     if (!bitmaps) throw new Error("this browser cannot show ImageBitmaps in a canvas (no bitmaprenderer context)");
     this.bitmaps = bitmaps;
-    this.bindInput(this.canvas);
     host.replaceChildren(this.canvas);
+    this.bindInput(this.canvas);
     const offFrame = client.on("sharedcopper.viewer.v1.Frame", (f) => f.surface === this.surface && this.frameDrawn(f));
     // The GPU canvas stopped: the software renderer takes over
     const offLost = client.on("sharedcopper.viewer.v1.RendererLost", ({ reason, surface: lost }) => {
@@ -473,6 +477,94 @@ export class BoardView {
     await this.client.request("sharedcopper.viewer.v1.Resize", { width: w, height: h, surface: this.surface });
   }
 
+  /** How far the pointer in use reaches, for the Worker's hit tests. */
+  private setReach(reach: number) {
+    const density = Math.max(1, window.devicePixelRatio || 1);
+    const now = `${density} ${reach}`;
+    if (now === (reaches.get(this.client) ?? `1 ${MOUSE_REACH}`)) return;
+    reaches.set(this.client, now);
+    this.client.notify("sharedcopper.viewer.v1.PointerReach", { density, reach });
+  }
+
+  /** What fingers do goes to the tool as a mouse's clicks and drags do. */
+  private bindTouch(c: HTMLCanvasElement, local: (at: Spot) => Point, worldOf: (at: Spot) => Point, panning: (on: boolean) => void) {
+    /** The tool has a drag: of what is selected, or a box from there. */
+    let taken: { box: Point | null; tool: ToolHandler } | null = null;
+    const gestures: TouchGestures = new TouchGestures(this.host, c, {
+      pan: (dx, dy) => this.pan(dx, dy),
+      zoomAt: (factor, x, y) => this.zoomAt(factor, x, y),
+      panning,
+      drag: () => {
+        this.setReach(TOUCH_REACH);
+        const { tool } = this;
+        return !tool ? "pan" : (tool.touchDrag?.() ?? (tool.dragStart ? "start" : "aim"));
+      },
+      aim: (at, e) => {
+        const world = worldOf(at);
+        this.callbacks.onCursor?.(world);
+        this.tool?.hover?.(world, e);
+      },
+      tap: (at, e) => {
+        this.setReach(TOUCH_REACH);
+        const { tool } = this;
+        const world = worldOf(at);
+        const css = local(at);
+        this.callbacks.onCursor?.(world);
+        if (!tool) {
+          this.gesture = this.pick(css.x, css.y);
+          return;
+        }
+        tool.hover?.(world, e);
+        void tool.press(world, css, e);
+        this.gesture = Promise.resolve(tool.click(world, css, e));
+      },
+      doubleTap: (at, e) => {
+        if (this.tool && !this.tool.doubleClick) return false;
+        if (this.tool) this.tool.doubleClick!(worldOf(at), e);
+        else gestures.zoomIn(at);
+        return true;
+      },
+      menu: (at, e) => {
+        this.setReach(TOUCH_REACH);
+        if (this.tool?.contextMenu) this.tool.contextMenu(worldOf(at), local(at), e);
+        else this.callbacks.onContextMenu?.(worldOf(at), local(at), e);
+      },
+      start: async (from, e, held) => {
+        const { tool } = this;
+        if (!tool?.dragStart) return "pan";
+        const world = worldOf(from);
+        tool.hover?.(world, e);
+        void tool.press(world, local(from), e);
+        const starts = tool.dragStart(world, e, held);
+        this.gesture = starts;
+        const mode = await starts;
+        if (mode !== "item" && mode !== "box") return mode;
+        taken = { box: mode === "box" ? world : null, tool };
+        return "take";
+      },
+      move: (at, e) => {
+        const world = worldOf(at);
+        this.callbacks.onCursor?.(world);
+        if (taken?.box) taken.tool.boxMove?.(taken.box, world);
+        else taken?.tool.dragMove(world, e);
+      },
+      end: (at, e) => {
+        const world = worldOf(at);
+        const t = taken;
+        taken = null;
+        if (t) this.gesture = Promise.resolve(t.box ? t.tool.boxEnd?.(t.box, world, e) : t.tool.dragEnd(world, e));
+      },
+      cancel: (e) => {
+        const t = taken;
+        taken = null;
+        // (A box of no size selects nothing)
+        if (t) this.gesture = Promise.resolve(t.box ? t.tool.boxEnd?.(t.box, t.box, e) : t.tool.dragCancel?.());
+      },
+      autoPan: () => !!taken?.box || !!this.tool?.autoPan?.(),
+    });
+    return gestures;
+  }
+
   private bindInput(c: HTMLCanvasElement) {
     // A press becomes a pan, an item drag (the tool took it) or a click. The tool's decision may
     // still be on its way (a hit test in the Worker) when the pointer starts moving: moves wait.
@@ -551,14 +643,6 @@ export class BoardView {
       }
     };
 
-    /** How far into the auto-pan margin @a e is, per axis (negative: the left or top edge). */
-    const panDepth = (e: { clientX: number; clientY: number }) => {
-      const r = this.host.getBoundingClientRect();
-      const m = Math.max(AUTO_PAN_MARGIN, AUTO_PAN_FRACTION * Math.min(r.width, r.height));
-      const p = local(e);
-      const axis = (v: number, size: number) => (v < m ? -Math.min(m, m - v) : v > size - m ? Math.min(m, v - (size - m)) : 0);
-      return { x: axis(p.x, r.width), y: axis(p.y, r.height), m };
-    };
     /** The tool sees the pointer again where it is, the board having moved under it. */
     const replay = (e: PointerEvent) => {
       const world = worldOf(e);
@@ -572,18 +656,24 @@ export class BoardView {
       const step = () => {
         panFrame = 0;
         if (!pointer || drag?.mode === "pan" || !this.tool?.autoPan?.()) return;
-        const d = panDepth(pointer);
-        if (!d.x && !d.y) return;
-        const speed = (v: number) => (Math.sign(v) * AUTO_PAN_MAX * Math.abs(v)) / d.m;
-        this.pan(-speed(d.x), -speed(d.y));
+        const by = edgePan(this.host, pointer);
+        if (!by) return;
+        this.pan(by.dx, by.dy);
         replay(pointer);
         panFrame = requestAnimationFrame(step);
       };
       panFrame = requestAnimationFrame(step);
     };
 
-    c.addEventListener("pointerdown", (e) => {
+    const touch = this.bindTouch(c, local, worldOf, setPanning);
+    /** Fingers have their own way (touch.ts). */
+    const mouse = (take: (e: PointerEvent) => void) => (e: PointerEvent) => {
+      if (e.pointerType !== "touch") take(e);
+    };
+
+    c.addEventListener("pointerdown", mouse((e) => {
       c.setPointerCapture(e.pointerId);
+      this.setReach(MOUSE_REACH);
       const d: Drag = {
         id: e.pointerId,
         x: e.clientX,
@@ -606,8 +696,9 @@ export class BoardView {
       } else {
         d.toolTakes = false;
       }
-    });
-    c.addEventListener("pointermove", (e) => {
+    }));
+    c.addEventListener("pointermove", mouse((e) => {
+      this.setReach(MOUSE_REACH);
       const p = local(e);
       this.callbacks.onCursor?.(this.worldAt(p.x, p.y));
       if (!drag || drag.mode === "undecided") this.tool?.hover?.(worldOf(e), e);
@@ -625,7 +716,7 @@ export class BoardView {
       } else if (drag.mode === "box") {
         this.tool?.boxMove?.(drag.startWorld, worldOf(e));
       }
-    });
+    }));
     const end = (e: PointerEvent) => {
       if (!drag || drag.id !== e.pointerId) return;
       if (!this.host.matches(":hover")) pointer = null;
@@ -649,29 +740,31 @@ export class BoardView {
         if (d.button === 0) this.tool?.pressEnded?.();
       }
     };
-    c.addEventListener("pointerup", end);
-    c.addEventListener("pointercancel", (e) => {
+    c.addEventListener("pointerup", mouse(end));
+    c.addEventListener("pointercancel", mouse((e) => {
       if (drag?.id !== e.pointerId) return;
-      if (drag.button === 0 && drag.mode !== "item" && drag.mode !== "box") this.tool?.pressEnded?.();
+      if (drag.mode === "item") void this.tool?.dragCancel?.();
+      else if (drag.mode === "box") void this.tool?.boxEnd?.(drag.startWorld, drag.startWorld, e);
+      else if (drag.button === 0) this.tool?.pressEnded?.();
       drag = null;
       setPanning(false);
-    });
-    c.addEventListener("pointerleave", () => this.callbacks.onCursor?.(null));
+    }));
+    c.addEventListener("pointerleave", mouse(() => this.callbacks.onCursor?.(null)));
     // Auto-pan follows the pointer over the host, not the canvas: a pan's CSS transform moves the canvas
     // until its frame lands, which would take it from under a pointer at the edge. A captured drag keeps
     // panning beyond the host's edge; a hover stops at it.
-    this.host.addEventListener("pointermove", (e) => {
+    this.host.addEventListener("pointermove", mouse((e) => {
       pointer = e;
       autoPan();
-    });
-    this.host.addEventListener("pointerleave", () => {
+    }));
+    this.host.addEventListener("pointerleave", mouse(() => {
       if (!drag) pointer = null;
-    });
+    }));
     c.addEventListener("contextmenu", (e) => e.preventDefault());
     // The middle button pans: on Linux its release also pastes
     for (const type of ["mouseup", "auxclick"] as const) c.addEventListener(type, (e) => e.button === 1 && e.preventDefault());
     c.addEventListener("dblclick", (e) => {
-      if (e.button === 0) this.tool?.doubleClick?.(worldOf(e), e);
+      if (e.button === 0 && !touch.recent) this.tool?.doubleClick?.(worldOf(e), e);
     });
     c.addEventListener(
       "wheel",

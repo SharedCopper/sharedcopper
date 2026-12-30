@@ -188,7 +188,9 @@ export class SchematicPane {
     const viewer = this.tool();
     this.view.tool = {
       press: (w, c, e) => tools.press(w, c, e),
-      dragStart: (w, e) => tools.dragStart(w, e),
+      dragStart: (w, e, held) => tools.dragStart(w, e, held),
+      touchDrag: () => tools.touchDrag(),
+      dragCancel: () => tools.dragCancel(),
       dragMove: (w) => tools.dragMove(w),
       dragEnd: (w) => tools.dragEnd(w),
       boxMove: (f, t) => tools.boxMove(f, t),
@@ -372,6 +374,7 @@ export class SchematicPane {
     return {
       // A left drag pans, as the board's viewer does without a tool
       press: async () => false,
+      touchDrag: () => "pan",
       dragMove: () => {},
       dragEnd: () => {},
       click: (_world, css) => void this.click(css),

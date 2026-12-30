@@ -68,6 +68,9 @@ Bugs a desktop user can hit, fixable on their own with no web code.
 - **0191** The date in the headers of IDF files is a month early (January is month 0).
 - **0192** `VisibilityLayerFromRenderLayer()`, `VisibilityLayerToString()` and `RenderLayerFromVisbilityString()`, the names
   of a layer preset's objects, aren't exported from kicommon, so only code inside it can call them.
+- **0193** How near an item has to be to a click, 5 pixels, is a constant in four places, and counts the screen's own
+  pixels, so it's less than 2 mm on a tablet and half of that on a dense display. `SetPointerReach()` sets it, for a
+  finger. An item's handles are drawn at the display's density, and of several within reach, the nearest one is taken.
 - **0186** Performance: `BOARD::ResolveItem()` looks through the whole board for every ID that its index lacks. A caller
   that asks for thousands of new ones spends nearly all its time there (21 of 24 s for 2,100 changes on a board of
   9,000 items). `BOARD::ITEM_LOOKUP_SCOPE` indexes everything once for as long as it lives.

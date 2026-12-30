@@ -8,7 +8,7 @@
 
 import { fetchFontIndex, fontFetcher, installFontIndex } from "../fonts";
 import { Frames, newCanvas, type CanvasCore } from "../frames";
-import type { CameraOp, Envelope, Events, RequestOf, RequestType, ResponseOf } from "../protocol";
+import type { CameraOp, Envelope, Events, Notifications, RequestOf, RequestType, ResponseOf } from "../protocol";
 import { fetchWasm } from "../wasm-fetch";
 import type { GerberOptions, GerberRequests } from "./types";
 
@@ -226,9 +226,10 @@ const TRANSFERRED: Partial<Record<RequestType, string>> = {
 
 self.onmessage = async (event: MessageEvent<Envelope>) => {
   const { id, type, payload } = event.data;
-  if (type === "sharedcopper.viewer.v1.Camera") {
+  if (type === "sharedcopper.viewer.v1.Camera" || type === "sharedcopper.viewer.v1.PointerReach") {
     try {
-      frames.applyCamera(canvas, payload as CameraOp);
+      if (type === "sharedcopper.viewer.v1.Camera") frames.applyCamera(canvas, payload as CameraOp);
+      else frames.applyReach(payload as Notifications["sharedcopper.viewer.v1.PointerReach"]);
     } catch (e) {
       emit("sharedcopper.core.v1.Log", { level: "error", text: String(e) });
     }

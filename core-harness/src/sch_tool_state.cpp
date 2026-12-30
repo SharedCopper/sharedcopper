@@ -7,6 +7,7 @@
  */
 
 #include "sch_tool_state.h"
+#include "drag_mods.h"
 
 #include <base_units.h>
 #include <preview_items/selection_area.h>
@@ -324,7 +325,11 @@ json SCH_TOOL_STATE::DragStart( double aX, double aY, int aMods )
     VECTOR2I    pos = StartEvent( aX, aY, aMods );
     const char* name = "none";
 
-    switch( sel->DragStartAt( pos, dragAction ) )
+    MOUSE_DRAG_ACTION action = aMods & DRAG_BOX    ? MOUSE_DRAG_ACTION::SELECT
+                               : aMods & DRAG_HELD ? MOUSE_DRAG_ACTION::DRAG_SELECTED
+                                                   : dragAction;
+
+    switch( sel->DragStartAt( pos, action ) )
     {
     case SCH_SELECTION_TOOL::DRAG_START_ACTION::NONE: break;
     case SCH_SELECTION_TOOL::DRAG_START_ACTION::MOVE: name = "move"; break;

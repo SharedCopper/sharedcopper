@@ -39,7 +39,7 @@ import { groupingKey, type GroupingState, type GroupingTool } from "../collab/gr
 import type { CollabSession } from "../collab/session";
 import { PopupMenu, type MenuItem } from "../collab/menu";
 import { MoveQueue } from "../collab/route";
-import { extendOutline, LongClick, modsOf, platformName } from "../collab/tools";
+import { dragModsOf, extendOutline, LongClick, modsOf, platformName } from "../collab/tools";
 import { saveBlob } from "../save-blob";
 import type { BoardView, DragMode, ToolHandler } from "../view";
 import { SchematicDrawing } from "./drawing";
@@ -268,12 +268,13 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
     const mods = modsOf(e);
     // (A point takes the click)
     if (this.points?.hovered) return;
-    void this.step({ kind: "click", x: world.x, y: world.y, mods }, css, () =>
+    return this.step({ kind: "click", x: world.x, y: world.y, mods }, css, () =>
       this.core.request("sharedcopper.schselect.v1.Click", { x: world.x, y: world.y, mods }),
     ).then((r) => {
       // A click on a pin or a line end starts a wire (or bus, or line) there, as eeschema's does
       const a = r?.autostart;
-      if (a) void this.drawing.startAt(a.tool, { x: a.x, y: a.y }, a.source ? { source: a.source } : undefined);
+      // (A finger is too wide to mean the pin)
+      if (a && e.pointerType !== "touch") void this.drawing.startAt(a.tool, { x: a.x, y: a.y }, a.source ? { source: a.source } : undefined);
       else if (r && !r.pending) this.events.onClick?.(world, css);
     });
   }
@@ -314,7 +315,7 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
   }
 
   /** The left drag passed the threshold: eeschema's selection tool decides what it does. */
-  async dragStart(_world: Point, e: PointerEvent): Promise<DragMode> {
+  async dragStart(_world: Point, e: PointerEvent, held = false): Promise<DragMode> {
     // The drag began after the long click's time: the long click takes the press
     const long = this.longPress.due(e);
     if (long) {
@@ -328,12 +329,14 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
     this.pressAt = null;
     if (!at || at.consumed || this.moving || this.dragged || this.drawing.active || this.picker) return "none";
     const start = at.world;
-    const mods = modsOf(e);
-    if (await this.beginPoint(start, mods)) return "item";
+    const mods = dragModsOf(e, held);
+    const finger = e.pointerType === "touch" && !held;
+    if (!held && (await this.beginPoint(start, modsOf(e)))) return "item";
     const r = await this.step({ kind: "click", x: start.x, y: start.y, mods }, at.css, () =>
       this.core.request("sharedcopper.schselect.v1.DragStart", { x: start.x, y: start.y, mods }),
     );
     if (!r || r.pending || !("action" in r)) return "none";
+    if (finger && r.action !== "move" && r.action !== "drag") return "pan";
     if (r.action === "area") {
       const outline = (this.outline = this.lasso ? [start.x, start.y] : null);
       this.areaMoves = new MoveQueue(async (p) => {
@@ -343,7 +346,7 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
             : await this.core.request("sharedcopper.schselect.v1.AreaMove", { x: p.x, y: p.y }),
         );
       });
-      this.box = mods;
+      this.box = modsOf(e);
       this.events.onHold?.();
       return "box";
     }
@@ -352,6 +355,15 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
       return "item";
     }
     return "none";
+  }
+
+  touchDrag() {
+    if (this.moving?.kind === "key" || this.drawing.active || this.picker) return "aim";
+    return this.selection.length && !this.session.readOnly ? "start" : "pan";
+  }
+
+  dragCancel() {
+    return this.dragged ? this.cancelPoint() : this.cancelMove();
   }
 
   dragMove(world: Point) {

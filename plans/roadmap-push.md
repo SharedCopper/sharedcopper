@@ -1,6 +1,6 @@
 # Roadmap push: build everything that's approved and not built
 
-Status (2026-12-29): **M12 d is on `master`. M12 e to P2 (items 2 to 11) are written, reviewed, and pass on this machine; one gate for all of them is running on the build host** (`all3`). P5 is being written. After the gates: the history crash. Branch `t3/sharedcopper-build-out-the-rest-of-the`, with M12 d alone on `m12d`; each increment merges to `master` on its own.
+Status (2026-12-29): **M12 d is on `master`. M12 e to P2 (items 2 to 11) are written, reviewed, and pass on this machine; one gate for all of them is running on the build host** (`all4`). P5 is being written; step a works. After the gates: the history crash. Branch `t3/sharedcopper-build-out-the-rest-of-the`, with M12 d alone on `m12d`; each increment merges to `master` on its own.
 
 ## Goal
 
@@ -441,8 +441,8 @@ Pin and gate swaps belong to the router's thread.
 
 ### Steps
 
-- [ ] a. Look around and select by touch, on the board, the schematic, the libraries, the Gerbers, and the drawing sheet
-- [ ] b. Edit by touch: buttons on the screen for what needs a key (Cancel, Finish, Rotate, Flip), and adding to a selection
+- [x] a. Look around, select, move, and draw by touch, on the board, the schematic, the libraries, the Gerbers, and the drawing sheet (`app/test/touch.mjs`, gate step `touch`; KiCad patch 0193)
+- [ ] b. Edit by touch: a bar at the bottom of the canvas with what needs a key (Rotate, Flip, Delete, Cancel, Finish), and adding to a selection (`app/src/touch-bar.ts`); more room for the canvas on a phone
 - [ ] c. Safari and Firefox: the suites with Playwright's WebKit and Firefox. Safari has no COEP `credentialless`
 - [ ] d. Load time and size: eeschema's frames, modules loaded when needed, the phase 0 benchmark again
 - [ ] Guide, Gemini review, the gate, merge
@@ -457,7 +457,9 @@ Pin and gate swaps belong to the router's thread.
 - Tools with a drag of their own (Measure, Renumber Pads) keep it.
 - **A double tap** is a double click. Where there is no tool it zooms in.
 - **A finger reaches further than a mouse**: KiCad finds items within 5 device pixels, less than 2 CSS pixels on a phone. The reach is 5 CSS pixels for a mouse and 16 for a finger, in the core (`KIGFX::PointerReach()`), so clicks, handles, and the choice among several items agree.
-- The view glides on after a flick.
+- The view glides on after a flick. A touch that stops it is not a tap.
+- **The bar's buttons press the keys**, so each editor has one place that says what R or Esc does. It shows while fingers are in use, and goes when a mouse is.
+- **Select More** makes a tap add to the selection or take away, as Ctrl+click does, until the selection is cleared or a tool starts.
 
 ## Findings
 
@@ -475,6 +477,7 @@ Pin and gate swaps belong to the router's thread.
 - KiCad's snap-line manager also offers the line of a shown alignment guide as a point to snap to, above the alignments themselves. A move at any angle clears its directions, as `EDIT_TOOL` does.
 - Five core tests counted a failed check as passed when its details had `ok: true` in them (collab, mcad, router, tuning, zones). Fixed; none had hidden a failure.
 - A push is refused when a commit in it adds a private name, plans included: check `git diff` for them before a commit.
+- The native harness didn't start on the build host twice (`all2`, `all3`), as KiCad doesn't export the view presets' names from kicommon: patch 0192 exports them, and `build-native.sh` starts the harness once, so the build fails instead of every step after it.
 - Undo of a net class change on the schematic leaves the board's copy as it was. It was so before Assign Net Class: `ISSUES.md`.
 
 - A right-click on one via of a stitched area took the whole area: M12 e's groups treated the area as an ordinary group. Fixed before it was merged (`selection.cpp`); the `via-stitch` test caught it.

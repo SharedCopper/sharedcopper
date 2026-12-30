@@ -12,7 +12,7 @@ import { DialogShell } from "../collab/dialog-shell";
 import { PopupMenu, type MenuItem } from "../collab/menu";
 import { MoveQueue } from "../collab/route";
 import type { CollabSession } from "../collab/session";
-import { LongClick, modsOf } from "../collab/tools";
+import { dragModsOf, LongClick, modsOf } from "../collab/tools";
 import { ToolPointer } from "../pointers/pointer";
 import { symbolPointer } from "../pointers/when";
 import type { EditResult, PcbArcMode, SchSelectionChoice, SymArcEditMode, SymDrawKey, SymEditEvent, SymPin, SymShapeTool, SymToolEvent, SymToolReply } from "../protocol";
@@ -222,7 +222,7 @@ export class SymbolTools implements ToolHandler {
   }
 
   /** The left drag passed the threshold: eeschema's selection tool decides what it does. */
-  async dragStart(_world: Point, e: PointerEvent): Promise<DragMode> {
+  async dragStart(_world: Point, e: PointerEvent, held = false): Promise<DragMode> {
     // The drag began after the long click's time: the long click takes the press
     const long = this.longPress.due(e);
     if (long) {
@@ -236,13 +236,14 @@ export class SymbolTools implements ToolHandler {
     this.pressAt = null;
     if (!at || at.consumed || this.moving || this.dragged || this.tool) return "none";
     const start = at.world;
-    const mods = modsOf(e);
-    if (await this.beginPoint(start, mods)) return "item";
+    const mods = dragModsOf(e, held);
+    if (!held && (await this.beginPoint(start, modsOf(e)))) return "item";
     const r = await this.step({ kind: "click", x: start.x, y: start.y, mods }, at.css, () => this.event({ op: "dragStart", x: start.x, y: start.y, mods }));
     if (!r || r.pending) return "none";
+    if (e.pointerType === "touch" && !held && r.action !== "move" && r.action !== "drag") return "pan";
     if (r.action === "area") {
       this.areaMoves = new MoveQueue(async (p) => this.publish(await this.event({ op: "areaMove", x: p.x, y: p.y })));
-      this.box = mods;
+      this.box = modsOf(e);
       this.toolPointer.refresh();
       return "box";
     }
@@ -251,6 +252,15 @@ export class SymbolTools implements ToolHandler {
       return "item";
     }
     return "none";
+  }
+
+  touchDrag() {
+    if (this.moving?.kind === "key" || this.tool) return "aim";
+    return this.selection.length && this.d.editable() ? "start" : "pan";
+  }
+
+  dragCancel() {
+    return this.dragged ? this.cancelPoint() : this.cancelMove();
   }
 
   dragMove(world: Point) {

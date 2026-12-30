@@ -14,9 +14,10 @@ export type SheetTool = "" | "line" | "rect" | "text";
 const SHIFT = 1;
 const CTRL = 2;
 const NM = 1e6;
-/** How near the pointer has to be, CSS pixels. */
+/** How near the pointer has to be, CSS pixels; a finger, further. */
 const HIT_PX = 5;
 const HANDLE_PX = 8;
+const FINGER_PX = 16;
 
 export const GRIDS = [5, 2, 1, 0.5, 0.25, 0.1];
 
@@ -80,6 +81,8 @@ export class SheetTools implements SheetInput {
   grid = 1;
   /** The pointer's place on the page. */
   pointer: Point | null = null;
+  /** ... and it's a finger. */
+  private finger = false;
   private items = new Map<string, SheetDrawnItem>();
   private frame: Box = [0, 0, 0, 0];
   private moving: { from: Point; grabbed: string; dx: number; dy: number; byKey: boolean; ending?: boolean } | null = null;
@@ -187,7 +190,7 @@ export class SheetTools implements SheetInput {
 
   /** The items at a point: the smallest first, which is the one a click means. */
   under(p: Point): SheetDrawnItem[] {
-    const slack = HIT_PX / this.d.view.scale;
+    const slack = (this.finger ? FINGER_PX : HIT_PX) / this.d.view.scale;
     const size = ({ copies: [{ box }] }: SheetDrawnItem) => (box[2] + slack) * (box[3] + slack);
     return this.list.filter((i) => i.shown && hit(i, p, this.frame, slack) !== null).sort((a, b) => size(a) - size(b));
   }
@@ -218,7 +221,7 @@ export class SheetTools implements SheetInput {
   }
 
   private handleAt(p: Point) {
-    const near = HANDLE_PX / this.d.view.scale;
+    const near = (this.finger ? FINGER_PX : HANDLE_PX) / this.d.view.scale;
     const [best] = this.handles()
       .map((h) => ({ h, d: Math.hypot(h.x - p.x, h.y - p.y) }))
       .filter(({ d }) => d <= near)
@@ -228,15 +231,22 @@ export class SheetTools implements SheetInput {
 
   // ---- The pointer (view.ts)
 
+  touchDrag() {
+    this.finger = true;
+    if (this.tool || this.busy) return "aim";
+    return this.selection.length && this.d.editable() ? "start" : "pan";
+  }
+
   press(p: Point, e: PointerEvent) {
     this.pointer = p;
+    this.finger = e.pointerType === "touch";
     if (this.tool === "line" || this.tool === "rect") this.shapePress(p, e);
   }
 
-  dragStart(from: Point, e: PointerEvent): SheetDrag {
+  dragStart(from: Point, e: PointerEvent, held = false): SheetDrag {
     if (this.shape) return "item";
     if (this.placing || this.moving || this.tool) return "none";
-    if (this.d.editable()) {
+    if (this.d.editable() && !held) {
       const handle = this.handleAt(from);
       if (handle) {
         this.dragged = { handle, kiid: this.selection[0], patch: null };
@@ -244,10 +254,11 @@ export class SheetTools implements SheetInput {
       }
       const mods = modsOf(e);
       const under = this.under(from);
-      const held = under.find((i) => this.selection.includes(i.kiid));
+      const mine = under.find((i) => this.selection.includes(i.kiid));
+      if (this.finger && !mine) return "pan";
       if (under.length && !(mods & (SHIFT | CTRL))) {
-        if (!held) this.select([under[0].kiid]);
-        this.startMove(from, (held ?? under[0]).kiid, false);
+        if (!mine) this.select([under[0].kiid]);
+        this.startMove(from, (mine ?? under[0]).kiid, false);
         return "item";
       }
     }
@@ -313,6 +324,7 @@ export class SheetTools implements SheetInput {
 
   hover(p: Point | null, e: PointerEvent | null) {
     this.pointer = p;
+    this.finger = e?.pointerType === "touch";
     this.d.onPointer(p);
     if (!p || !e) {
       if (this.hovered) this.d.redraw();

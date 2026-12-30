@@ -88,6 +88,10 @@ export class MeasureTool implements ToolHandler {
     void this.send("up", world, e ? modsOf(e) : 0);
   }
 
+  dragCancel() {
+    return this.cancel();
+  }
+
   hover(world: Point, e: PointerEvent) {
     if (this.state.originSet) this.motions.push({ x: world.x, y: world.y, mods: modsOf(e) });
   }

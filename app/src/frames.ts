@@ -19,12 +19,13 @@
 /// <reference lib="webworker" />
 
 import { createGpu, readCanvas, withGpuErrors, type GpuState } from "./gpu";
-import type { Camera, CameraOp, Events, FrameStats, Renderer, Surface } from "./protocol";
+import type { Camera, CameraOp, Events, FrameStats, Notifications, Renderer, Surface } from "./protocol";
 
 declare const self: DedicatedWorkerGlobalScope;
 
 /** The viewer calls both modules have (core-harness/src/embind.cpp, gerber_embind.cpp). */
 export interface CanvasCore {
+  setPointerReach(density: number, reach: number): void;
   viewerBackend(viewer: number): string;
   viewerFree(viewer: number): void;
   viewerResize(viewer: number, width: number, height: number): void;
@@ -192,6 +193,10 @@ export class Frames<S extends CanvasState> {
   forget(s: S) {
     this.dropCanvas(s);
     for (const answer of s.whenDrawn.splice(0)) answer();
+  }
+
+  applyReach({ density, reach }: Notifications["sharedcopper.viewer.v1.PointerReach"]) {
+    this.need().setPointerReach(density, reach);
   }
 
   applyCamera(s: S, op: CameraOp) {

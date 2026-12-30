@@ -60,6 +60,7 @@
 #include <string_utils.h>
 #include <zoom_defines.h>
 
+#include <tool/pointer_reach.h>
 #include <wx/filename.h>
 
 #include <nlohmann/json.hpp>
@@ -89,9 +90,6 @@ double msSince( CLOCK::time_point aStart )
 
 /// The schematic's unit (schIUScale) in nanometres: the API speaks nm, as the board viewer does.
 constexpr double NM_PER_IU = 100.0;
-
-/// SCH_SELECTION_TOOL's hit radius in pixels (HITTEST_THRESHOLD_PIXELS).
-constexpr int HITTEST_THRESHOLD_PIXELS = 5;
 
 /// eeschema's default grid (50 mil), which its hit tests also allow for.
 constexpr int DEFAULT_GRID_IU = 50 * 254;
@@ -528,7 +526,7 @@ SCH_ITEM* hitAt( SCH_VIEWER& aViewer, const VECTOR2I& aPos )
         return nullptr;
 
     SCH_COLLECTOR collector;
-    const int     pixelThreshold = KiROUND( aViewer.view->ToWorld( HITTEST_THRESHOLD_PIXELS ) );
+    const int     pixelThreshold = KiROUND( aViewer.view->ToWorld( PointerReach() ) );
     const int     gridThreshold = KiROUND( VECTOR2D( DEFAULT_GRID_IU, DEFAULT_GRID_IU ).EuclideanNorm() / 2.0 );
     collector.m_Threshold = std::max( pixelThreshold, gridThreshold );
     collector.Collect( screen, { SCH_LOCATE_ANY_T }, aPos );
@@ -560,7 +558,7 @@ SCH_ITEM* hitAt( SCH_VIEWER& aViewer, const VECTOR2I& aPos )
 
     // Prefer exact hits to sloppy ones
     std::set<EDA_ITEM*> exact;
-    const int           lineSlop = KiROUND( aViewer.view->ToWorld( 6 ) );
+    const int           lineSlop = KiROUND( aViewer.view->ToWorld( 6 * PixelDensity() ) );
 
     for( int i = collector.GetCount() - 1; i >= 0; --i )
     {
@@ -678,7 +676,7 @@ wxString netAt( SCH_VIEWER& aViewer, const VECTOR2I& aPos )
         return wxEmptyString;
 
     SCH_COLLECTOR collector;
-    const int     pixelThreshold = KiROUND( aViewer.view->ToWorld( HITTEST_THRESHOLD_PIXELS ) );
+    const int     pixelThreshold = KiROUND( aViewer.view->ToWorld( PointerReach() ) );
     const int     gridThreshold = KiROUND( VECTOR2D( DEFAULT_GRID_IU, DEFAULT_GRID_IU ).EuclideanNorm() );
     const int     thresholdMax = std::max( pixelThreshold, gridThreshold );
 

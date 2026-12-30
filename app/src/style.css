@@ -1502,8 +1502,58 @@ body:not(.collab) .inspector {
   background: var(--stage);
   touch-action: none;
   user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
   min-width: 0;
   min-height: 0;
+}
+
+/* Under a finger held still, and what a finger aims at (touch.ts) */
+.touch-mark {
+  position: absolute;
+  z-index: 5;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+.touch-mark::before {
+  content: "";
+  position: absolute;
+}
+
+.touch-mark[data-mark="hold"]::before {
+  inset: -34px;
+  border: 2px solid var(--accent);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  animation: touch-hold 140ms ease-out;
+}
+
+.touch-mark[data-mark="aim"]::before {
+  inset: -15px;
+  background:
+    linear-gradient(var(--accent) 0 0) 50% 0 / 2px 11px,
+    linear-gradient(var(--accent) 0 0) 50% 100% / 2px 11px,
+    linear-gradient(var(--accent) 0 0) 0 50% / 11px 2px,
+    linear-gradient(var(--accent) 0 0) 100% 50% / 11px 2px;
+  background-repeat: no-repeat;
+  filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #000);
+}
+
+@keyframes touch-hold {
+  from {
+    transform: scale(0.5);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .touch-mark::before {
+    animation: none;
+  }
 }
 
 .stage[data-theme="light"] {
