@@ -191,6 +191,7 @@ add_library( core_harness_shared STATIC
     src/decoupling_common.cpp
     src/drawing_sheets.cpp
     src/embedded_piece.cpp
+    src/plugin_request.cpp
     src/project_pieces.cpp
     # kicad-cli's `pcb export bom` (pcb_exports.cpp makes it): it includes an eeschema header, and none of its code
     ${SHAREDCOPPER_CLI_DIR}/command_export_bom.cpp
@@ -207,7 +208,6 @@ add_library( core_harness_sch STATIC
     src/sch_links.cpp
     src/sch_decoupling.cpp
     src/sch_design_blocks.cpp
-    src/plugin_request.cpp
     src/plugin_sch.cpp
     src/sch_drawing.cpp
     src/sch_points.cpp
