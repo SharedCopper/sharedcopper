@@ -51,6 +51,7 @@
 #include "project_pieces.h"
 #include "viewer.h"
 #include "selection.h"
+#include "zones.h"
 
 #include <api/api_pcb_utils.h>
 #include <api/api_utils.h>
@@ -1431,7 +1432,25 @@ std::vector<ZONE*> SHAREDCOPPER::StaleZones( int aBoard, const json& aOps )
 
 namespace
 {
-std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture );
+std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture, int aFlags = SKIP_TEARDROPS );
+std::string collabRedo( int aBoard, const std::string& aOpsJson );
+}
+
+
+std::string SHAREDCOPPER::CollabRedo( int aBoard, const std::string& aOpsJson )
+{
+    try
+    {
+        return collabRedo( aBoard, aOpsJson );
+    }
+    catch( const IO_ERROR& e )
+    {
+        return errorJson( "the core failed making the edit again: " + utf8( e.What() ) );
+    }
+    catch( const std::exception& e )
+    {
+        return errorJson( std::string( "the core failed making the edit again: " ) + e.what() );
+    }
 }
 
 
@@ -1456,7 +1475,136 @@ std::string SHAREDCOPPER::CollabApply( int aBoard, const std::string& aOpsJson, 
 
 namespace
 {
-std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture )
+/// Is @a aZone, a state, @a aOther but for its fill?
+bool onlyFillDiffers( ZONE& aZone, ZONE& aOther )
+{
+    for( ZONE* zone : { &aZone, &aOther } )
+    {
+        zone->UnFill();
+        zone->SetNeedRefill( false );
+    }
+
+    return serializeState( &aZone ) == serializeState( &aOther );
+}
+
+
+std::string collabRedo( int aBoard, const std::string& aOpsJson )
+{
+    using namespace SHAREDCOPPER;
+    BOARD* board = GetBoard( aBoard );
+
+    if( !board )
+        return errorJson( "bad board handle" );
+
+    const json ops = json::parse( aOpsJson, nullptr, false );
+
+    if( !ops.is_array() )
+        return errorJson( "ops must be a JSON array" );
+
+    json                  plan = json::array();
+    std::set<std::string> fills;
+    int                   gone = 0;
+
+    for( const json& op : ops )
+    {
+        const std::string kind = op.value( "kind", "" );
+        const std::string kiid = op.value( "kiid", "" );
+        const std::string state = op.value( kind == "remove" ? "before" : "after", "" );
+        const bool        complete = op.value( "complete", false ) && op.contains( "props" ) && !op["props"].empty();
+        const json        changed = complete ? json{ { "kind", "props" }, { "kiid", kiid }, { "state", state }, { "props", op["props"] } }
+                                             : json{ { "kind", "modify" }, { "kiid", kiid }, { "state", state } };
+
+        // (the project file and its pieces are always there)
+        if( kiid == PROJECT_FILE_KIID || BoardPieceIs( kiid ) )
+        {
+            plan.push_back( changed );
+            continue;
+        }
+
+        const bool there = board->ResolveItem( kiidFrom( kiid ), true ) != nullptr;
+
+        if( op.value( "type", "" ) == "ZONE" )
+        {
+            std::string                 err;
+            std::unique_ptr<BOARD_ITEM> item = createFromState( board, state, &err );
+            ZONE*                       zone = dynamic_cast<ZONE*>( item.get() );
+
+            // Teardrops are made for the board as it is now
+            if( zone && zone->IsTeardropArea() )
+                continue;
+
+            if( zone && zone->IsFilled() && kind != "remove" )
+                fills.insert( kiid );
+
+            if( zone && kind == "modify" )
+            {
+                std::unique_ptr<BOARD_ITEM> was = createFromState( board, op.value( "before", "" ), &err );
+                ZONE*                       before = dynamic_cast<ZONE*>( was.get() );
+
+                if( before && onlyFillDiffers( *zone, *before ) )
+                    continue;
+            }
+        }
+
+        if( kind == "remove" )
+        {
+            if( there )
+                plan.push_back( { { "kind", "remove" }, { "kiid", kiid } } );
+        }
+        else if( kind == "add" )
+        {
+            plan.push_back( { { "kind", there ? "modify" : "add" }, { "kiid", kiid }, { "state", state } } );
+        }
+        else if( there )
+        {
+            plan.push_back( changed );
+        }
+        else
+        {
+            gone++;
+        }
+    }
+
+    json made = json::array();
+
+    if( !plan.empty() )
+    {
+        json r = json::parse( collabApply( aBoard, plan.dump(), true, 0 ) );
+
+        if( !r.value( "ok", false ) )
+            return r.dump();
+
+        made = r["ops"];
+    }
+
+    std::erase_if( fills,
+                   [&]( const std::string& kiid )
+                   {
+                       return !board->ResolveItem( kiidFrom( kiid ), true );
+                   } );
+
+    // (an edit whose every item is gone leaves no fills behind)
+    if( !fills.empty() && ( !made.empty() || !gone ) )
+    {
+        // With those the edit leaves stale, at once: a fill keeps clear of the others (its teardrops' too)
+        for( ZONE* zone : StaleZones( aBoard, made ) )
+            fills.insert( kiidStr( zone->m_Uuid ) );
+
+        const json filled = fills;
+        json r = json::parse( ZoneFill( aBoard, filled.dump(), false ) );
+
+        if( !r.value( "ok", false ) )
+            return r.dump();
+
+        made = MergeOpGroups( aBoard, { made, r["ops"] } );
+    }
+
+    return json{ { "ok", true }, { "ops", made }, { "gone", gone }, { "filled", !fills.empty() } }.dump();
+}
+
+
+/// @param aFlags SKIP_TEARDROPS, or 0 to make the teardrops anew where the ops leave them stale, as a local edit does.
+std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture, int aFlags )
 {
     using namespace SHAREDCOPPER;
     BOARD*        board = GetBoard( aBoard );
@@ -1807,7 +1955,7 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
     }
 
     // Apply in one commit. Remote ops are not the local user's edits: no undo entry, and none of a
-    // local edit's side effects (teardrops; zone refill needs a frame, so never runs here).
+    // local edit's side effects (teardrops, but for CollabRedo(); zone refill needs a frame, so never runs here).
     CAPTURE_COMMIT commit( tools );
 
     std::map<KIID, BOARD_ITEM*> made;
@@ -1917,7 +2065,7 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture 
     }
 
     // (what others add doesn't join the group this client is in)
-    json captured = pushCaptured( aBoard, commit, wxS( "Remote edit" ), SKIP_TEARDROPS | SKIP_ENTERED_GROUP );
+    json captured = pushCaptured( aBoard, commit, wxS( "Remote edit" ), aFlags | SKIP_ENTERED_GROUP );
 
     // Nets made by the group's items take their net classes from the project's patterns and assignments, as
     // a load of the board gives them (UnpackNet() leaves the default class)

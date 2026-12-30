@@ -15,6 +15,7 @@ import { FootprintLibrary } from "../collab/footprints";
 import { colorFor, resolveName } from "../collab/identity";
 import { Overlay } from "../collab/overlay";
 import { CollabSession, DocumentDeletedError } from "../collab/session";
+import { keepEdits } from "../collab/unsent";
 import { followViewOnly } from "../collab/view-only";
 import { savedRenderer, startCore } from "../core-start";
 import { $, failed, join, people, showConnection, status } from "../doc-page";
@@ -339,6 +340,7 @@ async function openLibrary<Row extends PartRow>(lib: LibraryPage<Row>, own: Retu
   $("placeholder").hidden = true;
   document.body.classList.remove("lib-loading");
   status(there ? "Ready" : wanted ? `${wanted} isn't in this library.` : `No library named ${params.get("library")} was found.`);
+  if (session) void keepEdits(session);
   // For the browser tests (app/test/library-editor.mjs)
   Object.assign(window, { sharedcopperLibrary: { client, session, editor, view, browser, ...tools.test } });
 }

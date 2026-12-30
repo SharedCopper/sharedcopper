@@ -28,6 +28,13 @@ namespace SHAREDCOPPER
 /// @return {"ok":true,"ops":[...]} or {"ok":false,"error":"...","index":n}
 std::string CollabApply( int aBoard, const std::string& aOpsJson, bool aCapture );
 
+/// An edit made earlier on another state of the board (its captured ops), made again on the board as it is now: what it
+/// changed, not what followed from it. Its teardrops and zone fills are made anew, an item that is to go and is gone
+/// already is no error, and changes to items that are gone are left out.
+/// @return {"ok":true,"ops":[...],"gone": how many items were,"filled": did it fill zones, and with them those it left
+/// stale} or {"ok":false,"error"}
+std::string CollabRedo( int aBoard, const std::string& aOpsJson );
+
 /// {"kiid","type","state","fp"} of a top-level item, or "null" if there is no such item. KIID
 /// "project-file" (project_file.h) is the board's .kicad_pro, type PROJECT_FILE.
 std::string CollabStateOf( int aBoard, const std::string& aKiid );

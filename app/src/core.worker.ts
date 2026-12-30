@@ -117,6 +117,7 @@ interface KiCadCore extends CanvasCore {
   collabSave(board: number): Uint8Array;
   listItems(board: number, cls: string, limit: number): string;
   collabApply(board: number, opsJson: string, capture: boolean): string;
+  collabRedo(board: number, opsJson: string): string;
   collabStateOf(board: number, kiid: string): string;
   collabFingerprint(board: number, kiid: string): string;
   editDragBegin(board: number, kiidsJson: string): string;
@@ -908,6 +909,10 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
 
   "sharedcopper.collab.v1.Apply"({ ops, capture }) {
     return edit((c, b) => c.collabApply(b, JSON.stringify(ops), capture));
+  },
+
+  "sharedcopper.collab.v1.Redo"({ ops }) {
+    return edit((c, b) => c.collabRedo(b, JSON.stringify(ops)));
   },
 
   async "sharedcopper.collab.v1.StatesOf"({ of, kiids }) {

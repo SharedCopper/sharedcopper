@@ -627,6 +627,8 @@ export type ClientMessage =
   | { t: "autoroutePlan"; jid: string }
   /** The board now, or rebuilt at an earlier seq (from the seq-0 save and the journal). */
   | { t: "save"; rid: string; seq?: number }
+  /** Edits that an earlier page couldn't send (unsent.ts): which of them the server has. */
+  | { t: "known"; rid: string; groups: { gid: string; baseSeq: number; baseGid: string | null }[] }
   | { t: "ping"; rid: string; sentAt: number };
 
 // ---- server -> client
@@ -717,6 +719,8 @@ export type ServerMessage =
       error?: string;
     }
   | { t: "saved"; rid: string; seq: number; data: string }
+  /** accepted: gids sequenced already; foreign: gids made on another history of this document (it was reset). */
+  | { t: "known"; rid: string; accepted: string[]; foreign: string[] }
   /** The document's named versions changed (B1): all of them, newest first. */
   | { t: "names"; names: VersionName[] }
   /**

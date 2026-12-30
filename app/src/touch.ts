@@ -193,7 +193,7 @@ export class TouchGestures {
     p.e = e;
     if (p.state === "down" || p.state === "held") {
       if (distance(p.from, p.at) > TAP_PX) this.begin(p, p.state === "held");
-    } else if (p.state === "pan") this.panBy(e.clientX - was.clientX, e.clientY - was.clientY);
+    } else if (p.state === "pan") this.panBy(e.clientX - was.clientX, e.clientY - was.clientY, e.timeStamp);
     else if (p.state === "aim") this.aimAt(p);
     else if (p.state === "taken") this.target.move(p.at, e);
     if (p.state === "aim" || p.state === "taken") this.edge(p);
@@ -272,7 +272,7 @@ export class TouchGestures {
     this.target.panning(true);
     // (What it moved before that was known)
     const last = this.fingers.get(p.id) ?? p.at;
-    this.panBy(last.clientX - p.from.clientX, last.clientY - p.from.clientY);
+    this.panBy(last.clientX - p.from.clientX, last.clientY - p.from.clientY, p.e.timeStamp);
   }
 
   private finish(p: Press, e: PointerEvent) {
@@ -283,7 +283,7 @@ export class TouchGestures {
     else if (p.state === "aim") this.target.tap(this.above(p), e);
     else if (p.state === "taken") this.target.end(p.at, e);
     else if (p.state === "asking") p.lifted = e;
-    else if (p.state === "pan") this.glide();
+    else if (p.state === "pan") this.glide(e.timeStamp);
   }
 
   private tap(p: Press, e: PointerEvent) {
@@ -312,24 +312,23 @@ export class TouchGestures {
     return { x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2, apart: distance(a, b) };
   }
 
-  private panBy(dx: number, dy: number) {
+  private panBy(dx: number, dy: number, time: number) {
     if (!dx && !dy) return;
-    this.trail.push({ dx, dy, time: performance.now() });
+    this.trail.push({ dx, dy, time });
     if (this.trail.length > 20) this.trail.shift();
     this.target.pan(dx, dy);
   }
 
-  /** The view goes on as it was moved last. */
-  private glide() {
+  /** The view goes on as it was moved last. (By when the finger moved and was lifted, @a up: a busy page hears of it later.) */
+  private glide(up: number) {
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const now = performance.now();
-    const recent = this.trail.filter((m) => now - m.time < GLIDE_OVER_MS);
+    const recent = this.trail.filter((m) => up - m.time < GLIDE_OVER_MS);
     if (recent.length < 2) return;
-    const over = Math.max(16, now - recent[0].time);
+    const over = Math.max(16, up - recent[0].time);
     let vx = recent.reduce((s, m) => s + m.dx, 0) / over;
     let vy = recent.reduce((s, m) => s + m.dy, 0) / over;
     if (Math.hypot(vx, vy) < GLIDE_START) return;
-    let last = now;
+    let last = performance.now();
     this.gliding = true;
     const step = (at: number) => {
       const dt = Math.max(0, Math.min(50, at - last));

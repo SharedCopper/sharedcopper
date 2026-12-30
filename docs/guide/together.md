@@ -18,3 +18,16 @@ where it is.
 - If you follow each other, neither view moves until one of you stops.
 - In 3D, everyone keeps their own view.
 - When more people are here than fit, click the number after the circles to choose from the others.
+
+## Work without a connection
+
+If the connection drops, keep working. Your edits wait in the browser, and are saved as soon as you're back online.
+Anything others changed in the meantime stays: if you renamed a part and someone else moved it, it ends up with your name
+in their place. If someone deleted what you changed, SharedCopper says which edits couldn't be added.
+
+You can also close the tab, or lose it to a crash. The next time you open the project in the same browser, the edits are
+added and saved. Until then, the home page lists what's waiting, where you can open it or discard the edits.
+
+- Opening a project needs a connection. A tab that is open already doesn't.
+- Edits wait for the account that made them. Nobody else who signs in on that browser sees or sends them.
+- In a private window, waiting edits are gone once you close it.

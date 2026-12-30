@@ -13,7 +13,10 @@
 //  - the connection heals itself: a heartbeat finds a dead socket, the session reconnects (with
 //    backoff, and at once when the tab comes back or the network does) and resumes where it was:
 //    the server sends what changed since, and which of the groups sent before the drop it already
-//    has; the rest are resent in order. Nothing is sent until that resume is applied.
+//    has. The rest are resent in order, when others changed something made again first, on the document as it is now
+//    (remake()). Nothing is sent until that resume is applied.
+//  - what waits for the connection is kept in this browser too (unsent.ts), so a page that is closed or crashes
+//    meanwhile leaves it to the next one on the document: keepUnsent() puts it on top and sends it
 //  - a deleted document (`deleted`, or a close with CLOSE_DELETED) ends the session: no reconnect
 //  - so does access taken away while connected (`revoked`, or a close with CLOSE_NO_ACCESS); access cut to
 //    watching (`access`, or the welcome's readOnly) leaves it connected, watch-only (readOnly)
@@ -60,6 +63,8 @@ import type {
 export const deletedNotice = (kind: "board" | "project" | "library") =>
   kind === "library" ? "This library was removed from the project." : `This ${kind} was deleted. An admin can restore it.`;
 
+const edits = (n: number) => (n === 1 ? "1 edit" : `${n} edits`);
+
 type Welcome = Extract<ServerMessage, { t: "welcome" }>;
 
 /** The server closes a deleted document's sockets with this code (server/src/session.ts CLOSE_DELETED). */
@@ -85,9 +90,11 @@ const PRESENCE_MS = 30;
 const RETRY_FIRST_MS = 500;
 const RETRY_MAX_MS = 10_000;
 
-interface PendingGroup {
+export interface PendingGroup {
   gid: string;
   baseSeq: number;
+  /** The gid of the group at baseSeq: is it still the same history? */
+  baseGid: string | null;
   ops: CapturedOp[];
   sentAt: number;
   /**
@@ -143,6 +150,26 @@ export type ToolSession = Pick<CollabSession, "edit" | "beginDrag" | "endDrag" |
 /** The project file's pseudo item (core-harness/src/project_file.h): the board's design rules and net classes. */
 export const PROJECT_FILE_KIID = "project-file";
 
+/** A document's edits the server doesn't have, kept where a page that is gone can't lose them (unsent.ts). */
+export interface UnsentStore {
+  keep(groups: PendingGroup[]): Promise<void>;
+  drop(gids: string[]): Promise<void>;
+  /** How many groups pages that are gone left. */
+  waiting(): Promise<number>;
+  /** Those groups, in order: this page's to send from now on. */
+  adopt(): Promise<PendingGroup[]>;
+}
+
+/** An item as the server has it (null: absent). */
+interface ServerItem {
+  state: string | null;
+  parent?: string;
+  files?: Record<string, string>;
+}
+
+/** An edit whose echo takes this long is kept (UnsentStore), as one made offline is at once. */
+const KEEP_AFTER_MS = 1500;
+
 /** Ops that change the board's project settings: the whole file, or one of Board Setup's pieces
  *  (core-harness/src/board_setup.h: "board-...", and the net classes and text variables it shares with
  *  Schematic Setup). */
@@ -173,6 +200,16 @@ function inverse(op: CapturedOp, exists: boolean): ApplyOp | null {
         ? { kind: "props", kiid: op.kiid, state: op.before, props: op.props }
         : { kind: "modify", kiid: op.kiid, state: op.before };
   }
+}
+
+/** @a op once more, on an item that is @a local now (null: absent): only the properties it changed, when it lists them. */
+function again(op: CapturedOp, local: string | null): ApplyOp | null {
+  const { kiid } = op;
+  if (op.kind === "remove") return local !== null ? { kind: "remove", kiid } : null;
+  if (!op.after) return null;
+  if (op.kind === "add") return local === null ? { kind: "add", kiid, state: op.after, ...parentOf(op) } : null;
+  if (local === null) return null;
+  return op.complete && op.props?.length ? { kind: "props", kiid, state: op.after, props: op.props } : { kind: "modify", kiid, state: op.after };
 }
 
 /**
@@ -313,6 +350,13 @@ export class CollabSession {
   private readonly core: CoreClient;
   private queue: Promise<unknown> = Promise.resolve();
   private pending: PendingGroup[] = [];
+  private unsent: UnsentStore | null = null;
+  /** Groups the store has. */
+  private readonly kept = new Set<string>();
+  private keepTimer: ReturnType<typeof setTimeout> | undefined;
+  /** What was made without a connection, on its way to the server: all of it, what isn't answered yet, and why some
+   *  failed. `earlier`: by a page before this one. */
+  private returning: { earlier: boolean; count: number; left: Set<string>; failed: string[] } | null = null;
   /** Server-confirmed state of each item a pending group touches (null: absent), and its sheet file. */
   private readonly confirmed = new Map<string, string | null>();
   private readonly parents = new Map<string, string>();
@@ -460,6 +504,7 @@ export class CollabSession {
     this.release();
     this.connected = false;
     this.lastError = why;
+    this.keepPending();
     this.note(`connection lost: ${why}`);
     this.changed();
     const ms = Math.min(RETRY_MAX_MS, RETRY_FIRST_MS * 2 ** this.retries++) * (0.75 + Math.random() * 0.5);
@@ -646,18 +691,24 @@ export class CollabSession {
    * Record a local commit (ops the core captured) and send it. @a origin "edit" clears the redo
    * stack, as any editor does.
    */
-  /** Send @a ops as one group (pending until the echo); returns its gid. */
-  private commitLocal(ops: CapturedOp[], origin: PendingGroup["origin"], source?: OpSource): string | undefined {
-    if (!ops.length) return undefined;
-    this.lastOps = ops;
+  /** What the server has of the items @a ops changed, as far as it isn't known yet. */
+  private confirm(ops: CapturedOp[]) {
     for (const op of ops) {
       if (!this.confirmed.has(op.kiid)) this.confirmed.set(op.kiid, op.kind === "add" ? null : (op.before ?? null));
       if (op.parent) this.parents.set(op.kiid, op.parent);
       // A removed sheet's files, to bring it back whole if the server refuses the removal
       if (op.kind === "remove" && op.files && !this.confirmedFiles.has(op.kiid)) this.confirmedFiles.set(op.kiid, op.files);
     }
-    const group: PendingGroup = { gid: uid(), baseSeq: this.serverSeq, ops, sentAt: Date.now(), origin, source };
+  }
+
+  /** Send @a ops as one group (pending until the echo); returns its gid. */
+  private commitLocal(ops: CapturedOp[], origin: PendingGroup["origin"], source?: OpSource): string | undefined {
+    if (!ops.length) return undefined;
+    this.lastOps = ops;
+    this.confirm(ops);
+    const group: PendingGroup = { gid: uid(), baseSeq: this.serverSeq, baseGid: this.serverGid, ops, sentAt: Date.now(), origin, source };
     this.pending.push(group);
+    this.keepSoon();
     if (origin === "redo" || origin === "edit") this.undoStack.push(ops);
     if (origin === "edit") this.clearRedo();
     if (origin === "undo") this.redoStack.push(ops);
@@ -1124,6 +1175,170 @@ export class CollabSession {
     });
   }
 
+  // ---------------------------------------------------------------------------------------------
+  // Edits the server doesn't have, kept in this browser (unsent.ts)
+
+  /** Would closing this page now lose edits? (Connected, they are on their way.) */
+  get losable() {
+    return !this.connected && !this.ended && this.pending.some((g) => !this.kept.has(g.gid));
+  }
+
+  private keepSoon() {
+    if (!this.unsent) return;
+    if (!this.connected) this.keepPending();
+    else
+      this.keepTimer ??= setTimeout(() => {
+        this.keepTimer = undefined;
+        this.keepPending(KEEP_AFTER_MS);
+      }, KEEP_AFTER_MS);
+  }
+
+  /** Keep the pending groups older than @a olderThan ms. */
+  private keepPending(olderThan = 0) {
+    const store = this.unsent;
+    if (!store || this.ended) return;
+    const groups = this.pending.filter((g) => !this.kept.has(g.gid));
+    const due = groups.filter((g) => Date.now() - g.sentAt >= olderThan);
+    if (due.length < groups.length) this.keepSoon();
+    if (!due.length) return;
+    store.keep(due).then(
+      () => {
+        for (const g of due) this.kept.add(g.gid);
+        // (Those the server answered for meanwhile)
+        this.dropKept(due.filter((g) => !this.pending.includes(g)).map((g) => g.gid));
+      },
+      (e) => this.note(`could not keep ${due.length} unsent group(s): ${e}`),
+    );
+  }
+
+  /** The server answered for @a gids: they need no keeping. */
+  private dropKept(gids: Iterable<string>) {
+    const drop = [...gids].filter((g) => this.kept.delete(g));
+    if (drop.length) this.unsent?.drop(drop).catch((e) => this.note(`could not forget ${drop.length} sent group(s): ${e}`));
+  }
+
+  /**
+   * Keep in @a store what the server doesn't have yet, and send what earlier pages left there: on top of the document
+   * as it is now (which is in the core by now), as this page's own edits, which its undo takes back.
+   */
+  async keepUnsent(store: UnsentStore) {
+    this.unsent = store;
+    this.keepSoon();
+    const waiting = await store.waiting();
+    if (!waiting) return;
+    if (this.readOnly) {
+      this.onNotice?.(`${edits(waiting)} you made here couldn't be saved: you can only view this now.`);
+      return;
+    }
+    await this.run(async () => {
+      const groups = await store.adopt();
+      if (!groups.length) return;
+      for (const g of groups) this.kept.add(g.gid);
+      const known = await this.ask({ t: "known", rid: uid(), groups: groups.map(({ gid, baseSeq, baseGid }) => ({ gid, baseSeq, baseGid })) });
+      // (They stay kept, for the next page)
+      if (known?.t !== "known") throw new Error("the server didn't say which of the edits made earlier it has");
+      this.dropKept([...known.accepted, ...known.foreign]);
+      if (known.foreign.length)
+        this.onNotice?.(`${edits(known.foreign.length)} from last time couldn't be added: this was replaced on the server since.`);
+      const rest = groups.filter((g) => !known.accepted.includes(g.gid) && !known.foreign.includes(g.gid));
+      if (!rest.length) return;
+      this.expect(rest, true);
+      for (const g of rest) {
+        if (g.origin === "edit" || g.origin === "redo") this.undoStack.push(g.ops);
+        else this.undoStack.pop();
+        if (g.origin === "edit") this.clearRedo();
+        if (g.origin === "undo") this.redoStack.push(g.ops);
+        await this.remake(g);
+      }
+      this.note(`${rest.length} group(s) of an earlier page: made again and sent`);
+      this.changed();
+    });
+  }
+
+  /**
+   * Make @a g, an edit of an earlier state of the document, again on what it is now, and send that: only what the user
+   * changed, so what others did meanwhile stays, and what follows from it (a board's teardrops and zone fills) comes
+   * from the board as it is. What it changed on items that are gone is left out; without anything left it's refused.
+   */
+  private async remake(g: PendingGroup) {
+    const r = await this.madeAgain(g.ops);
+    const error = !r.ok ? (r.error ?? "it was refused") : !r.ops.length && r.gone ? "what it changed was deleted." : null;
+    if (error !== null) {
+      this.refused(g, error);
+      return;
+    }
+    // (The undo and redo stacks know the group by its ops)
+    g.ops.length = 0;
+    for (const op of r.ops) g.ops.push(op);
+    if (!g.ops.length) {
+      // Others did the same
+      this.dropFromStack(g);
+      this.dropKept([g.gid]);
+      this.answered(g.gid);
+      return;
+    }
+    g.baseSeq = this.serverSeq;
+    g.baseGid = this.serverGid;
+    this.confirm(g.ops);
+    this.pending.push(g);
+    if (this.unsent && this.kept.has(g.gid)) this.unsent.keep([g]).catch((e) => this.note(`could not keep a group made again: ${e}`));
+    this.send({ t: "ops", gid: g.gid, baseSeq: g.baseSeq, ops: g.ops, sentAt: Date.now(), source: g.source });
+  }
+
+  private async madeAgain(ops: CapturedOp[]): Promise<EditResult & { gone?: number }> {
+    if (this.kind === "board") {
+      const r = await this.core.request("sharedcopper.collab.v1.Redo", { ops });
+      if (r.ok && !r.filled) r.ops = await this.refill(r.ops);
+      if (r.ok && touchesProject(r.ops)) for (const l of this.projectFileListeners) l();
+      return r;
+    }
+    const now = await this.states(ops);
+    let gone = 0;
+    const plan = ops.flatMap((op): ApplyOp[] => {
+      const local = now.get(op.kiid)!.state;
+      if (op.kind === "add" && local !== null && op.after) return [{ kind: "modify", kiid: op.kiid, state: op.after }];
+      const apply = again(op, local);
+      if (!apply && op.kind === "modify") gone++;
+      return apply ? [apply] : [];
+    });
+    return { ...(plan.length ? await this.applyCore(plan, true) : { ok: true, ops: [] }), gone };
+  }
+
+  /** @a groups are on their way after a time without a connection: say how it went (failures only, for this page's own). */
+  private expect(groups: PendingGroup[], earlier: boolean) {
+    this.returning = groups.length ? { earlier, count: groups.length, left: new Set(groups.map((g) => g.gid)), failed: [] } : null;
+  }
+
+  /** One of those was answered (@a error: refused); once all are, say so. */
+  private answered(gid: string, error?: string) {
+    const r = this.returning;
+    if (!r?.left.delete(gid)) return;
+    if (error) r.failed.push(error);
+    if (r.left.size) return;
+    this.returning = null;
+    const saved = r.count - r.failed.length;
+    const when = r.earlier ? "from last time" : "made offline";
+    const texts = [];
+    if (saved && (r.earlier || r.failed.length)) texts.push(`Saved ${edits(saved)} ${when}.`);
+    if (r.failed.length) texts.push(`${edits(r.failed.length)} ${when} couldn't be added: ${r.failed[0]}`);
+    if (texts.length) this.onNotice?.(texts.join(" "));
+  }
+
+  /** Send @a msg and wait for its answer; null when none comes. */
+  private ask(msg: Extract<ClientMessage, { rid: string }>, timeoutMs = 15000) {
+    return new Promise<ServerMessage | null>((resolve) => {
+      const timer = setTimeout(() => {
+        this.waiters.delete(msg.rid);
+        resolve(null);
+      }, timeoutMs);
+      this.waiters.set(msg.rid, (m) => {
+        clearTimeout(timer);
+        resolve(m);
+      });
+      this.sendNow(msg);
+    });
+  }
+
   /** Resolves when everything queued so far has been applied and nothing of ours is pending. */
   async settled(timeoutMs = 10000) {
     const t = performance.now();
@@ -1214,6 +1429,7 @@ export class CollabSession {
         return;
       }
       case "saved":
+      case "known":
       case "pong":
         this.waiters.get(msg.rid)?.(msg);
         this.waiters.delete(msg.rid);
@@ -1336,16 +1552,21 @@ export class CollabSession {
     }
     const accepted = new Set(msg.resume.accepted);
     this.pending = this.pending.filter((g) => !accepted.has(g.gid));
-    for (const op of msg.resume.items) {
-      const state = op.kind === "remove" ? null : (op.state ?? null);
-      if (this.confirmed.has(op.kiid)) this.confirmed.set(op.kiid, state);
-      await this.setTo(op.kiid, state, op.parent, op.files);
-      await this.reapplyPending(op.kiid);
+    this.dropKept(accepted);
+    for (const gid of accepted) this.answered(gid);
+    // Others changed something: this copy becomes the server's, and what waits is made again on that
+    const waiting = msg.resume.items.length ? this.pending : [];
+    if (msg.resume.items.length) {
+      const to = new Map<string, ServerItem>();
+      for (const [kiid, state] of this.confirmed) to.set(kiid, { state, parent: this.parents.get(kiid), files: this.confirmedFiles.get(kiid) });
+      for (const op of msg.resume.items) to.set(op.kiid, { state: op.kind === "remove" ? null : (op.state ?? null), parent: op.parent, files: op.files });
+      this.pending = [];
+      this.forgetSettled();
+      await this.setAll(to);
     }
-    this.forgetSettled();
     this.note(
       `resumed at seq ${msg.seq} (was ${this.serverSeq}): ${msg.resume.items.length} item(s) updated, ` +
-        `${accepted.size} group(s) already sequenced, ${this.pending.length} resent`,
+        `${accepted.size} group(s) already sequenced, ${this.pending.length} resent, ${waiting.length} made again`,
     );
     this.serverSeq = msg.seq;
     this.serverGid = msg.gid;
@@ -1361,13 +1582,33 @@ export class CollabSession {
     this.setPeers(msg);
     this.live();
     if (run?.status === "running" && run.by === this.clientId) this.sendNow({ t: "autoroutePlan", jid: run.jid });
+    this.expect([...this.pending, ...waiting], false);
     for (const g of this.pending) this.send({ t: "ops", gid: g.gid, baseSeq: g.baseSeq, ops: g.ops, sentAt: g.sentAt, source: g.source });
+    for (const g of waiting) await this.remake(g);
     if (Object.keys(this.myPresence).length) this.sendNow({ t: "presence", ...this.myPresence });
   }
 
   /** Pending ops (in order) that touch @a kiid. */
   private pendingOn(kiid: string): CapturedOp[] {
     return this.pending.flatMap((g) => g.ops.filter((o) => o.kiid === kiid));
+  }
+
+  /** Set many items as setTo() does, in one commit. */
+  private async setAll(to: Map<string, ServerItem>) {
+    const now = await this.states([...to.keys()].map((kiid) => ({ kiid })));
+    const ops: ApplyOp[] = [];
+    for (const [kiid, { state, parent, files }] of to) {
+      const { state: local, rounded } = now.get(kiid)!;
+      if (local === state && !rounded) continue;
+      if (state === null) ops.push({ kind: "remove", kiid });
+      else if (local === null) ops.push({ kind: "add", kiid, state, ...parentOf({ parent, files }) });
+      else ops.push({ kind: "modify", kiid, state });
+    }
+    if (!ops.length) return;
+    const r = await this.applyCore(ops, false);
+    if (r.ok) return;
+    this.note(`the server's items did not apply (${r.error}); applying one by one`);
+    for (const [kiid, { state, parent, files }] of to) await this.setTo(kiid, state, parent, files);
   }
 
   /** Set an item to a given state (null: absent), whatever it is locally now. */
@@ -1387,13 +1628,7 @@ export class CollabSession {
   private async reapplyPending(kiid: string) {
     for (const op of this.pendingOn(kiid)) {
       const { state: local } = await this.core.request(this.api.stateOf, { kiid });
-      let apply: ApplyOp | null = null;
-      if (op.kind === "remove") apply = local !== null ? { kind: "remove", kiid } : null;
-      else if (op.kind === "add") apply = local === null && op.after ? { kind: "add", kiid, state: op.after, ...parentOf(op) } : null;
-      else if (local !== null && op.after)
-        apply = op.complete && op.props?.length
-          ? { kind: "props", kiid, state: op.after, props: op.props }
-          : { kind: "modify", kiid, state: op.after };
+      const apply = again(op, local);
       if (apply) {
         const r = await this.applyCore([apply], false);
         if (!r.ok) this.note(`rebase of ${op.kind} ${kiid} failed: ${r.error}`);
@@ -1410,6 +1645,8 @@ export class CollabSession {
     if (own) {
       const i = this.pending.findIndex((g) => g.gid === msg.gid);
       if (i >= 0) this.pending.splice(i, 1);
+      this.dropKept([msg.gid]);
+      this.answered(msg.gid);
     }
     this.serverSeq = msg.seq;
     this.serverGid = msg.gid;
@@ -1475,24 +1712,34 @@ export class CollabSession {
     const i = this.pending.findIndex((g) => g.gid === gid);
     if (i < 0) return;
     const [group] = this.pending.splice(i, 1);
-    const pair = this.pairs.get(group.ops);
-    this.rejected.push({ gid, error });
-    this.note(`rejected: ${error}`);
-
-    // It never happened: off the undo/redo stack, items back to the server's state + our other edits
-    const stack = group.origin === "undo" ? this.redoStack : this.undoStack;
-    const at = stack.lastIndexOf(group.ops);
-    if (at >= 0) stack.splice(at, 1);
+    // Items back to the server's state + our other edits
+    this.refused(group, error);
     for (const kiid of new Set(group.ops.map((o) => o.kiid))) {
       if (this.confirmed.has(kiid))
         await this.setTo(kiid, this.confirmed.get(kiid) ?? null, this.parents.get(kiid), this.confirmedFiles.get(kiid));
       await this.reapplyPending(kiid);
     }
     this.forgetSettled();
-    if (pair) {
-      this.pairs.delete(group.ops);
-      void this.dropOtherHalf(pair);
-    }
+  }
+
+  /** The edit @a group never happened (@a error): off the undo and redo stacks, with its other half on another document. */
+  private refused(group: PendingGroup, error: string) {
+    const { gid } = group;
+    this.rejected.push({ gid, error });
+    this.note(`rejected: ${error}`);
+    this.dropKept([gid]);
+    this.answered(gid, error);
+    this.dropFromStack(group);
+    const pair = this.pairs.get(group.ops);
+    if (!pair) return;
+    this.pairs.delete(group.ops);
+    void this.dropOtherHalf(pair);
+  }
+
+  private dropFromStack(group: PendingGroup) {
+    const stack = group.origin === "undo" ? this.redoStack : this.undoStack;
+    const at = stack.lastIndexOf(group.ops);
+    if (at >= 0) stack.splice(at, 1);
   }
 
   /** Drop confirmed states nothing pending refers to any more. */

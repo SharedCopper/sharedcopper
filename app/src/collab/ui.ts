@@ -94,6 +94,7 @@ import { SelectionPanel } from "./selection-panel";
 import { colorFor, resolveName } from "./identity";
 import { CollabSession } from "./session";
 import type { ModelsForm } from "../models3d/models-form";
+import { keepEdits } from "./unsent";
 import { followViewOnly } from "./view-only";
 import { LASSO_HINT, paintSelectionBox, SelectMoveTool, platformName } from "./tools";
 import { PageLibraries, type LibraryPages } from "../libraries";
@@ -2410,6 +2411,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   render();
   page.status(session.peers.size ? `Live with ${session.peers.size} collaborator${session.peers.size === 1 ? "" : "s"}` : "Live session ready");
   document.title = `${welcome.name} · SharedCopper`;
+  void keepEdits(session);
 
   // Hooks for Playwright tests (app/test/*.mjs)
   const api = {

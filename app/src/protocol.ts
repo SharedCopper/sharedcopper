@@ -3857,6 +3857,9 @@ export interface Requests extends GerberRequests {
 
   /** Apply ops through a commit (remote ops: capture false; undo/redo: capture true). */
   "sharedcopper.collab.v1.Apply": [{ ops: ApplyOp[]; capture: boolean }, EditResult];
+  /** An earlier edit made again on the board as it is now, with its teardrops anew, and its fills (@a filled) and those
+   *  it leaves stale: without what it changed on items that are @a gone. */
+  "sharedcopper.collab.v1.Redo": [{ ops: CapturedOp[] }, EditResult & { gone?: number; filled?: boolean }];
   /** Many of a document's items at once: what `of` says of each. */
   "sharedcopper.collab.v1.StatesOf": [{ of: StateOfRequest; kiids: string[] }, { states: { state: ItemState | null; rounded?: boolean }[] }];
   /** `rounded`: applying the state may give an item a nanometer off from this one (a footprint at an odd angle). */

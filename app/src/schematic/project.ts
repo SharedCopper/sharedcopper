@@ -13,6 +13,7 @@ import type { CoreClient } from "../client";
 import { Overlay } from "../collab/overlay";
 import type { PresenceState } from "../collab/protocol";
 import { CollabSession } from "../collab/session";
+import { keepEdits } from "../collab/unsent";
 import { followViewOnly } from "../collab/view-only";
 import { colorFor } from "../collab/identity";
 import type { CanvasTheme, DesignBlockRef, ItemInfo, LibraryKind, Renderer, SchAnnotateOptions, SchLink, SheetInfo, TableKind } from "../protocol";
@@ -846,6 +847,7 @@ export async function openProject(opts: {
     },
   );
 
+  void keepEdits(session);
   opts.status(`${project.title || project.name}: ${opened.sheets.length} sheet${opened.sheets.length === 1 ? "" : "s"} loaded in ${opened.loadMs.toFixed(0)} ms`);
 
   /** Show the sheet the first item is on and select the items there; the first item's position. */

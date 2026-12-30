@@ -477,7 +477,7 @@ Pin and gate swaps belong to the router's thread.
 ### Steps
 
 - [x] a. Follow mode (`app/src/collab/follow.ts`, `app/test/follow.mjs`, gate step `follow`), in every editor
-- [ ] b. Offline: edits made offline survive a closed or crashed tab. (Edits made while the connection is down already wait in the page, and rebase when it's back: [collab-reconnect.md](collab-reconnect.md).)
+- [x] b. Offline: edits made offline survive a closed or crashed tab (`app/src/collab/unsent.ts`, `app/test/offline.mjs`, gate step `offline`), and an edit that others got in the way of is made again on the document as it is (`collabRedo()` in the core)
 - [ ] c. Soft locks: a region or a selection that somebody works on
 - [ ] Guide (`docs/guide/together.md`, begun), Gemini review, the gate, merge
 
@@ -488,8 +488,13 @@ Pin and gate swaps belong to the router's thread.
 - **A person is a page, not a session.** A project's page is on two documents (its board and its schematic), so each page has a random id that both presences carry.
 - **Two people who follow each other stand still.** Otherwise each view would grow to hold the other's, without end.
 - In the 3D view nobody is followed: the follower is told, and keeps the board.
+- **What waits is sent without asking**, on top of what others did, as this page's own edits: undo takes them back. The home page lists documents with waiting edits, as nobody else can see that they exist.
+- **Opening a document offline isn't part of this.** It needs the app and the document kept in the browser (a service worker). A tab that is open goes on working.
 
 ## Findings
+
+- **An offline edit near a teardrop was refused whole** when somebody else had touched the same part: both had replaced the teardrop, and the second removal found nothing. Zone fills were resent as they were on the old board. It is on the site today; fixed on this branch by making such edits again.
+- **A flick on a busy phone didn't glide**, as its speed came from when the page heard of the finger's moves, not from when they happened (`touch` F1 under load).
 
 - **Firefox has all the editors need** (isolation, shared memory, a canvas in a Worker, WebGPU): the library and drawing sheet tests pass in it (`--browser firefox`). Playwright's WebKit for Windows has no `OffscreenCanvas`, which Safari has, so it can't run the editors here; its WebKit for Linux, in the test image, does. The server sends COEP `require-corp`, so Safari's missing `credentialless` doesn't matter.
 - **Any test runs in another browser** with `BROWSER=firefox node --import ./app/test/other-browser.mjs app/test/<test>.mjs …`. Firefox gives a page whole pixels for the pointer where Chromium gives fractions, so a click that a test aims between two things can hit the other one: `project` P6 (a symbol's value beside it), `pcb-drawing` D9, and `layout` R5s and R6 fail there for that alone.

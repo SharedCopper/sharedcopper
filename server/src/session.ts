@@ -660,6 +660,14 @@ export class DocSession {
     return this.gidAt(r.seq) === r.gid;
   }
 
+  /** Of groups a page that is gone made: those sequenced already, and those of another history of this document. */
+  private known(groups: { gid: string; baseSeq: number; baseGid: string | null }[]) {
+    const foreign = groups.filter((g) => !this.resumable({ seq: g.baseSeq, gid: g.baseGid, pending: [] })).map((g) => g.gid);
+    const from = Math.min(this.seq, ...groups.filter((g) => !foreign.includes(g.gid)).map((g) => g.baseSeq));
+    const sequenced = new Set([...this.groupsAfter(from)].map((g) => g.gid));
+    return { accepted: groups.filter((g) => sequenced.has(g.gid)).map((g) => g.gid), foreign };
+  }
+
   /** What a client at @a r needs to be at the current seq. */
   private catchUp(r: ResumeFrom) {
     const changed = new Set<string>();
@@ -742,6 +750,8 @@ export class DocSession {
         const { seq, data } = this.save(msg.seq ?? this.seq);
         return this.send(c, { t: "saved", rid: msg.rid, seq, data: b64(data) });
       }
+      case "known":
+        return this.send(c, { t: "known", rid: msg.rid, ...this.known(msg.groups) });
       case "ping":
         return this.send(c, { t: "pong", rid: msg.rid, sentAt: msg.sentAt, seq: this.seq });
       default:

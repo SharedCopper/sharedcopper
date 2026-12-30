@@ -18,6 +18,7 @@ import { PopupMenu, type MenuItem } from "../collab/menu";
 import { Overlay } from "../collab/overlay";
 import type { PresenceState } from "../collab/protocol";
 import { CollabSession, DocumentDeletedError } from "../collab/session";
+import { keepEdits } from "../collab/unsent";
 import { followViewOnly } from "../collab/view-only";
 import { startCore } from "../core-start";
 import { $, failed, join, people, showConnection, status } from "../doc-page";
@@ -627,6 +628,7 @@ async function open() {
   $("placeholder").hidden = true;
   document.body.classList.remove("lib-loading");
   status("Ready");
+  void keepEdits(session);
   // For the browser tests (app/test/drawing-sheet.mjs)
   Object.assign(window, { sharedcopperSheet: { client, session, view, tools, panel, pointer, importDialog, refresh, idle: async () => { while (working.size) await Promise.allSettled(working); }, painted: () => painted, showPage: (first: boolean) => which.set(first ? "first" : "other", true) } });
 }

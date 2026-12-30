@@ -168,6 +168,7 @@ step other-half bash "$S/other-half-test.sh" cairo webgpu
 step sharing bash "$S/sharing-test.sh" cairo webgpu
 step touch bash "$S/touch-test.sh" cairo webgpu
 step follow bash "$S/follow-test.sh" cairo
+step offline bash "$S/offline-test.sh" cairo
 step browsers bash "$S/browsers-test.sh"
 step design-blocks bash "$S/design-blocks-test.sh" cairo webgpu
 step sch-groups-smoke bash "$S/sch-groups/smoke.sh"

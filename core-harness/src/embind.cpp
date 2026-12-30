@@ -101,7 +101,7 @@
  *
  * Collaboration (collab.h; op JSON in collab.cpp):
  *   collabApply(h, opsJson, capture) -> {"ok","ops"|"error"}   collabStateOf(h, kiid) -> JSON|"null"
- *   collabFingerprint(h, kiid)
+ *   collabRedo(h, opsJson) -> {"ok","ops","gone","filled"|"error"}   collabFingerprint(h, kiid)
  *   editDragBegin(h, kiidsJson), editDragMove(h, dxNm, dyNm) -> "" or where constraints hold the items
  *     ("[dx, dy]"), editDragEnd(h) -> ops, editDragCancel(h)
  *   editDragAim(h, json {x, y, origin?, pack?}), editDragTo(h, x, y, mods) -> [dx, dy]: the same, following a pointer
@@ -806,6 +806,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "viewerConfigure", &viewerConfigure );
 
     emscripten::function( "collabApply", &SHAREDCOPPER::CollabApply );
+    emscripten::function( "collabRedo", &SHAREDCOPPER::CollabRedo );
     emscripten::function( "collabStateOf", &SHAREDCOPPER::CollabStateOf );
     emscripten::function( "collabFingerprint", &SHAREDCOPPER::CollabFingerprint );
     emscripten::function( "editDragBegin", &SHAREDCOPPER::EditDragBegin );

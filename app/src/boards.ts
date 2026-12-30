@@ -12,6 +12,7 @@
 import "./feedback/errors";
 
 import { deletedStatus, deleteDocument, deleteFailure, deletePrompt, type DeleteTarget } from "./collab/delete-doc";
+import { discardEdits, waitingEdits, type WaitingEdits } from "./collab/unsent";
 import { conversionNotes, convertHere, hasNotes, zipNames, type DesignFile } from "./convert";
 import { COMPANION_EXTENSIONS, convertedDesign, importFailure, isOlderKicadDesign, isOtherToolDesign, OLDER_KICAD_EXTENSIONS, OTHER_TOOL_EXTENSIONS, summaryOf, usedInConversion, type ImportChoice, type ImportSummary } from "./convert-formats";
 import type { InvitationForMe, Me, RepoList, RepoSummary } from "./account-types";
@@ -146,6 +147,55 @@ function intoChips(can: Target[]) {
   $("into").replaceWith(Object.assign(chips.el, { id: "into" }));
   $("into").setAttribute("aria-labelledby", "into-label");
   if (can.some((o) => o.value.includes("/"))) $("into-label").textContent = "Organization or folder";
+}
+
+/** Edits made offline in pages closed since (collab/unsent.ts): opening the document sends them. */
+function showWaiting(list: WaitingEdits[]) {
+  const box = $("waiting");
+  box.hidden = !list.length;
+  box.replaceChildren(
+    ...list.map((w) => {
+      const n = w.edits === 1 ? "1 edit" : `${w.edits} edits`;
+      const error = h("span", { className: "row-error", role: "alert" });
+      const actions = h("div", { className: "invitation-actions" });
+      const ask = () => {
+        const yes = h("button", {
+          type: "button",
+          className: "danger-btn small",
+          text: `Discard ${n}`,
+          onclick: () =>
+            void discardEdits(w).then(
+              () => {
+                row.remove();
+                box.hidden = !box.childElementCount;
+              },
+              (e) => (error.textContent = `Couldn't discard them: ${(e as Error).message}`),
+            ),
+        });
+        actions.replaceChildren(yes, h("button", { type: "button", className: "small", text: "Keep", onclick: offer }));
+        yes.focus();
+      };
+      const offer = () =>
+        actions.replaceChildren(
+          h("a", { className: "btn primary small", href: w.url, text: "Open and save" }),
+          h("button", { type: "button", className: "small", text: "Discard…", onclick: ask }),
+        );
+      const row = h(
+        "div",
+        { className: "notice invitation" },
+        h(
+          "div",
+          { className: "invitation-text" },
+          h("div", {}, h("strong", { text: w.title }), ` has ${n} that ${w.edits === 1 ? "isn't" : "aren't"} saved yet.`),
+          h("div", { className: "muted small", text: `You made ${w.edits === 1 ? "it" : "them"} in this browser without a connection.` }),
+        ),
+        actions,
+        error,
+      );
+      offer();
+      return row;
+    }),
+  );
 }
 
 /** Invitations to join an org: accept or decline here. */
@@ -285,6 +335,7 @@ async function account() {
   const signedIn = !!me?.user;
   const can = me?.user ? intoTargets(me) : [];
   if (me?.user) invitations(me.invitations);
+  if (!newRepoPage) waitingEdits(me?.user?.id ?? "").then(showWaiting, (e) => console.warn("Edits kept in this browser:", e));
   if (newRepoPage) {
     if (!signedIn) return location.replace(loginUrl());
     document.title = "New repository · SharedCopper";

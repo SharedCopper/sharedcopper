@@ -132,10 +132,21 @@ A page left open must never need a manual refresh (`plans/collab-reconnect.md`).
   gid and the gids of the unacknowledged groups. If the server's group at `seq` has that gid, the
   welcome carries `resume {accepted, items}` instead of the board: the pending gids it had already
   sequenced (their echo was lost), and the current state of every item changed after `seq`. The
-  client forgets the accepted groups, sets those items (re-applying its other pending edits on
-  top, as for a server group), then resends the rest with their original `baseSeq`, so a
-  concurrent edit of the same item merges per property as it would have live. The server applies
-  a gid at most once. A new connection with the same `clientId` replaces a stale one.
+  client forgets the accepted groups and resends the rest: as they are when nothing changed, or else
+  made again. The server applies a gid at most once. A new connection with the same `clientId`
+  replaces a stale one.
+- **Made again** (`CollabSession.remake`): once others have changed something, the client's copy becomes the
+  server's, and each waiting group is applied to that as a new edit, under its own gid: the properties it
+  changed, without the items that are gone. On a board that is `collabRedo()` in the core, which leaves out
+  what only followed from the edit, its teardrops and zone fills, and makes them anew. (Resent as they were,
+  a group that replaced a teardrop someone else had replaced too was refused whole, and a fill came from a
+  board that was no more.) A group with nothing left is refused, and the page says so.
+- **Closed or crashed meanwhile** (`app/src/collab/unsent.ts`): groups the server hasn't answered for are kept in
+  the browser's IndexedDB (at once when offline, after 1.5 s otherwise), per account and document. A page holds
+  a Web Lock while it lives; the next page on the document takes the groups whose lock is free, asks the server
+  with `known {rid, groups: [{gid, baseSeq, baseGid}]}` which it has and which are of another history, and
+  makes the rest again. The home page lists documents with waiting edits. Without Web Locks (an insecure
+  origin), leaving with waiting edits asks first.
 - **Idle close** (hosting phase 1, `server/src/doc-host.ts`): a document with no client, request or running job
   for `DOC_IDLE_S` (10 minutes) is closed on the server, its snapshot written first, and reopens on its next
   use (a hello, a request, a git fetch) from that snapshot and its journal. A resume works across it as across
@@ -666,12 +677,12 @@ its tools off, without a reload; one that may no longer read gets `revoked {reas
 whoever ran it may still edit then; a git push is checked again just before it is imported.
 Client → server: `hello {doc, clientId, name, color, resume?}` (`name`: the account's, signed in; "Guest" signed out;
 the hello's only on a server without a data dir, the `--doc` documents), `ops {gid, baseSeq, ops, sentAt}`,
-`presence {...}`, `job {jid, kind: "drc" | "fill" | "erc"}`, `save {rid}`, `ping`.
+`presence {...}`, `job {jid, kind: "drc" | "fill" | "erc"}`, `save {rid}`, `known {rid, groups}`, `ping`.
 Server → client: `welcome {seq, gid, revision, board | resume, pro, you, readOnly?, peers, presence, lastDrc | lastErc}`
 (peers carry `userId` when signed in)
 (the board as the server holds it, canonical save; or, resuming, what changed since), `ops {seq, gid, clientId, baseSeq, ops: [{kind, kiid, state}], sentAt,
 applyMs, merged, source, author, at, summary}`, `names {names}` (B1), `files {import, files, by}` (B3a), `reject {gid, error}`, `presence`, `peer {join|leave}`,
-`job {jid, kind, status, seq, result, erc?}`, `saved {rid, seq, data}`, `deleted {doc, what}` (then close 4410),
+`job {jid, kind, status, seq, result, erc?}`, `saved {rid, seq, data}`, `known {rid, accepted, foreign}`, `deleted {doc, what}` (then close 4410),
 `access {readOnly}`, `revoked {reason}` (then close 4403).
 
 ## Runtime: Node, not Bun
@@ -685,6 +696,6 @@ the same module as it does for the M0 tests.
 ## Not covered yet
 
 Board Setup's dialog (the project settings travel as the `project-file` item since B3a; nothing edits
-them in the page yet but an import); groups and generators as ops; net creation and renames; long offline editing (edits made while
-disconnected are kept and resent, but there is no offline mode beyond that); merging a git push that doesn't build on the live state (it is refused: pull first); the git remote
+them in the page yet but an import); groups and generators as ops; net creation and renames; opening a document offline (one that is open can be edited, and its
+edits outlive the tab); merging a git push that doesn't build on the live state (it is refused: pull first); the git remote
 for a board uploaded alone; zone refill as a server job.
