@@ -308,6 +308,9 @@ scripts/sch-history-test.sh -> sch-history
 app/src/collab/merge-copy.ts -> merge-copy
 server/src/merge.ts -> merge-copy
 server/test/merge-test.ts -> merge-copy
+server/test/merge-files-test.ts -> merge-copy
+server/src/project-json.ts -> merge-copy
+server/src/import.ts -> merge-copy project-files other-half library-tables
 app/test/merge-copy.mjs -> merge-copy
 scripts/merge-copy-test.sh -> merge-copy
 app/src/collab/board-setup*.ts -> board-setup

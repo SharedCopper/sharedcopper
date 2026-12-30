@@ -3,8 +3,13 @@
 // Bringing changes from a copy of a project into the project it was made from, or the other way (B1): what one document
 // has to bring into the other, as DocSession.planHistory()'s `merge` takes it. The two share their items' KIIDs, and each
 // has its own journal from where they parted.
+//
+// And files made from an older version of a project (projects.ts importNow): what they change in that version, merged into
+// the document as it is now.
 
+import type { PlanConflict } from "../../app/src/collab/protocol.ts";
 import { copiedFiles } from "./copy-project.ts";
+import type { DocPlan } from "./import.ts";
 import { decodeSheets, encodeSheets } from "./model.ts";
 import type { DocSession, SavedDoc, TheirChanges } from "./session.ts";
 
@@ -66,4 +71,16 @@ export async function theirChanges(mine: MergeSide, theirs: MergeSide, from: str
     };
   }
   return { source, now, since: [{ base: start, kiids: all }], parted: mine.parted };
+}
+
+/**
+ * @a plan, what files change in version @a at of @a doc, as it goes into the document now. @a base: that version; @a now:
+ * the files as the document would have them; @a take: the conflicts (KIIDs) to take from the files.
+ */
+export function mergeImport(doc: DocSession, plan: DocPlan, at: number, base: SavedDoc, now: SavedDoc, take: string[]): { plan: DocPlan; conflicts: PlanConflict[] } {
+  if (!plan.ops.length) return { plan, conflicts: [] };
+  const theirs = { source: { doc: doc.id, seq: at, what: "Update files" }, now, since: [{ base, kiids: plan.changes.map((c) => c.kiid) }], parted: at };
+  const { ops, conflicts } = doc.planHistory({ mode: "merge", take }, theirs);
+  const was = new Map(plan.changes.map((c) => [c.kiid, c]));
+  return { plan: { ...plan, ops, changes: ops.map((o) => ({ ...was.get(o.kiid)!, kind: o.kind === "props" ? "modify" : o.kind })) }, conflicts };
 }

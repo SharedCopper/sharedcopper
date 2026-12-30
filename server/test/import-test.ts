@@ -268,16 +268,15 @@ try {
   check("undo: the schematic is back as it was before the import", same(sch.save().data, schBefore), { ops: nSch });
   check("undo: the board is back, with the old rules", same(board.save().data, boardBefore) && proRules(board.pro!).min_clearance === 0.15, { ops: nBoard });
 
-  // ---- 4. 409 on a stale base, then force
-  const stale = await importOrError(projects, id, { ...input, base: { schematic: 1 } });
+  // ---- 4. files made from an older version (server/test/merge-files-test.ts has the merges), then force
+  const undone = await projects.importFiles(id, { ...input, base: { schematic: 1, board: 1 }, dryRun: true });
   check(
-    "conflict: an import based on version 1 is refused (409) with what changed since",
-    stale instanceof ImportError && stale.status === 409 && ((stale.body.conflicts as ImportResult["conflicts"])?.schematic?.versions ?? []).some((v) => v.seq === 2),
-    stale instanceof ImportError ? { status: stale.status, error: stale.body.error, conflicts: stale.body.conflicts } : "accepted",
+    "older base: what was imported and undone since isn't brought back",
+    !undone.documents.schematic?.ops && !undone.documents.board?.ops && !undone.conflicts && !!undone.documents.schematic?.newer.some((v) => v.seq === 2),
+    { conflicts: undone.conflicts, newer: undone.documents.schematic?.newer },
   );
-  check("conflict: nothing changed", sch.seq === 2 && projects.imports(id).length === 1);
   const forced = await importOrError(projects, id, { ...input, base: { schematic: 1, board: 1 }, force: true });
-  check("conflict: with force the import goes in", !(forced instanceof ImportError) && forced.versions.schematic === 3 && proRules(board.pro!).min_clearance === 0.09, forced instanceof ImportError ? forced.body : forced.versions);
+  check("older base: with force the import goes in", !(forced instanceof ImportError) && forced.versions.schematic === 3 && proRules(board.pro!).min_clearance === 0.09, forced instanceof ImportError ? forced.body : forced.versions);
 
   // `expect` (a library table's save): a file that isn't as its editor last saw it refuses the import, even forced
   const table = { files: new Map([["fp-lib-table", new TextEncoder().encode("(fp_lib_table\n  (version 7)\n)\n")]]), author: "Bob", force: true };
@@ -311,8 +310,8 @@ try {
   const bseq = board.seq;
   const bdone = await projects.importFiles(id, pcbIn);
   check("board file: one board group, the board as the file", bdone.versions.board === bseq + 1 && same(board.save().data, pcb), bdone.versions);
-  const bstale = await importOrError(projects, id, { ...pcbIn, base: { board: bseq } });
-  check("board file: a stale base is refused (409)", bstale instanceof ImportError && bstale.status === 409);
+  const again = await projects.importFiles(id, { ...pcbIn, base: { board: bseq }, dryRun: true });
+  check("board file: again from its base, nothing", !again.documents.board?.ops && !again.conflicts, again.documents.board);
 
   // ---- 6. sheets: remove one from a hierarchy, add it back
   if (opt.demos) {

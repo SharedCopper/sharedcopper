@@ -1684,12 +1684,15 @@ async function readImport(req: IncomingMessage, query: URLSearchParams): Promise
   const flag = (k: string) => /^(1|true|yes)$/i.test(text(k) ?? query.get(k) ?? "");
   const base = formJson(form, "base");
   if (base !== undefined && (typeof base !== "object" || base === null || Array.isArray(base)))
-    throw bad(400, 'base is {"schematic": <seq>, "board": <seq>} (either may be left out)');
+    throw bad(400, 'base is {"schematic": <seq>, "board": <seq>, "imports": <n>} (any may be left out)');
   for (const [k, v] of Object.entries(base ?? {}))
-    if ((k !== "schematic" && k !== "board") || !Number.isInteger(v)) throw bad(400, `bad base ${k}: ${JSON.stringify(v)}`);
+    if (!["schematic", "board", "imports"].includes(k) || !Number.isInteger(v)) throw bad(400, `bad base ${k}: ${JSON.stringify(v)}`);
   const { remove, expect } = readFileChange(form);
+  const take = formJson(form, "take");
+  if (take !== undefined && !(Array.isArray(take) && take.every((k) => typeof k === "string"))) throw bad(400, "take is a list of KIIDs and file paths");
   return {
     files: await readFormFiles(form, true),
+    take,
     exact: flag("exact"),
     base: base as ImportInput["base"],
     source: text("source"),

@@ -28,9 +28,11 @@ if [ "$EDITOR_TEST" = library-editor ]; then
 fi
 if [ "$EDITOR_TEST" = merge-copy ]; then
   log "merging, on the server"
-  data=$BUILD/merge-copy-test/server
-  rm -rf "$data"
-  in_image playwright node "$ROOT/server/test/merge-test.ts" --core "$CORE" --fonts "$FONTS" --demo "$DEMOS/complex_hierarchy" --out "$data" >&2 || status=1
+  for t in merge merge-files; do
+    data=$BUILD/merge-copy-test/server-$t
+    rm -rf "$data"
+    in_image playwright node "$ROOT/server/test/$t-test.ts" --core "$CORE" --fonts "$FONTS" --demo "$DEMOS/complex_hierarchy" --out "$data" >&2 || status=1
+  done
 fi
 # All at the same time: each container has a server, a data dir, and a network of its own
 pids=()

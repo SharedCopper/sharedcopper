@@ -12,7 +12,7 @@
 // is checked by applying it to a copy of the document and comparing that copy's save with the
 // target's, byte for byte.
 
-import type { ApplyOp } from "../../app/src/collab/protocol.ts";
+import type { ApplyOp, PlanConflict } from "../../app/src/collab/protocol.ts";
 import { summarize } from "./history.ts";
 import { decodeSheets, PROJECT_FILE_KIID, type DocModel, type ItemRow } from "./model.ts";
 
@@ -51,8 +51,12 @@ export interface ImportInput {
   files: Map<string, Uint8Array>;
   /** Library, settings, and 3D model files to remove from the project. */
   remove?: string[];
-  /** The document seqs the files were made from: a document that changed since is a conflict. */
-  base?: { schematic?: number; board?: number };
+  /** What the files were made from: each document's version, and how many imports the project had had (its other files).
+   *  What changed since stays, but where the files change the same: a conflict. Left out: the live ones. */
+  base?: ImportBase;
+  /** The conflicts to take from the files (a KIID, or a file's path); any other keeps what the project has. Left out: an
+   *  import with conflicts is refused (409, with them). */
+  take?: string[];
   /** Files as the import's maker last saw them (path -> SHA-256, null: not there): when one is different now,
    *  nothing is imported (409), whatever `force` says. A library table's save (KiCad's "changed on disk"). */
   expect?: Record<string, string | null>;
@@ -61,7 +65,7 @@ export interface ImportInput {
   author?: string;
   /** The files' paths are where they go (Project Files), not to be matched with the project's. */
   exact?: boolean;
-  /** Replace what changed since `base` instead of refusing (409). */
+  /** The files as they are, whatever changed since `base`. */
   force?: boolean;
   dryRun?: boolean;
   /** Called with the result, once every check passed, right before anything is applied: throw an
@@ -77,11 +81,18 @@ export interface FileChange {
   previousBytes?: number;
 }
 
-/** A document changed since the import's base: the versions in between. */
-export interface DocConflict {
-  base: number;
-  seq: number;
-  versions: { seq: number; author: string | null; at: number; summary: string }[];
+export interface ImportBase {
+  schematic?: number;
+  board?: number;
+  imports?: number;
+}
+
+/** A file that both the import and the project changed since the import's base. */
+export interface FileConflict {
+  path: string;
+  /** The project's last import of it. */
+  by: { import: number; author: string; at: number };
+  taken: boolean;
 }
 
 /** One document's part of an import, as the API answers it. */
@@ -92,7 +103,8 @@ export type DocImport = {
   base: number | null;
   /** The version the import made (null: a dry run, or nothing changed). */
   version: number | null;
-  conflict: DocConflict | null;
+  /** The versions since the base, which the files' changes were merged with. */
+  newer: { seq: number; author: string | null; at: number; summary: string }[];
 } & ReturnType<typeof describePlan>;
 
 export interface ImportResult {
@@ -106,9 +118,9 @@ export interface ImportResult {
   /** The versions made: each document's new seq. */
   versions: { schematic?: number; board?: number };
   warnings: string[];
-  conflicts: { schematic?: DocConflict; board?: DocConflict } | null;
-  /** The schematic's sheet files after the import (paths in the project), when it imports sheets or
-   *  the project file. */
+  /** What both changed since the base (null: nothing). */
+  conflicts: { schematic?: PlanConflict[]; board?: PlanConflict[]; files?: FileConflict[] } | null;
+  /** The sheet files of the imported schematic (paths in the project), when it imports sheets or the project file. */
   sheets?: string[];
 }
 
@@ -119,7 +131,7 @@ export interface ImportRecord {
   at: number;
   author: string;
   source: string | null;
-  base: { schematic?: number; board?: number };
+  base: ImportBase;
   force: boolean;
   /** Each file the import added, replaced or removed (the documents' files included), by SHA-256
    *  (blobs/<sha256>); `previous`: the version it replaced. */

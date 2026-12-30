@@ -61,6 +61,7 @@ import { FILL_AUTHOR, lowerFirst, OWN_SOURCE_WHATS, summaryOf, versionOf, type V
 import type { DrcJob, Jobs, PcbExportOptions, PcbExportResult, SchematicFiles, SchExportKind, SchExportResult } from "./jobs.ts";
 import { AutorouteCancelled, type BoardSwap, type Router, type SesImport } from "./router/router.ts";
 import { checkpointAtOrBelow, MemoryProjectFileStore, MemoryProposalStore, type DocStorage, type JournalEntry, type ProjectFileStore, type ProposalStore, type StoredProposal, type VersionName } from "./journal.ts";
+import { mergeProjectFile } from "./project-json.ts";
 import { BoardModel, PROJECT_FILE_KIID, PROJECT_PIECE_KIIDS, SchematicModel, LibraryModel, type DocModel, type ItemSummary } from "./model.ts";
 import type { DeletedItem } from "./trash.ts";
 
@@ -1668,11 +1669,16 @@ export class DocSession {
         source = { doc: this.id, seq: k, what: "Revert" };
       } else if (mode === "merge") {
         const open = (d: SavedDoc) => {
-          const h = m.load(d.data, `${this.name}-theirs`, d.pro);
+          const h = m.load(d.data, this.name, d.pro);
           scratches.push(h);
           return h;
         };
         const now = open(theirs!.now);
+        /** Is there something in the sheet @a kiid now that wasn't there on @a h? (Its files are the sheet's, not items) */
+        const holdsMore = (h: number, kiid: string) => {
+          const [was, live] = [m.stateOf(h, kiid)?.files, m.stateOf(this.h, kiid)?.files];
+          return !!was && !!live && Object.entries(live).some(([path, text]) => was[path] !== text);
+        };
         /** Changed on both sides. */
         const both: { kiid: string; base: number; was: Snap; then: Snap }[] = [];
         const met = new Set<string>();
@@ -1692,7 +1698,7 @@ export class DocSession {
             // (A zone's fill isn't anybody's change: what is merged is filled here)
             const filled = (s: Snap["state"]) => was.info?.type === "ZONE" && !!followsFrom(was.state?.state, s?.state);
             if (filled(then.state)) continue;
-            if (live === was.fp || filled(m.stateOf(this.h, kiid))) wants.set(kiid, then);
+            if ((live === was.fp && (then.state || !holdsMore(h, kiid))) || filled(m.stateOf(this.h, kiid))) wants.set(kiid, then);
             else if (!undone) both.push({ kiid, base: h, was, then });
           }
         }
@@ -1700,7 +1706,14 @@ export class DocSession {
         if (both.length) for (const g of this.touchedAfter(theirs!.parted)) for (const k of g.kiids) last.set(k, g.seq);
         for (const { kiid, base, was, then } of both) {
           const live = m.stateOf(this.h, kiid);
-          if (live && was.state && then.state) {
+          if (kiid === PROJECT_FILE_KIID && live && was.state && then.state) {
+            const text = (s: { state: string }) => Buffer.from(s.state, "base64").toString("utf8");
+            const merged = mergeProjectFile(text(was.state), text(then.state), text(live));
+            if (merged !== null) {
+              wants.set(kiid, { ...then, state: { ...then.state, state: Buffer.from(merged).toString("base64") } });
+              continue;
+            }
+          } else if (live && was.state && then.state) {
             // Their edit as this document's editors would have sent it, made where it was (it keeps what others changed
             // when setting its properties is all it does)
             const r = JSON.parse(m.apply(base, JSON.stringify([{ kind: "modify", kiid, state: then.state.state }]), true)) as { ok: boolean; ops?: CapturedOp[] };

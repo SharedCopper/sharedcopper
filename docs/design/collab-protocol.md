@@ -475,9 +475,12 @@ when it was read), refused with 409 when someone changed it since.
   eeschema's connectivity throws on such a screen after the commit, with the items already in; the core now
   checks the group's end state first and refuses it. C++ exceptions in an apply come back as a refused group
   (`the core failed applying the group: ...`) instead of unwinding into the session.
-- **Conflicts**: `base` names the seqs the files were made from; a document that moved on since is a `409`
-  with the versions in between, unless `force`. For a board, only its project settings changing since
-  `base.board` conflicts with a `.kicad_pro` alone.
+- **Files made from an older version**: `base` names the seqs (and the import) they were made from. The diff is then
+  between that version and the files, and what it changes goes in as a copy's changes do (`merge.ts`
+  `mergeImport()`, `planHistory()` in mode `merge`): what both sides changed is a conflict, unless they changed
+  different properties of the item. The project file merges by its JSON (`project-json.ts`), the other files as whole
+  files. An import with conflicts is a `409` that lists them, until its caller says which to `take`; `force` imports
+  the files over whatever is there.
 
 ## Git remote (B3b)
 

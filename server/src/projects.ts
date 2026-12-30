@@ -53,9 +53,9 @@ import {
   describePlan,
   diffDocument,
   ImportError,
-  type DocConflict,
   type DocPlan,
   type FileChange,
+  type FileConflict,
   type ImportInput,
   type ImportRecord,
   type ImportResult,
@@ -78,11 +78,12 @@ import {
   writeRecord,
   type LibraryRecord,
 } from "./library-docs.ts";
+import { mergeImport } from "./merge.ts";
 import { emptyBoardFile, emptyProjectFiles, projectName } from "./new-project.ts";
 import { mainAuthor, openLibrarySession, planLibrary, type OpenLibrary } from "./library-session.ts";
 import { splitRules, withRules } from "./rules.ts";
-import { decodeSheets, encodeSheets, PROJECT_FILE_KIID, PROJECT_PIECE_KIIDS, SchematicModel, type LibraryModel } from "./model.ts";
-import { DocSession } from "./session.ts";
+import { decodeSheets, encodeSheets, PROJECT_FILE_KIID, SchematicModel, type LibraryModel } from "./model.ts";
+import { DocSession, type SavedDoc } from "./session.ts";
 import { ID_RE, type BoardStore } from "./store.ts";
 import type { DeletedItem, Trash, TrashEntry } from "./trash.ts";
 
@@ -91,6 +92,13 @@ interface AddedBoard {
   pcb: Uint8Array;
   pro: Uint8Array;
   change: { import: number; files: string[]; by: string };
+}
+
+/** What an import's conflicts are, for its refusal: "R5, R6, and lib/Parts.kicad_sym". */
+function conflictNames({ schematic = [], board = [], files = [] }: NonNullable<ImportResult["conflicts"]>) {
+  const names = [...new Set([...[...schematic, ...board].map((c) => c.label), ...files.map((f) => f.path)])];
+  const shown = names.length > 6 ? [...names.slice(0, 5), `${names.length - 5} more items`] : names;
+  return shown.length < 3 ? shown.join(" and ") : `${shown.slice(0, -1).join(", ")}, and ${shown.at(-1)}`;
 }
 
 /** A project's schematic document id: "sch:<project id>". */
@@ -497,14 +505,17 @@ export class ProjectStore {
     return files;
   }
 
-  /** Is @a pro the project file that a download gives now (schematicFiles()), in any of its formats? */
-  private isDownloadedPro(sch: DocSession, boardPro: Uint8Array | null, pro: Uint8Array) {
+  /** Is @a pro the project file that a download of version @a seq gives (schematicFiles()), in any of its formats? */
+  private isDownloadedPro(sch: DocSession, seq: number, boardPro: Uint8Array | null, pro: Uint8Array) {
     const text = (s: string) => s.replace(/\r\n/g, "\n").trim();
     const sent = text(Buffer.from(pro).toString("utf8"));
-    return ["kicad10", "native", "kicad9"].some((format) => {
-      const r = this.schematicFiles(sch, format, true, boardPro);
-      const now = r.ok && Object.entries(r.files).find(([p]) => p.endsWith(".kicad_pro"))?.[1];
-      return !!now && text(now) === sent;
+    const older = (target: string) => {
+      const r = seq === sch.seq ? sch.exportSchematic(target, false, true, boardPro) : sch.exportSchematicAt(seq, target, boardPro);
+      return r.ok ? r.files : {};
+    };
+    return [() => older("10.0"), () => this.sheetFiles(sch, boardPro, seq), () => older("9.0")].some((files) => {
+      const was = Object.entries(files()).find(([p]) => p.endsWith(".kicad_pro"))?.[1];
+      return !!was && text(was) === sent;
     });
   }
 
@@ -795,8 +806,8 @@ export class ProjectStore {
    * .kicad_pro's design rules and net classes) one op group on the board, and everything else
    * (libraries, library tables, settings) replaces the project's files, recorded in the import log. A
    * dry run computes and checks everything and changes nothing. Throws ImportError: 400 for a bad
-   * request, 409 when a document changed since @a input.base (unless @a input.force), 422 when the
-   * files cannot be imported as ops.
+   * request, 409 when both the files and the project changed the same since @a input.base (unless
+   * @a input.take or @a input.force), 422 when the files cannot be imported as ops.
    *
    * The project's files are read, and the new versions stored (content-addressed: an import refused
    * later leaves unused blobs, never a changed file), before the import itself, which then runs
@@ -931,12 +942,36 @@ export class ProjectStore {
       if (b === undefined) continue;
       if (!Number.isInteger(b) || b < 0 || !s || b > s.seq) throw new ImportError(400, `bad base for the ${doc}: ${b} (it is at ${s?.seq ?? "none"})`);
     }
+    const importCount = this.db.importCount(id);
+    if (base.imports !== undefined && (!Number.isInteger(base.imports) || base.imports < 0 || base.imports > importCount))
+      throw new ImportError(400, `bad base for the files: import ${base.imports} (the last one is ${importCount})`);
+    /** The version of a document that the files are compared with: their base, or the live one. */
+    const from = (doc: "schematic" | "board", s: DocSession) => (input.force ? s.seq : (base[doc] ?? s.seq));
+    const schAt = from("schematic", sch);
+    const boardAt = board ? from("board", board) : 0;
+    const boardPro = board ? board.projectFileAt(boardAt) : null;
 
     const changed = Object.entries(input.expect ?? {}).filter(([p, sha]) => (stored.get(p)?.sha256 ?? null) !== sha).map(([p]) => p);
     if (changed.length)
       throw new ImportError(409, `${changed.join(", ")} changed since you opened ${changed.length > 1 ? "them" : "it"}`, { changed });
 
-    // ---- The other files: added, replaced or unchanged; the new set the documents load with
+    // ---- The other files: added, replaced or unchanged; the new set the documents load with. One that the project
+    // changed since the base too is a conflict: as it is, unless it's taken
+    const take = input.take ?? [];
+    const fileConflicts: FileConflict[] = [];
+    if (base.imports !== undefined && base.imports < importCount && !input.force) {
+      const last = new Map(this.db.imports(id).filter((r) => r.n > base.imports!).flatMap((r) => r.files.map((f) => [f.path, r] as const)));
+      for (const p of [...others.keys(), ...removals]) {
+        const r = last.get(p);
+        const file = others.get(p);
+        if (!r || (file ? sha256(file.data) : undefined) === stored.get(p)?.sha256) continue;
+        const taken = take.includes(p);
+        fileConflicts.push({ path: p, by: { import: r.n, author: r.author, at: r.at }, taken });
+        if (taken) continue;
+        others.delete(p);
+        removals.delete(p);
+      }
+    }
     const fileChanges: FileChange[] = [];
     const projectFiles: Record<string, Uint8Array> = {};
     for (const [p, data] of current) if (!removals.has(p)) projectFiles[p] = data;
@@ -948,7 +983,7 @@ export class ProjectStore {
     }
     for (const p of removals) fileChanges.push({ path: p, kind: stored.get(p)!.kind, action: "removed", bytes: 0, previousBytes: stored.get(p)!.bytes });
     // A project file just as a download gives it is no change (KiCad fills in what the live one leaves out)
-    if (pro && this.isDownloadedPro(sch, board?.pro ?? null, pro)) {
+    if (pro && this.isDownloadedPro(sch, schAt, boardPro, pro)) {
       fileChanges.push({ path: `${meta.name}.kicad_pro`, kind: "project", action: "unchanged", bytes: pro.length });
       pro = null;
     }
@@ -964,13 +999,21 @@ export class ProjectStore {
       fileChanges.push({ path: `${meta.name}.kicad_pcb`, kind: "board", action: "added", bytes: firstBoard.pcb.length });
     }
 
-    // ---- The schematic: the live sheets and .kicad_pro with the imported ones in place
+    // ---- The schematic: the sheets and .kicad_pro of the version the files were made from (or the live one), with the
+    // imported ones in place
     const docs: ImportResult["documents"] = {};
     const plans: { schematic?: DocPlan; board?: DocPlan } = {};
-    const conflicts: Record<string, unknown> = {};
+    const conflicts: NonNullable<ImportResult["conflicts"]> = fileConflicts.length ? { files: fileConflicts } : {};
     let targetSheets: SheetInfo[] | null = null;
+    /** A document's plan, made against its version @a at, as it goes into the live one. */
+    const merged = (doc: "schematic" | "board", s: DocSession, at: number, was: SavedDoc, now: SavedDoc) => {
+      const r = mergeImport(s, plans[doc]!, at, was, now, take);
+      plans[doc] = r.plan;
+      if (r.conflicts.length) conflicts[doc] = r.conflicts;
+    };
     if (sheets.size || pro) {
-      const live = decodeSheets(sch.save().data);
+      const was = sch.save(schAt).data;
+      const live = decodeSheets(was);
       const raw: Record<string, Uint8Array> = { ...projectFiles };
       const enc = new TextEncoder();
       for (const [p, text] of Object.entries(live)) raw[p] = enc.encode(text);
@@ -992,14 +1035,15 @@ export class ProjectStore {
       const loaded = decodeSheets(first);
       for (const p of sheets.keys()) if (!(p in loaded)) warnings.push(`${p} is not a sheet of the hierarchy: not imported`);
       const target = sch.model.load(first, `${meta.name}-import`);
-      const liveCopy = sch.copyNow(`${meta.name}-live`);
+      const copy = (name: string) => (schAt === sch.seq ? sch.copyNow(name) : sch.model.load(was, name));
+      const liveCopy = copy(`${meta.name}-live`);
       try {
-        plans.schematic = diffDocument(sch.model, liveCopy, target, () => sch.copyNow(`${meta.name}-check`));
+        plans.schematic = diffDocument(sch.model, liveCopy, target, () => copy(`${meta.name}-check`));
+        if (schAt !== sch.seq) merged("schematic", sch, schAt, { data: was, pro: null }, { data: sch.model.save(target), pro: null });
       } finally {
         sch.model.free(target);
         sch.model.free(liveCopy);
       }
-      if (base.schematic !== undefined && sch.seq !== base.schematic) conflicts.schematic = { base: base.schematic, seq: sch.seq, versions: sch.changesSince(base.schematic).versions };
     }
 
     // ---- The board: the imported board file (with the .kicad_pro, imported or current), or only
@@ -1009,20 +1053,22 @@ export class ProjectStore {
     const dru = others.get(druPath);
     const druChanged = (dru !== undefined && fileChanges.some((f) => f.path === druPath && f.action !== "unchanged")) || removals.has(druPath);
     if (board && (pcb || pro || druChanged)) {
-      let proText = pro ?? board.pro;
-      const rules = dru ? new TextDecoder().decode(dru.data) : removals.has(druPath) ? "" : board.pro ? splitRules(this.core, board.pro).rules : null;
+      let proText = pro ?? boardPro;
+      const rules = dru ? new TextDecoder().decode(dru.data) : removals.has(druPath) ? "" : boardPro ? splitRules(this.core, boardPro).rules : null;
+      const was = boardAt === board.seq ? null : { data: board.save(boardAt).data, pro: boardPro };
+      const copy = () => (was ? board.model.load(was.data, board.name, was.pro) : board.copyNow(board.name));
       if (proText && rules !== null) proText = withRules(this.core, proText, rules);
       let target: number;
       if (pcb) {
         let canonical: Uint8Array;
         try {
-          canonical = DocSession.baseOf(this.core, pcb, proText, `${board.name}-import`);
+          canonical = DocSession.baseOf(this.core, pcb, proText, board.name);
         } catch (e) {
           throw new ImportError(422, `KiCad couldn't read the imported board${loadError(e, /^loadBoard: /)}`);
         }
-        target = board.model.load(canonical, `${board.name}-import`, proText);
+        target = board.model.load(canonical, board.name, proText);
       } else {
-        target = board.copyNow(`${board.name}-import`);
+        target = copy();
         if (!proText) {
           board.model.free(target);
           throw new ImportError(422, `the board has no project file to hold ${druPath}`);
@@ -1035,25 +1081,22 @@ export class ProjectStore {
           throw new ImportError(422, `the imported ${meta.name}.kicad_pro does not load: ${r.error}`);
         }
       }
-      const liveCopy = board.copyNow(`${board.name}-live`);
+      const liveCopy = copy();
       try {
-        plans.board = diffDocument(board.model, liveCopy, target, () => board.copyNow(`${board.name}-check`));
+        plans.board = diffDocument(board.model, liveCopy, target, copy);
+        if (was) {
+          const project = board.model.stateOf(target, PROJECT_FILE_KIID);
+          merged("board", board, boardAt, was, { data: board.model.save(target), pro: project ? new Uint8Array(Buffer.from(project.state, "base64")) : proText });
+        }
       } finally {
         board.model.free(target);
         board.model.free(liveCopy);
-      }
-      // Only the board file conflicts with any later edit; the project settings with a later change of them
-      const b = base.board;
-      if (b !== undefined && board.seq !== b) {
-        const since = board.changesSince(b);
-        if (pcb || [PROJECT_FILE_KIID, ...PROJECT_PIECE_KIIDS].some((k) => since.kiids.has(k)))
-          conflicts.board = { base: b, seq: board.seq, versions: since.versions };
       }
     }
 
     for (const [doc, plan] of Object.entries(plans) as [keyof typeof plans, DocPlan][]) {
       const s = doc === "schematic" ? sch : board!;
-      docs[doc] = { doc: s.id, seq: s.seq, base: base[doc] ?? null, version: null, conflict: (conflicts[doc] as DocConflict | undefined) ?? null, ...describePlan(plan) };
+      docs[doc] = { doc: s.id, seq: s.seq, base: base[doc] ?? null, version: null, newer: s.changesSince(doc === "schematic" ? schAt : boardAt).versions, ...describePlan(plan) };
       if (!plan.exact) warnings.push(`the ${doc} after the import differs from the imported files in ${plan.differs.join(", ")} (KiCad's save is not a fixed point there)`);
     }
     const changedFiles = fileChanges.filter((f) => f.action !== "unchanged");
@@ -1075,19 +1118,16 @@ export class ProjectStore {
       files: fileChanges,
       versions: {},
       warnings,
-      conflicts: Object.keys(conflicts).length ? (conflicts as ImportResult["conflicts"]) : null,
+      conflicts: Object.keys(conflicts).length ? conflicts : null,
       ...(targetSheets ? { sheets: [...new Set(targetSheets.map((s) => s.file))].sort() } : {}),
     };
     if (input.dryRun) return result;
-    if (result.conflicts && !input.force)
-      throw new ImportError(409, "the project changed since the files' base version: pull those changes first, or import with force to replace them", {
-        ...result,
-      });
+    if (result.conflicts && !input.take) throw new ImportError(409, `The files and the project both changed ${conflictNames(result.conflicts)} since the version the files were made from.`, { ...result });
     input.accept?.(result);
 
     // ---- Apply: the document groups (each checked above against the seq it is applied at), then the
     // file list and the record
-    const n = this.db.importCount(id) + 1;
+    const n = importCount + 1;
     const what = source ? `Update files (${source})` : "Update files";
     const seqsBefore = { schematic: sch.seq, board: board?.seq ?? null };
     for (const [doc, plan] of Object.entries(plans) as [keyof typeof plans, DocPlan][]) {
@@ -1135,11 +1175,17 @@ export class ProjectStore {
     }
 
     // The file list and the sheet hierarchy now, and the record, together
+    let sheetsNow: SheetInfo[] | null = targetSheets;
+    if (targetSheets && schAt !== seqsBefore.schematic) {
+      const h = sch.copyNow();
+      sheetsNow = JSON.parse(this.core.schSheets(h)) as SheetInfo[];
+      sch.model.free(h);
+    }
     const record: ImportRecord = { n, at: Date.now(), author, source: source ?? null, base, force: !!input.force, files: recorded, versions: result.versions, seqsBefore };
     const newFiles = [...byPath.values()].sort((a, b) => a.path.localeCompare(b.path));
     this.db.transaction(() => {
       this.db.setProjectFiles(id, newFiles);
-      if (targetSheets) this.db.setSheets(id, targetSheets);
+      if (sheetsNow) this.db.setSheets(id, sheetsNow);
       this.db.addImport(id, record);
     });
     result.import = n;

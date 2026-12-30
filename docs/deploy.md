@@ -1009,8 +1009,9 @@ path), plus:
 
 | Field | Description |
 |---|---|
-| `base` | JSON `{"schematic": <seq>, "board": <seq>}` (either optional): the versions the files were made from. If the schematic (or, for a board file, the board) changed since, the import is refused with `409` and the versions in between; for a `.kicad_pro`, only a change of the board's project settings since `base.board` counts. Without `base`, no check |
-| `force` | `1`: import anyway, replacing what changed since `base` |
+| `base` | JSON `{"schematic": <seq>, "board": <seq>, "imports": <n>}` (any may be left out): what the files were made from: each document's version, and for the other files, the number of the project's last import then. What the files change from there is merged with what changed here since; anything that both changed is a conflict. Without `base`, the files are taken to be made from the live versions |
+| `take` | JSON list of KIIDs and file paths: the conflicts to take from the files. Any other stays as the project has it. Without `take`, an import with conflicts is refused with `409` |
+| `force` | `1`: import the files as they are, replacing what changed since `base` |
 | `dryRun` | `1` (or `?dryRun=1`): compute and check everything, change nothing |
 | `source` | What the files are, for the history: `Update files (ESP-XB2@9e93807)` |
 | `author` (or `by`) | Who, for the history |
@@ -1024,7 +1025,7 @@ Response (`200`; `409` and `422` carry the same body with `error`):
 {
   "dryRun": false, "import": 1, "source": "ESP-XB2@9e93807", "author": "ESP-XB2 thread",
   "documents": {
-    "schematic": { "doc": "sch:<id>", "seq": 0, "base": 0, "version": 1, "conflict": null,
+    "schematic": { "doc": "sch:<id>", "seq": 0, "base": 0, "version": 1, "newer": [],
       "summary": "Edited 105 symbols, drew 96 wires, and 265 other edits", "ops": 466,
       "added": 120, "removed": 60, "modified": 286, "projectSettings": true,
       "named": { "added": ["C33", "C34", "C35", "C36", "D9", "R45", "U8"], "removed": [], "modified": ["U1", "..."] },
@@ -1038,11 +1039,15 @@ Response (`200`; `409` and `422` carry the same body with `error`):
 ```
 
 `exact` indicates whether the document after the import saves identically to how KiCad saves the imported files (if
-not, `differs` names the files that differ and a warning explains why). On `409`, `conflicts.<doc>` is `{base, seq,
-versions: [{seq, author, at, summary}]}`. On `422`, the files cannot be expressed as edits (KiCad cannot read them, or
-an item moved to another sheet file). An import is one version per document, so it is undone by restoring the version
-before it (from the History panel, or via `GET .../history/<seq>/restore` applied by a page). A `git push` (below) uses
-the same import path with the pushed commit's parent as `base`.
+not, `differs` names the files that differ and a warning explains why). `newer` lists the versions since `base`, which the
+files' changes were merged with (`[{seq, author, at, summary}]`). `conflicts` is what both changed: `schematic` and
+`board`, items as `{kiid, type, label, sheet, reason, by, taken}` (`reason`: `changed` or `deleted` here, `by` the
+version that did), and `files`, as `{path, by: {import, author, at}, taken}`. Two changes of one item in different
+properties are no conflict, nor are two of a `.kicad_pro` in different settings; a sheet that the files leave out is one
+when anything on it changed. A dry run lists them too. On `422`, the files cannot be expressed as edits (KiCad cannot read
+them, or an item moved to another sheet file). An import is one version per document, so it is undone by restoring the
+version before it (from the History panel, or via `GET .../history/<seq>/restore` applied by a page). A `git push` (below)
+uses the same import path with the pushed commit's parent as `base`.
 
 ```bash
 # What would change (nothing is changed)
