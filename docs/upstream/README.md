@@ -347,6 +347,9 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
 - **0200** Every start of a browser build logs three errors: `InitPgm()` reads the plugin schema, which only plugins
   need, and runs `which` twice to find a Python. The schema is read when plugins are loaded, and Emscripten looks for
   no Python.
+- **0201** Over the IPC API, `kicad-python`'s `Board.get_project().get_text_variables()` fails with "the requested project
+  is not open at path …": a board's `DocumentSpecifier` has the project's path without the last separator, and the check
+  wants one. Boards and footprints name it with `PackProject()` now, as schematics do.
 
 ## 4. Applies only to SharedCopper
 

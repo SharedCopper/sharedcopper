@@ -1,0 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Wed, 30 Dec 2026 10:54:55 -0800
+Subject: [PATCH] pcbnew: name the project's path as other documents do
+
+A board's DocumentSpecifier (GetOpenDocuments) had the project's directory without the last separator, and
+API_HANDLER_COMMON compares the path with PROJECT::GetProjectPath(), which has one. So a client that asked about the
+project of a board that it got from KiCad (GetTextVariables with kicad-python's Board.get_project()) was told that the
+project isn't open. The names went through ToStdString(), too, which isn't UTF-8 everywhere.
+---
+ pcbnew/api/api_handler_footprint.cpp | 3 +--
+ pcbnew/api/api_handler_pcb.cpp       | 3 +--
+ 2 files changed, 2 insertions(+), 4 deletions(-)
+
+diff --git a/pcbnew/api/api_handler_footprint.cpp b/pcbnew/api/api_handler_footprint.cpp
+index ae85443f7b1e4acc97356ed49552453705d8a865..a809607abf244a0622699def43ca0e3a738dfcd5 100644
+--- a/pcbnew/api/api_handler_footprint.cpp
++++ b/pcbnew/api/api_handler_footprint.cpp
+@@ -226,8 +226,7 @@ HANDLER_RESULT<GetOpenDocumentsResponse> API_HANDLER_FOOTPRINT::handleGetOpenDoc
+ 
+     if( !project().IsNullProject() )
+     {
+-        doc.mutable_project()->set_name( project().GetProjectName().ToStdString() );
+-        doc.mutable_project()->set_path( project().GetProjectDirectory().ToStdString() );
++        PackProject( *doc.mutable_project(), project() );
+     }
+ 
+     response.mutable_documents()->Add( std::move( doc ) );
+diff --git a/pcbnew/api/api_handler_pcb.cpp b/pcbnew/api/api_handler_pcb.cpp
+index ec99a8f7dc04e8ee208fbd30dfb6ae03446c135f..250e85520ff105b146fb7f5108b7375c9a2cebe3 100644
+--- a/pcbnew/api/api_handler_pcb.cpp
++++ b/pcbnew/api/api_handler_pcb.cpp
+@@ -257,8 +257,7 @@ HANDLER_RESULT<GetOpenDocumentsResponse> API_HANDLER_PCB::handleGetOpenDocuments
+     doc.set_type( DocumentType::DOCTYPE_PCB );
+     doc.set_board_filename( fn.GetFullName() );
+ 
+-    doc.mutable_project()->set_name( project().GetProjectName().ToStdString() );
+-    doc.mutable_project()->set_path( project().GetProjectDirectory().ToStdString() );
++    PackProject( *doc.mutable_project(), project() );
+ 
+     response.mutable_documents()->Add( std::move( doc ) );
+     return response;
