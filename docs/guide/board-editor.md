@@ -221,6 +221,9 @@ Press `M` to move the selection, or the item under the pointer, without holding 
 until you click to place it. `Esc` puts it back. An item is held by its point nearest to the pointer, such as a pad, a
 corner, or its center, and that point lands on the grid.
 
+While a footprint moves, courtyards that overlap are filled in, and so is a rule area that keeps footprints out. You can
+still place it there; DRC reports it.
+
 The other ways to move are under **Move** in the right-click menu. In each, the items follow the pointer until you click:
 
 - **Move with Reference…**: click a reference point first to hold the selection by.

@@ -13,6 +13,7 @@
 //   V7 Snap to > Pads: a track's end lands on a pad, and the choice is kept for the next visit
 //   V8 a pick ends with Esc, its Cancel button, or another tool, and nothing changes
 //   V9 on a phone's width the note and the dialogs fit
+//   V11 courtyards that overlap are filled in while a part moves, with M and with the router's drag (D)
 //
 //   node board-moves.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist> --out <dir>
 //                        [--renderer cairo|webgpu] [--only V4]
@@ -491,6 +492,66 @@ try {
     await alice.page.locator('#snap-to [data-snap="guides"]').click();
     step("V10 Snap to > Alignment guides: a part lines up with the one above it", { off: Math.abs(off - 20.32) < 0.001, on: Math.abs(on - 20) < 0.001 }, { off, on });
     await grid(alice, 500_000);
+  }
+
+  if (wanted("V11")) {
+    // (Two parts with courtyards of 4 x 3 mm, on a board of their own)
+    const yard = (n, ref, x) => `(footprint "test:Y" (layer "F.Cu") (uuid "${id(n)}") (at ${x} 20)
+      (property "Reference" "${ref}" (at 0 -2.5 0) (layer "F.SilkS") (uuid "${id(n + 1)}") (effects (font (size 1 1) (thickness 0.15))))
+      (fp_rect (start -2 -1.5) (end 2 1.5) (stroke (width 0.05) (type solid)) (fill no) (layer "F.CrtYd") (uuid "${id(n + 2)}"))
+      (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu" "F.Mask") (uuid "${id(n + 3)}")))`;
+    const text = `(kicad_pcb (version 20240108) (generator "test") (general (thickness 1.6)) (paper "A4")
+      (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (37 "F.SilkS" user) (39 "F.Mask" user) (44 "Edge.Cuts" user) (46 "B.CrtYd" user) (47 "F.CrtYd" user))
+      (setup (pad_to_mask_clearance 0)) (net 0 "") ${yard(500, "U1", 20)} ${yard(510, "U2", 30)})`;
+    const form = new FormData();
+    form.append("pcb", new Blob([text]), "yards.kicad_pcb");
+    form.append("title", "Courtyards");
+    form.append("by", "Alice");
+    form.set("org", TEST_ORG);
+    const carol = await open("Carol", (await (await fetch(`${base}/api/boards`, { method: "POST", body: form })).json()).url);
+    await grid(carol, 500_000);
+    await zoomTo(carol, 10, 10, 40);
+    /** How red the board is at (x, y) mm, over how blue. */
+    const red = async (x, y) => {
+      const q = await at(carol, x, y);
+      const png = (await carol.page.screenshot({ clip: { x: Math.round(q.x), y: Math.round(q.y), width: 1, height: 1 } })).toString("base64");
+      return ev(
+        carol,
+        async (b64) => {
+          const cv = new OffscreenCanvas(1, 1);
+          const ctx = cv.getContext("2d");
+          ctx.drawImage(await createImageBitmap(await (await fetch(`data:image/png;base64,${b64}`)).blob()), 0, 0);
+          const [r, , b] = ctx.getImageData(0, 0, 1, 1).data;
+          return r - b;
+        },
+        png,
+      );
+    };
+    // (Inside U2's courtyard, beside everything else; the router's drag dims what it doesn't touch)
+    const corner = () => red(31.6, 18.8);
+    const seen = {};
+    for (const k of ["m", "d"]) {
+      const before = await corner();
+      await pointAt(carol, 20, 20);
+      await key(carol, k);
+      await carol.page.waitForFunction(() => window.sharedcopper.collab.tool.keyboardDragging, null, { timeout: 10000 });
+      await pointAt(carol, 27.5, 20);
+      await carol.page.waitForTimeout(250);
+      const over = await corner();
+      await shot(carol, `courtyards-${k}`);
+      await pointAt(carol, 40, 20);
+      await carol.page.waitForTimeout(250);
+      const past = await corner();
+      await pointAt(carol, 27.5, 20);
+      await key(carol, "Escape");
+      await idle(carol);
+      await carol.page.waitForTimeout(150);
+      seen[k] = { before, over, past, after: await corner() };
+    }
+    const clear = (r) => r < 20;
+    const good = ({ before, over, past, after }) => clear(before) && over > 30 && clear(past) && clear(after);
+    step("V11 courtyards that overlap are filled in while a part moves", { move: good(seen.m), drag: good(seen.d) }, seen);
+    await carol.page.context().close();
   }
 
   if (wanted("V8")) {

@@ -103,6 +103,44 @@ const select = (...n) => J(core.selectionSet(A, JSON.stringify(n.map(id))));
   grid(0.5);
 }
 
+// ---- Courtyards that overlap on the way
+{
+  // (A board of its own: two parts with courtyards of 4 x 3 mm, one without, and an area that keeps parts out)
+  const yard = (n, ref, x, y, courtyard = true) => `(footprint "test:Y" (layer "F.Cu") (uuid "${id(n)}") (at ${x} ${y})
+    (property "Reference" "${ref}" (at 0 -2 0) (layer "F.SilkS") (uuid "${id(n + 1)}") (effects (font (size 1 1) (thickness 0.15))))
+    ${courtyard ? `(fp_rect (start -2 -1.5) (end 2 1.5) (stroke (width 0.05) (type solid)) (fill no) (layer "F.CrtYd") (uuid "${id(n + 2)}"))` : ""}
+    (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu" "F.Mask") (uuid "${id(n + 3)}")))`;
+  const Y = load(`(kicad_pcb (version 20240108) (generator "test") (general (thickness 1.6)) (paper "A4")
+    (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (37 "F.SilkS" user) (39 "F.Mask" user) (44 "Edge.Cuts" user) (46 "B.CrtYd" user) (47 "F.CrtYd" user))
+    (setup (pad_to_mask_clearance 0)) (net 0 "")
+    ${yard(500, "U1", 20, 20)} ${yard(510, "U2", 30, 20)} ${yard(520, "U3", 40, 20, false)}
+    (zone (net 0) (net_name "") (layer "F.Cu") (uuid "${id(530)}") (hatch edge 0.5) (connect_pads (clearance 0)) (min_thickness 0.25)
+      (keepout (tracks allowed) (vias allowed) (pads allowed) (copperpour allowed) (footprints not_allowed)) (fill (thermal_gap 0.5) (thermal_bridge_width 0.5))
+      (polygon (pts (xy 15 30) (xy 25 30) (xy 25 40) (xy 15 40)))))`);
+  core.viewerCreate(Y, 1200, 900);
+  const marked = () => J(core.courtyardConflicts(Y)).sort();
+  const is = (...n) => JSON.stringify(marked()) === JSON.stringify(n.map(id).sort());
+  const before = sha(Y);
+  J(core.editDragBegin(Y, JSON.stringify([id(500)])));
+  check("nothing is marked when a move begins", is(), marked());
+  core.editDragMove(Y, 7 * MM, 0);
+  check("a part moved over another marks both", is(500, 510), marked());
+  core.editDragMove(Y, 2 * MM, 0);
+  check("and no longer once it is past", is(), marked());
+  core.editDragMove(Y, 20 * MM, 0);
+  check("a part without a courtyard overlaps nothing", is(), marked());
+  core.editDragMove(Y, 0, 14 * MM);
+  check("an area that keeps parts out is marked", is(500, 530), marked());
+  core.editDragMove(Y, 7 * MM, 0);
+  core.editDragCancel(Y);
+  check("Esc clears the marks and changes nothing", is() && sha(Y) === before, marked());
+  J(core.editDragBegin(Y, JSON.stringify([id(500)])));
+  core.editDragMove(Y, 7 * MM, 0);
+  const r = J(core.editDragEnd(Y));
+  check("so does the drop, and they aren't in the change", r.ok && r.ops.length === 1 && is(), { r: strip(r), marked: marked() });
+  core.freeBoard(Y);
+}
+
 // ---- Other items' points
 {
   grid(3);

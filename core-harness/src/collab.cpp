@@ -39,6 +39,7 @@
 #include "board_tables.h"
 #include "capture.h"
 #include "constraint_solve.h"
+#include "courtyard_conflicts.h"
 #include "design_rules.h"
 #include "embedded_piece.h"
 #include "fp_library.h"
@@ -1028,6 +1029,9 @@ struct DRAG
     /// Where the pointer takes them (EditDragAim); without it, the offsets are the caller's
     std::unique_ptr<SHAREDCOPPER::MOVE_AIM> aim;
 
+    /// The courtyards that the moving footprints overlap (null without a view)
+    std::unique_ptr<SHAREDCOPPER::COURTYARD_CONFLICTS> courtyards;
+
     /// A paste that follows the pointer (EditPasteDrag): the paste's ops, held until the drop
     /// merges the move into them; a cancel takes the pasted items away again
     json pasted;
@@ -1125,6 +1129,7 @@ std::set<int> dragNets( const std::vector<BOARD_ITEM*>& aRatsnestItems )
 void endDragFeedback( int aBoard, DRAG& aDrag )
 {
     aDrag.aim.reset();
+    aDrag.courtyards.reset();
 
     if( aDrag.dynamic )
     {
@@ -1198,6 +1203,10 @@ std::string dragTransform( int aBoard, const std::function<void( BOARD_ITEM& )>&
         bbox.Merge( item->GetBoundingBox() );
 
     drag.transformed = true;
+
+    if( drag.courtyards )
+        drag.courtyards->Update();
+
     SHAREDCOPPER::ViewerItemsMoved( aBoard );
 
     if( drag.dynamic && board )
@@ -2543,6 +2552,9 @@ std::string SHAREDCOPPER::EditDragBegin( int aBoard, const std::string& aKiidsJs
     std::set<int> nets = dragNets( drag.ratsnestItems );
     ViewerMoveHighlight( aBoard, &nets );
 
+    if( tools->GetView() )
+        drag.courtyards = std::make_unique<COURTYARD_CONFLICTS>( board, tools->GetView(), drag.items );
+
     g_drags[aBoard] = std::move( drag );
     return "{\"ok\":true}";
 }
@@ -2597,6 +2609,10 @@ std::string SHAREDCOPPER::EditDragMove( int aBoard, double aDx, double aDy )
     }
 
     drag.applied = target;
+
+    if( drag.courtyards )
+        drag.courtyards->Update();
+
     ViewerItemsMoved( aBoard );
 
     if( drag.dynamic )
@@ -2690,7 +2706,10 @@ std::string SHAREDCOPPER::EditDragTo( int aBoard, double aX, double aY, int aMod
 void SHAREDCOPPER::DragViewChanged( int aBoard )
 {
     if( auto it = g_drags.find( aBoard ); it != g_drags.end() )
+    {
         it->second.aim.reset();
+        it->second.courtyards.reset();
+    }
 
     EditPickEnd( aBoard );
 }

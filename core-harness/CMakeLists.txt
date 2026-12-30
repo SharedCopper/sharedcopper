@@ -300,6 +300,7 @@ add_library( core_harness_common STATIC
     src/saved_views.cpp
     src/cleanup_edit.cpp
     src/collab.cpp
+    src/courtyard_conflicts.cpp
     src/constraint_solve.cpp
     src/cvpcb.cpp
     src/decoupling.cpp

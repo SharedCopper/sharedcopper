@@ -9,6 +9,7 @@
 
 #include "router.h"
 #include "capture.h"
+#include "courtyard_conflicts.h"
 #include "harness.h"
 #include "view_controls.h"
 #include "viewer.h"
@@ -1211,6 +1212,7 @@ private:
             m_dragFootprint = footprint;
             m_dragOrigin = p;
             m_dragOffset = VECTOR2I( 0, 0 );
+            m_courtyards = std::make_unique<SHAREDCOPPER::COURTYARD_CONFLICTS>( board(), view(), items );
             startFootprintRatsnest();
             view()->ClearPreview();
             view()->InitPreview();
@@ -1282,6 +1284,11 @@ private:
         preview( &footprint->Value() );
         view()->Hide( &footprint->Value(), true );
 
+        // (Where it would land; it is drawn as the preview, so only the others are marked)
+        footprint->Move( aOffset );
+        m_courtyards->Update( false );
+        footprint->Move( -aOffset );
+
         if( m_dragDynamic )
         {
             m_dragDynamic->Move( aOffset - m_dragOffset );
@@ -1297,6 +1304,7 @@ private:
     {
         FOOTPRINT* footprint = m_dragFootprint;
         m_dragFootprint = nullptr;
+        m_courtyards.reset();
 
         for( BOARD_ITEM* drawing : footprint->GraphicalItems() )
             view()->Hide( drawing, false );
@@ -1820,6 +1828,7 @@ private:
     std::optional<ROUTE_SELECTED> m_routeSelected;
     /// A footprint the router drags (its component drag), the drag's start and its offset so far
     FOOTPRINT*       m_dragFootprint = nullptr;
+    std::unique_ptr<SHAREDCOPPER::COURTYARD_CONFLICTS> m_courtyards;
     VECTOR2I         m_dragOrigin;
     VECTOR2I         m_dragOffset;
     std::vector<BOARD_ITEM*>           m_dragRatsnest;

@@ -107,6 +107,7 @@
  *   editDragAim(h, json {x, y, origin?, pack?}), editDragTo(h, x, y, mods) -> [dx, dy]: the same, following a pointer
  *     (move_aim.h: the grid, other items' points),
  *   editPickPoint(h, json) -> {"ok","x","y"}, editPickEnd(h): a point picked on the board (move_aim.h),
+ *   courtyardConflicts(h) -> the KIIDs shown as overlapping during a move or drag (courtyard_conflicts.h)
  *   editDragRotate(h, degrees, xNm, yNm), editDragFlip(h, xNm, yNm) -> {"ok","bbox"} (R / F mid-drag)
  *   editDelete(h, kiidsJson) -> ops; editSetProps(h, kiid, valuesJson) -> ops
  *   editLock(h, kiidsJson, "toggle" | "lock" | "unlock") -> ops
@@ -212,6 +213,7 @@
 #include "move_aim.h"
 #include "placement.h"
 #include "collab.h"
+#include "courtyard_conflicts.h"
 #include "decoupling.h"
 #include "footprints.h"
 #include "fp_catalog.h"
@@ -812,6 +814,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "editDragFlip", &SHAREDCOPPER::EditDragFlip );
     emscripten::function( "editDragEnd", &SHAREDCOPPER::EditDragEnd );
     emscripten::function( "editDragCancel", &SHAREDCOPPER::EditDragCancel );
+    emscripten::function( "courtyardConflicts", &SHAREDCOPPER::CourtyardConflicts );
     emscripten::function( "editPasteDrag", &SHAREDCOPPER::EditPasteDrag );
     emscripten::function( "editDelete", &SHAREDCOPPER::EditDelete );
     emscripten::function( "editSetProps", &SHAREDCOPPER::EditSetProps );
