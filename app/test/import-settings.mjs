@@ -15,6 +15,7 @@ import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { createRequire } from "node:module";
 import { WEBGPU_FLAGS } from "./webgpu-flags.mjs";
+import { editsSince } from "./edits-since.mjs";
 import { TEST_ORG, signedIn, testAccount, withTestAccount } from "../../server/test/test-org.ts";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
@@ -252,7 +253,7 @@ try {
       "I2 all of it: one edit on the board and one on the schematic, for both people; one undo takes both back",
       {
         label: label === 1,
-        one: b1 === b0 + 1 && s1 === s0 + 1,
+        one: (await editsSince(alice, b0, b1)) === 1 && s1 === s0 + 1,
         same: same(mine, theirs),
         layers: mine["board-stackup"].copper_layers === 4 && mine["board-layers"].copper["In1.Cu"].name === "Ground" && mine["board-layers"].copper["In1.Cu"].type === "power",
         constraints: mine["board-constraints"].rules.min_clearance === 0.123,

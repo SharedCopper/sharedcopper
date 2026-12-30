@@ -29,6 +29,7 @@
 //   node touch.mjs <library-editor.mjs's arguments>
 import { join } from "node:path";
 import { base, context, crashed, createProject, ev, finish, out, pageErrors, renderer, runs, site, sleep, step, until, watch } from "./library-harness.mjs";
+import { editsSince } from "./edits-since.mjs";
 
 const SHEET = "company.kicad_wks";
 const WKS = `(kicad_wks (version 20231118) (generator "pl_editor") (generator_version "9.0")
@@ -254,7 +255,7 @@ try {
       await drag(p, at2, off(at2, 60, 40));
       const at3 = await place(part);
       step("F4 a finger moves what is selected, and the view otherwise", {
-        oneEdit: s1 === s0 + 1,
+        oneEdit: (await editsSince(p, s0, s1)) === 1,
         followed: near(moved, off(at, 70, 50), 12),
         undone: near(w2, w0, 1),
         view: near(at3, off(at2, 60, 40), 2),
@@ -339,7 +340,7 @@ try {
       step("F6 a second finger takes the view: at once, the part goes back; later, it's still in hand", {
         back: back.seq === s0 && near(back.at, w0, 1),
         zoomed: Math.abs(k1 / k0 - 2) < 0.1,
-        inHand: s1 === s0 + 1 && near(end, off(at2, 60, 0), 25),
+        inHand: (await editsSince(p, s0, s1)) === 1 && near(end, off(at2, 60, 0), 25),
         undone: near(await where(part.kiid), w0, 1),
       }, { s0, back, w0, zoom: k1 / k0, s1, end, at2 });
     }
@@ -535,7 +536,7 @@ try {
       step("E3 a copy in hand: the bar turns it, Cancel drops it, lifting the finger places it", {
         inHand: inHand === true,
         dropped: s1 === s0,
-        placed: s2 === s1 + 1 && !!at && near(at, off(to, -10, 10 - 48), 35), // (KiCad picks it up by its nearest pad)
+        placed: (await editsSince(p, s1, s2)) === 1 && !!at && near(at, off(to, -10, 10 - 48), 35), // (KiCad picks it up by its nearest pad)
       }, { s0, s1, s2, copy, at, to });
       await select([]);
     }

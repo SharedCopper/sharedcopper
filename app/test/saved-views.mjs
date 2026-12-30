@@ -21,6 +21,7 @@ import { join } from "node:path";
 import { createRequire } from "node:module";
 import { board, id } from "../../core-harness/test/board-commands-board.mjs";
 import { WEBGPU_FLAGS } from "./webgpu-flags.mjs";
+import { editsSince } from "./edits-since.mjs";
 import { TEST_ORG, signedIn, testAccount, withTestAccount } from "../../server/test/test-org.ts";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
@@ -357,7 +358,7 @@ try {
 
     const s0 = await seqOf(alice);
     const save = await saveAs(alice, "presets", "Front/only");
-    const one = (await seqOf(bob)) === s0 + 1;
+    const one = (await editsSince(bob, s0)) === 1;
     const said = await status(alice);
     const first = await presets(bob);
     const bobs = await openMenu(bob, "presets");

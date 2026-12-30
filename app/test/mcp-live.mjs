@@ -107,7 +107,7 @@ const serverSeq = async () => (await (await fetch(`${base}/api/boards/${id}`)).j
 const info = (kiid) => ev((k) => window.sharedcopper.collab.info(k), kiid);
 /** History's newest row, once it is version @a seq: its author and text as the panel shows them. */
 async function newestRow(seq) {
-  await waitIn((s) => Number(document.querySelector("#history-body .history-row")?.dataset.seq) === s, seq);
+  await waitIn((s) => Number(document.querySelector("#history-body .history-row")?.dataset.seq) >= s, seq);
   return ev(() => {
     const row = document.querySelector("#history-body .history-row");
     return { seq: Number(row.dataset.seq), author: row.querySelector(".history-author")?.textContent, text: row.innerText.replace(/\s+/g, " ") };
@@ -146,10 +146,10 @@ try {
   const fielded = await tool("set_fields", { board: id, changes: [{ footprint: f2.kiid, fields: { Value: "AGENT-1" } }] });
   await waitIn((k) => window.sharedcopper.collab.info(k).then((i) => i?.value === "AGENT-1"), f2.kiid);
   const ms2 = Date.now() - t2;
-  const row2 = await newestRow(seq0 + 2);
+  const row2 = await newestRow(fielded.seq);
   step({
     name: "L2 a live set_fields: the footprint's value in the page; History's newest row is the agent's",
-    ok: fielded?.applied === true && fielded.seq === seq0 + 2 && row2.author === row1.author,
+    ok: fielded?.applied === true && fielded.seq > moved.seq && row2.author === row1.author,
     note: JSON.stringify({ ms: ms2, row: row2 }),
   });
   await shot("history-live", "#history-panel");

@@ -18,6 +18,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createRequire } from "node:module";
 import { WEBGPU_FLAGS } from "./webgpu-flags.mjs";
+import { editsSince } from "./edits-since.mjs";
 import { TEST_ORG, signedIn, withTestAccount } from "../../server/test/test-org.ts";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
@@ -133,7 +134,7 @@ try {
   const board = await up.json();
   if (!up.ok) throw new Error(`upload failed: ${JSON.stringify(board)}`);
   [alice, bob] = await Promise.all([open("Alice", board.url), open("Bob", board.url)]);
-  const start = await file(alice);
+  let start = await file(alice);
 
   const d = alice.locator("#repeat-layout");
   const button = (name) => d.getByRole("button", { name, exact: true });
@@ -253,7 +254,7 @@ try {
     const [a, b] = [await file(alice), await file(bob)];
     const [from, one, two, three] = [await places(bob, CH4), await places(bob, CH1), await places(bob, CH2), await places(bob, CH3)];
     const said = await status(alice);
-    const oneEdit = (await seqOf(alice)) === s0 + 1;
+    const oneEdit = (await editsSince(alice, s0)) === 1;
     await history(alice, "undo");
     const undone = [await file(alice), await file(bob)];
     await history(alice, "redo");
@@ -306,6 +307,9 @@ try {
       { was, came, waits },
     );
   }
+
+  // (After L4 the zones are filled again: two people edited in between)
+  start = await file(alice);
 
   if (wanted("L5")) {
     await show(CH1);

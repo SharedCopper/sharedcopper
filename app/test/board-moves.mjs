@@ -22,6 +22,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createRequire } from "node:module";
 import { WEBGPU_FLAGS } from "./webgpu-flags.mjs";
+import { editsSince } from "./edits-since.mjs";
 import { board, id } from "../../core-harness/test/board-commands-board.mjs";
 import { TEST_ORG, signedIn, withTestAccount } from "../../server/test/test-org.ts";
 
@@ -162,7 +163,7 @@ async function change(name, act, look) {
   await act();
   await alice.page.waitForFunction((s) => window.sharedcopper.collab.session.serverSeq > s, s0, { timeout: 15000 }).catch(() => {});
   await settled([alice, bob]);
-  const one = (await seqOf(bob)) === s0 + 1;
+  const one = (await editsSince(bob, s0)) === 1;
   const after = await items(bob);
   const checks = await look(after, before);
   await ev(alice, () => window.sharedcopper.collab.session.undo());
@@ -307,7 +308,7 @@ try {
     await idle(alice);
     await settled([alice, bob]);
     const now = [await place(bob, 100), await place(bob, 110), await place(bob, 120)];
-    const groups = (await seqOf(bob)) - s0;
+    const groups = await editsSince(bob, s0);
     await alice.page.waitForFunction(() => window.sharedcopper.collab.tool.selection.length === 3, null, { timeout: 5000 }).catch(() => {});
     const kept = await selectedNumbers(alice);
     for (let i = 0; i < 2; i++) await ev(alice, () => window.sharedcopper.collab.session.undo());
@@ -332,7 +333,7 @@ try {
     step("V3 Esc puts the one held back, and stops", {
       back: same(await place(alice, 100), was[0]),
       hintGone: (await hintText(alice)) === "",
-      nothingSent: (await seqOf(alice)) === s0 + 4,
+      nothingSent: (await editsSince(alice, s0)) === 4,
     }, { seq: await seqOf(alice), s0 });
   }
 

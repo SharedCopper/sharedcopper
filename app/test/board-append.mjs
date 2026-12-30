@@ -16,6 +16,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createRequire } from "node:module";
 import { WEBGPU_FLAGS } from "./webgpu-flags.mjs";
+import { editsSince } from "./edits-since.mjs";
 import { TEST_ORG, signedIn, testAccount, withTestAccount } from "../../server/test/test-org.ts";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
@@ -284,7 +285,7 @@ try {
         {
           placing: /^Appending Video card: click to place/.test(placing),
           canceled,
-          oneEdit: (await seqOf(alice)) === s0 + 1,
+          oneEdit: (await editsSince(alice, s0)) === 1,
           same: a === b,
           group: sel.length === 1 && sel[0].class === "PCB_GROUP" && /\(group "Video card"/.test(a),
           said: /^Placed Video card/.test(now),

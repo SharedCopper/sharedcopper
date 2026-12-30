@@ -18,6 +18,7 @@ import { join } from "node:path";
 import { createRequire } from "node:module";
 import { board, id } from "../../core-harness/test/board-commands-board.mjs";
 import { WEBGPU_FLAGS } from "./webgpu-flags.mjs";
+import { editsSince } from "./edits-since.mjs";
 import { TEST_ORG, signedIn, testAccount, withTestAccount } from "../../server/test/test-org.ts";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
@@ -197,7 +198,7 @@ try {
     if (wanted("T1"))
       step(
         "T1 a drill chart follows the pointer, and a click places it: one edit, on a layer for drawings that shows now",
-        { hidden, placing: /click to place/.test(placing), oneEdit: (await seqOf(alice)) === s0 + 1, shows: await layer(alice, name), box: await box.isChecked(), same: a?.length > 10 && same(a, b), selected: (await selected(alice))[0]?.class === "PCB_DRILL_CHART", said: /^Placed the drill chart/.test(await status(alice)) },
+        { hidden, placing: /click to place/.test(placing), oneEdit: (await editsSince(alice, s0)) === 1, shows: await layer(alice, name), box: await box.isChecked(), same: a?.length > 10 && same(a, b), selected: (await selected(alice))[0]?.class === "PCB_DRILL_CHART", said: /^Placed the drill chart/.test(await status(alice)) },
         { placing, a, b, name },
       );
     await shot(alice, "chart");
@@ -264,7 +265,7 @@ try {
     if (wanted("T4"))
       step(
         "T4 a drill map is one edit, selected, with its symbol size in the properties",
-        { oneEdit: (await seqOf(alice)) === s0 + 1, selected: map?.class === "PCB_DRILL_MAP", said: /^Drill map added on /.test(await status(alice)), size: JSON.stringify(props).includes("Symbol Size") },
+        { oneEdit: (await editsSince(alice, s0)) === 1, selected: map?.class === "PCB_DRILL_MAP", said: /^Drill map added on /.test(await status(alice)), size: JSON.stringify(props).includes("Symbol Size") },
         { map, status: await status(alice), panel: panel.map((t) => t.slice(0, 300)) },
       );
   }

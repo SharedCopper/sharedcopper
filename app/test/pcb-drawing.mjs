@@ -51,6 +51,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createRequire } from "node:module";
 import { WEBGPU_FLAGS } from "./webgpu-flags.mjs";
+import { editsSince } from "./edits-since.mjs";
 import { TEST_ORG, signedIn, withTestAccount } from "../../server/test/test-org.ts";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
@@ -233,7 +234,7 @@ try {
       name: "D1 Draw menu: Draw Lines on F.Silkscreen, two segments, two groups in Bob's save; Esc twice ends the tool",
       ...checked({
         menu: ["Draw Lines", "Draw Arcs", "Draw Rectangles", "Draw Circles", "Draw Polygons", "Draw Bezier Curve"].every((l) => labels.some((x) => x.startsWith(l))),
-        groups: s1 - s0 === 2,
+        groups: (await editsSince(alice, s0, s1)) === 2,
         lines: after.line - before.line === 2,
         selectTool: pressed === "true",
       }),
@@ -323,7 +324,7 @@ try {
     await key(alice, "Escape");
     await settled([alice, bob]);
     const g1 = await graphics(bob);
-    step({ name: "D5 Draw Arcs, Start, End, Midpoint (the Mode menu): three clicks, one arc in one group", ...checked({ arc: g1.arc - g0.arc === 1, one: (await seqOf(alice)) - s0 === 1 }), g1 });
+    step({ name: "D5 Draw Arcs, Start, End, Midpoint (the Mode menu): three clicks, one arc in one group", ...checked({ arc: g1.arc - g0.arc === 1, one: (await editsSince(alice, s0)) === 1 }), g1 });
   }
 
   // D6
@@ -395,7 +396,7 @@ try {
       ...checked({
         handles: handles >= 2,
         hovered,
-        one: (await seqOf(alice)) - s0 === 1,
+        one: (await editsSince(alice, s0)) === 1,
         moved: near(end.x, pt(28, -3).x) && near(end.y, pt(28, -3).y),
       }),
       handles,
@@ -546,7 +547,7 @@ try {
       name: "D11 Alt+Shift+T: Text Properties first, then the text follows the pointer; a click places it (one group)",
       ...checked({
         title: title === "Text Properties",
-        one: (await seqOf(alice)) - s0 === 1,
+        one: (await editsSince(alice, s0)) === 1,
         text: g1.text - g0.text === 1 && saved.includes("Hello SharedCopper"),
         selected: selected === 1,
       }),
@@ -570,7 +571,7 @@ try {
     const saved2 = await ev(bob, () => window.sharedcopper.collab.boardText());
     step({
       name: "D12 E on the text: its Text Properties; a new height is one group, in Bob's save",
-      ...checked({ shown: shownText === "Hello SharedCopper", one: (await seqOf(alice)) - s1 === 1, height: /"Hello SharedCopper"[\s\S]*?\(size ([\d.]+) /.exec(saved2)?.[1] === "2.5" }),
+      ...checked({ shown: shownText === "Hello SharedCopper", one: (await editsSince(alice, s1)) === 1, height: /"Hello SharedCopper"[\s\S]*?\(size ([\d.]+) /.exec(saved2)?.[1] === "2.5" }),
       shownText,
     });
 
@@ -595,7 +596,7 @@ try {
     await idle(alice);
     step({
       name: "D13 Draw Text Boxes: two clicks, Text Box Properties (text, border), one text box for Bob",
-      ...checked({ one: (await seqOf(alice)) - s2 === 1, box: g2.textBox - g1.textBox === 1 }),
+      ...checked({ one: (await editsSince(alice, s2)) === 1, box: g2.textBox - g1.textBox === 1 }),
       g2,
     });
 
@@ -627,7 +628,7 @@ try {
     await key(alice, "Escape");
     step({
       name: "D14 Draw Tables: a click, the pointer sizes it, a click, Table Properties (a cell's text): one table for Bob",
-      ...checked({ cells: cells >= 2, one: (await seqOf(alice)) - s3 === 1, table: g3.table - g2.table === 1 && saved3.includes('"Ref"') }),
+      ...checked({ cells: cells >= 2, one: (await editsSince(alice, s3)) === 1, table: g3.table - g2.table === 1 && saved3.includes('"Ref"') }),
       cells,
       g3,
     });
@@ -659,7 +660,7 @@ try {
         menu: ["Draw Aligned Dimensions", "Draw Orthogonal Dimensions", "Draw Center Dimensions", "Draw Radial Dimensions", "Draw Leaders"].every((l) =>
           labels.some((x) => x.startsWith(l)),
         ),
-        one: (await seqOf(alice)) - s0 === 1,
+        one: (await editsSince(alice, s0)) === 1,
         dimension: g1.dimension - g0.dimension === 1,
         selected: selection.length === 1,
         "between the points clicked": !!box && box[2] > 15.9e6,
@@ -687,7 +688,7 @@ try {
     await alice.page.screenshot({ path: join(out, "dimension-props.png") });
     step({
       name: "D16 E on the dimension: Dimension Properties with a live preview; a prefix is one group, in Bob's save",
-      ...checked({ type: type === "aligned", title: title === "Dimension Properties", one: (await seqOf(alice)) - s1 === 1, prefix: saved.includes('(prefix "L=")') }),
+      ...checked({ type: type === "aligned", title: title === "Dimension Properties", one: (await editsSince(alice, s1)) === 1, prefix: saved.includes('(prefix "L=")') }),
       type,
       title,
       preview,
@@ -716,7 +717,7 @@ try {
     await alice.page.screenshot({ path: join(out, "dimension-edit.png") });
     step({
       name: "D17 the dimension's handles: its end dragged 6 mm is one group, as Bob sees it",
-      ...checked({ hovered, one: (await seqOf(alice)) - s2 === 1, moved: Math.abs(wider - 6e6) < 0.3e6 }),
+      ...checked({ hovered, one: (await editsSince(alice, s2)) === 1, moved: Math.abs(wider - 6e6) < 0.3e6 }),
       before: before?.bbox,
       after: after?.bbox,
     });
@@ -748,7 +749,7 @@ try {
       name: "D18 Draw Leaders: two clicks, then its Dimension Properties (text): the leader and its text, two groups for Bob",
       ...checked({
         type: leaderType === "leader",
-        two: (await seqOf(alice)) - s3 === 2,
+        two: (await editsSince(alice, s3)) === 2,
         leader: g2.leader - g1.leader === 1 && saved2.includes('"Shared leader"'),
       }),
       leaderType,
@@ -780,7 +781,7 @@ try {
     await alice.page.screenshot({ path: join(out, "image.png") });
     step({
       name: "D19 Place Reference Images: a click picks the file, the image follows the pointer, a click places it: one group for Bob; pcbnew selects it",
-      ...checked({ one: (await seqOf(alice)) - s0 === 1, image: g1.image - g0.image === 1, selected: selection.length === 1 }),
+      ...checked({ one: (await editsSince(alice, s0)) === 1, image: g1.image - g0.image === 1, selected: selection.length === 1 }),
       g1,
     });
     await key(alice, "Escape");
@@ -809,7 +810,7 @@ try {
       ...checked({
         title: title === "Reference Image Properties",
         width: Math.abs(width1 - 2 * width0) < 0.01,
-        one: (await seqOf(alice)) - s1 === 1,
+        one: (await editsSince(alice, s1)) === 1,
         wider: Math.abs(w(after?.bbox) - 2 * w(before?.bbox)) < 0.05e6,
       }),
       width0,
@@ -852,7 +853,7 @@ try {
     const g3 = await graphics(bob);
     const picked = await ev(alice, () => window.sharedcopper.collab.tool.selection.slice());
     const placed = picked.length === 1 ? await ev(bob, (k) => window.sharedcopper.collab.info(k), picked[0]) : null;
-    const edits = (await seqOf(alice)) - s2;
+    const edits = await editsSince(alice, s2);
     await alice.page.screenshot({ path: join(out, "image-outlined.png") });
     await key(alice, "Control+z");
     await settled([alice, bob]);
@@ -941,7 +942,7 @@ try {
         title: title === "Import Graphics",
         inches: Math.abs(inchW - 254) < 0.01 && Math.abs(inchH - 203.2) < 0.01,
         size: Math.abs(width - 10) < 0.01 && Math.abs(height - 8) < 0.01,
-        one: (await seqOf(alice)) - s0 === 1,
+        one: (await editsSince(alice, s0)) === 1,
         items: g1.line - g0.line === 4 && g1.circle - g0.circle === 1 && g1.group - g0.group === 1,
       }),
       inchW,
@@ -969,7 +970,7 @@ try {
     step({
       name: "D22 Import Graphics with Place at (50, 40) mm: placed at once, one group, the first line at (50, 40) in Bob's save",
       ...checked({
-        one: (await seqOf(alice)) - s1 === 1,
+        one: (await editsSince(alice, s1)) === 1,
         items: g2.line - g1.line === 4 && g2.group - g1.group === 1,
         at: /\(gr_line\s+\(start 50 40\)/.test(saved),
       }),
@@ -1016,7 +1017,7 @@ try {
         both: both.every((v) => v === 0),
         black: black[0] === 0 && black[1] === 255,
         width: Math.abs(imageWidth - 5.08) < 0.01,
-        one: (await seqOf(alice)) - s2 === 1,
+        one: (await editsSince(alice, s2)) === 1,
         items: g3.poly - g2.poly === 1,
         placed: polys.some((p) => near(Math.min(...p.map((q) => q[0])), 50 + 5.08 / 12) && near(Math.min(...p.map((q) => q[1])), 40 + 10 / 6) && near(Math.max(...p.map((q) => q[1])), 40 + 10 * (25 / 30))),
       }),
@@ -1061,7 +1062,7 @@ try {
     const e1 = await edges(bob);
     step({
       name: "D23 a footprint's right-click menu: Copy Courtyard to Edge.Cuts is one group; Bob sees more Edge.Cuts shapes",
-      ...checked({ menu: !!ref, one: (await seqOf(alice)) - s1 === 1, edges: e1 > e0 }),
+      ...checked({ menu: !!ref, one: (await editsSince(alice, s1)) === 1, edges: e1 > e0 }),
       ref,
       e0,
       e1,

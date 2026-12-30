@@ -33,6 +33,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createRequire } from "node:module";
 import { WEBGPU_FLAGS } from "./webgpu-flags.mjs";
+import { editsSince } from "./edits-since.mjs";
 import { TEST_ORG, signedIn, withTestAccount } from "../../server/test/test-org.ts";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
@@ -176,7 +177,7 @@ try {
     const s0 = await seqOf(alice);
     await type(alice, "Clearance Override", "0.3");
     await settled([alice, bob]);
-    const one = (await seqOf(bob)) === s0 + 1;
+    const one = (await editsSince(bob, s0)) === 1;
     const after = valueOf(await props(bob, three), "Clearance Override");
     await ev(alice, () => window.sharedcopper.collab.session.undo());
     await settled([alice, bob]);
@@ -346,7 +347,7 @@ try {
     const done = refs.filter((s) => /\(size 1\.5 [\d.]+\)/.test(s) && /\(italic yes\)/.test(s)).length;
     step({
       name: "I9 Edit Text and Graphics Properties (⋯ menu): every reference designator 1.5 mm high and italic, one group, as Bob saves it",
-      ...checked({ closed, count: last?.ok === true && last.count >= footprints.length, one: (await seqOf(bob)) === s0 + 1, refs: refs.length === footprints.length && done === refs.length }),
+      ...checked({ closed, count: last?.ok === true && last.count >= footprints.length, one: (await editsSince(bob, s0)) === 1, refs: refs.length === footprints.length && done === refs.length }),
       last,
       refs: refs.length,
       done,
@@ -434,7 +435,7 @@ try {
       ...checked({
         menu: labels.includes("Copy Pad Properties to Default") && labels.includes("Push Pad Properties to Other Pads…"),
         number: number === shown.controls.number,
-        one: (await seqOf(bob)) === s0 + 1,
+        one: (await editsSince(bob, s0)) === 1,
         shape: l0.shape === 4,
         size: l0.sizeX === 2000000,
       }),
@@ -484,7 +485,7 @@ try {
     await alice.page.waitForFunction((s) => window.sharedcopper.collab.session.serverSeq > s, s0, { timeout: 30000 });
     await settled([alice, bob]);
     const pasted = (await padInfo(bob, target.kiid)).controls.layers[0];
-    const one = (await seqOf(bob)) === s0 + 1;
+    const one = (await editsSince(bob, s0)) === 1;
     await ev(alice, () => window.sharedcopper.collab.session.undo());
     await settled([alice, bob]);
     const undone = (await padInfo(bob, target.kiid)).controls.layers[0].shape;
@@ -512,7 +513,7 @@ try {
     const shapes = await Promise.all(fpPads.map(async (p) => (await padInfo(bob, p.kiid)).controls.layers[0].shape));
     step({
       name: "I13 Push Pad Properties to Other Pads… on the current footprint (shape and size filters off): one group, Bob's pads alike",
-      ...checked({ one: (await seqOf(bob)) === s0 + 1, count: (last?.count ?? 0) >= 2, alike: shapes.filter((s) => s === 4).length === last?.count }),
+      ...checked({ one: (await editsSince(bob, s0)) === 1, count: (last?.count ?? 0) >= 2, alike: shapes.filter((s) => s === 4).length === last?.count }),
       last,
       shapes,
     });

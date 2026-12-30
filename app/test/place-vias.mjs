@@ -17,6 +17,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createRequire } from "node:module";
 import { WEBGPU_FLAGS } from "./webgpu-flags.mjs";
+import { editsSince } from "./edits-since.mjs";
 import { TEST_ORG, signedIn, withTestAccount } from "../../server/test/test-org.ts";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
@@ -196,7 +197,7 @@ try {
     step({
       name: "V2 a click on a track: one group, a via on the track's net and the track split in two, in Bob's save",
       ...checked({
-        one: (await seqOf(bob)) === s0 + 1,
+        one: (await editsSince(bob, s0)) === 1,
         via: added.length === 1 && near(added[0], bp(44, 67.564)),
         split: after.segments === before.segments + 1,
         net: added.length === 1 && added[0].net !== "GND" && added[0].net !== "+5V",
@@ -224,7 +225,7 @@ try {
       ...checked({
         choices: choices.map((c) => c.name).sort().join() === "+5V,GND",
         labels: labels.length === 2,
-        one: (await seqOf(bob)) === s0 + 1,
+        one: (await editsSince(bob, s0)) === 1,
         placed: placed?.net === "+5V",
       }),
       choices,

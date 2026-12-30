@@ -30,6 +30,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createRequire } from "node:module";
 import { WEBGPU_FLAGS } from "./webgpu-flags.mjs";
+import { editsSince } from "./edits-since.mjs";
 import { TEST_ORG, signedIn, withTestAccount } from "../../server/test/test-org.ts";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
@@ -212,7 +213,7 @@ try {
         picked,
         moved: near(is.l1.a, moved(was.l1.a, 3, 4)) && near(is.l1.b, moved(was.l1.b, 3, 4)),
         joined: near(is.l1.b, is.l2.a),
-        oneGroup: s1 - s0 === 1,
+        oneGroup: (await editsSince(alice, s0, s1)) === 1,
         same: h1.same,
         undone: h2.same && h2.hash === h0.hash,
       }),
@@ -365,7 +366,7 @@ try {
         mixedLabel: mixedLabel.length === 1 && mixedLabel[0].startsWith("Unlock Selection"),
         unlocked: String(unlocked) === "false,false",
         both: String(both) === "true,true",
-        oneGroup: s2 - s1 === 1,
+        oneGroup: (await editsSince(alice, s1, s2)) === 1,
         status: status.includes("Locked 2 items"),
         undone: String(undone) === "false,false",
         restored: h1.same && h1.hash === h0.hash,
@@ -480,7 +481,7 @@ try {
         fits: ["Horizontal", "Vertical", "Fixed Length", "Coincident…"].every((x) => labels.includes(x)) && !labels.includes("Parallel") && !labels.includes("Fixed Radius"),
         level: l.a[1] === l.b[1],
         added: relations(t1).includes("horizontal@5"),
-        oneGroup: s1 - s0 === 1,
+        oneGroup: (await editsSince(alice, s0, s1)) === 1,
         same,
         undone: h1.same && h1.hash === h0.hash,
       }),
@@ -521,7 +522,7 @@ try {
         second: second.includes("join it to"),
         joined: near(shape(t1, PLAIN).b, shape(t1, OTHER).a),
         added: relations(t1).includes("coincident@5,6"),
-        oneGroup: s1 - s0 === 1,
+        oneGroup: (await editsSince(alice, s0, s1)) === 1,
         over,
         same,
         undone: h1.same && h1.hash === h0.hash,
@@ -568,7 +569,7 @@ try {
         refused: refused.length > 0 && stays,
         closed,
         length: Math.abs(lengthOf(l) - 15) < 0.002,
-        oneGroup: s1 - s0 === 1,
+        oneGroup: (await editsSince(alice, s0, s1)) === 1,
         cancelled: (await seqOf(alice)) === s1 && after.pending === null,
       }),
       measured,

@@ -20,6 +20,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createRequire } from "node:module";
 import { WEBGPU_FLAGS } from "./webgpu-flags.mjs";
+import { editsSince } from "./edits-since.mjs";
 import { TEST_ORG, signedIn, withTestAccount } from "../../server/test/test-org.ts";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
@@ -232,7 +233,7 @@ try {
     await A.locator('#net-inspector .net-edit button:text-is("Rename")').click();
     await nextSeq(alice, s0);
     await settled([alice, bob]);
-    const groups = (await seqOf(alice)) - s0;
+    const groups = await editsSince(alice, s0);
     const bobHas = await waitNet(bob, renamed, true);
     const bobOld = await ev(bob, (n) => window.sharedcopper.collab.netInspector.nets.some((x) => x.name === n), target);
     await ev(alice, () => window.sharedcopper.collab.session.undo());

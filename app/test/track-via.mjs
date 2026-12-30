@@ -21,6 +21,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createRequire } from "node:module";
 import { WEBGPU_FLAGS } from "./webgpu-flags.mjs";
+import { editsSince } from "./edits-since.mjs";
 import { TEST_ORG, signedIn, withTestAccount } from "../../server/test/test-org.ts";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
@@ -172,7 +173,7 @@ try {
     await nextSeq(alice, s0);
     await settled([alice, bob]);
     const after = await segments(bob);
-    const one = (await seqOf(bob)) === s0 + 1;
+    const one = (await editsSince(bob, s0)) === 1;
     const s1 = await seqOf(alice);
     await alice.page.keyboard.press("Control+z");
     await nextSeq(alice, s1);
@@ -300,7 +301,7 @@ try {
     const closed = !(await dialog.evaluate((d) => d.open));
     const last = await ev(alice, () => window.sharedcopper.collab.trackVia.last);
     const after = await segments(bob);
-    const one = (await seqOf(bob)) === s0 + 1;
+    const one = (await editsSince(bob, s0)) === 1;
     // (undo is each user's own: Alice's takes her edit back, as Bob sees it)
     const s1 = await seqOf(alice);
     await ev(alice, () => window.sharedcopper.collab.session.undo());

@@ -51,6 +51,7 @@ import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { join, relative } from "node:path";
 import { createRequire } from "node:module";
 import { WEBGPU_FLAGS } from "./webgpu-flags.mjs";
+import { editsSince } from "./edits-since.mjs";
 import { TEST_ORG, signedIn, withTestAccount } from "../../server/test/test-org.ts";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
@@ -278,7 +279,7 @@ try {
     step({
       name: "B2 a class added with a clearance, a track width, a PCB colour and an assignment is one group on the board and one on the schematic; Bob's panels and every copy have it; the net takes the class",
       ...checked({
-        oneBoardGroup: (await boardSeq(alice)) === b0 + 1,
+        oneBoardGroup: (await editsSince(alice, b0)) === 1,
         oneSchGroup: (await schServer()).seq === s0 + 1,
         oneOp: ops.length === 1 && ops[0].kiid === "net-settings",
         values: hc?.clearance === 1 && hc?.track_width === 0.6 && hc?.pcb_color === "rgb(200, 30, 30)",
@@ -309,7 +310,7 @@ try {
     const sent = await ev(alice, () => window.sharedcopper.project.setup.send("net-settings", { "/classes/HighCurrent/clearance": 1.5 }));
     await settled([alice, bob]);
     const changed = [await classes(alice), await classes(bob)];
-    const oneEach = (await boardSeq(alice)) === b0 + 1 && (await schServer()).seq === s0 + 1;
+    const oneEach = (await editsSince(alice, b0)) === 1 && (await schServer()).seq === s0 + 1;
     const schUndone = await go("schematic", "undo");
     const all = (list, v) => list.flat().every((c) => c === v);
     step({
@@ -386,7 +387,7 @@ try {
       ...checked({
         told: told === "Someone else updated these settings. Your unapplied changes were kept.",
         kept: kept === 1.2,
-        twoGroups: (await boardSeq(alice)) === b0 + 2,
+        twoGroups: (await editsSince(alice, b0)) === 2,
         board: ba["net-settings"].classes.Default.track_width === 0.35 && ba["net-settings"].classes.HighCurrent.via_diameter === 1.2,
         schematic: sb["net-settings"].classes.Default.track_width === 0.35 && sb["net-settings"].classes.HighCurrent.via_diameter === 1.2,
       }),
@@ -484,7 +485,7 @@ try {
     const firstRow = await entry(li(bob, "data-size", "track_widths-1"), "Width (mm)").inputValue();
     const pro = await downloadPro("native");
     const ds = pro.board?.design_settings ?? {};
-    const oneGroup = (await boardSeq(alice)) === b0 + 1;
+    const oneGroup = (await editsSince(alice, b0)) === 1;
     const noSchGroup = (await schServer()).seq === s0;
     await ev(bob, () => window.sharedcopper.collab.session.undo());
     await settled([alice, bob]);
@@ -718,7 +719,7 @@ try {
     await alice.page.waitForFunction(() => document.querySelector("#layers")?.textContent.includes("Top Signal"), null, { timeout: 30000 });
     const list = await layerList(alice);
     const pcb = await downloadPcb();
-    const oneGroup = (await boardSeq(alice)) === b0 + 1;
+    const oneGroup = (await editsSince(alice, b0)) === 1;
     await field(bob, "/copper/B.Cu/name").fill("Top Signal");
     await apply(bob);
     await bob.page.waitForTimeout(800);
@@ -733,7 +734,7 @@ try {
         list: list.includes("Top Signal") && list.includes("Assembly Notes"),
         download: /\(0 "F\.Cu" \w+ "Top Signal"\)/.test(pcb) && /"B\.Cu" power/.test(pcb) && /"User\.1" user "Assembly Notes"/.test(pcb),
         refused: refusal === "Layer name 'Top Signal' already in use.",
-        nothingSent: (await boardSeq(alice)) === b0 + 1,
+        nothingSent: (await editsSince(alice, b0)) === 1,
       }),
       refusal,
     });
@@ -761,7 +762,7 @@ try {
     await alice.page.waitForTimeout(500);
     const route = await routeLayers(alice);
     const pcb = await downloadPcb();
-    const oneGroup = (await boardSeq(alice)) === b0 + 1;
+    const oneGroup = (await editsSince(alice, b0)) === 1;
     await ev(bob, () => window.sharedcopper.collab.session.undo());
     await settled([alice, bob]);
     const undone = (await boardPieces(alice))["board-stackup"];
@@ -875,7 +876,7 @@ try {
     step({
       name: "B21 a microvia stack preset, a tuning profile with a track propagation row and the net class's Tuning Profile reach Alice and the downloaded project file",
       ...checked({
-        groups: (await boardSeq(alice)) === b0 + 3,
+        groups: (await editsSince(alice, b0)) === 3,
         stack: pieces["board-via-stacks"].via_stack_presets[0]?.name === "Signal" && stack?.via_size === 0.3 && stack?.use_netclass === false,
         profile: profile?.profile_name === "Fast" && profile?.target_impedance === 90 && profile?.type === 1,
         row: profile?.layer_entries?.[0]?.width === 150000 && profile?.layer_entries?.[0]?.delay === 6000000,
@@ -989,7 +990,7 @@ try {
     await solo.page.waitForFunction((s) => window.sharedcopper.collab.session.serverSeq > s, b0, { timeout: 60000 });
     await settled([solo]);
     const removed = await inner();
-    const oneGroup = (await boardSeq(solo)) === b0 + 1;
+    const oneGroup = (await editsSince(solo, b0)) === 1;
     const list = await layerList(solo);
     await ev(solo, () => window.sharedcopper.collab.session.undo());
     await settled([solo]);

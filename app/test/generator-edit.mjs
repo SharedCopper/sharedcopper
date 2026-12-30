@@ -17,6 +17,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createRequire } from "node:module";
 import { WEBGPU_FLAGS } from "./webgpu-flags.mjs";
+import { editsSince } from "./edits-since.mjs";
 import { TEST_ORG, signedIn, withTestAccount } from "../../server/test/test-org.ts";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
@@ -290,7 +291,7 @@ try {
         stitch: !!stitch,
         handles: handles >= 4,
         onEdge: !!h && near(h.x, edge.x) && near(h.y, edge.y),
-        one: (await seqOf(alice)) === s0 + 1,
+        one: (await editsSince(alice, s0)) === 1,
         edgeMoved: near(bbox1[0] + bbox1[2], bbox0[0] + bbox0[2], 0.05e6) && near(bbox1[1] + bbox1[3], edgeTo.y, 0.6e6),
         fewer: vias1 < vias0,
       }),
@@ -390,7 +391,7 @@ try {
       ...checked({
         placed: patterns.length === 1,
         handles: handles.length >= 4,
-        one: (await seqOf(alice)) === s0 + 1,
+        one: (await editsSince(alice, s0)) === 1,
         changed: !!text1 && text1 !== text0,
         stillOne: (await generators(bob, "tuning_pattern")).length === 1,
       }),

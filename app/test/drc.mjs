@@ -21,6 +21,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createRequire } from "node:module";
 import { WEBGPU_FLAGS } from "./webgpu-flags.mjs";
+import { editsSince } from "./edits-since.mjs";
 import { TEST_ORG, signedIn, withTestAccount } from "../../server/test/test-org.ts";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
@@ -222,7 +223,7 @@ try {
     await input.press("Enter");
     await nextSeq(alice, s0);
     await settled([alice, bob]);
-    const one = (await seqOf(bob)) === s0 + 1;
+    const one = (await editsSince(bob, s0)) === 1;
     const mine = await reportOf(alice);
     await bob.page.click("#drc");
     await bob.page.locator("#drc-panel").getByRole("button", { name: "Run DRC", exact: true }).click();

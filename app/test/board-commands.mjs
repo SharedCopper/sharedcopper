@@ -27,6 +27,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createRequire } from "node:module";
 import { WEBGPU_FLAGS } from "./webgpu-flags.mjs";
+import { editsSince } from "./edits-since.mjs";
 import { board, id } from "../../core-harness/test/board-commands-board.mjs";
 import { TEST_ORG, signedIn, withTestAccount } from "../../server/test/test-org.ts";
 
@@ -172,7 +173,7 @@ async function change(name, act, look) {
   await act();
   await alice.page.waitForFunction((s) => window.sharedcopper.collab.session.serverSeq > s, s0, { timeout: 15000 }).catch(() => {});
   await settled([alice, bob]);
-  const one = (await seqOf(bob)) === s0 + 1;
+  const one = (await editsSince(bob, s0)) === 1;
   const after = await items(bob);
   const checks = await look(after, before);
   await ev(alice, () => window.sharedcopper.collab.session.undo());

@@ -27,6 +27,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createRequire } from "node:module";
 import { WEBGPU_FLAGS } from "./webgpu-flags.mjs";
+import { editsSince } from "./edits-since.mjs";
 import { TEST_ORG, signedIn, withTestAccount } from "../../server/test/test-org.ts";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
@@ -143,7 +144,7 @@ async function edit(p, pages, run) {
   await run();
   await nextSeq(p, s0);
   await settled(pages);
-  return (await seqOf(p)) - s0;
+  return (await editsSince(p, s0));
 }
 const undo = (p, pages) => edit(p, pages, () => ev(p, () => window.sharedcopper.collab.session.undo()));
 const selectZone = async (p, kiid) => {
@@ -323,13 +324,13 @@ try {
     await alice.page.waitForFunction(() => document.querySelector('#zone-manager [role="status"]').textContent, null, { timeout: 30000 });
     const first = await managerNote(alice);
     await settled(both);
-    const changed = (await seqOf(alice)) - s0;
+    const changed = await editsSince(alice, s0);
     await manager.locator('[data-action="auto"]').click();
     await settled(both);
     const second = await managerNote(alice);
     // (KiCad's Auto-assign swaps zones that nothing ranks on every run, docs/upstream/README.md: what the second
     // run says matches what it did)
-    const again = (await seqOf(alice)) - s0 - changed;
+    const again = (await editsSince(alice, s0)) - changed;
     const none = again === 0 ? /^No priority/.test(second) : again === 1 && /assigned\.$/.test(second);
     const same = JSON.stringify(await zonesOf(alice)) === JSON.stringify(await zonesOf(bob));
     step({

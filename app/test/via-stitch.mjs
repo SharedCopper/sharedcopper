@@ -18,6 +18,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createRequire } from "node:module";
 import { WEBGPU_FLAGS } from "./webgpu-flags.mjs";
+import { editsSince } from "./edits-since.mjs";
 import { TEST_ORG, signedIn, withTestAccount } from "../../server/test/test-org.ts";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
@@ -221,7 +222,7 @@ try {
       ...checked({
         listed: labels.some((l) => l.startsWith("Draw Via Stitch Area")),
         guardDisabled,
-        one: (await seqOf(bob)) === s0 + 1,
+        one: (await editsSince(bob, s0)) === 1,
         vias: stitchVias.length >= 4 && stitchVias.every((v) => v.net === "GND" && inArea(v)),
         stitch: after.stitches === before.stitches + 1,
         toolEnded: (await ev(alice, () => window.sharedcopper.collab.drawing.state.tool)) === "",
@@ -248,7 +249,7 @@ try {
       name: "S2 a stitch via's right-click menu: Exclude From Stitching: one group, that via gone for Alice",
       ...checked({
         stitch: !!stitchKiid,
-        one: (await seqOf(alice)) === s0 + 1,
+        one: (await editsSince(alice, s0)) === 1,
         gone: !after.vias.some((v) => key(v) === key(target)),
         others: after.vias.filter(inArea).length === stitchVias.length - 1,
       }),
@@ -268,7 +269,7 @@ try {
     step({
       name: "S3 the stitch selected, its right-click menu: Clear Via Stitching Exclusions: one group, the via back",
       ...checked({
-        one: (await seqOf(alice)) === s0 + 1,
+        one: (await editsSince(alice, s0)) === 1,
         back: after.vias.some((v) => key(v) === key(target)),
         all: after.vias.filter(inArea).length === stitchVias.length,
       }),
@@ -300,7 +301,7 @@ try {
       name: "S4 E on a stitch via: the dialog shows GND; Staggered grid: one group, the vias move; Alice's undo restores them",
       ...checked({
         net: net === "GND",
-        one: s1 === s0 + 1,
+        one: (await editsSince(alice, s0, s1)) === 1,
         moved: staggered.length > 0 && !same(staggered, stitchVias),
         restored: same(undone, stitchVias),
       }),
