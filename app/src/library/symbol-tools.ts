@@ -476,9 +476,7 @@ export class SymbolTools implements ToolHandler {
   /** Take the edit point at @a at, if there is one. */
   private async beginPoint(at: Point, mods: number): Promise<boolean> {
     if (!this.points || !this.d.editable()) return false;
-    this.motions.clear();
-    await this.motions.flush();
-    this.points = (await this.event({ op: "pointMotion", x: at.x, y: at.y, mods })).points;
+    this.points = await this.motions.step(async () => (await this.event({ op: "pointMotion", x: at.x, y: at.y, mods })).points);
     if (!this.points?.hovered) return false;
     const down = this.d.session!.beginDrag(() => this.event({ op: "pointDown", x: at.x, y: at.y, mods }));
     this.dragged = {

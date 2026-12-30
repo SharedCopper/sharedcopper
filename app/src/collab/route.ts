@@ -48,12 +48,30 @@ export const modsOf = (e: { shiftKey: boolean; ctrlKey: boolean; metaKey?: boole
 export class MoveQueue {
   private next: RouterPoint | null = null;
   private running: Promise<void> | null = null;
+  /** The steps under way that moves wait for. */
+  private steps = 0;
 
   constructor(private readonly send: (p: RouterPoint) => Promise<void>) {}
 
   push(p: RouterPoint) {
     this.next = p;
-    this.running ??= this.pump();
+    this.start();
+  }
+
+  /**
+   * A click, or another step at a place of its own: a move not sent yet is dropped, the one under way ends first, and later
+   * ones wait until the step is done. (One in the middle of it would be where the tool thinks the click is.)
+   */
+  async step<T>(fn: () => Promise<T>): Promise<T> {
+    this.clear();
+    this.steps++;
+    try {
+      await this.flush();
+      return await fn();
+    } finally {
+      this.steps--;
+      this.start();
+    }
   }
 
   /** Resolves once every move pushed so far has been sent and answered. */
@@ -66,9 +84,13 @@ export class MoveQueue {
     this.next = null;
   }
 
+  private start() {
+    if (this.next && !this.steps) this.running ??= this.pump();
+  }
+
   private async pump() {
     try {
-      while (this.next) {
+      while (this.next && !this.steps) {
         const p = this.next;
         this.next = null;
         await this.send(p);

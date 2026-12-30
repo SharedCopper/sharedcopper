@@ -644,18 +644,14 @@ try {
     const s0 = await seqOf(alice);
     await clickAt(alice, pt(-20, 28));
     await alice.page.waitForFunction(() => window.sharedcopper.collab.drawing.state.inProgress, null, { timeout: 30000 });
-    // (each click handled before the pointer moves on: the height follows the pointer once the end is set)
-    await moveTo(alice, pt(-4, 28));
-    await idle(alice);
+    // (quick clicks: the pointer is on its way to the height before the end's click is handled)
     await clickAt(alice, pt(-4, 28));
-    await idle(alice);
-    await moveTo(alice, pt(-12, 24));
-    await idle(alice);
     await clickAt(alice, pt(-12, 24));
     await idle(alice);
     await settled([alice, bob]);
     const g1 = await graphics(bob);
     const selection = await ev(alice, () => window.sharedcopper.collab.tool.selection.slice());
+    const box = selection.length === 1 ? (await ev(alice, (k) => window.sharedcopper.collab.info(k), selection[0])).bbox : null;
     await alice.page.screenshot({ path: join(out, "dimension.png") });
     step({
       name: "D15 Draw Aligned Dimensions: start, end and height clicks, one dimension in one group for Bob; pcbnew selects it",
@@ -666,8 +662,10 @@ try {
         one: (await seqOf(alice)) - s0 === 1,
         dimension: g1.dimension - g0.dimension === 1,
         selected: selection.length === 1,
+        "between the points clicked": !!box && box[2] > 15.9e6,
       }),
       g1,
+      box,
     });
     await key(alice, "Escape");
     await alice.page.waitForFunction(() => window.sharedcopper.collab.drawing.state.tool === "", null, { timeout: 30000 });

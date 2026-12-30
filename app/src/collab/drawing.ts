@@ -439,14 +439,14 @@ export class PcbDrawingTool implements ToolHandler {
 
   private pointerEvent(type: "click" | "double", world: Point, mods: number) {
     this.pointer = world;
-    return this.serial(async () => {
-      this.motions.clear();
-      await this.motions.flush();
-      if (!this.active) return this.state;
-      // Where the pointer is first (a tap has no hover), then the click there
-      await this.core.request("sharedcopper.pcbdraw.v1.Event", { type: "motion", x: world.x, y: world.y, mods });
-      return this.call(() => this.core.request("sharedcopper.pcbdraw.v1.Event", { type, x: world.x, y: world.y, mods }));
-    });
+    return this.serial(() =>
+      this.motions.step(async () => {
+        if (!this.active) return this.state;
+        // Where the pointer is first (a tap has no hover), then the click there
+        await this.core.request("sharedcopper.pcbdraw.v1.Event", { type: "motion", x: world.x, y: world.y, mods });
+        return this.call(() => this.core.request("sharedcopper.pcbdraw.v1.Event", { type, x: world.x, y: world.y, mods }));
+      }),
+    );
   }
 
   /**

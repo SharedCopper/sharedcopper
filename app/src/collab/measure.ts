@@ -127,17 +127,17 @@ export class MeasureTool implements ToolHandler {
   }
 
   private send(type: "click" | "down" | "up" | "cancel", p: Point, mods: number) {
-    return this.serial(async () => {
-      this.motions.clear();
-      await this.motions.flush();
-      // KiCad ends the ruler at the last motion, not at the click: that motion may be one just dropped, and a touch has
-      // no hover between its taps
-      if (type !== "cancel" && this.state.originSet) this.publish(await this.core.request("sharedcopper.pcbmeasure.v1.Event", { type: "motion", x: p.x, y: p.y, mods }));
-      const r = await this.core.request("sharedcopper.pcbmeasure.v1.Event", { type, x: p.x, y: p.y, mods });
-      this.publish(r);
-      if (r.ok && !r.active) this.events.onEnd?.();
-      return r;
-    });
+    return this.serial(() =>
+      this.motions.step(async () => {
+        // KiCad ends the ruler at the last motion, not at the click: that motion may be one just dropped, and a touch has
+        // no hover between its taps
+        if (type !== "cancel" && this.state.originSet) this.publish(await this.core.request("sharedcopper.pcbmeasure.v1.Event", { type: "motion", x: p.x, y: p.y, mods }));
+        const r = await this.core.request("sharedcopper.pcbmeasure.v1.Event", { type, x: p.x, y: p.y, mods });
+        this.publish(r);
+        if (r.ok && !r.active) this.events.onEnd?.();
+        return r;
+      }),
+    );
   }
 
   private publish(r: MeasureResult) {

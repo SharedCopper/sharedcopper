@@ -172,52 +172,52 @@ export class SchematicDrawing {
   click(world: Point, shift: boolean, double = false) {
     this.pointer = world;
     this.snap = !shift;
-    return this.serial(async () => {
-      this.motions.clear();
-      await this.motions.flush();
-      // Where the pointer is first (a tap has no hover), then the click there
-      this.core.notify("sharedcopper.schdraw.v1.Motion", { x: world.x, y: world.y, snap: !shift });
-      const s = this.state;
-      const at = { x: world.x, y: world.y, snap: !shift };
-      if (isShape(s.tool)) {
-        // (Both its clicks came before a double click, the second at the point the first one set)
-        if (double && !(s.drawing && s.tool === "polygon")) return;
-        await this.shape(() => this.core.request("sharedcopper.schdraw.v1.Click", { ...at, double }));
-        return;
-      }
-      if (s.tool === "table" || s.tool === "image") {
-        if (double) return;
-        if (!s.placing) await (s.tool === "table" ? this.begin(world, !shift) : this.chooseImage(world, !shift));
-        else if (s.tool === "table") await this.placeTable(world, !shift);
-        else await this.after(await this.core.request("sharedcopper.schdraw.v1.Click", { ...at, double: false }));
-        return;
-      }
-      const lines = isChain(s.tool);
-      if (lines && !s.drawing) {
-        if (!double) await this.begin(world, !shift);
-        return;
-      }
-      if ((LABEL_TOOLS.includes(s.tool) || s.tool === "sheet") && !s.placing) {
-        if (!double) await this.begin(world, !shift);
-        return;
-      }
-      if (s.tool === "sheet") {
-        await this.placeSheet(world, !shift);
-        return;
-      }
-      if (lines || s.placing) {
-        const r = await this.core.request("sharedcopper.schdraw.v1.Click", { x: world.x, y: world.y, snap: !shift, double });
-        await this.after(r);
-        return;
-      }
-      // No-connect flags, junctions, bus entries: one edit per click
-      await this.session.edit(async () => {
-        const r = await this.core.request("sharedcopper.schdraw.v1.Click", { x: world.x, y: world.y, snap: !shift, double });
-        this.publish(r);
-        if (r.message) this.events.onMessage?.(r.message);
-        return { ok: r.ok, error: r.error, ops: r.ops ?? [] };
-      });
-    });
+    return this.serial(() =>
+      this.motions.step(async () => {
+        // Where the pointer is first (a tap has no hover), then the click there
+        this.core.notify("sharedcopper.schdraw.v1.Motion", { x: world.x, y: world.y, snap: !shift });
+        const s = this.state;
+        const at = { x: world.x, y: world.y, snap: !shift };
+        if (isShape(s.tool)) {
+          // (Both its clicks came before a double click, the second at the point the first one set)
+          if (double && !(s.drawing && s.tool === "polygon")) return;
+          await this.shape(() => this.core.request("sharedcopper.schdraw.v1.Click", { ...at, double }));
+          return;
+        }
+        if (s.tool === "table" || s.tool === "image") {
+          if (double) return;
+          if (!s.placing) await (s.tool === "table" ? this.begin(world, !shift) : this.chooseImage(world, !shift));
+          else if (s.tool === "table") await this.placeTable(world, !shift);
+          else await this.after(await this.core.request("sharedcopper.schdraw.v1.Click", { ...at, double: false }));
+          return;
+        }
+        const lines = isChain(s.tool);
+        if (lines && !s.drawing) {
+          if (!double) await this.begin(world, !shift);
+          return;
+        }
+        if ((LABEL_TOOLS.includes(s.tool) || s.tool === "sheet") && !s.placing) {
+          if (!double) await this.begin(world, !shift);
+          return;
+        }
+        if (s.tool === "sheet") {
+          await this.placeSheet(world, !shift);
+          return;
+        }
+        if (lines || s.placing) {
+          const r = await this.core.request("sharedcopper.schdraw.v1.Click", { x: world.x, y: world.y, snap: !shift, double });
+          await this.after(r);
+          return;
+        }
+        // No-connect flags, junctions, bus entries: one edit per click
+        await this.session.edit(async () => {
+          const r = await this.core.request("sharedcopper.schdraw.v1.Click", { x: world.x, y: world.y, snap: !shift, double });
+          this.publish(r);
+          if (r.message) this.events.onMessage?.(r.message);
+          return { ok: r.ok, error: r.error, ops: r.ops ?? [] };
+        });
+      }),
+    );
   }
 
   /** The tool's hotkey where the pointer is: eeschema starts drawing there at once. */
