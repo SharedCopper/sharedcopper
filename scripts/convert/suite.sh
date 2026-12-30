@@ -108,6 +108,7 @@ kicad_cli_import() { # install prefix, config name, input, output board
     "$1/bin/kicad-cli" pcb import --format auto -o "$4" "$3"
 }
 
+# (timeout: Node now and then hangs in its own exit, after the module has written everything)
 printf 'file\tbytes\toracle\tnative\twasm\tmodule\tnative=wasm=module\toracle=native\tfootprints\ttracks\tzones\tmodule_ms\n' \
   >"$C/results.tsv"
 failures=0
@@ -136,7 +137,7 @@ for file in "${files[@]}"; do
   ok[wasm]=$?
   t0=$(now_ms)
   in_image emsdk env KICAD_WEB_SEED=$SEED THREADS="$THREADS" \
-    node "$ROOT/core-harness/test/import-smoke.mjs" "$MODULE" "$in" "$d/module" >"$d/module.log" 2>&1
+    timeout -k 5 300 node "$ROOT/core-harness/test/import-smoke.mjs" "$MODULE" "$in" "$d/module" >"$d/module.log" 2>&1
   ok[module]=$?
   ms_module=$(($(now_ms) - t0))
   # the command line writes no project-local settings either
@@ -219,7 +220,7 @@ for project in "${projects[@]}"; do
     node "$WASM" import "$d/in" "$d/wasm" "$options" >"$d/wasm.log" 2>&1
   wasm=$?
   in_image emsdk env KICAD_WEB_SEED=$SEED THREADS="$THREADS" \
-    node "$ROOT/core-harness/test/import-smoke.mjs" "$MODULE" "$d/in" "$d/module" "$options" >"$d/module.log" 2>&1
+    timeout -k 5 300 node "$ROOT/core-harness/test/import-smoke.mjs" "$MODULE" "$d/in" "$d/module" "$options" >"$d/module.log" 2>&1
   module=$?
   find "$d/native" "$d/wasm" "$d/module" -name '*.kicad_prl' -delete
 

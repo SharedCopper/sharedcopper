@@ -66,6 +66,8 @@ Bugs a desktop user can hit, fixable on their own with no web code.
   `--user-origin-x 100` moves the board by 0.0001 mm. The dialog's own origin comes out wrong in mils, and is a million
   times too far once it has been saved in the project.
 - **0191** The date in the headers of IDF files is a month early (January is month 0).
+- **0192** `VisibilityLayerFromRenderLayer()` and `VisibilityLayerToString()`, the names of a layer preset's objects, aren't
+  exported from kicommon, so only code inside it can call them.
 - **0186** Performance: `BOARD::ResolveItem()` looks through the whole board for every ID that its index lacks. A caller
   that asks for thousands of new ones spends nearly all its time there (21 of 24 s for 2,100 changes on a board of
   9,000 items). `BOARD::ITEM_LOOKUP_SCOPE` indexes everything once for as long as it lives.
