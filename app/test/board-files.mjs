@@ -101,7 +101,10 @@ try {
     await dialog(alice).getByRole("button", { name: "Import", exact: true }).click();
     await until(async () => (await seqOf(alice)) > s0);
     const line = await said(alice, /Netlist imported/);
-    await until(async () => !(await dialog(alice).isVisible()));
+    // The demo's netlist has errors of its own (pads its footprints don't have): they stay to be read
+    await until(async () => /Imported, with \d+ errors?/.test(await dialog(alice).locator('[role="status"]').textContent()));
+    const results = await dialog(alice).locator('[role="status"]').textContent();
+    await dialog(alice).getByRole("button", { name: "Close", exact: true }).click();
     const converged = await same(alice, bob);
     const [there] = await partsOf(bob, "C999");
     const selection = await ev(alice, async () => {
@@ -118,6 +121,7 @@ try {
       listed: shown.lines.some((l) => l.includes("33uF")) && shown.lines.some((l) => /Add/.test(l) && l.includes("C999")) && shown.ready,
       "nothing yet": before.seq === s0 && before.hash === h0,
       one: s1 === s0 + 1,
+      "its errors are shown": /^Imported, with \d+ errors?\. See the list below\.$/.test(results),
       converged,
       selected: !!there && selection.length === 1 && selection[0] === there.kiid,
       undone: (await hash(alice)) === h0,

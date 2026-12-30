@@ -359,7 +359,7 @@ try {
     const after = await ev(alice, () => window.sharedcopper.project.footprints.pending.size);
     step({
       name: "C8 a .cmp file's footprints are picks to look over, and nothing is sent",
-      ok: JSON.stringify(pending) === JSON.stringify([[resistor.ref, "Resistor_SMD:R_0402_1005Metric"]]) && /another footprint for 1 symbol\..*1 part in the file isn't in this schematic\./.test(said) &&
+      ok: JSON.stringify(pending) === JSON.stringify([[resistor.ref, "Resistor_SMD:R_0402_1005Metric"]]) && /^Staged 1 footprint change from .*Skipped 1 part that isn't in this schematic\./.test(said) &&
         none === "notes.cmp has no footprint assignments." && after === 0 && (await schServer()).seq === seq0,
       said,
       none,

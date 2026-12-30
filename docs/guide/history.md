@@ -122,12 +122,12 @@ To see how the live design differs from a file you have, such as a board someone
 open the `⋯` (**More actions**) menu in the toolbar and click **Compare with File…**. Choose one of these:
 
 - A `.kicad_pcb` file.
-- One or more `.kicad_sch` files. Each one is compared with the sheet of the same name, or with the sheet it was before
-  someone renamed it. Sheets you don't choose count as unchanged.
-- A `.zip` of the whole project. If the board and the schematic both differ, both open side by side.
+- One or more `.kicad_sch` files. Each one is matched to a sheet by its name, or by its sheet ID if it was renamed. Sheets
+  you don't choose count as unchanged.
+- A `.zip` of the project. If the board and the schematic both differ, both open side by side.
 
-The canvas shows the live design with the changes since the file: **added** items aren't in the file, and **removed** items
-are only in the file. Only you see the comparison, and the file isn't kept. Click **Back to live** or press `Esc` to exit.
+The canvas compares the live design to the file: **Added** items are only in the live design, and **Removed** items are
+only in the file. Only you see the comparison, and the file isn't kept. Click **Back to live** or press `Esc` to exit.
 
 To bring the file's changes into the project instead, use [Update Files](projects.md#updating-files-edited-in-desktop-kicad).
 

@@ -567,12 +567,16 @@ export class FootprintsPanel {
     this.renderSymbols(this.symbols.selected?.ref);
     this.syncButtons();
     const missing = parts.size - known.length;
-    this.status.textContent = [
-      other.length ? `${file.name} has another footprint for ${other.length === 1 ? "1 symbol" : `${other.length} symbols`}. Check the list, then click Apply.` : `The footprints in ${file.name} are already assigned.`,
-      missing ? `${missing === 1 ? "1 part in the file isn't" : `${missing} parts in the file aren't`} in this schematic.` : "",
-    ]
-      .filter(Boolean)
-      .join(" ");
+    this.status.textContent = !known.length
+      ? `None of the parts in ${file.name} match symbols in this schematic.`
+      : [
+          other.length
+            ? `Staged ${other.length === 1 ? "1 footprint change" : `${other.length} footprint changes`} from ${file.name}. Check the list, then click Apply.`
+            : `All matching symbols already have the footprints from ${file.name}.`,
+          missing ? `Skipped ${missing === 1 ? "1 part that isn't" : `${missing} parts that aren't`} in this schematic.` : "",
+        ]
+          .filter(Boolean)
+          .join(" ");
   }
 
   /** CvPcb's Apply: every picked assignment in one edit of the schematic. */

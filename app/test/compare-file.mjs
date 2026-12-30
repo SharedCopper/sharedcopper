@@ -182,7 +182,7 @@ try {
     const other = await said("other.kicad_sch", '(kicad_sch (version 20250114) (generator "eeschema") (uuid "11111111-2222-4333-8444-555555555555") (paper "A4"))', /Couldn't compare/);
     const broken = await said("broken.kicad_pcb", "(kicad_pcb (version 2025", /couldn't read/);
     const empty = await said("notes.zip", zipOf({ "readme.txt": Buffer.from("hello") }), /There is no/);
-    step("F6 files of something else are refused with a reason", { other: other.includes("other.kicad_sch isn't a sheet of this schematic"), broken: broken.includes("KiCad couldn't read broken.kicad_pcb"), empty: empty.includes("There is no"), "the page goes on": await ev(alice, () => window.sharedcopper.collab.session.connected) }, { other, broken, empty });
+    step("F6 files of something else are refused with a reason", { other: other.includes("other.kicad_sch doesn't match a sheet of this schematic"), broken: broken.includes("KiCad couldn't read broken.kicad_pcb"), empty: empty.includes("No .kicad_pcb file was found"), "the page goes on": await ev(alice, () => window.sharedcopper.collab.session.connected) }, { other, broken, empty });
   }
   step("no page errors", { none: !pageErrors.length }, { pageErrors });
 } catch (e) {

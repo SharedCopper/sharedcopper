@@ -18,10 +18,10 @@ const named = (files: Map<string, Uint8Array>, ending: string) =>
 /** The board among @a files: the only one, or the one that has this one's name (@a stem). */
 export function boardAmong(files: Map<string, Uint8Array>, stem: string): { path: string; data: Uint8Array } {
   const boards = named(files, ".kicad_pcb");
-  if (!boards.length) throw bad(404, "There is no .kicad_pcb file in it.");
+  if (!boards.length) throw bad(404, "No .kicad_pcb file was found. Choose a .kicad_pcb file, or a .zip of the project.");
   const own = boards.filter(([path]) => posix.basename(path) === `${stem}.kicad_pcb`);
   const [found, more] = boards.length === 1 ? boards : own;
-  if (!found || more) throw bad(400, `There are ${boards.length} boards in it. Choose one .kicad_pcb file.`);
+  if (!found || more) throw bad(400, `Found ${boards.length} boards. Choose a single .kicad_pcb file.`);
   return { path: found[0], data: found[1] };
 }
 
@@ -35,7 +35,7 @@ const idOf = (text: string) => /^\s*\(kicad_sch\b[^]{0,400}?\(uuid\s+"?([0-9a-f-
  */
 export function sheetsAmong(files: Map<string, Uint8Array>, live: Record<string, string>, root: string): Record<string, string> {
   const given = named(files, ".kicad_sch").map(([path, data]) => ({ path, text: new TextDecoder().decode(data) }));
-  if (!given.length) throw bad(404, "There is no .kicad_sch file in it.");
+  if (!given.length) throw bad(404, "No .kicad_sch file was found. Choose one or more .kicad_sch files, or a .zip of the project.");
   const paths = Object.keys(live);
   /** The live sheet with @a id, if there is only one. */
   const byId = (id: string | undefined) => {
@@ -62,6 +62,6 @@ export function sheetsAmong(files: Map<string, Uint8Array>, live: Record<string,
     if (path) out[path] = g.text;
   }
   if (!Object.keys(out).length)
-    throw bad(400, `${given.length === 1 ? `${posix.basename(given[0].path)} isn't` : "None of these files is"} a sheet of this schematic. Choose its root sheet (${posix.basename(root)}), or a zip of the whole project.`);
+    throw bad(400, `${given.length === 1 ? `${posix.basename(given[0].path)} doesn't match` : "None of the files match"} a sheet of this schematic. Choose its .kicad_sch files (the root sheet is ${posix.basename(root)}), or a .zip of the project.`);
   return out;
 }

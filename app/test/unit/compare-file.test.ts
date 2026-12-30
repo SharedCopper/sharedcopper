@@ -16,8 +16,8 @@ describe("the board", () => {
   test("of several, the one with this board's name", () => expect(boardAmong(files({ "panel.kicad_pcb": "a", "main.kicad_pcb": "b" }), "main").path).toBe("main.kicad_pcb"));
   test("KiCad's own leftovers don't count", () =>
     expect(boardAmong(files({ "_autosave-old.kicad_pcb": "a", "old-backups/2026.kicad_pcb": "b", "old.kicad_pcb": "c" }), "main").path).toBe("old.kicad_pcb"));
-  test("which one isn't guessed", () => expect(() => boardAmong(files({ "a.kicad_pcb": "a", "b.kicad_pcb": "b" }), "main")).toThrow("There are 2 boards in it."));
-  test("none", () => expect(() => boardAmong(files({ "a.kicad_sch": "a" }), "main")).toThrow("no .kicad_pcb file"));
+  test("which one isn't guessed", () => expect(() => boardAmong(files({ "a.kicad_pcb": "a", "b.kicad_pcb": "b" }), "main")).toThrow("Found 2 boards."));
+  test("none", () => expect(() => boardAmong(files({ "a.kicad_sch": "a" }), "main")).toThrow("No .kicad_pcb file"));
 });
 
 describe("the schematic", () => {
@@ -33,8 +33,8 @@ describe("the schematic", () => {
   test("a schematic of one sheet, whatever the file's name", () => expect(among({ "sent.kicad_sch": "s" }, { "main.kicad_sch": sheet(1) })).toEqual({ "main.kicad_sch": "s" }));
   test("an id that two sheets share says nothing", () => {
     const twins = { "main.kicad_sch": sheet(1), "a.kicad_sch": sheet(5), "b.kicad_sch": sheet(5) };
-    expect(() => among({ "c.kicad_sch": sheet(5) }, twins)).toThrow("c.kicad_sch isn't a sheet of this schematic.");
+    expect(() => among({ "c.kicad_sch": sheet(5) }, twins)).toThrow("c.kicad_sch doesn't match a sheet of this schematic.");
   });
-  test("something else's", () => expect(() => among({ "x.kicad_sch": "x", "y.kicad_sch": "y" })).toThrow("None of these files is a sheet of this schematic."));
-  test("none", () => expect(() => among({ "a.kicad_pcb": "a" })).toThrow("no .kicad_sch file"));
+  test("something else's", () => expect(() => among({ "x.kicad_sch": "x", "y.kicad_sch": "y" })).toThrow("None of the files match a sheet of this schematic."));
+  test("none", () => expect(() => among({ "a.kicad_pcb": "a" })).toThrow("No .kicad_sch file"));
 });

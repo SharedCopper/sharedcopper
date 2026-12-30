@@ -24,6 +24,7 @@ export interface BoardImportDeps {
 }
 
 const count = (n: number, noun: string) => `${n.toLocaleString("en-US")} ${noun}${n === 1 ? "" : "s"}`;
+const tracks = (n: number) => (n === 1 ? "1 track or via" : `${n.toLocaleString("en-US")} tracks or vias`);
 /** "1 track, 2 vias, and 3 parts" */
 const list = (parts: string[]) => (parts.length > 2 ? `${parts.slice(0, -1).join(", ")}, and ${parts.at(-1)}` : parts.join(" and "));
 
@@ -49,10 +50,10 @@ export class ImportNetlistDialog {
   private readonly shell = new DialogShell("import-netlist", "Import Netlist", "Import", () => this.submit(), "import-netlist");
   private readonly file = h("div", { className: "dlg-note" });
   private readonly match = new Segmented<"id" | "reference">("Match parts by", [["id", "Unique ID"], ["reference", "Reference"]], "id", () => void this.preview());
-  private readonly replace = new Switch("Replace footprints with the netlist's", true, () => this.preview());
+  private readonly replace = new Switch("Replace footprints with those in the netlist", true, () => this.preview());
   private readonly deleteExtra = new Switch("Delete footprints that aren't in the netlist", false, () => this.preview());
-  private readonly groups = new Switch("Group footprints as the netlist does", false, () => this.preview());
-  private readonly overrideLocks = new Switch("Delete or replace locked footprints too", false, () => this.preview());
+  private readonly groups = new Switch("Group footprints according to the netlist", false, () => this.preview());
+  private readonly overrideLocks = new Switch("Allow replacing or deleting locked footprints", false, () => this.preview());
   private readonly status = h("div", { className: "dlg-note", role: "status" });
   private readonly report = new ReportView("Changes from the netlist", ["error", "warning", "action"]);
   private readonly choice = new FileChoice(".net,.txt,.asc", (file) => this.open(file));
@@ -118,6 +119,7 @@ export class ImportNetlistDialog {
     if (!this.shown) return;
     const mine = ++this.seq;
     this.status.textContent = "Checking…";
+    this.shell.cancel.textContent = "Cancel";
     const r = await this.deps.client.request("sharedcopper.board.v1.ImportNetlist", { text: this.text, options: this.options(), dryRun: true });
     if (mine !== this.seq) return;
     this.last = r;
@@ -137,11 +139,16 @@ export class ImportNetlistDialog {
       this.shell.error.textContent = r.error ?? "The netlist can't be imported.";
       return false;
     }
-    const failed = r.errors ? ` ${count(r.errors, "error")}: open Import Netlist again to read ${r.errors === 1 ? "it" : "them"}.` : "";
-    status(r.ops.length ? `Netlist imported: ${count(r.ops.length, "change")}.${failed}` : `The netlist changed nothing.${failed}`);
+    status(r.ops.length ? `Netlist imported: ${count(r.ops.length, "change")}.` : "The netlist didn't change the board.");
     // pcbnew then moves the new footprints with the pointer; here they are selected, ready to move
     if (r.added?.length) await select(r.added);
-    return true;
+    if (!r.errors) return true;
+    // What went wrong stays to be read
+    this.shell.cancel.textContent = "Close";
+    this.report.set("Import results", r.report ?? []);
+    this.status.textContent = `${r.ops.length ? "Imported, with" : "Nothing was imported:"} ${count(r.errors, "error")}. See the list below.`;
+    this.shell.ok.disabled = true;
+    return false;
   }
 }
 
@@ -161,8 +168,8 @@ export class ImportSession {
     const text = await file.text();
     let r = { ok: false, ops: [] } as Awaited<ReturnType<typeof client.request<"sharedcopper.board.v1.ImportSession">>>;
     await session.edit(async () => (r = await client.request("sharedcopper.board.v1.ImportSession", { text })));
-    if (!r.ok) return status(`${file.name} can't be imported: ${r.error ?? "it isn't a Specctra session."}`);
-    const did = [r.added && `${r.added === 1 ? "1 track or via" : `${r.added.toLocaleString("en-US")} tracks and vias`} added`, r.removed && `${r.removed.toLocaleString("en-US")} removed`, r.moved && `${count(r.moved, "part")} moved`].filter((s): s is string => !!s);
+    if (!r.ok) return status(`${file.name} can't be imported: ${r.error ?? "It isn't a valid Specctra session (.ses) file."}`);
+    const did = [r.added && `${tracks(r.added)} added`, r.removed && `${r.added ? r.removed.toLocaleString("en-US") : tracks(r.removed)} removed`, r.moved && `${count(r.moved, "part")} moved`].filter((s): s is string => !!s);
     status(`${file.name} imported: ${did.length ? list(did) : "nothing changed"}.${r.skipped ? ` ${count(r.skipped, "item")} didn't match this board and ${r.skipped === 1 ? "was" : "were"} left out.` : ""}`);
   }
 }

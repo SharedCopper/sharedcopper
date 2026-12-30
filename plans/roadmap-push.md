@@ -422,7 +422,7 @@ Pin and gate swaps belong to the router's thread. Not started without a yes, bec
 - [x] Footprint association files (`.cmp`)
 - [x] Footprint report (`.rpt`)
 - [x] Core test (`board-files-smoke`), browser tests (`board-files`, `cvpcb` C8), guide, gate steps
-- [ ] Gemini review
+- [x] Gemini review. 16 points, nearly all taken. Not: listing the `.txt` and `.asc` netlist extensions in the guide
 - [ ] The gate, merge
 
 ### Steps in 9d1

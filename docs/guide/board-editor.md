@@ -668,17 +668,17 @@ Appending is one undo step, including any added layers.
 
 ### Importing a netlist
 
-If the schematic is in this project, use [Update PCB from Schematic](sync.md) instead. To bring in a netlist from a
-schematic somewhere else, open the `⋯` (**More actions**) menu, click **Import Netlist…**, and choose the file. It can
-be a KiCad netlist (`.net`), including the format of old versions, or an OrCAD PCB2 one.
+If the schematic is in this project, use [Update PCB from Schematic](sync.md#update-pcb-from-schematic) instead. To
+import a netlist from another schematic, open the `⋯` (**More actions**) menu, click **Import Netlist…**, and choose the
+file. It can be a KiCad netlist (`.net`, in the current format or an older one) or an OrCAD PCB2 netlist.
 
 The dialog lists what will change before you import anything:
 
 - **Match parts by**: **Unique ID** follows a part whose reference changed. **Reference** suits a netlist from another
-  program, which doesn't know the IDs on your board, and is chosen for you when none of them match.
-- **Replace footprints with the netlist's**: on unless you turn it off.
-- **Delete footprints that aren't in the netlist**, **Group footprints as the netlist does**, and **Delete or replace
-  locked footprints too**: off unless you turn them on.
+  program, which doesn't know the IDs on your board. It is chosen for you when no IDs match but references do.
+- **Replace footprints with those in the netlist** (on by default).
+- **Delete footprints that aren't in the netlist**, **Group footprints according to the netlist**, and **Allow replacing
+  or deleting locked footprints** (off by default).
 
 Click **Import** to apply the changes as one undoable edit. New footprints are selected, ready to move into place.
 
@@ -1279,15 +1279,15 @@ match: see [Swap pins while routing](sync.md#swap-pins-while-routing).
 
 ### Using another autorouter
 
-You can also route the board in a program of your own that reads Specctra files:
+You can also route the board in an external autorouter that supports Specctra files:
 
 1. Open the `⋯` (**More actions**) menu, click **Fabrication Outputs…**, choose **Specctra DSN**, and click
    **Generate**.
 2. Open the `.dsn` file in the autorouter, route the board, and save the result as a session (`.ses`) file.
 3. Back in the `⋯` menu, click **Import Specctra Session…** and choose the file.
 
-The session's tracks and vias replace the board's, except for locked ones, and footprints move to where the session has
-them. It is one undoable edit.
+The session's tracks and vias replace the ones on the board that aren't locked, and footprints move to their positions in
+the session. The import is one undoable edit.
 
 ## Fabrication Outputs
 
@@ -1298,7 +1298,7 @@ using KiCad's exporters (`kicad-cli pcb export`) against the live board:
   Placement** (ASCII, CSV, or Gerber), **BOM**, **IPC-2581**, **ODB++**, **IPC-D-356**, **Plot** (PDF, SVG, DXF,
   PostScript, or PNG), **GenCAD**, **HyperLynx**, **Specctra DSN** (for [another
   autorouter](#using-another-autorouter)), **Board Statistics**, **Stackup**, **Footprint Report** (position,
-  attributes, and pads), and **Footprint Associations** (`.cmp`).
+  attributes, and pads), and **Footprint Associations** (`.cmp`, for [Assign Footprints](sync.md#assign-footprints)).
 
 Adjust options and click **Generate**. Multi-file outputs download as a `.zip`. Your dialog options are remembered in
 your browser.

@@ -395,10 +395,10 @@ export class FabOutputsDialog {
         groups.push(fieldset("Options", units("reportUnits")), note("Lists every footprint with its position, attributes, and pads."));
         break;
       case "footprint-associations":
-        groups.push(note("Lists the footprint each part uses, as a .cmp file."));
+        groups.push(note("Exports a .cmp file with each part's footprint, which Assign Footprints can import."));
         break;
       case "specctra":
-        groups.push(note("For an external autorouter. When it's done, choose Import Specctra Session… in the ⋯ menu to bring its .ses file back."));
+        groups.push(note("Exports a .dsn file for an external autorouter. After routing, choose Import Specctra Session… in the ⋯ menu to import its .ses file."));
         break;
       default:
         groups.push(note("Uses KiCad's default options."));

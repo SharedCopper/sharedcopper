@@ -116,8 +116,9 @@ Click **Assign Footprints** in the schematic edit toolbar to open KiCad's CvPcb 
 5. Repeat for as many symbols as needed, then click **Apply** to write all staged assignments to the schematic as one
    undoable edit for everyone (or **Discard Changes** to drop them).
 
-**Import .cmp File…** stages the assignments in a footprint association file, such as one that KiCad's PCB editor or an
-older CvPcb wrote. Check them in the **Symbols** list, then click **Apply**.
+**Import .cmp File…** stages the assignments in a footprint association file, such as one exported with [Footprint
+Associations](board-editor.md#fabrication-outputs) or from desktop KiCad. Symbols are matched by reference. Check the
+changes in the **Symbols** list, then click **Apply**.
 
 After applying footprint assignments, run **Update PCB from Schematic** (`F8`) to push the footprints onto the board.
 

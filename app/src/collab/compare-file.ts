@@ -37,7 +37,7 @@ export class CompareFile {
       const its = files.filter((f) => ENDINGS[of].test(f.name));
       return its.length ? [{ of, panel, its }] : [];
     });
-    if (!asked.length) return status(`Choose a ${history.panels.has("board") ? ".kicad_pcb" : ".kicad_sch"} file, or a zip of the project.`);
+    if (!asked.length) return status(`Choose ${[...(history.panels.has("board") ? ["a .kicad_pcb file"] : []), ...(history.panels.has("sch") ? ["one or more .kicad_sch files"] : [])].join(", ")}, or a .zip of the project.`);
     this.busy = true;
     status("Comparing…");
     try {
@@ -56,7 +56,7 @@ export class CompareFile {
       history.reveal(show.length === 2 ? "sch" : show[0].of, false);
       status("");
     } catch (e) {
-      status(e instanceof TypeError ? "Couldn't compare: the server can't be reached. Check your connection and try again." : `Couldn't compare: ${(e as Error).message}`);
+      status(e instanceof TypeError ? "Couldn't compare: The server can't be reached. Check your connection and try again." : `Couldn't compare: ${(e as Error).message}`);
     } finally {
       this.busy = false;
     }
