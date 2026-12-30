@@ -204,6 +204,7 @@ interface KiCadCore extends CanvasCore {
   listLocalRatsnest(board: number): string;
   listDecouplingLinks(board: number): string;
   decouplingCandidates(board: number): string;
+  placementParts(board: number): string;
   editSetFields(board: number, changesJson: string): string;
   schDecouplingLinks(sch: number): string;
   projectDecouplingAttach(sch: number, board: number): void;
@@ -1924,6 +1925,9 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
 
   "sharedcopper.board.v1.DecouplingCandidates"() {
     return JSON.parse(need().decouplingCandidates(needBoard()));
+  },
+  "sharedcopper.board.v1.PlacementParts"() {
+    return JSON.parse(need().placementParts(needBoard()));
   },
 
   "sharedcopper.board.v1.MoveFeedback"() {

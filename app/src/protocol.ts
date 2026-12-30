@@ -1878,12 +1878,15 @@ export interface RatsnestEdge {
 }
 
 /**
- * Which part a bypass capacitor belongs to (core-harness/src/decoupling.h): from its "Decouples"
- * field ("U1" or "U1:7"), ending at a pad of the part on the capacitor's supply net. nm.
+ * Which part another one belongs to (core-harness/src/decoupling.h). A bypass capacitor's "Decouples"
+ * field ("U1" or "U1:7") ends at a pad of the part on the capacitor's supply net; any other part's "Near"
+ * field at the pad it names, the nearest on a net they share, or the part. nm.
  */
 export interface DecouplingLink {
+  /** The capacitor, or the part that goes near the other. */
   cap: string;
   capRef: string;
+  kind: "decouples" | "near";
   /** The field as written. */
   claim: string;
   part: string | null;
@@ -1899,17 +1902,18 @@ export interface DecouplingLink {
 }
 
 /**
- * A decoupling link on the schematic (core-harness/src/sch_decoupling.h): a capacitor symbol's
- * "Decouples" field (else its footprint's) and the pin it ends at, as the board resolves it where the
+ * A placement link on the schematic (core-harness/src/sch_decoupling.h): a symbol's "Decouples" or "Near"
+ * field (else its footprint's) and the pin it ends at, as the board resolves it where the
  * board has the part, else on the schematic alone. Sheets are paths, points nm.
  */
 export interface SchDecouplingLink {
   capRef: string;
   cap: string;
   capSheet: string;
+  kind: "decouples" | "near";
   /** The claim ("U1" or "U1:7"). */
   claim: string;
-  /** Where the claim is written: the capacitor symbol's field or (only) its footprint's. */
+  /** Where the claim is written: the symbol's field or (only) its footprint's. */
   source: "symbol" | "footprint";
   partRef: string | null;
   /** The part's unit that holds the pin (else its first unit). */
@@ -1939,6 +1943,26 @@ export interface DecouplingCap {
   claim: string | null;
   /** Parts with three or more pads on the supply net, and their pad numbers on it. */
   candidates: { ref: string; kiid: string; pads: string[] }[];
+}
+
+/** A part and its pads that are on a net, for the placement suggester (app/src/collab/near.ts). */
+export interface PlacementPart {
+  kiid: string;
+  ref: string;
+  value: string;
+  /** Its fields now. */
+  decouples: string | null;
+  near: string | null;
+  pads: PlacementPad[];
+}
+export interface PlacementPad {
+  number: string;
+  /** As shown. */
+  net: string;
+  ground: boolean;
+  /** The symbol pin's name and electrical type ("" on a board that never had a schematic). */
+  function: string;
+  type: string;
 }
 
 /** Footprint fields to set (text) or remove (null or ""), per footprint; one commit. */
@@ -4408,6 +4432,8 @@ export interface Requests extends GerberRequests {
   /** The decoupling links as drawn, and the capacitors the schematic suggester can link. */
   "sharedcopper.board.v1.DecouplingLinks": [Record<string, never>, { links: DecouplingLink[] }];
   "sharedcopper.board.v1.DecouplingCandidates": [Record<string, never>, { caps: DecouplingCap[] }];
+  /** Every part with its pads that are on a net, for the placement suggester. */
+  "sharedcopper.board.v1.PlacementParts": [Record<string, never>, { parts: PlacementPart[] }];
   "sharedcopper.edit.v1.SetFields": [{ changes: FieldChange[] }, EditResult];
   "sharedcopper.viewer.v1.SetGrid": [GridSettings, Record<string, never>];
   "sharedcopper.viewer.v1.SetActiveLayer": [{ layer: number }, Record<string, never>];

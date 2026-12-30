@@ -53,7 +53,7 @@ import { BOARD_TABLE_CLASSES, boardTableMenu, BoardTablePropertiesDialog, DrillS
 import { ReferenceImagePropertiesDialog } from "./image-dialog";
 import { ImportGraphicsDialog } from "./import-dialog";
 import { OutlinesDialog } from "./outlines-dialog";
-import { DecouplingDialog } from "./decoupling-dialog";
+import { PlacementLinksDialog } from "./placement-links-dialog";
 import { drawableLayers, isShapeEditTool, LINE_ANGLE_TOOLS, PcbDrawingTool } from "./drawing";
 import { LineAngleSetting } from "./line-angles";
 import { ConstraintTool, constraintMenu } from "./constraints";
@@ -1052,7 +1052,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     status: page.status,
   });
   offerPlaced(footprintsPlaced({ client: page.client, session, fplib, project: page.projectId }));
-  const decouplingDialog = new DecouplingDialog({ client: page.client, session, status: page.status });
+  const placementLinks = new PlacementLinksDialog({ client: page.client, session, status: page.status });
 
   /** The 3D models of the footprint @a kiid. (Loaded when it's first asked for; three.js after that) */
   let modelsForm: ModelsForm | null = null;
@@ -1460,12 +1460,12 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
         { id: "position-menu", label: "Position", icon: "moveExact", disabled: n < 1, submenu: positionMenuItems() },
         { id: "create-array", label: "Create Array…", key: "Ctrl+T", accel: "", icon: "array", disabled: n < 1 },
         "separator",
-        { id: "decoupling", label: "Decoupling Links from Schematic…" },
+        { id: "placement-links", label: "Placement Links…" },
       ],
       onChoose: (id) => {
         done();
-        if (id === "decoupling") {
-          void decouplingDialog.open();
+        if (id === "placement-links") {
+          void placementLinks.open();
           return;
         }
         if (toolName !== "select") setTool("select");
@@ -1631,11 +1631,11 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     $("zone-job").textContent = !fj
       ? ""
       : fj.status === "running"
-        ? "Filling zones on server…"
+        ? "Filling zones on the server…"
         : fj.status === "error"
           ? `Server fill failed: ${fj.error}`
           : fj.fill
-            ? `Filled ${fj.fill.zones} zones (${fj.fill.changed} changed, ${fj.fill.ms.toFixed(0)} ms)`
+            ? `Filled ${fj.fill.zones} zone${fj.fill.zones === 1 ? "" : "s"} (${fj.fill.changed} changed, ${fj.fill.ms.toFixed(0)} ms)`
             : "";
 
     const drc = session.drc;
@@ -2523,7 +2523,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     autoroute: autorouteControl,
     ratsnest: () => page.client.request("sharedcopper.board.v1.Ratsnest", {}).then((r) => r.edges),
     moveFeedback: () => page.client.request("sharedcopper.board.v1.MoveFeedback", {}),
-    decouplingDialog,
+    placementLinks,
     decouplingLinks: () => page.client.request("sharedcopper.board.v1.DecouplingLinks", {}).then((r) => r.links),
     decouplingCandidates: () => page.client.request("sharedcopper.board.v1.DecouplingCandidates", {}).then((r) => r.caps),
     setFields: (changes: FieldChange[]) => session.edit(() => page.client.request("sharedcopper.edit.v1.SetFields", { changes })),

@@ -1,7 +1,7 @@
 # Schematic and board sync
 
 This page covers working with a project's schematic and PCB together: cross-probing, **Update PCB from Schematic**,
-**Update Schematic from PCB**, pin swaps while routing, **Assign Footprints**, and decoupling links across both editors.
+**Update Schematic from PCB**, pin swaps while routing, **Assign Footprints**, and placement links across both editors.
 
 ## Cross-probing
 
@@ -118,27 +118,25 @@ Click **Assign Footprints** in the schematic edit toolbar to open KiCad's CvPcb 
 
 After applying footprint assignments, run **Update PCB from Schematic** (`F8`) to push the footprints onto the board.
 
-## Decoupling links across schematic and board
+## Placement links across schematic and board
 
-Decoupling links visualize which IC and supply pin each bypass capacitor belongs to using an amber dashed line on both
-the schematic and the board, driven by each capacitor's `Decouples` field (the symbol's, or else its footprint's on the
-board; for example, `U1` or `U1:7`):
+Placement links show which pin a part should sit next to, as a dashed line on both the schematic and the board: amber
+from a bypass capacitor to the part it decouples, blue for anything else. Each comes from the part's `Decouples` or
+`Near` field (for example, `U1` or `U1:7`): the symbol's, or else its footprint's.
 
-1. On the schematic, click **Decoupling Links** in the edit toolbar to open the **Decoupling Links** panel.
-2. Toggle **Show on schematic** to show or hide the dashed lines on the sheet (links whose capacitor and target symbol
-   are on different sheets are listed in the panel but not drawn across sheets; clicking a row jumps to the
-   capacitor).
-3. To create a link from the schematic, click **Link Capacitor**, click the capacitor symbol, and then click the
-   target pin (or the target symbol to pick its nearest supply pin). Press `Esc` or click **Cancel** to abort.
-4. On rows set by the symbol's own field, **Remove** clears that capacitor's `Decouples` field; links that come from a
-   footprint's field are edited on the board.
+1. On the schematic, click **Placement Links** in the edit toolbar to open the **Placement Links** panel.
+2. Toggle **Show on schematic** to show or hide the dashed lines. A link between two sheets is listed in the panel but
+   not drawn. Click a row to go to the part.
+3. To add a link, click **Link Part**, click the part, and then click the pin it belongs next to (or the other part,
+   for its nearest pin). Press `Esc` or click **Cancel** to stop. A capacitor gets the `Decouples` field, unless you
+   link it to a crystal. Everything else gets `Near`.
+4. Click **Remove** to clear a link kept on the symbol. A link kept only on the footprint is edited on the board, or
+   brought over with **Update Schematic from PCB** and **Other fields** on.
 
-Linking on the schematic sets the symbol's `Decouples` field as one undoable schematic edit. Run **Update PCB from
-Schematic** (`F8`) with **Update footprint fields from symbols** enabled to copy the `Decouples` field to the board.
-If the field names only a part (such as `U1`), the board matches small capacitors one-to-one with supply pins by
-shortest total distance and points bulk capacitors to the nearest supply pin; before a footprint exists on the board,
-the schematic points to the symbol's nearest pin on the capacitor's supply net.
+Adding or removing a link is one undoable edit. Run **Update PCB from Schematic** (`F8`) with **Update footprint
+fields from symbols** on to copy the fields to the board. If a `Decouples` field names only a part (such as `U1`), the
+board pairs small capacitors (below 1 µF) one-to-one with supply pins by shortest total distance, and points larger ones
+to the nearest supply pin.
 
-On the board side, you can also edit **Decouples** directly in the **Inspector**, suggest links from local schematic
-files via **Arrange ▸ Decoupling Links from Schematic…**, or toggle the overlay under **Layers ▸ Objects ▸ Decoupling
-links** (see [Board editor](board-editor.md#decoupling-links)).
+On the board, **Arrange ▸ Placement Links…** suggests links for you (see [Board
+editor](board-editor.md#placement-links)).

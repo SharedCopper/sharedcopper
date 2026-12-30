@@ -3515,8 +3515,29 @@ dialog::backdrop {
 }
 
 .dcp-pick {
-  display: inline-flex;
+  display: flex;
+  align-items: center;
+  gap: 10px;
   margin-bottom: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.dcp-pick .button {
+  flex: none;
+}
+
+.dcp-pick[hidden] {
+  display: none;
+}
+
+.dcp-group {
+  margin: 8px 0 2px;
+  font-size: 12px;
+}
+
+.dcp-group:first-child {
+  margin-top: 0;
 }
 
 .dcp-list {

@@ -188,8 +188,9 @@ requests or new code upstream, not our patches.
 - **0112** Expand a selection along its copper a layer at a time (Altium's Tab): the selection's connected tracks
   on its own layers, then across vias. `selectAllConnectedTracks()` takes the layers it keeps to; pcbnew could bind
   `ExpandConnectionByLayer()` to an action of its own ([tab-select-connected.md](../../plans/tab-select-connected.md)).
-- **Decoupling links**: which part and pin each bypass capacitor serves, from a "Decouples" field a
-  suggester fills from the schematic ([decoupling-links.md](../../plans/decoupling-links.md)).
+- **Placement links**: which part and pin each bypass capacitor serves, from a "Decouples" field a
+  suggester fills from the schematic ([decoupling-links.md](../../plans/decoupling-links.md)), and what any other
+  part goes next to, from a "Near" field ([b10-placement-links.md](../../plans/b10-placement-links.md)).
 - **Frameless tools** (the "without an edit frame" patches in §3) would let `kicad-cli` and the IPC
   API run KiCad's own selection, placement, exchange, annotate, and update-from-schematic code
   headless. Pitch as testability and scripting, not as a web port.

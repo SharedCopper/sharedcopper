@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Decoupling links (plans/decoupling-links.md) under collaboration: server + two headless Chromium
+// Placement links (plans/decoupling-links.md, plans/b10-placement-links.md) under collaboration: server + two headless Chromium
 // clients, "Alice" and "Bob" (Playwright image), on a KiCad demo project with its schematics.
-//   D1  Arrange > Decoupling Links from Schematic…: the project's .kicad_sch files through the file
-//       picker; the expected parts suggested; ticked ones set as one op group; Bob converges and has
-//       the links; the field is in the saved board
+//   D1  Arrange > Placement Links…: the project's .kicad_sch files through the file picker; the
+//       expected parts suggested; ticked ones set as one op group; Bob converges and has
+//       the links; the fields are in the saved board
 //   D2  a part's small capacitors without a pin in the field get distinct supply pins
 //   D3  the links are drawn (link colour along a link on the canvas), and the layer toggle hides them
 //   D4  a link follows its capacitor during a drag and after the drop
 //   D5  the inspector's Decouples field: shows the field, an edit relinks (to a named pin), one undo
 //   D6  a field naming no part reports the problem
-//   D7  one undo of D1 takes every link away again: the board is as it started
+//   D7  the inspector's Near field on a part that is no capacitor: linked in the other colour, one undo
+//   D8  one undo of D1 takes every link away again: the board is as it started
 //
 //   node decoupling.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist>
 //                       --board <pcb> --sch <dir with the .kicad_sch files> --out <dir>
@@ -83,7 +84,8 @@ const shot = (c, name) => c.page.screenshot({ path: join(out, `${name}-${c.name}
 const links = (c) => ev(c, () => window.sharedcopper.collab.decouplingLinks());
 const journal = async () =>
   (await readFile(join(out, "journal", "demo.jsonl"), "utf8").catch(() => "")).trim().split("\n").filter(Boolean)
-    .map((l) => JSON.parse(l)).filter((e) => e.seq);
+    // (without the server's refills after them)
+    .map((l) => JSON.parse(l)).filter((e) => e.seq && !e.gid?.startsWith("fill-auto-"));
 
 async function groupsReach(n, timeout = 30000) {
   const t = Date.now();
@@ -120,7 +122,7 @@ async function zoomTo(c, x, y, mmAcross) {
   await c.page.waitForTimeout(200);
 }
 
-/** How many of the samples along the middle of a link have the link colour (amber), on a fresh frame. */
+/** How many of the samples along the middle of a link have its colour (amber, or blue for "Near"), on a fresh frame. */
 async function linkPixels(c, link) {
   return ev(c, async (l) => {
     const api = window.sharedcopper.collab;
@@ -140,8 +142,8 @@ async function linkPixels(c, link) {
           if (x < 0 || y < 0 || x >= s.width || y >= s.height) continue;
           const k = (y * s.width + x) * 4;
           const [r, g, b] = [px[k], px[k + 1], px[k + 2]];
-          // DECOUPLING_COLOR (255, 158, 26) blended over the board
-          found = r > 170 && g > 90 && g < 200 && b < 110 && r - b > 110;
+          // DECOUPLING_COLOR (255, 158, 26) or NEAR_COLOR (89, 184, 255) blended over the board
+          found = l.kind === "near" ? r < 140 && g > 140 && g < 230 && b > 190 : r > 170 && g > 90 && g < 200 && b < 110 && r - b > 110;
         }
       }
       if (found) hits++;
@@ -157,34 +159,37 @@ try {
   // ---- D1: the dialog from the Arrange menu, the schematic through the file picker, apply
   {
     await A.page.click("#arrange-btn");
-    await A.page.getByRole("menuitem", { name: "Decoupling Links from Schematic…" }).click();
-    await A.page.waitForSelector("#decoupling-dialog[open]");
+    await A.page.getByRole("menuitem", { name: "Placement Links…" }).click();
+    await A.page.waitForSelector("#placement-links-dialog[open]");
     await A.page.setInputFiles("#dcp-files", schFiles);
-    await A.page.waitForSelector("#dcp-list .dcp-row", { timeout: 30000 });
+    await A.page.waitForSelector('#dcp-list .dcp-row[data-field="Decouples"]', { timeout: 30000 });
     const rows = await ev(A, () =>
       [...document.querySelectorAll("#dcp-list .dcp-row")].map((r) => ({
         what: r.querySelector(".dcp-what").textContent,
         on: r.querySelector("input").checked,
+        field: r.dataset.field,
       })),
     );
     await shot(A, "d1-dialog");
-    const suggested = Object.fromEntries(rows.map((r) => {
+    const suggested = Object.fromEntries(rows.filter((r) => r.field === "Decouples").map((r) => {
       const [cap, value] = r.what.split(" → ");
       return [cap, { value, on: r.on }];
     }));
     const wrong = Object.entries(expected).filter(([cap, part]) => !suggested[cap] || suggested[cap].value.split(":")[0] !== part || !suggested[cap].on);
     const ticked = rows.filter((r) => r.on).length;
+    const near = rows.filter((r) => r.on && r.field === "Near");
     await A.page.click("#dcp-apply");
     await groupsReach(groups0 + 1);
     const c = await converged("D1");
     const groups = (await journal()).length - groups0;
     const bobLinks = await links(B);
     const text = await ev(B, () => window.sharedcopper.collab.boardText());
-    const inFile = (text.match(/\(property "Decouples" "/g) ?? []).length;
+    const inFile = (text.match(/\(property "(Decouples|Near)" "/g) ?? []).length;
     step({
       name: "D1 suggest from the schematic: expected parts ticked, one group, Bob has the links, fields in the file",
-      ok: !wrong.length && ticked > 0 && groups === 1 && bobLinks.length === ticked && inFile === ticked && bobLinks.every((l) => !l.problem),
-      rows: rows.length, ticked, wrong, groups, bobLinks: bobLinks.length, inFile, ...c,
+      ok: !wrong.length && ticked > 0 && groups === 1 && bobLinks.length === ticked && inFile === ticked && bobLinks.every((l) => !l.problem) &&
+        bobLinks.filter((l) => l.kind === "near").length === near.length,
+      rows: rows.length, near: near.map((r) => r.what), ticked, wrong, groups, bobLinks: bobLinks.length, inFile, ...c,
     });
   }
 
@@ -205,19 +210,19 @@ try {
 
   // ---- D3: drawn on the canvas in the link colour; the layer toggle hides them
   const all = await links(A);
-  const long = all.filter((l) => !l.problem).sort((a, b) => Math.hypot(b.to[0] - b.from[0], b.to[1] - b.from[1]) - Math.hypot(a.to[0] - a.from[0], a.to[1] - a.from[1]))[0];
+  const long = all.filter((l) => !l.problem && l.kind === "decouples").sort((a, b) => Math.hypot(b.to[0] - b.from[0], b.to[1] - b.from[1]) - Math.hypot(a.to[0] - a.from[0], a.to[1] - a.from[1]))[0];
   {
     const len = Math.hypot(long.to[0] - long.from[0], long.to[1] - long.from[1]) / 1e6;
     await zoomTo(A, (long.from[0] + long.to[0]) / 2, (long.from[1] + long.to[1]) / 2, Math.max(4, len * 1.6));
     const shown = await linkPixels(A, long);
     await shot(A, "d3-links");
-    const layer = await ev(A, () => window.sharedcopper.client.request("sharedcopper.viewer.v1.Layers", {}).then((r) => r.layers.find((l) => l.name === "Decoupling links")));
+    const layer = await ev(A, () => window.sharedcopper.client.request("sharedcopper.viewer.v1.Layers", {}).then((r) => r.layers.find((l) => l.name === "Placement links")));
     await ev(A, (id) => window.sharedcopper.client.request("sharedcopper.viewer.v1.SetLayerVisible", { layer: id, visible: false }), layer.id);
     const hidden = await linkPixels(A, long);
     await ev(A, (id) => window.sharedcopper.client.request("sharedcopper.viewer.v1.SetLayerVisible", { layer: id, visible: true }), layer.id);
     const again = await linkPixels(A, long);
     step({
-      name: "D3 a link is drawn in its colour along its length; the Decoupling links toggle hides it",
+      name: "D3 a link is drawn in its colour along its length; the Placement links toggle hides it",
       ok: shown >= 12 && hidden === 0 && again >= 12, link: `${long.capRef}->${long.partRef}:${long.pad}`, shown, hidden, again, layer,
     });
   }
@@ -265,7 +270,7 @@ try {
     await groupsReach(groupsBefore + 1);
     const c = await converged("D5");
     const relinked = (await links(B)).find((x) => x.cap === l.cap);
-    await A.page.waitForFunction(() => document.getElementById("prop-decouples-link").textContent.includes("from the field"), null, { timeout: 10000 }).catch(() => {});
+    await A.page.waitForFunction(() => document.getElementById("prop-decouples-link").textContent.includes("pin from field"), null, { timeout: 10000 }).catch(() => {});
     const note = await ev(A, () => document.getElementById("prop-decouples-link").textContent);
     await shot(A, "d5-inspector");
     await ev(A, () => window.sharedcopper.collab.session.undo());
@@ -289,12 +294,46 @@ try {
     await converged("D6 undo");
   }
 
-  // ---- D7: one undo of D1 takes every link away again
+  // ---- D7: the inspector's Near field on a part that is no capacitor
+  {
+    const parts = (await ev(A, () => window.sharedcopper.client.request("sharedcopper.board.v1.PlacementParts", {}))).parts;
+    const linked = new Set((await links(A)).map((l) => l.cap));
+    const chip = parts.find((p) => p.ref === long.partRef);
+    // one that shares no net with the chip: "Near" asks for none
+    const nets = new Set(chip.pads.map((p) => p.net));
+    const part = parts.find((p) => /^[RJLD]\d/.test(p.ref) && !linked.has(p.kiid) && !p.pads.some((x) => nets.has(x.net))) ?? parts.find((p) => /^[RJLD]\d/.test(p.ref) && !linked.has(p.kiid));
+    const pad = chip.pads[0].number;
+    const groupsBefore = (await journal()).length;
+    await ev(A, (k) => window.sharedcopper.collab.select([k]), part.kiid);
+    await A.page.waitForSelector("#prop-near", { state: "visible", timeout: 10000 });
+    await A.page.fill("#prop-near", `${chip.ref}:${pad}`);
+    await A.page.press("#prop-near", "Enter");
+    await groupsReach(groupsBefore + 1);
+    const c = await converged("D7");
+    const l = (await links(B)).find((x) => x.cap === part.kiid);
+    await A.page.waitForFunction(() => document.getElementById("prop-decouples-link").textContent.includes("pin from field"), null, { timeout: 10000 }).catch(() => {});
+    const note = await ev(A, () => document.getElementById("prop-decouples-link").textContent);
+    await ev(A, () => window.sharedcopper.collab.select([]));
+    const len = l ? Math.hypot(l.to[0] - l.from[0], l.to[1] - l.from[1]) / 1e6 : 0;
+    if (l) await zoomTo(A, (l.from[0] + l.to[0]) / 2, (l.from[1] + l.to[1]) / 2, Math.max(4, len * 1.6));
+    const shown = l ? await linkPixels(A, l) : 0;
+    await shot(A, "d7-near");
+    await ev(A, () => window.sharedcopper.collab.session.undo());
+    const u = await converged("D7 undo");
+    const gone = !(await links(B)).some((x) => x.cap === part.kiid);
+    step({
+      name: "D7 the inspector's Near field links a part that is no capacitor (Bob too), in the other colour; one undo",
+      ok: l?.kind === "near" && l.pin === "field" && l.partRef === chip.ref && l.pad === pad && !l.problem && note.includes(`pin ${pad}`) && shown >= 12 && gone && u.converged,
+      part: part.ref, link: l, note, shown, ...c,
+    });
+  }
+
+  // ---- D8: one undo of D1 takes every link away again
   {
     await ev(A, () => window.sharedcopper.collab.session.undo());
-    const u = await converged("D7");
+    const u = await converged("D8");
     const left = await links(B);
-    step({ name: "D7 one undo of the suggestions: no links, the board as it started", ok: left.length === 0 && u.hash === start.hash, left: left.length, ...u });
+    step({ name: "D8 one undo of the suggestions: no links, the board as it started", ok: left.length === 0 && u.hash === start.hash, left: left.length, ...u });
   }
 } catch (e) {
   step({ name: "exception", ok: false, error: String(e?.stack ?? e) });

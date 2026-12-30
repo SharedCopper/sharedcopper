@@ -148,7 +148,7 @@ export function suggestDecoupling(caps: DecouplingCap[], pages: SchPage[]): { su
       clear = (!runnerUp || runnerUp.d >= CLEAR_RATIO * best.d) && (onPage.length === 1 || best.d <= NEAR_MM);
       detail =
         onPage.length === 1
-          ? `the only part on ${cap.supplyNet} on its sheet`
+          ? "the only part with that net on its sheet"
           : `${mm(best.d)} from ${best.c.ref}${runnerUp ? `, ${mm(runnerUp.d)} from ${runnerUp.c.ref}` : ""}` +
             (best.d > NEAR_MM ? " (drawn away from every part)" : "");
     }

@@ -187,7 +187,8 @@ void resolveOnSchematic( SHAREDCOPPER::SCH_DECOUPLING_LINK& aLink, const SHAREDC
 
             if( !capNets.count( netOf( named->first, named->second->path ) ) )
             {
-                aLink.problem = "Pin " + utf8( aClaim.pad ) + " is on " + utf8( aLink.net )
+                if( !aClaim.near )
+                    aLink.problem = "Pin " + utf8( aClaim.pad ) + " is on " + utf8( aLink.net )
                                 + ", which the capacitor is not on";
             }
         }
@@ -200,8 +201,8 @@ void resolveOnSchematic( SHAREDCOPPER::SCH_DECOUPLING_LINK& aLink, const SHAREDC
         return;
     }
 
-    // The part's pins on a net the capacitor is on that is not a ground
-    std::vector<std::pair<SCH_PIN*, const PLACED*>> choices;
+    // The part's pins on a net the capacitor is on that is not a ground ("Near": a ground if they share nothing else)
+    std::vector<std::pair<SCH_PIN*, const PLACED*>> choices, grounds;
 
     for( const PLACED& unit : units )
     {
@@ -209,9 +210,19 @@ void resolveOnSchematic( SHAREDCOPPER::SCH_DECOUPLING_LINK& aLink, const SHAREDC
         {
             wxString net = netOf( pin, unit.path );
 
-            if( capNets.count( net ) && !SHAREDCOPPER::IsGroundNetName( UnescapeString( net ) ) )
-                choices.emplace_back( pin, &unit );
+            if( capNets.count( net ) )
+                ( SHAREDCOPPER::IsGroundNetName( UnescapeString( net ) ) ? grounds : choices ).emplace_back( pin, &unit );
         }
+    }
+
+    if( aClaim.near )
+    {
+        if( choices.empty() )
+            choices = std::move( grounds );
+
+        // (Two parts that share no net may well go together: the line ends at the part)
+        if( choices.empty() )
+            return;
     }
 
     if( choices.empty() )
@@ -295,17 +306,21 @@ std::vector<SHAREDCOPPER::SCH_DECOUPLING_LINK> SHAREDCOPPER::SchDecouplingLinks(
     std::map<wxString, std::vector<PLACED>> byRef = symbolsByRef( *sch );
 
     // The symbols' own claims (the first unit with the field)
-    std::map<wxString, wxString> symbolClaims;
+    std::map<wxString, DECOUPLING_CLAIM> symbolClaims;
 
     for( const auto& [ref, units] : byRef )
     {
         for( const PLACED& unit : units )
         {
-            const SCH_FIELD* field = unit.symbol->GetField( wxString::FromUTF8( DECOUPLES_FIELD ) );
-
-            if( field && ParseDecouplingClaim( field->GetText() ) )
+            auto text = [&]( const char* aName )
             {
-                symbolClaims[ref] = field->GetText();
+                const SCH_FIELD* field = unit.symbol->GetField( wxString::FromUTF8( aName ) );
+                return field ? field->GetText() : wxString();
+            };
+
+            if( std::optional<DECOUPLING_CLAIM> claim = ClaimOfFields( text( DECOUPLES_FIELD ), text( NEAR_FIELD ) ) )
+            {
+                symbolClaims[ref] = *claim;
                 break;
             }
         }
@@ -325,7 +340,7 @@ std::vector<SHAREDCOPPER::SCH_DECOUPLING_LINK> SHAREDCOPPER::SchDecouplingLinks(
 
     std::set<wxString> caps;
 
-    for( const auto& [ref, text] : symbolClaims )
+    for( const auto& [ref, claim] : symbolClaims )
         caps.insert( ref );
 
     for( const auto& [ref, l] : boardLinks )
@@ -348,13 +363,7 @@ std::vector<SHAREDCOPPER::SCH_DECOUPLING_LINK> SHAREDCOPPER::SchDecouplingLinks(
 
         auto                    boardIt = boardLinks.find( capRef );
         const bool              fromSymbol = symbolClaims.count( capRef ) > 0;
-        wxString                text = fromSymbol ? symbolClaims[capRef] : boardIt->second.claim;
-        std::optional<DECOUPLING_CLAIM> claim = ParseDecouplingClaim( text );
-
-        if( !claim )
-            continue;
-
-        link.claim = claim->pad.IsEmpty() ? claim->part : claim->part + wxS( ":" ) + claim->pad;
+        link.claim = fromSymbol ? symbolClaims[capRef] : boardIt->second.claim;
         link.source = fromSymbol ? "symbol" : "footprint";
 
         // The board's end when it has one the schematic's part has too (the board matches small
@@ -380,7 +389,7 @@ std::vector<SHAREDCOPPER::SCH_DECOUPLING_LINK> SHAREDCOPPER::SchDecouplingLinks(
         }
 
         if( !done )
-            resolveOnSchematic( link, *claim, byRef, cap );
+            resolveOnSchematic( link, link.claim, byRef, cap );
 
         links.push_back( std::move( link ) );
     }
@@ -404,7 +413,8 @@ std::string SHAREDCOPPER::SchListDecouplingLinks( int aSch )
         j["capRef"] = utf8( link.capRef );
         j["cap"] = utf8( link.cap->m_Uuid.AsString() );
         j["capSheet"] = utf8( link.capSheet.Path().AsString() );
-        j["claim"] = utf8( link.claim );
+        j["kind"] = link.claim.Kind();
+        j["claim"] = utf8( link.claim.Text() );
         j["source"] = link.source;
         j["partRef"] = link.partRef.IsEmpty() ? json() : json( utf8( link.partRef ) );
         j["part"] = link.part ? json( utf8( link.part->m_Uuid.AsString() ) ) : json();
@@ -469,7 +479,9 @@ void SHAREDCOPPER::SCH_DECOUPLING_VIEW_ITEM::ViewDraw( int aLayer, KIGFX::VIEW* 
             continue;
 
         const bool selected = link.cap->IsSelected() || ( link.part && link.part->IsSelected() );
-        KIGFX::COLOR4D color = link.problem.empty() ? DECOUPLING_COLOR : DECOUPLING_PROBLEM_COLOR;
+        KIGFX::COLOR4D color = !link.problem.empty() ? DECOUPLING_PROBLEM_COLOR
+                               : link.claim.near     ? NEAR_COLOR
+                                                     : DECOUPLING_COLOR;
 
         if( !darkBackground )
             color = color.Darkened( 0.25 );

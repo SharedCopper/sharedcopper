@@ -8,7 +8,7 @@
 import type { CoreClient } from "../client";
 import type { DecouplingLink, FootprintDetails, ItemInfo } from "../protocol";
 import { tooltipsOf } from "../tooltip";
-import { DECOUPLES_FIELD } from "./decoupling-dialog";
+import { DECOUPLES_FIELD, NEAR_FIELD } from "./placement-links-dialog";
 import { onRotationAngle, rotationAngle } from "./rotation";
 import type { CollabSession } from "./session";
 import type { SelectMoveTool } from "./tools";
@@ -59,8 +59,11 @@ export class PropertiesInspector {
   private readonly decouplesRow = $("prop-decouples-row");
   private readonly decouplesInput = $<HTMLInputElement>("prop-decouples");
   private readonly decouplesLinkEl = $("prop-decouples-link");
-  /** The footprint's "Decouples" field as last read (the input's value to compare against). */
+  private readonly nearRow = $("prop-near-row");
+  private readonly nearInput = $<HTMLInputElement>("prop-near");
+  /** The footprint's "Decouples" and "Near" fields as last read (the inputs' values to compare against). */
   private decouples = "";
+  private near = "";
   private readonly fpXInput = $<HTMLInputElement>("prop-x");
   private readonly fpYInput = $<HTMLInputElement>("prop-y");
   private readonly fpAngleInput = $<HTMLInputElement>("prop-angle");
@@ -214,10 +217,14 @@ export class PropertiesInspector {
 
   private renderFootprintDetails(details: FootprintDetails | null) {
     this.fpDetailsEl.replaceChildren();
-    this.decouples = details?.fields.find((f) => f.name === DECOUPLES_FIELD)?.text ?? "";
+    const field = (name: string) => details?.fields.find((f) => f.name === name)?.text ?? "";
+    this.decouples = field(DECOUPLES_FIELD);
+    this.near = field(NEAR_FIELD);
     if (document.activeElement !== this.decouplesInput) this.decouplesInput.value = this.decouples;
-    // Bypass capacitors: two pads (or the field already set, on anything)
+    if (document.activeElement !== this.nearInput) this.nearInput.value = this.near;
+    // Bypass capacitors: two pads (or the field already set, on anything). What decouples a part goes near it anyway
     this.decouplesRow.hidden = !details || (details.pads.length !== 2 && !this.decouples);
+    this.nearRow.hidden = !details || (!!this.decouples && !this.near);
     void this.renderDecouplingLink(details?.kiid ?? null);
     if (!details) return;
 
@@ -267,7 +274,27 @@ export class PropertiesInspector {
     }
   }
 
-  /** Where the footprint's Decouples field points on the board, or why it can't. */
+  /** The input of a field that links the footprint to another one, as last read in @a was. */
+  private linkField(input: HTMLInputElement, name: string, was: "decouples" | "near") {
+    input.addEventListener("change", () => {
+      const fp = this.current;
+      const text = input.value.trim();
+      if (!fp || fp.class !== "FOOTPRINT" || text === this[was]) return;
+      const changes = [{ kiid: fp.kiid, fields: { [name]: text || null } }];
+      void this.deps.session
+        .edit(() => this.deps.client.request("sharedcopper.edit.v1.SetFields", { changes }))
+        .then((r) => {
+          if (!r.ok) this.deps.status(`${name}: ${r.error}`);
+          this[was] = text;
+          void this.renderDecouplingLink(fp.kiid);
+        });
+    });
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") input.blur();
+    });
+  }
+
+  /** Where the footprint's Decouples or Near field points on the board, or why it can't. */
   private async renderDecouplingLink(kiid: string | null) {
     const reqId = this.fpReqSeq;
     const link: DecouplingLink | undefined = kiid
@@ -278,10 +305,8 @@ export class PropertiesInspector {
     el.hidden = !link;
     el.classList.toggle("problem", !!link?.problem);
     if (!link) return;
-    const how = { field: "from the field", matched: "matched 1:1", nearest: "nearest supply pin", part: "" }[link.pin];
-    el.textContent = link.problem
-      ? link.problem
-      : `→ ${link.partRef} pin ${link.pad} on ${link.net} (${how})`;
+    const how = { field: "pin from field", matched: "paired with this pin", nearest: link.kind === "near" ? "nearest pin on a shared net" : "nearest supply pin", part: "" }[link.pin];
+    el.textContent = link.problem ?? (link.pad ? `→ ${link.partRef} pin ${link.pad} on ${link.net} (${how})` : `→ ${link.partRef}`);
   }
 
   private renderTrackOrVia(info: ItemInfo) {
@@ -446,22 +471,8 @@ export class PropertiesInspector {
     // Footprint
     commitString(this.refInput, "Reference", () => this.current?.reference);
     commitString(this.valInput, "Value", () => this.current?.value);
-    this.decouplesInput.addEventListener("change", () => {
-      const fp = this.current;
-      const text = this.decouplesInput.value.trim();
-      if (!fp || fp.class !== "FOOTPRINT" || text === this.decouples) return;
-      const changes = [{ kiid: fp.kiid, fields: { [DECOUPLES_FIELD]: text || null } }];
-      void this.deps.session
-        .edit(() => this.deps.client.request("sharedcopper.edit.v1.SetFields", { changes }))
-        .then((r) => {
-          if (!r.ok) this.deps.status(`Decouples: ${r.error}`);
-          this.decouples = text;
-          void this.renderDecouplingLink(fp.kiid);
-        });
-    });
-    this.decouplesInput.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") this.decouplesInput.blur();
-    });
+    this.linkField(this.decouplesInput, DECOUPLES_FIELD, "decouples");
+    this.linkField(this.nearInput, NEAR_FIELD, "near");
     commitMm(this.fpXInput, "Position X");
     commitMm(this.fpYInput, "Position Y");
     this.fpAngleInput.addEventListener("change", () => {

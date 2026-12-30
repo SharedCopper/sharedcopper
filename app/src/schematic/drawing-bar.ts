@@ -156,7 +156,7 @@ export class EditBar {
       ["updateSch", "Update Schematic from PCB", ""],
       ["assignFootprints", "Assign Footprints", ""],
       ["fieldsTable", "Symbol Fields Table", ""],
-      ["decoupling", "Decoupling Links", ""],
+      ["decoupling", "Placement Links", ""],
       ["changeSymbols", "Update Symbols from Library", ""],
       ["variants", "Design Variants", ""],
       ["setup", "Schematic Setup", ""],

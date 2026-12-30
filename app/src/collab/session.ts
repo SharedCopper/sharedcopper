@@ -1060,8 +1060,9 @@ export class CollabSession {
     }
     // With other changes since, the fills in the group were made for the board as it was then. (Undoing a fill, or a zone's
     // own change, is only that)
-    const as = this.madeAt.get(ops) !== this.others;
-    this.commitLocal(as ? await this.refill(r.ops, r.ops.every((o) => o.type === "ZONE") && r.ops.map((o) => o.kiid)) : r.ops, origin);
+    const others = this.madeAt.get(ops) !== this.others;
+    const own = r.ops.every((o) => o.type === "ZONE") ? r.ops.map((o) => o.kiid) : undefined;
+    this.commitLocal(others ? await this.refill(r.ops, own) : r.ops, origin);
     return true;
   }
 
@@ -1281,7 +1282,7 @@ export class CollabSession {
    * as one group of this client's with @a source, so everyone gets it and one undo takes it back.
    * "stale" when the document moved on since @a at, or edits of this client are still on their way:
    * plan again. `gid`: the group sent (its seq arrives with the echo). @a opts.refill: fill the zones
-   * the ops leave stale into the group (autoroute, a merge; restores bring their own fills).
+   * the ops leave stale into the group (autoroute, a merge, a revert; restores bring their own fills).
    */
   applyHistory(
     source: OpSource,

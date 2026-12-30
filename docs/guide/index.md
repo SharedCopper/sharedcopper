@@ -65,7 +65,7 @@ Follow these steps to bring a KiCad design into SharedCopper, edit it with a tea
   from other EDA tools, downloading KiCad 10.0 or nightly files, importing edits with **Update Files…**, and deleting
   to the trash.
 - [Board editor](board-editor.md): rendering, navigation, selection, routing, zones, footprints, placement tools,
-  drawing and edit handles, properties, **Board Setup**, decoupling links, automatic and manual DRC, **Autoroute**, **Fabrication
+  drawing and edit handles, properties, **Board Setup**, placement links, automatic and manual DRC, **Autoroute**, **Fabrication
   Outputs**, the **MCAD** panel, per-user view state, and collaborator presence.
 - [Schematic editor](schematic-editor.md): navigating sheets, collaborative editing, symbols, annotation, automatic and
   manual ERC,
@@ -75,7 +75,7 @@ Follow these steps to bring a KiCad design into SharedCopper, edit it with a tea
   and **Manage Footprint Libraries…**, and sharing a project that uses your own.
 - [Drawing sheet editor](drawing-sheets.md): the border and title block around your boards and schematics.
 - [Schematic and board sync](sync.md): cross-probing, **Update PCB from Schematic** (`F8`), **Update Schematic from
-  PCB**, **Assign Footprints**, and decoupling links across both editors.
+  PCB**, **Assign Footprints**, and placement links across both editors.
 - [Gerber viewer](gerber-viewer.md): looking at Gerber and drill files from any design tool, measuring, comparing two
   versions, and checking a board's files before you order it.
 - [History](history.md): browsing versions read-only, naming versions, what happened to one item, full and partial

@@ -97,7 +97,7 @@ const std::vector<std::pair<GAL_LAYER_ID, const char*>> OBJECT_LAYERS = {
     { LAYER_FP_REFERENCES, "Reference designators" },
     { LAYER_FP_TEXT, "Footprint text" },
     { LAYER_RATSNEST, "Ratsnest" },
-    { static_cast<GAL_LAYER_ID>( SHAREDCOPPER::DECOUPLING_LAYER ), "Decoupling links" },
+    { static_cast<GAL_LAYER_ID>( SHAREDCOPPER::DECOUPLING_LAYER ), "Placement links" },
     { LAYER_DRAWINGSHEET, "Drawing sheet" },
 };
 

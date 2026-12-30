@@ -16,7 +16,8 @@
 #include <string>
 
 
-std::optional<SHAREDCOPPER::DECOUPLING_CLAIM> SHAREDCOPPER::ParseDecouplingClaim( const wxString& aText )
+std::optional<SHAREDCOPPER::DECOUPLING_CLAIM> SHAREDCOPPER::ParseDecouplingClaim( const wxString& aText,
+                                                                                          bool            aNear )
 {
     wxString text = aText;
     text.Trim( true ).Trim( false );
@@ -25,6 +26,7 @@ std::optional<SHAREDCOPPER::DECOUPLING_CLAIM> SHAREDCOPPER::ParseDecouplingClaim
         return std::nullopt;
 
     DECOUPLING_CLAIM claim;
+    claim.near = aNear;
     claim.part = text.BeforeFirst( ':' ).Trim( true ).Trim( false );
 
     if( text.Contains( wxS( ":" ) ) )
@@ -34,6 +36,16 @@ std::optional<SHAREDCOPPER::DECOUPLING_CLAIM> SHAREDCOPPER::ParseDecouplingClaim
         return std::nullopt;
 
     return claim;
+}
+
+
+std::optional<SHAREDCOPPER::DECOUPLING_CLAIM> SHAREDCOPPER::ClaimOfFields( const wxString& aDecouples,
+                                                                           const wxString& aNear )
+{
+    if( std::optional<DECOUPLING_CLAIM> claim = ParseDecouplingClaim( aDecouples ) )
+        return claim;
+
+    return ParseDecouplingClaim( aNear, true );
 }
 
 

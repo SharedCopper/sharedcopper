@@ -728,8 +728,8 @@ try {
           await ev(A, (k) => window.sharedcopper.collab.select([k]), e.aItem);
           await waitIn(A, (k) => window.sharedcopper.collab.tool.selection.includes(k), e.aItem, 5000).catch(() => {});
           await A.page.keyboard.press("Shift+F");
-          await waitIn(A, () => window.sharedcopper.collab.route.routing ||
-            (document.getElementById("tool-select").getAttribute("aria-pressed") === "true" && window.sharedcopper.collab.session.undoStack.length > 0), null, 8000).catch(() => {});
+          await waitIn(A, (d) => window.sharedcopper.collab.route.routing ||
+            (document.getElementById("tool-select").getAttribute("aria-pressed") === "true" && window.sharedcopper.collab.session.undoStack.length > d), d0, 8000).catch(() => {});
           await A.page.waitForTimeout(200);
           const leftToUser = await routing(A);
           if (leftToUser) {

@@ -57,8 +57,8 @@ in the app), or press `?` in either editor for keyboard shortcuts.
   text variables in sync with Schematic Setup.
 - **Change Footprints**: Runs KiCad's own exchange code in the core via a Change Footprint dialog on the page, a
   request API, and a Node CLI (`scripts/exchange/`) that applies a list of changes to a live board as a collaborator.
-- **Decoupling links** ([plan](plans/decoupling-links.md)): Draw which part (and pin) each bypass capacitor belongs to,
-  from a "Decouples" field that a suggester fills in from the project's schematics.
+- **Placement links** ([plan](plans/b10-placement-links.md)): Show which pin a part belongs next to: a bypass capacitor at
+  its supply pin, a crystal at the oscillator, or a feedback divider at the regulator. Suggestions come from the schematic.
 - **Autoroute** ([usage](docs/deploy.md#autoroute)): Runs SharedCopper Router (when configured) or Freerouting on
   the server through KiCad's Specctra export and session import. Everyone sees the progress, routes land as one
   undoable change, and a Node CLI routes a board file without a browser.
@@ -120,8 +120,8 @@ in the app), or press `?` in either editor for keyboard shortcuts.
 - **Library tables** (M12): Manage Symbol Libraries and Manage Footprint Libraries work like KiCad's, for the project's
   tables and for your own, which apply to every project you open. Upload a library to a project and everyone in it has
   it right away, in the project's download and Git repository too.
-- **Decoupling links on the schematic** (M10): Decoupling links appear on the schematic too; link a capacitor by
-  clicking it, then the pin it decouples.
+- **Placement links on the schematic** (M10): Placement links appear on the schematic too; link a part by
+  clicking it, then the pin it belongs next to.
 
 ### History
 

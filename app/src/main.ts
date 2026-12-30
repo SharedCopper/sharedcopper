@@ -1089,6 +1089,17 @@ async function showProject(info: ProjectInfo, user: string, board: BoardSide | n
   if (board) boardSetup?.setSchematic(project.session);
   // (and the schematic follows the pins an autoroute swaps)
   if (board) board.session.schematic = project.session;
+  // (and what belongs next to what is read from it)
+  if (board) board.placementLinks.schematic = () => schematicFiles(info.id, session);
+}
+
+/** A project's sheets as KiCad writes them. */
+async function schematicFiles(id: string, session: CollabSession) {
+  await session.settled();
+  const r = await fetch(`/api/projects/${id}/schematic/history/${session.serverSeq}/document`);
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  const files = (await r.json()) as Record<string, string>;
+  return Object.entries(files).flatMap(([name, text]) => (name.endsWith(".kicad_sch") ? [{ name, text }] : []));
 }
 
 const collabPage: CollabPage = {
@@ -1260,6 +1271,7 @@ async function startBoard(projectInfo: ProjectInfo | null) {
     footprintKiid: async (ref) => (await api.footprintInfo(ref))?.kiid ?? null,
     nets: async () => new Map((await client.request("sharedcopper.board.v1.Nets", {})).nets.map((n) => [n.name, n.code])),
     session: api.session,
+    placementLinks: api.placementLinks,
     listen(onSelection, onHighlight) {
       boardSelectionListeners.push(onSelection);
       viewHooks.onHighlight = onHighlight;

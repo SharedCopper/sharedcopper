@@ -155,7 +155,7 @@ try {
     step(
       "R4 undo takes back the fill too, and the zones follow where others edited since",
       { ...exact, "it's back": now[1] === before[1] - 1e6, "and filled": vs2.length === 2 && vs2[0].follows === true, "the same everywhere": await same(both), "nothing left to fill": (await unfilled(alice)) === 0 },
-      { was, before, now, vs, vs2 },
+      { was, before, now, vs, vs2, log: await ev(alice, () => window.sharedcopper.collab.session.log.slice(-9)) },
     );
     await ev(bob, () => window.sharedcopper.collab.session.undo());
     await filled(both, two.from + 3).catch(() => {});

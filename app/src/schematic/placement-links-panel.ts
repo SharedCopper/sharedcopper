@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Decoupling links on the schematic (plans/parity.md M10 h, plans/decoupling-links.md) as a panel in
-// the project page's dock: the board's dashed capacitor -> IC pin links drawn over the schematic too
-// (core-harness/src/sch_decoupling.h; a switch shows or hides them), every link listed (a link whose
-// ends are on different sheets is not drawn: its row goes to the capacitor), and a pick tool that sets
-// one from the schematic: click the capacitor, then the pin (or the part) it decouples. That sets the
-// capacitor symbol's "Decouples" field ("U1:7"): one schematic edit everyone gets and can undo. The
-// board takes it with Update PCB ("Update footprint fields from symbols"), KiCad's own direction.
+// Placement links on the schematic (plans/b10-placement-links.md, plans/decoupling-links.md) as a panel in the project
+// page's dock: the board's dashed links drawn over the schematic too (core-harness/src/sch_decoupling.h; a switch shows
+// or hides them), every link listed (a link whose ends are on different sheets is not drawn: its row goes to the part
+// that has it), and a pick tool that sets one from the schematic: click the part, then the pin (or the part) it belongs
+// to. That sets the symbol's "Decouples" (a bypass capacitor) or "Near" field ("U1:7"): one schematic edit everyone gets
+// and can undo. The board takes it with Update PCB ("Update footprint fields from symbols"), KiCad's own direction.
 
 import type { CoreClient } from "../client";
 import { Switch } from "../collab/controls";
+import { DECOUPLES_FIELD, NEAR_FIELD } from "../collab/placement-links-dialog";
 import type { CollabSession } from "../collab/session";
 import { iconSvg } from "../icons";
 import type { SchDecouplingLink, SchHit } from "../protocol";
@@ -20,19 +20,22 @@ import { tapText } from "../fingers";
 
 type Point = { x: number; y: number };
 
-/** The field the links live in (core-harness/src/decoupling_common.h DECOUPLES_FIELD). */
-const DECOUPLES_FIELD = "Decouples";
+/** The fields the links live in. */
+const FIELDS = { decouples: DECOUPLES_FIELD, near: NEAR_FIELD };
+type Kind = keyof typeof FIELDS;
+/** What a link from @a ref to @a target is: a capacitor decouples a part, but loads a crystal. */
+const kindOf = (ref: string, target: string): Kind => (/^C\d/i.test(ref) && !/^(Y|X|XTAL)\d/i.test(target) ? "decouples" : "near");
 
 const SHOW_KEY = "sharedcopper.schDecoupling.show";
 
 const HOW: Record<SchDecouplingLink["how"], string> = {
   field: "pin from field",
-  matched: "matched on the board",
-  nearest: "nearest supply pin",
+  matched: "paired on the board",
+  nearest: "nearest pin",
   part: "",
 };
 
-export interface DecouplingPanelHost {
+export interface PlacementLinksPanelHost {
   core: CoreClient;
   schematic: CollabSession;
   /** The board's session (its edits change the links too), if the project has a board. */
@@ -40,15 +43,15 @@ export interface DecouplingPanelHost {
   tools: SchematicTools;
   /** What is at a canvas point (CSS pixels). */
   hitTest(css: Point): Promise<SchHit | null>;
-  /** Show a link: the capacitor's sheet, both ends in view. */
+  /** Show a link: the sheet of the part that has it, both ends in view. */
   goTo(link: SchDecouplingLink): Promise<void>;
   onMessage(text: string): void;
 }
 
-export class DecouplingPanel {
+export class PlacementLinksPanel {
   links: SchDecouplingLink[] = [];
-  /** The pick tool's state: waiting for the capacitor, then for the pin (or null: not picking). */
-  picking: { cap: { ref: string; uuid: string } | null } | null = null;
+  /** The pick tool's state: waiting for the part, then for the pin (or null: not picking). */
+  picking: { part: { ref: string; uuid: string } | null } | null = null;
   private readonly list: HTMLDivElement;
   private readonly status: HTMLDivElement;
   private readonly pickButton: HTMLButtonElement;
@@ -56,7 +59,7 @@ export class DecouplingPanel {
   private readonly show: Switch;
 
   constructor(
-    private readonly host: DecouplingPanelHost,
+    private readonly host: PlacementLinksPanelHost,
     private readonly el: HTMLElement,
   ) {
     el.setAttribute("aria-labelledby", "sch-decoupling-title");
@@ -64,14 +67,14 @@ export class DecouplingPanel {
     head.className = "panel-head";
     const title = document.createElement("h3");
     title.id = "sch-decoupling-title";
-    title.textContent = "Decoupling Links";
+    title.textContent = "Placement Links";
     const close = document.createElement("button");
     close.type = "button";
     close.className = "icon-btn";
-    close.setAttribute("aria-label", "Close Decoupling Links");
+    close.setAttribute("aria-label", "Close Placement Links");
     close.innerHTML = iconSvg("close");
     close.addEventListener("click", () => this.hide());
-    head.append(title, helpLink("decoupling", "Decoupling Links"), close);
+    head.append(title, helpLink("decoupling", "Placement Links"), close);
 
     let shown = true;
     try {
@@ -92,7 +95,7 @@ export class DecouplingPanel {
     this.pickButton = document.createElement("button");
     this.pickButton.type = "button";
     this.pickButton.className = "primary-btn";
-    this.pickButton.textContent = "Link Capacitor";
+    this.pickButton.textContent = "Link Part";
     this.pickButton.addEventListener("click", () => this.startPick());
     actions.append(this.cancelButton, this.pickButton);
 
@@ -157,21 +160,21 @@ export class DecouplingPanel {
     return this.links;
   }
 
-  /** Set (or with "" clear) a capacitor symbol's claim: one schematic edit. */
-  async setClaim(capUuid: string, claim: string) {
+  /** Set (or with "" clear) a symbol's claim: one schematic edit. */
+  async setClaim(uuid: string, claim: string, kind: Kind) {
     const r = await this.host.schematic.edit(() =>
-      this.host.core.request("sharedcopper.schedit.v1.SetField", { kiid: capUuid, field: { name: DECOUPLES_FIELD, text: claim } }),
+      this.host.core.request("sharedcopper.schedit.v1.SetField", { kiid: uuid, field: { name: FIELDS[kind], text: claim } }),
     );
-    if (!r.ok) this.host.onMessage(`Could not set ${DECOUPLES_FIELD}: ${r.error ?? "rejected"}`);
+    if (!r.ok) this.host.onMessage(`Could not set ${FIELDS[kind]}: ${r.error ?? "rejected"}`);
     await this.refresh();
     return r;
   }
 
-  // ---- The pick tool: the capacitor, then the pin (or the part)
+  // ---- The pick tool: the part, then the pin (or the part) it belongs to
 
   startPick() {
     if (this.picking) return;
-    this.picking = { cap: null };
+    this.picking = { part: null };
     const picker: SchematicPicker = {
       click: (_world, css) => void this.pickAt(css),
       cancel: () => this.cancelPick(),
@@ -193,42 +196,46 @@ export class DecouplingPanel {
     if (!step) return;
     const hit = await this.host.hitTest(css);
     const symbol = hit?.symbol && !hit.symbol.power ? hit.symbol : null;
-    if (!step.cap) {
+    if (!step.part) {
       if (!symbol) {
-        this.status.textContent = tapText("That's not a symbol. Click a capacitor.");
+        this.status.textContent = tapText("That's not a part. Click a part on the schematic.");
         return;
       }
-      step.cap = { ref: symbol.reference, uuid: symbol.uuid };
+      step.part = { ref: symbol.reference, uuid: symbol.uuid };
       this.renderPick();
       return;
     }
-    if (!symbol || symbol.reference === step.cap.ref) {
-      this.status.textContent = tapText(`Click a pin on the symbol ${step.cap.ref} decouples, or the symbol itself.`);
+    if (!symbol || symbol.reference === step.part.ref) {
+      this.status.textContent = tapText("Click another part, or one of its pins.");
       return;
     }
     const claim = hit?.pin ? `${symbol.reference}:${hit.pin.number}` : symbol.reference;
-    const cap = step.cap;
+    const { part } = step;
+    const kind = kindOf(part.ref, symbol.reference);
     this.cancelPick();
-    const r = await this.setClaim(cap.uuid, claim);
-    if (r.ok) this.host.onMessage(`${cap.ref} decouples ${claim.replace(":", " pin ")}.`);
+    // (A part has one link: what it decouples would come first)
+    const old = this.links.find((l) => l.capRef === part.ref && l.source === "symbol" && l.kind !== kind);
+    if (old && !(await this.setClaim(old.cap, "", old.kind)).ok) return;
+    const r = await this.setClaim(part.uuid, claim, kind);
+    if (r.ok) this.host.onMessage(`${part.ref} ${kind === "near" ? "goes near" : "decouples"} ${claim.replace(":", " pin ")}`);
   }
 
   private renderPick() {
     const p = this.picking;
     this.pickButton.hidden = !!p;
     this.cancelButton.hidden = !p;
-    this.el.dataset.picking = p ? (p.cap ? "pin" : "cap") : "";
+    this.el.dataset.picking = p ? (p.part ? "pin" : "part") : "";
     this.status.textContent = !p
       ? this.summary()
-      : !p.cap
-        ? tapText("Click a capacitor on the schematic (Esc cancels).")
-        : tapText(`Click the pin ${p.cap.ref} decouples, or the target symbol for its nearest supply pin (Esc cancels).`);
+      : !p.part
+        ? tapText("Click a part on the schematic (Esc cancels).")
+        : tapText(`Click the pin ${p.part.ref} belongs next to, or another part for its nearest pin (Esc cancels).`);
   }
 
   private summary() {
     const n = this.links.length;
     const problems = this.links.filter((l) => l.problem).length;
-    if (!n) return tapText("No decoupling links yet. Click Link Capacitor, or set a capacitor's Decouples field.");
+    if (!n) return tapText("No placement links yet. Click Link Part, or set a part's Near field (Decouples for a bypass capacitor).");
     return `${n} link${n === 1 ? "" : "s"}${problems ? `, ${problems} with a problem` : ""}.`;
   }
 
@@ -242,6 +249,7 @@ export class DecouplingPanel {
     const li = document.createElement("div");
     li.className = `erc-row decoupling-row${l.problem ? " erc-error" : ""}`;
     li.dataset.cap = l.capRef;
+    li.dataset.kind = l.kind;
     const go = document.createElement("button");
     go.type = "button";
     go.className = "erc-go";
@@ -255,7 +263,7 @@ export class DecouplingPanel {
     const where = document.createElement("span");
     where.className = "erc-where";
     const sheets = l.partSheet && l.partSheet !== l.capSheet ? "on different sheets · " : "";
-    where.textContent = `${sheets}${l.source === "symbol" ? "symbol field" : "footprint field (board)"}: ${l.claim}`;
+    where.textContent = `${sheets}${FIELDS[l.kind]} ${l.source === "symbol" ? "field" : "field on the board"}: ${l.claim}`;
     go.append(t, d, where);
     go.addEventListener("click", () => void this.host.goTo(l));
     li.append(go);
@@ -265,8 +273,8 @@ export class DecouplingPanel {
       const b = document.createElement("button");
       b.type = "button";
       b.textContent = "Remove";
-      b.setAttribute("aria-label", `Remove ${l.capRef}'s decoupling link`);
-      b.addEventListener("click", () => void this.setClaim(l.cap, ""));
+      b.setAttribute("aria-label", `Remove ${l.capRef}'s placement link`);
+      b.addEventListener("click", () => void this.setClaim(l.cap, "", l.kind));
       actions.append(b);
       li.append(actions);
     }

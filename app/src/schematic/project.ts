@@ -36,7 +36,8 @@ import { NetClassDialog } from "./net-class-dialog";
 import { PopupMenu } from "../collab/menu";
 import { saveBlob } from "../save-blob";
 import { PageSettingsDialog, type ProjectSheets } from "../page-settings";
-import { DecouplingPanel } from "./decoupling-panel";
+import type { PlacementLinksDialog } from "../collab/placement-links-dialog";
+import { PlacementLinksPanel } from "./placement-links-panel";
 import { ErcPanel } from "./erc-panel";
 import { DrawingBar, EditBar } from "./drawing-bar";
 import { SheetPinsPanel } from "./sheet-pins-panel";
@@ -94,6 +95,8 @@ export interface BoardSide {
   listen(onSelection: (items: ItemInfo[]) => void, onHighlight: (net: number) => void): void;
   /** The board's collaboration session (Update PCB from Schematic is one of its edits). */
   session: CollabSession;
+  /** What belongs next to what on the board: its suggestions come from the schematic. */
+  placementLinks: PlacementLinksDialog;
 }
 
 const encodePath = (p: string) => p.split("/").map(encodeURIComponent).join("/");
@@ -474,8 +477,8 @@ export async function openProject(opts: {
     { core: client, schematic: session, annotate: () => void annotatePanel.show(), onMessage: opts.status },
     panelHost("sch-cvpcb"),
   );
-  // The board's decoupling links on the schematic, and the pick tool that sets them
-  const decoupling = new DecouplingPanel(
+  // The board's placement links on the schematic, and the pick tool that sets them
+  const decoupling = new PlacementLinksPanel(
     {
       core: client,
       schematic: session,
@@ -484,7 +487,7 @@ export async function openProject(opts: {
       hitTest: (css) => pane.hitTest(css),
       goTo: async (l) => {
         if (pane.sheet(l.capSheet) && pane.current?.path !== l.capSheet) await pane.showSheet(l.capSheet);
-        // Both ends in view when they are on this sheet, else the capacitor
+        // Both ends in view when they are on this sheet, else the part that has the link
         const both = l.partSheet === l.capSheet;
         const [x0, y0] = l.from;
         const [x1, y1] = both ? l.to : l.from;
@@ -993,7 +996,7 @@ export async function openProject(opts: {
     footprints,
     /** eeschema's Symbol Fields Table and BOM export. */
     fieldsTable,
-    /** The decoupling links on the schematic and their pick tool. */
+    /** The placement links on the schematic and their pick tool. */
     decoupling,
     /** eeschema's Update Symbols from Library / Change Symbols, and the design variants. */
     changeSymbols,

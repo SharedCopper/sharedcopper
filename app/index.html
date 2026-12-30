@@ -255,7 +255,11 @@
               </div>
               <label id="prop-decouples-row" class="field" hidden>
                 <span>Decouples</span>
-                <input id="prop-decouples" type="text" spellcheck="false" autocomplete="off" placeholder="Part or part:pin, e.g. U1 or U1:7" />
+                <input id="prop-decouples" type="text" spellcheck="false" autocomplete="off" placeholder="Part or part:pin (e.g., U1 or U1:7)" />
+              </label>
+              <label id="prop-near-row" class="field" hidden>
+                <span>Near</span>
+                <input id="prop-near" type="text" spellcheck="false" autocomplete="off" placeholder="Part or part:pin (e.g., U1 or U1:7)" />
               </label>
               <div id="prop-decouples-link" class="decouples-link" hidden></div>
               <div class="prop-grid-2">
@@ -627,27 +631,29 @@
       <a class="status-source" href="/source" target="_blank" rel="noopener">Source (AGPL-3.0)</a>
     </footer>
 
-    <dialog id="decoupling-dialog" class="fp-chooser">
+    <dialog id="placement-links-dialog" class="fp-chooser">
       <form method="dialog">
         <div class="dialog-head">
-          <h3>Decoupling Links from Schematic</h3>
+          <h3>Placement Links</h3>
           <span id="dcp-count" class="fp-count"></span>
         </div>
         <p class="dcp-intro">
-          Choose the project's <span class="mono">.kicad_sch</span> files (every sheet). Each bypass capacitor is matched
-          to the part it is drawn with on the schematic: inside the same box, the only candidate on its sheet, or the
-          nearest on the sheet (distances below are on the schematic). Checked suggestions set each capacitor's
-          <span class="mono">Decouples</span> field, which draws its link on the board. The files stay in your browser.
+          A placement link is a dashed line on the board and the schematic, from a part to the pin it belongs next to. It is
+          kept in the part's <span class="mono">Near</span> field, or <span class="mono">Decouples</span> for a bypass
+          capacitor. Check the suggestions to apply.
         </p>
-        <label class="button dcp-pick">
-          <span>Choose Schematic Files…</span>
-          <input id="dcp-files" type="file" accept=".kicad_sch" multiple hidden />
-        </label>
+        <div id="dcp-pick" class="dcp-pick">
+          <label class="button">
+            <span>Choose Schematic Files…</span>
+            <input id="dcp-files" type="file" accept=".kicad_sch" multiple hidden />
+          </label>
+          <span>To get suggestions for bypass capacitors, choose every sheet's <span class="mono">.kicad_sch</span> file. The files stay in your browser.</span>
+        </div>
         <div id="dcp-list" class="dcp-list" role="group" aria-label="Suggested links"></div>
         <div class="fp-foot">
           <span id="dcp-summary" class="fp-license"></span>
           <button value="cancel" type="submit">Cancel</button>
-          <button id="dcp-apply" class="primary-btn" value="apply" type="submit" disabled>Set Fields</button>
+          <button id="dcp-apply" class="primary-btn" value="apply" type="submit" disabled>Apply Links</button>
         </div>
       </form>
     </dialog>

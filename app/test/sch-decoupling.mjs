@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// M10 h end to end: decoupling links on the schematic (core-harness/src/sch_decoupling.h) with the
+// Placement links on the schematic, end to end (core-harness/src/sch_decoupling.h) with the
 // document server (data dir) and headless Chromium pages (Alice, Bob) on one project (KiCad's
 // pic_programmer demo, board and schematic).
-//   L1  the edit actions open Decoupling Links: the overlay switch on, the links listed; nothing sent
+//   L1  the edit actions open Placement Links: the overlay switch on, the links listed; nothing sent
 //   L2  the pick tool: a click on a capacitor, then on a part, is one op group (the capacitor symbol's
 //       "Decouples" field); both pages list the link ending at the part's supply pin; it is drawn
 //   L3  the pick tool on a pin: the claim names the pin ("U1:7"); both pages list it
 //   L4  undo is one step everywhere; redo brings it back
 //   L5  a claim with no such part (set by Bob in the Properties panel's way) is listed with its problem
 //       on Alice's page; its row shows the capacitor's sheet and selects it
+//   L9  the pick tool on a part that is no capacitor sets its "Near" field; drawn in the other colour
 //   L6  Update PCB carries the symbols' fields to the footprints: the board's links have them
 //   L7  the switch hides the links on the canvas and shows them again; nothing sent
+//   L10 on the board, Arrange > Placement Links… reads the project's schematic by itself: no file
+//       picker, what the fields say shown as set, a suggestion ticked and added as one edit
 //   L8  phone width (390 px, touch): the panel fits; taps link a capacitor
 // Then the project downloaded for KiCad 10.0 is written to <out>/kicad10/ for
 // scripts/compare/sch-v10-check.sh.
@@ -129,12 +132,12 @@ async function converge(pages) {
 /** The schematic's links as a page's core lists them now. */
 const linksOf = (p) => ev(p, () => window.sharedcopper.project.decoupling.refresh());
 const linkOf = async (p, cap) => (await linksOf(p)).find((l) => l.capRef === cap) ?? null;
-/** The capacitor symbol's "Decouples" field in the server's sheets ("" for none). */
-const fieldOnServer = async (cap) => {
+/** The capacitor symbol's "Decouples" field (or another one) in the server's sheets ("" for none). */
+const fieldOnServer = async (cap, name = "Decouples") => {
   for (const text of Object.values((await schServer()).files)) {
     for (const chunk of text.split(/\(symbol\s*\(lib_id /).slice(1)) {
       if (chunk.includes(`(reference "${cap}")`) || chunk.includes(`"Reference" "${cap}"`)) {
-        const m = /\(property\s+"Decouples"\s+"([^"]*)"/.exec(chunk);
+        const m = new RegExp(`\\(property\\s+"${name}"\\s+"([^"]*)"`).exec(chunk);
         return m ? m[1] : "";
       }
     }
@@ -178,18 +181,18 @@ const pinPoint = (p, [x, y], number) =>
     },
     { x, y, number },
   );
-/** Pixels of the decoupling links' amber (laid over a light sheet) in the schematic's frame now. */
-const amber = (p) =>
-  ev(p, async () => {
+/** Pixels of the decoupling links' amber (laid over a light sheet), or the "Near" links' blue, in the schematic's frame now. */
+const amber = (p, near = false) =>
+  ev(p, async (near) => {
     const { rgba } = await window.sharedcopper.project.snapshot();
     const px = new Uint8Array(rgba);
     let n = 0;
     for (let i = 0; i < px.length; i += 4) {
       const [r, g, b] = [px[i], px[i + 1], px[i + 2]];
-      if (r > 150 && g > 90 && g < 180 && b < 100 && r - b > 100 && r - g > 35) n++;
+      if (near ? r < 125 && g > 110 && g < 185 && b > 165 && b - r > 70 : r > 150 && g > 90 && g < 180 && b < 100 && r - b > 100 && r - g > 35) n++;
     }
     return n;
-  });
+  }, near);
 const pick = async (p, at, tap = false) => {
   if (tap) await p.page.touchscreen.tap(at.x, at.y);
   else await p.page.mouse.click(at.x, at.y);
@@ -247,7 +250,7 @@ try {
     const sw = await ev(alice, () => document.querySelector("#sch-decoupling [role=switch]")?.getAttribute("aria-checked"));
     const rows = await ev(alice, () => document.querySelectorAll("#sch-decoupling .decoupling-row").length);
     step({
-      name: "L1 Decoupling Links opens from the edit actions: the overlay switch on, the links listed, nothing sent",
+      name: "L1 Placement Links opens from the edit actions: the overlay switch on, the links listed, nothing sent",
       ok: sw === "true" && Array.isArray(before) && rows === before.length && (await schServer()).seq === seq0,
       links: before.length,
       pairs: result.pairs,
@@ -259,7 +262,7 @@ try {
     const seq0 = (await schServer()).seq;
     await frame(alice, A.capSym.path, centre(A.capSym.bbox), centre(A.partSym.bbox));
     const off = await amber(alice);
-    await alice.page.locator("#sch-decoupling button", { hasText: "Link Capacitor" }).click();
+    await alice.page.locator("#sch-decoupling button", { hasText: "Link Part" }).click();
     const picking = await ev(alice, () => document.getElementById("sch-decoupling").dataset.picking);
     await pick(alice, await client(alice, centre(A.capSym.bbox)));
     const second = await ev(alice, () => document.getElementById("sch-decoupling").dataset.picking);
@@ -272,8 +275,8 @@ try {
     const on = await amber(alice);
     step({
       name: "L2 the pick tool (capacitor, then part) is one op group; both pages list the link to the part's supply pin; it is drawn",
-      ok: picking === "cap" && second === "pin" && c.converged && (await schServer()).seq === seq0 + 1 && (await fieldOnServer(A.cap)) === A.part &&
-        a?.partRef === A.part && a.source === "symbol" && typeof a.pin === "string" && !a.problem && a.part != null &&
+      ok: picking === "part" && second === "pin" && c.converged && (await schServer()).seq === seq0 + 1 && (await fieldOnServer(A.cap)) === A.part &&
+        a?.partRef === A.part && a.source === "symbol" && a.kind === "decouples" && typeof a.pin === "string" && !a.problem && a.part != null &&
         JSON.stringify(a) === JSON.stringify(b) && on > off + 30,
       link: a,
       pixels: { off, on },
@@ -292,7 +295,7 @@ try {
     const free = await linkOf(alice, B.cap);
     const seq1 = (await schServer()).seq;
     await frame(alice, B.capSym.path, centre(B.capSym.bbox), free?.to ?? centre(B.partSym.bbox));
-    await alice.page.locator("#sch-decoupling button", { hasText: "Link Capacitor" }).click();
+    await alice.page.locator("#sch-decoupling button", { hasText: "Link Part" }).click();
     await pick(alice, await client(alice, centre(B.capSym.bbox)));
     const at = free?.pin ? await pinPoint(alice, free.to, free.pin) : null;
     if (at) await pick(alice, at);
@@ -355,6 +358,49 @@ try {
     await converge([alice, bob]);
   }
 
+  // L9 the pick tool on a part that is no capacitor: its "Near" field, in the other colour
+  let N = null;
+  {
+    // a resistor on one sheet with a chip that shares a net of its own with it
+    const { parts } = await ev(alice, () => window.sharedcopper.client.request("sharedcopper.board.v1.PlacementParts", {}));
+    const chips = parts.filter((p) => /^U\d/.test(p.ref));
+    for (const r of parts.filter((p) => /^R\d/.test(p.ref))) {
+      const nets = new Set(r.pads.filter((p) => !p.ground).map((p) => p.net));
+      const chip = chips.find((u) => u.pads.some((p) => nets.has(p.net)));
+      if (!chip) continue;
+      const syms = await placed([r.ref, chip.ref]);
+      const sym = syms.find((s) => s.ref === r.ref);
+      const unit = syms.find((s) => s.ref === chip.ref && s.path === sym?.path);
+      if (sym && unit) {
+        N = { ref: r.ref, sym, part: chip.ref, partSym: unit };
+        break;
+      }
+    }
+    if (!N) throw new Error("no resistor and chip on one sheet");
+    const seq0 = (await schServer()).seq;
+    await frame(alice, N.sym.path, centre(N.sym.bbox), centre(N.partSym.bbox));
+    const off = await amber(alice, true);
+    await alice.page.locator("#sch-decoupling button", { hasText: "Link Part" }).click();
+    await pick(alice, await client(alice, centre(N.sym.bbox)));
+    await pick(alice, await client(alice, centre(N.partSym.bbox)));
+    await seqMoves(alice, seq0);
+    const c = await converge([alice, bob]);
+    const a = await linkOf(alice, N.ref);
+    const b = await linkOf(bob, N.ref);
+    await alice.page.waitForTimeout(300);
+    const on = await amber(alice, true);
+    await alice.page.screenshot({ path: join(out, `l9-near-${renderer}.png`) });
+    N.claim = await fieldOnServer(N.ref, "Near");
+    step({
+      name: "L9 the pick tool on a part that is no capacitor sets its Near field: one op group, both pages, in the other colour",
+      ok: c.converged && (await schServer()).seq === seq0 + 1 && N.claim.split(":")[0] === N.part && a?.kind === "near" && a.partRef === N.part &&
+        !a.problem && !!a.pin && JSON.stringify(a) === JSON.stringify(b) && on > off + 30,
+      link: a,
+      pixels: { off, on },
+      ...c,
+    });
+  }
+
   // L6 Update PCB carries the symbols' fields to the footprints: the board's links have them
   {
     await ev(alice, () => window.sharedcopper.project.updatePcb.show());
@@ -364,12 +410,14 @@ try {
     const board = await ev(bob, () => window.sharedcopper.collab.decouplingLinks());
     const a = board.find((l) => l.capRef === A.cap);
     const b = board.find((l) => l.capRef === B.cap);
+    const n = board.find((l) => l.capRef === N.ref);
     const sch = await linkOf(bob, B.cap);
     step({
-      name: "L6 Update PCB carries the symbols' Decouples fields to the footprints; the board's links have them",
-      ok: r.ok && r.ops > 0 && c.converged && a?.claim === A.part && a.partRef === A.part && b?.claim === sch?.claim && b?.pad === sch?.pin,
+      name: "L6 Update PCB carries the symbols' Decouples and Near fields to the footprints; the board's links have them",
+      ok: r.ok && r.ops > 0 && c.converged && a?.claim === A.part && a.partRef === A.part && b?.claim === sch?.claim && b?.pad === sch?.pin &&
+        n?.kind === "near" && n.claim === N.claim,
       update: r,
-      board: [a, b],
+      board: [a, b, n],
     });
   }
 
@@ -392,13 +440,48 @@ try {
     });
   }
 
+  // L10 on the board, the dialog reads the project's schematic by itself
+  {
+    await ev(bob, () => window.sharedcopper.project.setMode("board"));
+    await bob.page.click("#arrange-btn");
+    await bob.page.getByRole("menuitem", { name: "Placement Links…" }).click();
+    await bob.page.waitForSelector('#placement-links-dialog[open] .dcp-row[data-field="Decouples"]', { timeout: 30000 });
+    const rows = await ev(bob, () =>
+      [...document.querySelectorAll("#dcp-list .dcp-row")].map((r) => ({ what: r.querySelector(".dcp-what").textContent, on: r.querySelector("input").checked, set: r.classList.contains("dcp-same"), field: r.dataset.field })),
+    );
+    const picker = await bob.page.isVisible("#dcp-pick");
+    const box = bob.page.locator("#dcp-list .dcp-row.dcp-new input");
+    const news = await box.count();
+    // only the first new one
+    for (let i = 0; i < news; i++) await box.nth(i).setChecked(i === 0);
+    const label = await bob.page.textContent("#dcp-apply");
+    const before = await ev(bob, () => window.sharedcopper.collab.decouplingLinks());
+    await bob.page.screenshot({ path: join(out, `l10-dialog-${renderer}.png`) });
+    if (news) await bob.page.click("#dcp-apply");
+    else await bob.page.keyboard.press("Escape");
+    const c = await converge([alice, bob]);
+    let after = before;
+    for (let i = 0; news && i < 50 && after.length === before.length; i++) {
+      await bob.page.waitForTimeout(200);
+      after = await ev(bob, () => window.sharedcopper.collab.decouplingLinks());
+    }
+    step({
+      name: "L10 on the board, Placement Links… reads the project's schematic by itself; what is set shows so; one is added",
+      ok: !picker && rows.length > 0 && news > 0 && label === "Apply 1 Link" && after.length === before.length + 1 && c.converged,
+      rows,
+      label,
+      links: [before.length, after.length],
+    });
+    await ev(bob, () => window.sharedcopper.project.setMode("sch"));
+  }
+
   // L8 phone width: the panel fits; taps link a capacitor
   {
     const phone = await open("Phone", { width: 390, height: 844 }, true);
     await ev(phone, () => window.sharedcopper.project.setMode("sch"));
     await phone.page.locator('#sch-draw [data-action="decoupling"]').tap();
     await phone.page.waitForFunction(() => !document.getElementById("sch-decoupling").hidden, null, { timeout: 30000 });
-    await phone.page.locator("#sch-decoupling button", { hasText: "Link Capacitor" }).tap();
+    await phone.page.locator("#sch-decoupling button", { hasText: "Link Part" }).tap();
     const fit = await ev(phone, () => {
       const d = document.documentElement;
       const r = document.getElementById("sch-decoupling").getBoundingClientRect();
@@ -412,7 +495,7 @@ try {
     const c = await converge([alice, bob, phone]);
     const l = await linkOf(alice, D.cap);
     step({
-      name: "L8 phone width: Decoupling Links fits the screen; taps link a capacitor",
+      name: "L8 phone width: Placement Links fits the screen; taps link a capacitor",
       ok: c.converged && (await schServer()).seq === seq0 + 1 && l?.partRef === D.part && l.source === "symbol" &&
         fit.scroll <= fit.client && fit.left >= 0 && fit.right <= fit.client + 1,
       fit,

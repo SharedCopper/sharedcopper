@@ -516,14 +516,14 @@ deleted zone), the zones it touched are refilled in the same change, so collabor
 one undo takes back both. The **Refill zones after edits** switch in **Copper Zones** turns this off in your browser
 (KiCad's "Automatically refill zones" option); fills are then only explicit.
 
-On a board with large zones, a refill can take seconds. The server does those, so you can keep working: your edit
-shows for everyone at once, and the new fills follow a moment later. One undo still takes back both.
+On a board with large zones, refilling can take seconds. The server handles slow refills, so you can keep working: your
+edit shows for everyone at once, and the new fills follow a moment later. One undo still takes back both.
 
 Use the buttons in **Copper Zones** (or the right-click menu) to refill by hand:
 
 - **Fill all** (`B`): fills all zones, for everyone. If that would take more than about a second, the server does it.
 - **Unfill** (`Ctrl+B`): unfills all zones.
-- **Server fill**: runs zone filling on the server as a shared job and updates every connected browser.
+- **Server fill**: always fills all zones on the server, for everyone.
 
 To fill or unfill only some zones, select them, right-click, and choose **Zones** > **Fill Selected Zones** or
 **Unfill Selected Zones**.
@@ -1029,17 +1029,33 @@ A drawing sheet your project already uses in desktop KiCad works here too, in th
 replace that file with **Update Files…**, open pages show the new version right away. Edits in the drawing sheet editor
 show about 20 seconds after the last one.
 
-## Decoupling links
+## Placement links
 
-SharedCopper draws amber dashed lines from bypass capacitors to the supply pins they decouple (brightening when
-either end is selected and turning red if the target part, pin, or shared supply net is missing). Toggle them in the
-**Layers** panel under **Objects ▸ Decoupling links**.
+A placement link is a dashed line from a part to the pin it should sit next to, such as from a crystal to an oscillator
+pin. It comes from a field of the part that names the other part, or one of its pins (`U1` or `U1:7`):
 
-Each link comes from a two-pad footprint's **Decouples** field (`U1` or `U1:7`). You can type it directly in the
-**Inspector**, bring it over from the schematic with **Update PCB from Schematic** (see [Schematic and board
-sync](sync.md#decoupling-links-across-schematic-and-board)), or click **Arrange ▸ Decoupling Links from Schematic…**
-to pick local `.kicad_sch` files in your browser (not uploaded), review the suggested matches, and click **Set
-Fields**.
+- **Decouples** (amber): the part a bypass capacitor belongs to. The line ends at a pin on the capacitor's supply net.
+- **Near** (blue): what any other part goes next to. The line ends at the pin you name, or else at the nearest pin on a
+  net the two parts share. Parts that share no net can be linked too: the line then ends at the part.
+
+A line brightens when either end is selected, and turns red if the part or pin doesn't exist or a capacitor isn't on that
+pin's supply net. Show or hide the lines in the **Layers** panel under **Objects ▸ Placement links**.
+
+To let SharedCopper suggest links, click **Arrange ▸ Placement Links…**. Check the ones you want, then click **Apply
+Links**. That is one undo step. It suggests:
+
+- crystals and their load capacitors
+- the parts at a chip's feedback, compensation, bootstrap, timing, soft-start, current-setting, or reference pin
+- the inductor at a switching regulator
+- gate resistors, series termination resistors, and parts that protect a connector, such as TVS diodes and varistors
+- bypass capacitors, matched to the part they are drawn with on the schematic
+
+Suggestions other than bypass capacitors use the pin names that came with **Update PCB from Schematic**. Bypass capacitors
+need the schematic itself: in a project it is read automatically, and for a standalone board you choose its `.kicad_sch`
+files, which stay in your browser.
+
+You can also set either field in the **Inspector**, or set it on the schematic (see [Schematic and board
+sync](sync.md#placement-links-across-schematic-and-board)).
 
 ## Design Rule Check (DRC)
 

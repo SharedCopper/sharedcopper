@@ -5,7 +5,7 @@
  * board's dashed capacitor -> IC pin links (decoupling.h) drawn on the schematic's canvas too, as an
  * overlay the page toggles (SchViewerConfigure "decoupling").
  *
- * Claims: a capacitor symbol's own "Decouples" field ("U1" or "U1:7"), else its footprint's on the
+ * Claims: a symbol's own "Decouples" or "Near" field ("U1" or "U1:7"), else its footprint's on the
  * project's board. The end: the pin the claim names (on the unit of the part that holds it); without
  * one, the pin the board's link ends at (the board matches small capacitors to supply pins one to one,
  * decoupling.h), as a pin number; without a board (or a part the board does not have yet), the part's
@@ -40,7 +40,7 @@ struct SCH_DECOUPLING_LINK
     wxString       capRef;
     SCH_SYMBOL*    cap = nullptr;
     SCH_SHEET_PATH capSheet;
-    wxString       claim;
+    DECOUPLING_CLAIM claim;
     std::string    source;            ///< "symbol" | "footprint"
     wxString       partRef;
     SCH_SYMBOL*    part = nullptr;    ///< the unit holding the pin (else the part's first unit); null: none

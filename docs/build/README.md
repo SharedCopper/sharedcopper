@@ -354,9 +354,10 @@ bash scripts/design-blocks/smoke.sh    # core-level: made, drawn and placed on a
 bash scripts/design-blocks-test.sh cairo webgpu   # app/test/design-blocks.mjs, on the library editors' harness
 ```
 
-**Decoupling links** ([plan](../../plans/decoupling-links.md)): the "Decouples" field drawn as a line from each bypass
-capacitor to its part's pin (`core-harness/src/decoupling.h`), and the schematic suggester
-(`app/src/collab/schematic.ts`, `decoupling.ts`):
+**Placement links** ([plan](../../plans/b10-placement-links.md), [decoupling](../../plans/decoupling-links.md)): the
+"Decouples" field drawn as a line from each bypass capacitor to its part's pin, and the "Near" field from any other part
+(`core-harness/src/decoupling.h`), the schematic suggester (`app/src/collab/schematic.ts`, `decoupling.ts`), and the
+netlist one (`near.ts`):
 
 ```bash
 cd app && bun run test                 # schematic reader and suggester (unit, no core needed)
@@ -592,9 +593,9 @@ bash scripts/sch-symbols-test.sh cairo webgpu   # two browsers: the variants pan
                                        # phone width, KiCad 10.0.8 round trip
 ```
 
-**Decoupling links on the schematic** (M10 h; `core-harness/src/sch_decoupling.h`, no KiCad patch): draws the board's
-capacitor → pin links over the schematic (`SCH_DECOUPLING_VIEW_ITEM` on the viewer's overlay) from capacitor symbols'
-`Decouples` fields, falling back to the footprints'. A claim without a pin ends where the board's link ends
+**Placement links on the schematic** (M10 h, B10; `core-harness/src/sch_decoupling.h`, no KiCad patch): draws the board's
+links over the schematic (`SCH_DECOUPLING_VIEW_ITEM` on the viewer's overlay) from the symbols'
+`Decouples` and `Near` fields, falling back to the footprints'. A claim without a pin ends where the board's link ends
 (`ProjectDecouplingAttach()` hands the schematic the board's resolution through `REFERENCE_DECOUPLING_SOURCE`), or else
 at the part's nearest pin on the capacitor's supply net:
 

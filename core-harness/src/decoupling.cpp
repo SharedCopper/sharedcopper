@@ -276,6 +276,13 @@ void matchSmall( std::vector<PENDING*>& aCaps, const std::set<const PAD*>& aTake
 }
 
 
+wxString fieldText( const FOOTPRINT& aFootprint, const char* aName )
+{
+    const PCB_FIELD* field = aFootprint.GetField( wxString::FromUTF8( aName ) );
+    return field ? field->GetText() : wxString();
+}
+
+
 /// The fields a footprint always has, which only their own edits change.
 bool isMandatoryName( const wxString& aName )
 {
@@ -295,25 +302,15 @@ bool isMandatoryName( const wxString& aName )
 std::optional<SHAREDCOPPER::DECOUPLING_CLAIM>
 SHAREDCOPPER::FIELD_DECOUPLING_SOURCE::ClaimOf( const FOOTPRINT& aFootprint ) const
 {
-    const PCB_FIELD* field = aFootprint.GetField( wxString::FromUTF8( DECOUPLES_FIELD ) );
-
-    if( !field )
-        return std::nullopt;
-
-    return Parse( field->GetText() );
+    return ClaimOfFields( fieldText( aFootprint, DECOUPLES_FIELD ), fieldText( aFootprint, NEAR_FIELD ) );
 }
 
 
 std::optional<SHAREDCOPPER::DECOUPLING_CLAIM>
 SHAREDCOPPER::REFERENCE_DECOUPLING_SOURCE::ClaimOf( const FOOTPRINT& aFootprint ) const
 {
-    auto it = m_claims.find( aFootprint.GetReference() );
-
-    if( it != m_claims.end() )
-    {
-        if( std::optional<DECOUPLING_CLAIM> claim = ParseDecouplingClaim( it->second ) )
-            return claim;
-    }
+    if( auto it = m_claims.find( aFootprint.GetReference() ); it != m_claims.end() )
+        return it->second;
 
     return m_fallback ? m_fallback->ClaimOf( aFootprint ) : std::nullopt;
 }
@@ -321,8 +318,7 @@ SHAREDCOPPER::REFERENCE_DECOUPLING_SOURCE::ClaimOf( const FOOTPRINT& aFootprint 
 
 bool SHAREDCOPPER::REFERENCE_DECOUPLING_SOURCE::Claims( const wxString& aReference ) const
 {
-    auto it = m_claims.find( aReference );
-    return it != m_claims.end() && ParseDecouplingClaim( it->second ).has_value();
+    return m_claims.count( aReference ) > 0;
 }
 
 
@@ -347,7 +343,7 @@ std::vector<SHAREDCOPPER::DECOUPLING_LINK> SHAREDCOPPER::DecouplingLinks( const 
         p.link.cap = fp;
         p.link.from = padsCenter( *fp );
         p.link.to = p.link.from;
-        p.link.claim = claim->pad.IsEmpty() ? claim->part : claim->part + wxS( ":" ) + claim->pad;
+        p.link.claim = *claim;
 
         auto it = byRef.find( claim->part );
 
@@ -394,13 +390,31 @@ std::vector<SHAREDCOPPER::DECOUPLING_LINK> SHAREDCOPPER::DecouplingLinks( const 
             {
                 endAt( p, nearestPad( named, p.link.from ), DECOUPLING_PIN::FIELD );
 
-                if( !capNets.count( p.link.pad->GetNetCode() ) )
+                if( !claim->near && !capNets.count( p.link.pad->GetNetCode() ) )
                 {
                     p.link.problem = "Pin " + utf8( claim->pad ) + " is on "
                                      + utf8( UnescapeString( p.link.pad->GetNetname() ) )
                                      + ", which the capacitor is not on";
                 }
             }
+
+            pending.push_back( std::move( p ) );
+            continue;
+        }
+
+        if( claim->near )
+        {
+            // The nearest pad on a net both share (a ground only if they share nothing else), else the part
+            std::vector<const PAD*> shared, grounds;
+
+            for( const PAD* pad : part->Pads() )
+            {
+                if( capNets.count( pad->GetNetCode() ) )
+                    ( p.supply.count( pad->GetNetCode() ) ? shared : grounds ).push_back( pad );
+            }
+
+            if( const PAD* pad = nearestPad( shared.empty() ? grounds : shared, p.link.from ) )
+                endAt( p, pad, DECOUPLING_PIN::NEAREST );
 
             pending.push_back( std::move( p ) );
             continue;
@@ -430,7 +444,7 @@ std::vector<SHAREDCOPPER::DECOUPLING_LINK> SHAREDCOPPER::DecouplingLinks( const 
 
     for( PENDING& p : pending )
     {
-        if( p.link.pin == DECOUPLING_PIN::FIELD )
+        if( p.link.pin == DECOUPLING_PIN::FIELD && !p.link.claim.near )
             taken[p.link.part].insert( p.link.pad );
     }
 
@@ -498,7 +512,9 @@ void SHAREDCOPPER::DECOUPLING_VIEW_ITEM::ViewDraw( int aLayer, KIGFX::VIEW* aVie
     for( const DECOUPLING_LINK& link : links )
     {
         const bool selected = link.cap->IsSelected() || ( link.part && link.part->IsSelected() );
-        COLOR4D    color = link.problem.empty() ? DECOUPLING_COLOR : DECOUPLING_PROBLEM_COLOR;
+        COLOR4D    color = !link.problem.empty() ? DECOUPLING_PROBLEM_COLOR
+                           : link.claim.near     ? NEAR_COLOR
+                                                 : DECOUPLING_COLOR;
 
         if( !darkBackground )
             color = color.Darkened( 0.25 );
@@ -509,7 +525,7 @@ void SHAREDCOPPER::DECOUPLING_VIEW_ITEM::ViewDraw( int aLayer, KIGFX::VIEW* aVie
 
         if( !link.part )
         {
-            // Nothing to point at: a ring on the capacitor says its claim is wrong
+            // Nothing to point at: a ring on the part says its claim is wrong
             gal->DrawCircle( link.from, 3 * RING * px );
             continue;
         }
@@ -544,7 +560,8 @@ std::string SHAREDCOPPER::ListDecouplingLinks( int aBoard )
         json j;
         j["cap"] = kiidStr( link.cap->m_Uuid );
         j["capRef"] = utf8( link.cap->GetReference() );
-        j["claim"] = utf8( link.claim );
+        j["kind"] = link.claim.Kind();
+        j["claim"] = utf8( link.claim.Text() );
         j["part"] = link.part ? json( kiidStr( link.part->m_Uuid ) ) : json();
         j["partRef"] = link.part ? json( utf8( link.part->GetReference() ) ) : json();
         j["pad"] = link.pad ? json( utf8( link.pad->GetNumber() ) ) : json();
@@ -653,6 +670,47 @@ std::string SHAREDCOPPER::DecouplingCandidates( int aBoard )
     }
 
     return json( { { "caps", caps } } ).dump();
+}
+
+
+std::string SHAREDCOPPER::PlacementParts( int aBoard )
+{
+    BOARD* board = GetBoard( aBoard );
+
+    if( !board )
+        return errorJson( "bad board handle" ).dump();
+
+    json parts = json::array();
+    auto text = []( const wxString& aText ) { return aText.IsEmpty() ? json() : json( utf8( aText ) ); };
+
+    for( const FOOTPRINT* fp : board->Footprints() )
+    {
+        json pads = json::array();
+
+        for( const PAD* pad : fp->Pads() )
+        {
+            if( pad->GetNetCode() <= 0 || pad->GetNumber().IsEmpty() )
+                continue;
+
+            pads.push_back( { { "number", utf8( pad->GetNumber() ) },
+                              { "net", utf8( UnescapeString( pad->GetNetname() ) ) },
+                              { "ground", IsGroundNetName( pad->GetNetname() ) },
+                              { "function", utf8( UnescapeString( pad->GetPinFunction() ) ) },
+                              { "type", utf8( pad->GetPinType() ) } } );
+        }
+
+        if( pads.empty() || fp->GetReference().IsEmpty() )
+            continue;
+
+        parts.push_back( { { "kiid", kiidStr( fp->m_Uuid ) },
+                           { "ref", utf8( fp->GetReference() ) },
+                           { "value", utf8( fp->GetValue() ) },
+                           { "decouples", text( fieldText( *fp, DECOUPLES_FIELD ) ) },
+                           { "near", text( fieldText( *fp, NEAR_FIELD ) ) },
+                           { "pads", pads } } );
+    }
+
+    return json( { { "parts", parts } } ).dump();
 }
 
 

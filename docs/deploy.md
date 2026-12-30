@@ -512,10 +512,10 @@ their own undo. Everyone's pointer, selection, and in-progress moves show on the
   Scripts** saves the XML netlist read by KiCad's legacy BOM generator scripts. Over HTTP,
   `GET /api/projects/<id>/export/bom` accepts `kicad-cli sch export bom` options as query parameters (for example,
   `?preset=Grouped%20By%20Value&format-preset=CSV`), and `/export/bom-xml` returns the XML.
-- **Decoupling Links**: Lists every link and draws the board's amber dashed lines on the schematic too, from each
-  bypass capacitor to the pin it decouples. Links across different sheets are listed but not drawn; clicking a row
-  jumps to its capacitor, and **Show on schematic** toggles the lines. To link a capacitor, click **Link Capacitor**,
-  click the capacitor, and then click the pin it decouples (or the target symbol, for its nearest supply pin); press
+- **Placement Links**: Lists every link and draws the board's dashed lines on the schematic too, from each part to the
+  pin it belongs next to. Links across different sheets are listed but not drawn; clicking a row
+  jumps to its part, and **Show on schematic** toggles the lines. To link a part, click **Link Part**,
+  click the part, and then click the pin it belongs next to (or the other part, for its nearest pin); press
   `Esc` to cancel. This sets the capacitor's `Decouples` field as a single edit, and Update PCB from Schematic copies
   it to the board. If the field names no pin (for example, `U1`), the link ends at the pin matched on the board, or,
   before the footprint is on the board, at the symbol's nearest pin on the capacitor's supply net.
@@ -626,14 +626,18 @@ Everyone who can write to the repo edits the same live board under their account
     stack ask first.
   - **Local origin and coordinates**: `Space` puts the local origin at the cursor (on the grid). The status bar shows
     X/Y and dx/dy/dist from the local origin; its **r·θ** button adds polar coordinates (θ counter-clockwise).
-- **Decoupling links**: Draw an amber dashed line from each bypass capacitor to a pin on the capacitor's supply net of
-  the part it decouples. A link brightens while either end is selected and turns red when its part, its pin, or a
-  shared supply net is missing. The **Decoupling links** toggle in the layer list hides them.
+- **Placement links**: Draw an amber dashed line from each bypass capacitor to a pin on the capacitor's supply net of
+  the part it decouples, and a blue one from any other part whose **Near** field says what it goes next to. A link
+  brightens while either end is selected and turns red when its part, its pin, or a capacitor's
+  shared supply net is missing. The **Placement links** toggle in the layer list hides them.
   - Each link comes from the capacitor's **Decouples** field (`U1`, or `U1:7` for pin 7). Set it in the properties
     panel (shown for two-pad parts), as a field on the symbols in KiCad's schematic editor (Update PCB brings it over),
-    or with Arrange ▸ **Decoupling Links from Schematic…**: choose the project's `.kicad_sch` files (read in your
-    browser, not uploaded) and confirm the suggestions, applied as one undo step.
-  - Suggestions match each capacitor to the part it is drawn with on the schematic: inside the same box, the only
+    or with Arrange ▸ **Placement Links…**: confirm the suggestions, applied as one undo step. On a board without a
+    project, choose the `.kicad_sch` files first (read in your browser, not uploaded).
+  - **Near** suggestions come from the netlist and the pin names (`app/src/collab/near.ts`): crystals and their load
+    capacitors, the parts at a chip's feedback, compensation, or similar pin, switching inductors, gate resistors,
+    protection at connectors, and series termination.
+  - Bypass capacitor suggestions match each capacitor to the part it is drawn with on the schematic: inside the same box, the only
     candidate on its sheet (integrated circuits first), or the nearest on the sheet. Capacitors drawn as a bank away
     from every part are left unchecked. Small capacitors (below 1 µF) drawn at one supply pin get that pin.
   - Without a pin in the field, a part's small capacitors pair one to one with its supply pins by least total distance

@@ -1455,8 +1455,8 @@ Findings (increment c5):
   first use): the importer seeds right before it gives the items their UUIDs, in the importer's order.
 - A DXF with no `$INSUNITS` reads in pcbnew's dialog default, Inches (`GetDxfImportUnitChoices()` index 0), so the
   e2e's 10 x 8 file shows 254 x 203.2 mm until Millimeters is chosen.
-- The browser has no Fontconfig (`web/stubs/fontconfig_stub.c`), so nanosvg draws no SVG `<text>`: the browser
-  build warns (ISSUES.md "Import Graphics leaves out an SVG's text in the browser").
+- The browser has no Fontconfig: nanosvg asks the stand-in (`web/stubs/fontconfig_stub.c`) for the font of an SVG's
+  `<text>`, which finds one as KiCad's own texts do (since 2026-12-30; before that the text was left out).
 
 Findings (increment c4):
 - KiCad's working tree on Windows is CRLF (`core.autocrlf`): scripted edits of its files read and write with
@@ -2583,11 +2583,10 @@ In order:
     one op at a time could leave a track on a net it never had. Preview loads the version's canonical
     save as a second board in the page's core and draws it on the same canvas. Version names are
     shared and editable by anyone (no accounts yet). Seq 0, the upload, is a version too.
-  - Left: the schematic's History panel (the API exists: `/api/projects/<id>/schematic/history`; the
-    project page needs a second schematic in the core and its sheet navigation on it); per-item
-    history ("who changed this footprint", from the journal's kiids); branch from a seq; B1b's
-    operations on the schematic (its panel first); the restore is exact but for ISSUES.md's rectangle
-    corner order (ops) and item order in KiCad's lists.
+  - Built 2026-12-30 ([history-everywhere.md](history-everywhere.md)): the schematic's History panel with
+    B1b's operations, per-item history, and copies made from a version that merge back.
+  - Left: the restore is exact but for ISSUES.md's rectangle corner order (ops) and item order in KiCad's
+    lists.
   - B1b (approved by the user 2026-11-25: "build them all!"): restore an area or a selection to a
     version, revert one version, replay chosen versions (cherry-pick), a visual diff before every
     confirm and "Compare with live", DRC after each. — done 2026-11-25 (branch
@@ -2723,6 +2722,7 @@ In order:
   Built 2026-12-30: [b9-remote-compute.md](b9-remote-compute.md).
 - B10. Design intent beyond decoupling links: more suggesters filled from the schematic, shown on
   the board ([decoupling-links.md](decoupling-links.md) is the pattern).
+  Built 2026-12-30 as placement links: [b10-placement-links.md](b10-placement-links.md).
 
 ## Findings / gotchas
 

@@ -25,7 +25,7 @@ void SHAREDCOPPER::ProjectDecouplingAttach( int aSch, int aBoard )
     }
 
     SchDecouplingSetBoard( aSch, aBoard,
-            [aBoard]( const std::map<wxString, wxString>& aSymbolClaims )
+            [aBoard]( const std::map<wxString, DECOUPLING_CLAIM>& aSymbolClaims )
                     -> std::optional<std::vector<SCH_DECOUPLING_BOARD_LINK>>
             {
                 BOARD* board = GetBoard( aBoard );
@@ -45,7 +45,7 @@ void SHAREDCOPPER::ProjectDecouplingAttach( int aSch, int aBoard )
                     l.claim = link.claim;
                     l.fromSymbol = source.Claims( l.capRef );
                     l.partOnBoard = link.part != nullptr;
-                    l.partRef = link.part ? link.part->GetReference() : ParseDecouplingClaim( link.claim )->part;
+                    l.partRef = link.part ? link.part->GetReference() : link.claim.part;
                     l.pin = link.pad ? link.pad->GetNumber() : wxString();
                     l.how = DecouplingPinName( link.pin );
                     l.problem = link.problem;

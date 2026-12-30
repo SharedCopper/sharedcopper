@@ -15,6 +15,10 @@
  * capacitors (below SMALL_CAP_FARADS: the ones that go next to individual pins) are matched one to one
  * with the part's supply pads, least total distance first, and other parts point at the nearest
  * supply pad. Positions are the board's as they are now, so links follow parts as they move.
+ *
+ * Parts that aren't bypass capacitors say what they go next to in a field of their own, "Near", written
+ * the same way (plans/b10-placement-links.md). Such a link ends at the pad it names, else at the nearest
+ * pad on a net both parts share, else at the part: only a part or a pad that isn't there is a problem.
  */
 
 #ifndef SHAREDCOPPER_DECOUPLING_H
@@ -35,7 +39,7 @@ class PAD;
 
 namespace SHAREDCOPPER
 {
-/// The seam: which part does a capacitor belong to?
+/// The seam: which part does a capacitor, or any other part, belong to?
 class DECOUPLING_SOURCE
 {
 public:
@@ -48,24 +52,21 @@ public:
     virtual std::string Name() const = 0;
 };
 
-/// The "Decouples" footprint field: "U1" or "U1:7".
+/// The "Decouples" and "Near" footprint fields: "U1" or "U1:7".
 class FIELD_DECOUPLING_SOURCE : public DECOUPLING_SOURCE
 {
 public:
     std::optional<DECOUPLING_CLAIM> ClaimOf( const FOOTPRINT& aFootprint ) const override;
     std::string                     Name() const override { return "field"; }
-
-    /// "U1", "U1:7", " U1 : 7 " -> claim; "" -> none.
-    static std::optional<DECOUPLING_CLAIM> Parse( const wxString& aText ) { return ParseDecouplingClaim( aText ); }
 };
 
-/// The schematic's backend: the capacitor symbols' own "Decouples" fields, by reference (what the
-/// schematic's overlay shows, sch_decoupling.h). A capacitor whose symbol says nothing falls back to
+/// The schematic's backend: the symbols' own fields, by reference (what the
+/// schematic's overlay shows, sch_decoupling.h). A part whose symbol says nothing falls back to
 /// @a aFallback (the footprint's field), so a footprint-only claim still counts.
 class REFERENCE_DECOUPLING_SOURCE : public DECOUPLING_SOURCE
 {
 public:
-    REFERENCE_DECOUPLING_SOURCE( std::map<wxString, wxString> aClaims, const DECOUPLING_SOURCE* aFallback ) :
+    REFERENCE_DECOUPLING_SOURCE( std::map<wxString, DECOUPLING_CLAIM> aClaims, const DECOUPLING_SOURCE* aFallback ) :
             m_claims( std::move( aClaims ) ),
             m_fallback( aFallback )
     {
@@ -74,12 +75,12 @@ public:
     std::optional<DECOUPLING_CLAIM> ClaimOf( const FOOTPRINT& aFootprint ) const override;
     std::string                     Name() const override { return "symbol"; }
 
-    /// Whether the capacitor with this reference has a claim of its own here (not the fallback's).
+    /// Whether the part with this reference has a claim of its own here (not the fallback's).
     bool Claims( const wxString& aReference ) const;
 
 private:
-    std::map<wxString, wxString> m_claims;
-    const DECOUPLING_SOURCE*     m_fallback;
+    std::map<wxString, DECOUPLING_CLAIM> m_claims;
+    const DECOUPLING_SOURCE*             m_fallback;
 };
 
 /// How a link's end was chosen.
@@ -87,27 +88,28 @@ enum class DECOUPLING_PIN
 {
     FIELD,      ///< the pad the field names
     MATCHED,    ///< a small capacitor's own pin, from the one-to-one matching
-    NEAREST,    ///< the nearest supply pad (bulk capacitors, or more small ones than pads)
-    PART        ///< no pad to end at (no shared supply net, or no such pad): the part's centre
+    NEAREST,    ///< the nearest supply pad (bulk capacitors, or more small ones than pads); "Near": the nearest on a
+                ///< net both share
+    PART        ///< no pad to end at (no shared net, or no such pad): the part's centre
 };
 
 struct DECOUPLING_LINK
 {
-    const FOOTPRINT* cap = nullptr;
+    const FOOTPRINT* cap = nullptr;     ///< the capacitor, or the part that goes next to the other
     const FOOTPRINT* part = nullptr;    ///< null: the field names no part on the board
     const PAD*       pad = nullptr;     ///< null with DECOUPLING_PIN::PART
     DECOUPLING_PIN   pin = DECOUPLING_PIN::PART;
-    VECTOR2I         from;              ///< the capacitor's centre (its pads')
+    VECTOR2I         from;              ///< its centre (its pads')
     VECTOR2I         to;                ///< the pad, or the part's centre
-    wxString         claim;             ///< the claim as written
+    DECOUPLING_CLAIM claim;
     std::string      problem;           ///< why the link is not what the claim asked, or ""
 };
 
 /// Every link on the board, from @a aSource.
 std::vector<DECOUPLING_LINK> DecouplingLinks( const BOARD& aBoard, const DECOUPLING_SOURCE& aSource );
 
-/// The board's links on the canvas: a dashed line from each capacitor to its pad (a small ring
-/// there), brighter when either end is selected; a link that is not what its claim asked (no such
+/// The board's links on the canvas: a dashed line from each capacitor or part to its pad (a small ring
+/// there), "Near" links in a colour of their own, brighter when either end is selected; a link that is not what its claim asked (no such
 /// part, no shared supply net, no such pad) in red. The links are worked out again on every draw (a
 /// few microseconds a footprint), so nothing here can outlive the items; the viewer marks the item
 /// for update after commits and drag steps.
@@ -131,7 +133,7 @@ private:
     const BOARD* m_board;
 };
 
-/// JSON array of the board's links: {"cap", "capRef", "claim", "part", "partRef", "pad", "net",
+/// JSON array of the board's links: {"cap", "capRef", "kind": "decouples" | "near", "claim", "part", "partRef", "pad", "net",
 /// "pin": "field" | "matched" | "nearest" | "part", "from": [x, y], "to": [x, y], "problem"?}.
 std::string ListDecouplingLinks( int aBoard );
 
@@ -140,6 +142,12 @@ std::string ListDecouplingLinks( int aBoard );
 /// share, and those parts. JSON {"caps": [{"kiid", "ref", "value", "small", "supplyNet", "supplyPad",
 /// "groundPad", "claim", "candidates": [{"ref", "kiid", "pads": [pad numbers on the supply net]}]}]}.
 std::string DecouplingCandidates( int aBoard );
+
+/// What the "Near" suggester needs (app/src/collab/near.ts): every part with its pads that are on a net.
+/// JSON {"parts": [{"kiid", "ref", "value", "decouples", "near" (the fields' text or null), "pads": [{"number", "net",
+/// "ground", "function", "type"}]}]}: function and type are the symbol pin's name and electrical type, as Update PCB
+/// from Schematic put them on the pad ("" without).
+std::string PlacementParts( int aBoard );
 
 /// Set or clear footprint fields in one commit (one op group, one undo step), adding a missing field
 /// as BOARD_NETLIST_UPDATER does (hidden, on the footprint side's Fab layer). @a aChangesJson:

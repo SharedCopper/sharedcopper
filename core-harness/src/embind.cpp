@@ -193,7 +193,8 @@
  *   polarConvert(json), placementBoxes(h, kiidsJson) (tests)
  *
  * Decoupling links (decoupling.h; the "Decouples" footprint field): listDecouplingLinks(h),
- *   decouplingCandidates(h) (for the schematic suggester) -> JSON, editSetFields(h, changesJson) -> ops
+ *   decouplingCandidates(h) (for the schematic suggester) -> JSON, placementParts(h) (for the "Near" suggester)
+ *   -> JSON, editSetFields(h, changesJson) -> ops
  *
  * Selection (selection.h; KiCad's PCB_SELECTION_TOOL, one UI event per call, world nm, mods 1 Shift
  * 2 Ctrl/Cmd 4 Alt; every call returns JSON {ok, selection, pending?, rejected?, ...}):
@@ -931,6 +932,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
 
     emscripten::function( "listDecouplingLinks", &SHAREDCOPPER::ListDecouplingLinks );
     emscripten::function( "decouplingCandidates", &SHAREDCOPPER::DecouplingCandidates );
+    emscripten::function( "placementParts", &SHAREDCOPPER::PlacementParts );
     emscripten::function( "editSetFields", &SHAREDCOPPER::EditSetFields );
 
     emscripten::function( "selectionConfigure", &SHAREDCOPPER::SelectionConfigure );
