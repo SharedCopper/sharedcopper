@@ -132,18 +132,24 @@ Most often that's **STEP** for mechanical CAD, **GLB** for the web and other 3D 
 | **U3D** | A mesh with colors | Placing in a PDF document with Adobe Acrobat |
 | **BREP** | Exact shapes without colors | OpenCASCADE-based software |
 | **XAO** | Exact shapes with the names of nets and parts | Simulation in Gmsh or SALOME |
+| **VRML** | A mesh of the whole board with colors | Older 3D software |
+| **IDF** | The board's outline and holes, and each part as a block of its height | Mechanical CAD that reads IDF 3.0 |
 
 - **Board**: STEP, BREP, and XAO start with just the board body. The mesh formats also start with the copper,
   silkscreen, and solder mask. Each group remembers its own choice. Copper in a STEP file makes it much larger.
 - **Parts**: all of them, the ones you selected, some **By name** (`U1, J*, R1?`), or none.
 - **Origin**: what is at 0, 0, 0 in the file: the board's center, the drill/place file origin, the grid origin, or a
   point you enter, measured from the top left corner of the drawing sheet.
+- **Units**, for VRML and IDF: VRML files don't say their unit, so choose the one the other software expects.
+- **Heights from 3D models**, for IDF: how tall a part is comes from its model, unless its footprint has a height of its
+  own. A part with neither is left out. **Part number from** names the footprint field that has the part numbers.
 - **More options**: only some nets' copper, how the copper is made, a compressed STEP file (`.stpz`), how fine a mesh
   is, and how large a gap in the board outline is closed.
 
 KiCad's own exporter makes the file in your browser. The first export downloads the exporter, so it takes longer. If a
 part's model can't be in the file, Export 3D says which one and why. STEP, BREP, and XAO files can't hold VRML models;
-if the project has a STEP file of the same name beside the VRML one, they use that. The mesh formats take both.
+if the project has a STEP file of the same name beside the VRML one, they use that. The mesh formats take both. A VRML
+file always has every layer, and IDF comes as a zip file with the board (`.emn`) and its library of parts (`.emp`).
 
 ## Selection, clarification, and basic edits
 

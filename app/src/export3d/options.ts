@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Export 3D's choices (pcbnew's File > Export > STEP / GLB / … dialog), and the kicad-cli options they are.
 
-export type Format3D = "step" | "glb" | "stl" | "3dpdf" | "ply" | "u3d" | "brep" | "xao";
+export type Format3D = "step" | "glb" | "stl" | "3dpdf" | "ply" | "u3d" | "brep" | "xao" | "vrml" | "idf";
 
 /** What is on the board besides its body and its parts. */
 export interface Layers3D {
@@ -42,6 +42,12 @@ export interface Export3DOptions {
   outline: "tight" | "standard" | "loose";
   /** A mesh's facets. */
   detail: "fine" | "standard" | "coarse";
+  vrmlUnits: "mm" | "m" | "in" | "tenths";
+  idfUnits: "mm" | "mils";
+  /** IDF: a part without a height of its own is as tall as its 3D model. */
+  modelHeights: boolean;
+  /** IDF: the footprint field that holds the part number. */
+  partNumber: string;
 }
 
 export const DEFAULTS_3D: Readonly<Export3DOptions> = {
@@ -65,16 +71,24 @@ export const DEFAULTS_3D: Readonly<Export3DOptions> = {
   optimize: true,
   outline: "standard",
   detail: "standard",
+  vrmlUnits: "mm",
+  idfUnits: "mm",
+  modelHeights: true,
+  partNumber: "Value",
 };
 
 /** A file of facets, rather than of exact shapes. */
 export const isMesh = (f: Command3D["command"]) => !["step", "stpz", "brep", "xao"].includes(f);
+
+/** Made by an exporter of its own, not KiCad's STEP exporter: the whole board, always, and no choice of layers. */
+export const isWhole = (f: Command3D["command"]): f is "vrml" | "idf" => f === "vrml" || f === "idf";
 
 /** The layers of the format chosen. */
 export const layersOf = (o: Export3DOptions) => (isMesh(o.format) ? o.mesh : o.solid);
 
 /** Nothing would be in the file. */
 export function isEmpty(o: Export3DOptions) {
+  if (isWhole(o.format)) return false;
   const { inner, ...faces } = layersOf(o);
   return !o.body && o.parts === "none" && !Object.values(faces).some(Boolean);
 }
@@ -83,8 +97,8 @@ export function isEmpty(o: Export3DOptions) {
 export interface Command3D {
   command: Format3D | "stpz";
   options: Record<string, string | number | boolean>;
-  /** The origin is the board's center, which the core knows. */
-  center: boolean;
+  /** The origin is one of the board's points, which the core knows ("user-origin" is set to it). */
+  origin: "center" | "drill" | "grid" | null;
   /** Only these footprints' models (KIIDs). */
   only: string[] | null;
 }
@@ -94,6 +108,8 @@ const OUTLINE = { tight: "0.001mm", standard: "0.01mm", loose: "0.1mm" };
 const DETAIL = { fine: [0.03, 12], standard: [0.14, 30], coarse: [0.5, 60] } as const;
 
 export function command3d(o: Export3DOptions, selected: string[]): Command3D {
+  if (o.format === "vrml") return vrml(o, selected);
+  if (o.format === "idf") return idf(o);
   const options: Command3D["options"] = {
     // A VRML model is read as the STEP file beside it, where there is one
     "subst-models": true,
@@ -127,9 +143,33 @@ export function command3d(o: Export3DOptions, selected: string[]): Command3D {
   return {
     command: o.format === "step" && o.compressed ? "stpz" : o.format,
     options,
-    center: o.origin === "center",
+    origin: o.origin === "center" ? "center" : null,
     only: o.parts === "selected" ? selected : null,
   };
+}
+
+function vrml(o: Export3DOptions, selected: string[]): Command3D {
+  const options: Command3D["options"] = { units: o.vrmlUnits };
+  if (!o.dnp) options["no-dnp"] = true;
+  if (!o.unspecified) options["no-unspecified"] = true;
+  // (Its exporter has no choice of parts: make.ts takes the others' models off the board)
+  if (o.parts === "some") options["component-filter"] = o.filter.trim();
+  if (o.parts === "none") options["no-components"] = true;
+  if (o.origin === "custom") options["user-origin"] = originText(o.x, o.y);
+  return { command: "vrml", options, origin: o.origin === "custom" ? null : o.origin, only: o.parts === "selected" ? selected : null };
+}
+
+function idf(o: Export3DOptions): Command3D {
+  const options: Command3D["options"] = { units: o.idfUnits, origin: o.origin === "custom" ? "user" : o.origin, "part-number-field": o.partNumber.trim() || "Value" };
+  if (!o.dnp) options["no-dnp"] = true;
+  if (!o.unspecified) options["no-unspecified"] = true;
+  if (!o.modelHeights) options["explicit-height"] = true;
+  if (o.origin === "custom") {
+    const unit = o.idfUnits === "mm" ? 1e6 : 25_400;
+    options["user-origin-x"] = o.x / unit;
+    options["user-origin-y"] = o.y / unit;
+  }
+  return { command: "idf", options, origin: null, only: null };
 }
 
 /** A point (nm) as --user-origin takes it. */

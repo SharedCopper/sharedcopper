@@ -50,6 +50,11 @@ RAPIDJSON_VERSION=297637bc0a0f00dc504dbc1a47ebdaa577f8ae19
 RAPIDJSON_URL=https://github.com/Tencent/rapidjson/archive/297637bc0a0f00dc504dbc1a47ebdaa577f8ae19.tar.gz
 RAPIDJSON_SHA256=104f57d1512da80740a3eca7d7b2acee7f749d79dbf15328ad1869c5c962011b
 
+# TOFU (2026-12-29). Mesa's GLU, for its polygon tessellator (KiCad's VRML export): Emscripten has only the header.
+GLU_VERSION=9.0.3
+GLU_URL=https://archive.mesa3d.org/glu/glu-9.0.3.tar.xz
+GLU_SHA256=bd43fe12f374b1192eb15fe20e45ff456b9bc26ab57f0eee919f96ca0f8a330f
+
 # TOFU (2026-12-06). Open CASCADE for the 3D model loaders (kicad-web-models, not the core): KiCad's
 # STEP/IGES reader. GitHub's tag archive; if its bytes ever change, check the new one and update the sum.
 OCCT_VERSION=8.0.2

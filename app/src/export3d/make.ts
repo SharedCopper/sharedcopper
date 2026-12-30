@@ -4,7 +4,8 @@
 // exporter looks for them; the ones embedded in the board it reads itself.
 
 import { modelSource, type ModelPlace } from "../view3d/model-source";
-import { isMesh, originText, type Command3D } from "./options";
+import { zipFiles } from "../zip";
+import { isMesh, isWhole, originText, type Command3D } from "./options";
 
 /** The part of the core used here. */
 export interface Core3D {
@@ -14,6 +15,7 @@ export interface Core3D {
   loadBoardNamed(pcb: Uint8Array, pro: Uint8Array | null, stem: string): number;
   freeBoard(board: number): void;
   pcbModels(board: number): string;
+  pcbHideModels(board: number, footprints: string): void;
   pcbExportJob(board: number, command: string, options: string): string;
 }
 
@@ -58,6 +60,8 @@ interface Listed {
   error?: string;
   projectDir: string;
   center: [number, number];
+  drillOrigin: [number, number];
+  gridOrigin: [number, number];
   models: { footprint: string; reference: string; model: string; path: string }[];
 }
 
@@ -92,14 +96,18 @@ const isVrml = (path: string) => /\.wr[lz]$/i.test(path);
 /** Makes the file. @a fetchModel gets the model file at one of modelSource()'s URLs. */
 export async function export3d(core: Core3D, job: Export3DJob, fetchModel: (url: string) => Promise<FetchedModel>, progress: (p: Export3DProgress) => void): Promise<Exported3D> {
   const mesh = isMesh(job.command);
+  const whole = isWhole(job.command);
   const options = { ...job.options };
   const board = core.loadBoardNamed(job.pcb, job.pro, job.name.replace(/[^A-Za-z0-9._ -]/g, "_") || "board");
   try {
     const listed = JSON.parse(core.pcbModels(board)) as Listed;
     if (!listed.ok) throw new Error(listed.error ?? "the board's models couldn't be listed");
-    if (job.center) options["user-origin"] = originText(listed.center[0], listed.center[1]);
+    if (job.origin) {
+      const [x, y] = { center: listed.center, drill: listed.drillOrigin, grid: listed.gridOrigin }[job.origin];
+      options["user-origin"] = originText(x, y);
+    }
 
-    let models = options["no-components"] ? [] : listed.models;
+    let models = options["no-components"] || options["explicit-height"] ? [] : listed.models;
     if (job.only) {
       const only = new Set(job.only);
       models = models.filter((m) => only.has(m.footprint));
@@ -110,6 +118,14 @@ export async function export3d(core: Core3D, job: Export3DJob, fetchModel: (url:
     } else if (options["component-filter"]) {
       const wanted = componentFilter(String(options["component-filter"]));
       models = models.filter((m) => wanted(m.reference));
+    }
+    if (job.command === "vrml") {
+      // (Its exporter takes every part's models that the board shows)
+      const taken = new Set(models.map((m) => m.footprint));
+      const others = new Set(listed.models.map((m) => m.footprint).filter((f) => !taken.has(f)));
+      if (others.size) core.pcbHideModels(board, JSON.stringify([...others]));
+      delete options["no-components"];
+      delete options["component-filter"];
     }
 
     // The models the core doesn't have yet, each file once
@@ -135,6 +151,7 @@ export async function export3d(core: Core3D, job: Export3DJob, fetchModel: (url:
         if (own && "problem" in got) got = await fetchModel(source.url);
         if ("problem" in got) problems.set(model, got.problem);
         else if (!mesh && isVrml(got.name)) problems.set(model, `STEP, BREP, and XAO files can't hold VRML models. ${source.library ? "KiCad's library has no STEP file of it, so give the footprint another model" : "Add a STEP file of the same name beside it with Update Files…"}, or export a mesh, such as GLB`);
+        else if (whole) put(to, got.data); // (KiCad's loaders go by what a file holds)
         else {
           const file = withExtension(to, extension(got.name));
           put(file, got.data);
@@ -163,8 +180,12 @@ export async function export3d(core: Core3D, job: Export3DJob, fetchModel: (url:
       report: { severity: string; text: string }[];
     };
     const said = readReport(r.report, models, problems, [`${LIBRARY_DIR}/`, listed.projectDir]);
-    if (!r.ok || r.files.length !== 1) throw new Error(said.errors.join(" ") || r.error || "KiCad's exporter made no file.");
-    const bytes = Uint8Array.from(atob(r.files[0].data), (c) => c.charCodeAt(0));
+    // (These exporters say nothing about a model that isn't there)
+    if (whole) said.missing = [...problems].map(([file, why]) => ({ file, why, references: [...new Set(models.filter((m) => m.model === file).map((m) => m.reference))] }));
+    if (!r.ok || r.files.length !== (job.command === "idf" ? 2 : 1)) throw new Error(said.errors.join(" ") || r.error || "KiCad's exporter made no file.");
+    const [bytes, ...others] = r.files.map((f) => Uint8Array.from(atob(f.data), (c) => c.charCodeAt(0)));
+    // (An IDF board file and its library belong together)
+    if (others.length) return { name: `${job.name}-IDF.zip`, data: zipFiles([bytes, ...others].map((data, i) => ({ name: r.files[i].name, data }))), missing: said.missing, notes: [...said.errors, ...said.notes] };
     // (A plot of the board is a PDF file of its name too)
     const stem = job.command === "3dpdf" ? `${job.name}-3D` : job.name;
     return { name: `${stem}${extension(r.files[0].name)}`, data: bytes, missing: said.missing, notes: [...said.errors, ...said.notes] };

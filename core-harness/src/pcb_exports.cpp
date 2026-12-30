@@ -344,6 +344,13 @@ int SHAREDCOPPER::RunPcbJob( JOB* aJob, REPORTER* aReporter, PROGRESS_REPORTER* 
 }
 
 
+void SHAREDCOPPER::WarnPcbExport( const std::string& aText )
+{
+    if( g_call )
+        g_call->reporter.Report( wxString::FromUTF8( aText ), RPT_SEVERITY_WARNING );
+}
+
+
 void SHAREDCOPPER::AddPcbExport( const std::string& aCommand, std::function<std::unique_ptr<CLI::COMMAND>()> aMake,
                                  const std::string& aJobType, int ( PCB_EXPORT_JOBS::*aRun )( JOB* ) )
 {

@@ -97,6 +97,11 @@ core-harness/src/pcb_find.* -> net-find
 core-harness/src/board_scene.* -> view3d
 core-harness/src/board_render.* -> view3d
 core-harness/src/model_glb.* -> view3d
+core-harness/src/model_load.* -> view3d-smoke view3d
+core-harness/test/export-3d-smoke.mjs -> view3d-smoke
+core-harness/test/fp-models-smoke.mjs -> view3d-smoke
+app/src/zip.ts -> view3d
+core-harness/src/courtyard_conflicts.* -> board-moves-smoke board-moves collab-smoke router-smoke
 core-harness/src/pcb_measure.cpp -> measure footprint-editor
 core-harness/src/via_stitch.cpp -> via-stitch
 core-harness/src/track_edit.* -> track-via

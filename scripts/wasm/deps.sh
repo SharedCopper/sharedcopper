@@ -25,7 +25,7 @@ export PKG_CONFIG_LIBDIR=$SYSROOT/lib/pkgconfig:$SYSROOT/share/pkgconfig
 unset PKG_CONFIG_PATH
 
 ALL=(zlib libpng zstd protobuf boost freetype harfbuzz pixman cairo glm curl_headers libgit2_headers
-     nng_headers sqlite webstubs wx rapidjson occt)
+     nng_headers sqlite webstubs glu wx rapidjson occt)
 
 # --- helpers -------------------------------------------------------------------------------
 
@@ -309,6 +309,19 @@ build_webstubs() {
   done
   # Recipe hash input: the stub sources themselves.
   cat "$ROOT"/web/stubs/*_stub.c >/dev/null
+}
+
+# Only the tessellator and its error texts: the rest of GLU calls OpenGL. Its header is Emscripten's (the same declarations).
+build_glu() {
+  local s=$SRCS/glu o=$OBJ/glu f
+  unpack GLU "$s"
+  rm -rf "$o"; mkdir -p "$o"
+  for f in "$s"/src/libtess/*.c "$s"/src/libutil/{error,glue}.c; do
+    case $f in */priorityq-heap.c) continue ;; esac # (priorityq.c includes it)
+    emcc $EMFLAGS -DNDEBUG -I"$s/src/include" -c "$f" -o "$o/$(basename "$f" .c).o"
+  done
+  rm -f "$SYSROOT/lib/libGLU.a"
+  emar rcs "$SYSROOT/lib/libGLU.a" "$o"/*.o
 }
 
 build_wx() {

@@ -402,8 +402,8 @@ target_link_libraries( core_harness_import PUBLIC core_harness_sch core_harness_
 target_link_libraries( core_harness_common PUBLIC core_harness_sch core_harness_base )
 
 if( EMSCRIPTEN )
-    # cairo's PNG surface (PNG plotter) needs libpng; the OpenGL GAL names GLU (stubbed in
-    # web/stubs/GLU_stub.c, the browser has none). Both live in the sysroot.
+    # cairo's PNG surface (PNG plotter) needs libpng; the OpenGL GAL and the VRML export
+    # use GLU's tessellator (Mesa's: Emscripten has none). Both live in the sysroot.
     find_library( SHAREDCOPPER_PNG_LIBRARY NAMES png16 png REQUIRED )
     find_library( SHAREDCOPPER_GLU_LIBRARY NAMES GLU REQUIRED )
     target_link_libraries( core_harness_base PUBLIC ${SHAREDCOPPER_PNG_LIBRARY} ${SHAREDCOPPER_GLU_LIBRARY} )
@@ -539,7 +539,8 @@ if( EMSCRIPTEN )
         list( APPEND SHAREDCOPPER_OCCT_LIBRARIES ${SHAREDCOPPER_OCCT_${tk}} )
     endforeach()
 
-    # kicad_3d_import's loaders (plugins/3d/CMakeLists.txt), without its preview queue
+    # kicad_3d_import's loaders (plugins/3d/CMakeLists.txt), without its preview queue, and model_load.cpp, which runs
+    # them: for the models module and the core with OCCT
     set( SHAREDCOPPER_3D_IMPORT_DIR ${CMAKE_SOURCE_DIR}/plugins/3d )
     set( SHAREDCOPPER_3D_IMPORT_SRCS
         model_import.cpp oce/loadmodel.cpp
@@ -557,11 +558,11 @@ if( EMSCRIPTEN )
         )
     list( TRANSFORM SHAREDCOPPER_3D_IMPORT_SRCS PREPEND ${SHAREDCOPPER_3D_IMPORT_DIR}/ )
 
-    add_executable( kicad-web-models src/models_embind.cpp src/model_glb.cpp src/model_scene_name.cpp ${SHAREDCOPPER_3D_IMPORT_SRCS} )
-    target_compile_definitions( kicad-web-models PRIVATE COMPILE_3D_IMPORT )
+    add_library( core_harness_model_load STATIC src/model_load.cpp ${SHAREDCOPPER_3D_IMPORT_SRCS} )
+    target_compile_definitions( core_harness_model_load PRIVATE COMPILE_3D_IMPORT )
     # The real OCCT headers ahead of the core's stub (web/include/occ, on every target's path)
-    target_include_directories( kicad-web-models SYSTEM BEFORE PRIVATE ${SHAREDCOPPER_OCCT_INCLUDE_DIR} )
-    target_include_directories( kicad-web-models PRIVATE
+    target_include_directories( core_harness_model_load SYSTEM BEFORE PRIVATE ${SHAREDCOPPER_OCCT_INCLUDE_DIR} )
+    target_include_directories( core_harness_model_load PRIVATE
         ${CMAKE_SOURCE_DIR}/include
         ${CMAKE_SOURCE_DIR}
         ${SHAREDCOPPER_3D_IMPORT_DIR}/vrml
@@ -571,8 +572,16 @@ if( EMSCRIPTEN )
         $<TARGET_PROPERTY:gzip-hpp,INTERFACE_INCLUDE_DIRECTORIES>
         $<TARGET_PROPERTY:picosha2,INTERFACE_INCLUDE_DIRECTORIES>
         )
-    target_link_libraries( kicad-web-models PRIVATE core_harness_sg nlohmann_json ${SHAREDCOPPER_OCCT_LIBRARIES}
+    target_link_libraries( core_harness_model_load PUBLIC core_harness_sg nlohmann_json ${SHAREDCOPPER_OCCT_LIBRARIES}
                            ${wxWidgets_LIBRARIES} ZLIB::ZLIB )
+
+    add_executable( kicad-web-models src/models_embind.cpp src/model_glb.cpp src/model_scene_name.cpp )
+    target_include_directories( kicad-web-models PRIVATE
+        ${CMAKE_SOURCE_DIR}/include
+        ${CMAKE_SOURCE_DIR}
+        $<TARGET_PROPERTY:picosha2,INTERFACE_INCLUDE_DIRECTORIES>
+        )
+    target_link_libraries( kicad-web-models PRIVATE core_harness_model_load )
     target_link_options( kicad-web-models PRIVATE
         ${SHAREDCOPPER_LINK_COMMON}
         -sINITIAL_MEMORY=128MB
@@ -609,6 +618,7 @@ if( EMSCRIPTEN )
         ${SHAREDCOPPER_U3D_DIR}/data_block.cpp
         ${SHAREDCOPPER_U3D_DIR}/writer.cpp
         ${SHAREDCOPPER_CLI_DIR}/command_pcb_export_3d.cpp
+        ${SHAREDCOPPER_CLI_DIR}/command_pcb_export_idf.cpp
         )
     target_include_directories( core_harness_3d_export SYSTEM BEFORE PRIVATE ${SHAREDCOPPER_OCCT_INCLUDE_DIR} )
     target_include_directories( core_harness_3d_export PRIVATE
@@ -637,7 +647,7 @@ if( EMSCRIPTEN )
         ${CMAKE_BINARY_DIR}/pcbnew
         ${CMAKE_SOURCE_DIR}/kicad
         )
-    target_link_libraries( kicad-web-core-mcad PRIVATE core_harness_common core_harness_3d_export
+    target_link_libraries( kicad-web-core-mcad PRIVATE core_harness_common core_harness_3d_export core_harness_model_load
                            pcbnew_core_registrars )
     # (Its threads: KiCad's pool, as many again for OpenCASCADE's (pcb_exports_3d.cpp), and a few besides. A page can't
     # start more than these.)

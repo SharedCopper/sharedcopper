@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Export 3D (pcbnew's File > Export > STEP / GLB / BREP / XAO / PLY / STL / U3D / PDF): the board as a file for mechanical CAD, or as
+// Export 3D (pcbnew's File > Export > STEP / GLB / BREP / XAO / PLY / STL / U3D / PDF, VRML, and IDFv3): the board as a file for mechanical CAD, or as
 // a mesh. KiCad's exporter makes it in this browser, in a worker with a core of its own (export3d.worker.ts), of the
 // board as it is on the page.
 
@@ -11,7 +11,7 @@ import { saveBlob } from "../save-blob";
 import type { ModelPlace } from "../view3d/model-source";
 import type { Export3DMessage, Export3DRequest } from "./export3d.worker";
 import type { Exported3D } from "./make";
-import { command3d, DEFAULTS_3D, isEmpty, isMesh, layersOf, type Export3DOptions, type Format3D, type Layers3D } from "./options";
+import { command3d, DEFAULTS_3D, isEmpty, isMesh, isWhole, layersOf, type Export3DOptions, type Format3D, type Layers3D } from "./options";
 
 const KEY = "sharedcopper.export-3d";
 
@@ -24,6 +24,8 @@ const FORMATS: [Format3D, string, string][] = [
   ["u3d", "U3D", "A mesh with colors, for placing in a PDF document with Adobe Acrobat."],
   ["brep", "BREP", "Exact shapes without colors, in OpenCASCADE's own format."],
   ["xao", "XAO", "Exact shapes with the names of nets and parts, for simulation in Gmsh or SALOME."],
+  ["vrml", "VRML", "A mesh of the board and its parts with colors, for older 3D software. It holds every layer that shows."],
+  ["idf", "IDF", "The board's outline and holes, and each part as a block of its height, for mechanical CAD that reads IDF 3.0. The board file (.emn) and its library (.emp) come in a zip."],
 ];
 
 const COPPER = ["tracks", "pads", "zones", "inner"] as const;
@@ -132,7 +134,7 @@ export class Export3DDialog {
       s.el.dataset.option = key;
       return s.el;
     };
-    const choice = <K extends "format" | "parts" | "origin" | "outline" | "detail">(key: K, label: string, choices: [Export3DOptions[K], string][]) => {
+    const choice = <K extends "format" | "parts" | "origin" | "outline" | "detail" | "vrmlUnits" | "idfUnits">(key: K, label: string, choices: [Export3DOptions[K], string][]) => {
       const s = new Segmented<Export3DOptions[K]>(label, choices, o[key], (v) => {
         this.change({ [key]: v } as Partial<Export3DOptions>, true);
         this.form.querySelector<HTMLElement>(`[data-option="${key}"] [data-value="${v}"]`)?.focus();
@@ -140,7 +142,7 @@ export class Export3DDialog {
       s.el.dataset.option = key;
       return s;
     };
-    const text = (key: "filter" | "nets", label: string, placeholder: string) => {
+    const text = (key: "filter" | "nets" | "partNumber", label: string, placeholder: string) => {
       const input = Object.assign(document.createElement("input"), { type: "text", className: "export3d-text", spellcheck: false, autocomplete: "off", value: o[key], placeholder });
       input.dataset.option = key;
       input.addEventListener("input", () => this.change({ [key]: input.value }));
@@ -215,18 +217,29 @@ export class Export3DDialog {
       ),
     );
 
+    const kinds = [flag("dnp", "Do Not Populate parts"), flag("unspecified", "Other parts (not surface mount or through hole)")];
     const columns = document.createElement("div");
     columns.className = "export3d-columns";
-    columns.append(
+    if (o.format === "idf")
+      columns.append(
+        fieldset("Parts", flag("modelHeights", "Heights from 3D models"), note("For parts without a height in their footprint's properties. A part with neither is left out."), ...kinds),
+        fieldset("File", labelled("Units", choice("idfUnits", "Units", [["mm", "mm"], ["mils", "mils"]]).el), text("partNumber", "Part number from", "Value"), note("The name of a footprint field. Parts that don't have it use their value.")),
+      );
+    else if (o.format === "vrml")
+      columns.append(
+        fieldset("Parts", parts.el, ...(o.parts === "some" ? [text("filter", "Names", "U1, J*, R1?")] : []), ...(o.parts === "none" ? [] : kinds)),
+        fieldset("File", labelled("Units", choice("vrmlUnits", "Units", [["mm", "mm"], ["m", "m"], ["in", "in"], ["tenths", "0.1\u00a0in"]]).el), note("VRML files don't say their unit: choose what the other software expects. KiCad's own VRML models are in 0.1\u00a0in.")),
+      );
+    else columns.append(
       fieldset("Board", flag("body", "Board body"), layer("tracks", "Tracks and vias"), layer("pads", "Pads"), layer("zones", "Zones"), layer("inner", "Inner copper layers"), layer("silkscreen", "Silkscreen"), layer("soldermask", "Solder mask"), ...(mesh ? [] : [note("Copper, silkscreen, and solder mask make the file much larger.")])),
       fieldset(
         "Parts",
         parts.el,
         ...(o.parts === "some" ? [text("filter", "Names", "U1, J*, R1?")] : []),
-        ...(o.parts === "none" ? [] : [flag("dnp", "Do Not Populate parts"), flag("unspecified", "Other parts (not surface mount or through hole)")]),
+        ...(o.parts === "none" ? [] : kinds),
       ),
     );
-    this.form.replaceChildren(fieldset("Format", format.el, note(FORMATS.find(([v]) => v === o.format)![2])), columns, fieldset("Origin", origin.el, ...(o.origin === "custom" ? [row(...at), note("From the top left corner of the drawing sheet.")] : [])), more);
+    this.form.replaceChildren(fieldset("Format", format.el, note(FORMATS.find(([v]) => v === o.format)![2])), columns, fieldset("Origin", origin.el, ...(o.origin === "custom" ? [row(...at), note("From the top left corner of the drawing sheet.")] : [])), ...(isWhole(o.format) ? [] : [more]));
   }
 
   private busy(on: boolean, share: number | null = null, text = "") {

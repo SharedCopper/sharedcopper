@@ -657,6 +657,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "exportOlder", &exportOlder );
     emscripten::function( "pcbExportJob", &SHAREDCOPPER::PcbExportJob );
     emscripten::function( "pcbModels", &SHAREDCOPPER::PcbModels );
+    emscripten::function( "pcbHideModels", &SHAREDCOPPER::PcbHideModels );
     emscripten::function( "stats", &stats );
     emscripten::function( "selfCheck", &selfCheck );
     emscripten::function( "version", &version );

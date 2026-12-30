@@ -9,13 +9,16 @@
  * models_embind.cpp) runs KiCad's loaders and writes each model's scene as a `.3dc` file named by the SHA-256 of
  * the model file; the host puts those in a folder and names it in the core's environment (MODEL_SCENES_ENV). The
  * core's S3D_PLUGIN_MANAGER (model_scenes.cpp) "loads" a model by reading its scene from there, so S3D_CACHE, the
- * board adapter and the raytracer run unchanged.
+ * board adapter and the raytracer run unchanged. The core with OCCT (kicad-web-core-mcad) can also load a model file
+ * itself (SetModelLoader()), for the exports that draw models (VRML) or measure them (IDF).
  */
 
 #ifndef SHAREDCOPPER_MODEL_SCENES_H
 #define SHAREDCOPPER_MODEL_SCENES_H
 
 #include <string>
+
+class SCENEGRAPH;
 
 namespace SHAREDCOPPER
 {
@@ -31,13 +34,21 @@ inline constexpr const char* MODEL_SCENES_ENV = "SHAREDCOPPER_3D_SCENES";
 /// (model_scene_name.cpp: the core and the models module both name scenes with it)
 std::string ModelSceneName( const std::string& aModelPath );
 
+/// How a program that has KiCad's loaders reads a model file, where the host names no folder of scenes (MODEL_SCENES_ENV)
+using MODEL_LOADER = SCENEGRAPH* (*)( const std::string& aPath );
+void SetModelLoader( MODEL_LOADER aLoader );
+
 /// The models of a loaded board's footprints as the 3D view resolves them (the raytracer's own loop:
 /// create_scene.cpp), for the host to provide scenes for before a render.
 /// @return JSON {"ok", "error"?, "projectDir" (the board's project folder, with a trailing slash), "center" ([x, y] of
-///         the board's outline, nm), "models": [{"footprint" (KIID), "reference", "model" (as written), "expanded" (its variables expanded: where the file would be, absolute
+///         the board's outline, nm), "drillOrigin" and "gridOrigin" ([x, y], nm), "models": [{"footprint" (KIID), "reference", "model" (as written), "expanded" (its variables expanded: where the file would be, absolute
 ///         or relative to the project), "path" (the file found; "" when not found), "scene" (ModelSceneName of the
 ///         file; "" when not found)}]}
 std::string PcbModels( int aBoard );
+
+/// Takes the 3D models of the footprints @a aKiidsJson (a JSON array of KIIDs) out of a board that is loaded only to be
+/// exported: KiCad's VRML export has no choice of parts of its own.
+void PcbHideModels( int aBoard, const std::string& aKiidsJson );
 } // namespace SHAREDCOPPER
 
 #endif

@@ -19,11 +19,12 @@
 //   D12 a browser without WebGL is told so
 //   D13 models of the project's own and embedded ones: one that's missing appears once the project has it
 //   D14 an image of the board: Save Image, and Render Image (the preview, a size, a background, Save, Copy)
-//   D15 Export 3D: a mesh and exact shapes, what is in them, their origin, the models left out, and Esc
+//   D15 Export 3D: a mesh and exact shapes, what is in them, their origin, the models left out, VRML and IDF, and Esc
 //   D16 a part's 3D models: the preview follows the arrow keys and what is typed, one is chosen from the library, one is
 //       embedded, one can't be shown; saved as one change that Bob gets; undo; a viewer can only look
 //   D17 the others in 3D: Hal's pointer and selection on the board are in Ida's 3D view, not in her picture of it; hers in
 //       3D is on his board, and in his 3D view, on the side it is on; gone when she leaves
+//   D18 a block where a part's model is missing, and the boxes around the others
 //
 //   node view3d.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist> --demos <kicad demos dir>
 //                   --out <dir> [--only "D1|D3"]
@@ -238,6 +239,17 @@ const waitFor = async (what, fn) => {
   return false;
 };
 const sorted = (a) => [...a].sort();
+/** The files in a zip file that holds them as they are (app/src/zip.ts). */
+function unzip(data) {
+  const files = {};
+  for (let at = 0; data.readUInt32LE(at) === 0x04034b50; ) {
+    const [size, name, extra] = [data.readUInt32LE(at + 18), data.readUInt16LE(at + 26), data.readUInt16LE(at + 28)];
+    const start = at + 30 + name + extra;
+    files[data.toString("utf8", at + 30, at + 30 + name)] = data.subarray(start, start + size);
+    at = start + size;
+  }
+  return files;
+}
 
 let failure = null;
 try {
@@ -754,6 +766,16 @@ try {
     const vrml = await waitFor("the VRML model is said", async () => /VRML/.test(await dialog.locator(".export3d-result").textContent()));
     await pick("format", "3dpdf");
     const pdf = await saved();
+    // The files of KiCad's own exporters: of the selected part, and of the board
+    if (!(await dialog.isVisible())) await show3d();
+    await pick("format", "vrml");
+    const world = await saved();
+    if (!(await dialog.isVisible())) await show3d();
+    await p.page.screenshot({ path: join(out, "export-vrml.png") });
+    await pick("format", "idf");
+    await p.page.screenshot({ path: join(out, "export-idf.png") });
+    const idf = await saved();
+    const pair = unzip(idf.data);
     if (!(await dialog.isVisible())) await show3d();
     await pick("format", "glb");
     await press();
@@ -781,9 +803,11 @@ try {
         "a compressed STEP file": zipped.name === `${PROJECT}.stpz` && exact.startsWith("ISO-10303-21"),
         "VRML models don't go in it, which is said": vrml,
         "a 3D PDF": pdf.name === `${PROJECT}-3D.pdf` && ["%PDF-", "/Subtype /U3D"].every((s) => pdf.data.includes(s)),
+        "a VRML file, with the selected part alone": world.name === `${PROJECT}.wrl` && world.data.subarray(0, 15).toString() === "#VRML V2.0 utf8" && world.data.length > 20000,
+        "IDF's two files in a zip file": idf.name === `${PROJECT}-IDF.zip` && String(Object.keys(pair).sort()) === `${PROJECT}.emn,${PROJECT}.emp` && Object.values(pair).every((d) => d.toString().startsWith(".HEADER")),
         "Esc ends an export": going && ended,
       },
-      { solid, mesh, said, centered, moved, kept, chosen, names: [glb.name, zipped.name], bytes: [glb.data.length, zipped.data.length] },
+      { solid, mesh, said, centered, moved, kept, chosen, names: [glb.name, zipped.name], bytes: [glb.data.length, zipped.data.length, world.data.length, idf.data.length], idf: Object.keys(pair) },
     );
     await p.ctx.close();
   }

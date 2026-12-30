@@ -3,7 +3,8 @@
  *
  * SharedCopper: the core's 3D model plugin manager and the board's model list (model_scenes.h). Built in place of
  * KiCad's 3d-viewer/3d_cache/3d_plugin_manager.cpp, which finds loader plugins as shared libraries: the core
- * links none, and reads each model's scene, made by the models module, from the host's folder instead.
+ * links none, and reads each model's scene, made by the models module, from the host's folder instead. The core with
+ * OCCT has the loaders themselves (SetModelLoader()).
  * Compiled against pcbnew's and the 3D viewer's headers.
  */
 
@@ -14,6 +15,7 @@
 #include <3d_cache/3d_plugin_manager.h>
 #include <3d_canvas/board_adapter.h>
 #include <board.h>
+#include <board_design_settings.h>
 #include <common.h>
 #include <filename_resolver.h>
 #include <footprint.h>
@@ -25,10 +27,14 @@
 #include <wx/utils.h>
 
 #include <cstring>
+#include <set>
 
 
 namespace
 {
+
+SHAREDCOPPER::MODEL_LOADER g_loader = nullptr;
+
 
 bool checkTag( const char* aTag, void* aPluginMgr )
 {
@@ -36,6 +42,12 @@ bool checkTag( const char* aTag, void* aPluginMgr )
 }
 
 } // namespace
+
+
+void SHAREDCOPPER::SetModelLoader( MODEL_LOADER aLoader )
+{
+    g_loader = aLoader;
+}
 
 
 S3D_PLUGIN_MANAGER::S3D_PLUGIN_MANAGER()
@@ -58,7 +70,17 @@ SCENEGRAPH* S3D_PLUGIN_MANAGER::Load3DModel( const wxString& aFileName, std::str
     wxString dir;
 
     if( !wxGetEnv( wxString::FromUTF8( SHAREDCOPPER::MODEL_SCENES_ENV ), &dir ) || dir.empty() )
-        return nullptr;
+    {
+        if( !g_loader )
+            return nullptr;
+
+        SCENEGRAPH* scene = g_loader( std::string( aFileName.utf8_str() ) );
+
+        if( scene )
+            aPluginInfo = SHAREDCOPPER::MODEL_SCENE_TAG;
+
+        return scene;
+    }
 
     std::string name = SHAREDCOPPER::ModelSceneName( std::string( aFileName.utf8_str() ) );
 
@@ -89,6 +111,29 @@ void S3D_PLUGIN_MANAGER::ClosePlugins( void )
 bool S3D_PLUGIN_MANAGER::CheckTag( const char* aTag )
 {
     return aTag && strcmp( aTag, SHAREDCOPPER::MODEL_SCENE_TAG ) == 0;
+}
+
+
+void SHAREDCOPPER::PcbHideModels( int aBoard, const std::string& aKiidsJson )
+{
+    BOARD* board = GetBoard( aBoard );
+
+    if( !board )
+        return;
+
+    std::set<KIID> hidden;
+
+    for( const nlohmann::json& kiid : nlohmann::json::parse( aKiidsJson ) )
+        hidden.insert( KIID( wxString::FromUTF8( kiid.get<std::string>() ) ) );
+
+    for( FOOTPRINT* fp : board->Footprints() )
+    {
+        if( hidden.contains( fp->m_Uuid ) )
+        {
+            for( FP_3DMODEL& model : fp->Models() )
+                model.m_Show = false;
+        }
+    }
 }
 
 
@@ -141,7 +186,11 @@ std::string SHAREDCOPPER::PcbModels( int aBoard )
     // (as KiCad's Export 3D Model finds the board's center)
     const VECTOR2I center = board->ComputeBoundingBox( true, true ).GetCenter();
 
+    const BOARD_DESIGN_SETTINGS& bds = board->GetDesignSettings();
+
     return json{ { "ok", true },
+                 { "drillOrigin", { bds.GetAuxOrigin().x, bds.GetAuxOrigin().y } },
+                 { "gridOrigin", { bds.GetGridOrigin().x, bds.GetGridOrigin().y } },
                  { "projectDir", std::string( board->GetProject()->GetProjectPath().utf8_str() ) },
                  { "center", { center.x, center.y } },
                  { "models", models } }

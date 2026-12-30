@@ -3,6 +3,7 @@
 // stand-in for the core.
 
 import { describe, expect, test } from "bun:test";
+import { zipNames } from "../../src/convert";
 import { componentFilter, export3d, readReport, type Core3D, type Export3DJob, type FetchedModel } from "../../src/export3d/make";
 import { command3d, DEFAULTS_3D, isEmpty, type Export3DOptions } from "../../src/export3d/options";
 
@@ -10,7 +11,7 @@ const options = (change: Partial<Export3DOptions> = {}): Export3DOptions => ({ .
 
 describe("the choices as options", () => {
   test("STEP has the board and its parts, a mesh the copper, silkscreen, and mask too", () => {
-    expect(command3d(options(), [])).toEqual({ command: "step", options: { "subst-models": true, "min-distance": "0.01mm" }, center: true, only: null });
+    expect(command3d(options(), [])).toEqual({ command: "step", options: { "subst-models": true, "min-distance": "0.01mm" }, origin: "center", only: null });
     expect(command3d(options({ format: "glb" }), []).options).toEqual({
       "subst-models": true,
       "min-distance": "0.01mm",
@@ -30,11 +31,19 @@ describe("the choices as options", () => {
     expect(command3d(options({ ...change, format: "brep" }), []).options).not.toHaveProperty("no-optimize-step");
   });
   test("origins, and the parts", () => {
-    expect(command3d(options({ origin: "custom", x: -1_500_000, y: 25_400_000 }), [])).toMatchObject({ center: false, options: { "user-origin": "-1.500000x25.400000mm" } });
-    expect(command3d(options({ origin: "drill" }), [])).toMatchObject({ center: false, options: { "drill-origin": true } });
+    expect(command3d(options({ origin: "custom", x: -1_500_000, y: 25_400_000 }), [])).toMatchObject({ origin: null, options: { "user-origin": "-1.500000x25.400000mm" } });
+    expect(command3d(options({ origin: "drill" }), [])).toMatchObject({ origin: null, options: { "drill-origin": true } });
     expect(command3d(options({ parts: "selected" }), ["a"]).only).toEqual(["a"]);
     expect(command3d(options({ parts: "some", filter: " U1, J* " }), []).options).toHaveProperty("component-filter", "U1, J*");
     expect(command3d(options({ parts: "none", dnp: false }), []).options).toMatchObject({ "no-components": true, "no-dnp": true });
+  });
+  test("VRML and IDF, which have options of their own", () => {
+    expect(command3d(options({ format: "vrml", origin: "drill", vrmlUnits: "tenths", dnp: false }), [])).toEqual({ command: "vrml", options: { units: "tenths", "no-dnp": true }, origin: "drill", only: null });
+    expect(command3d(options({ format: "vrml", origin: "custom", x: 1_000_000, parts: "selected" }), ["a"])).toEqual({ command: "vrml", options: { units: "mm", "user-origin": "1.000000x0.000000mm" }, origin: null, only: ["a"] });
+    expect(command3d(options({ format: "idf", parts: "none", partNumber: " MPN ", modelHeights: false }), ["a"])).toEqual({ command: "idf", options: { units: "mm", origin: "center", "part-number-field": "MPN", "explicit-height": true }, origin: null, only: null });
+    // (A custom origin is in the file's units)
+    expect(command3d(options({ format: "idf", origin: "custom", x: 25_400_000, y: -2_540_000, idfUnits: "mils", partNumber: "" }), []).options).toEqual({ units: "mils", origin: "user", "user-origin-x": 1000, "user-origin-y": -100, "part-number-field": "Value" });
+    expect(isEmpty(options({ format: "idf", body: false, parts: "none" }))).toBe(false);
   });
   test("nothing to export", () => {
     expect(isEmpty(options({ body: false, parts: "none" }))).toBe(true);
@@ -79,6 +88,7 @@ describe("the models", () => {
   function core(models: string[]) {
     const files = new Map<string, string>();
     const asked: { command: string; options: Record<string, unknown> }[] = [];
+    const hidden: string[] = [];
     const listed = models.map((model, i) => ({ footprint: `f${i}`, reference: `U${i}`, model, path: "" }));
     const c: Core3D = {
       FS: { mkdirTree: () => undefined, writeFile: (path, data) => void files.set(path, typeof data === "string" ? data : new TextDecoder().decode(data)) },
@@ -86,13 +96,15 @@ describe("the models", () => {
       init: () => undefined,
       loadBoardNamed: () => 1,
       freeBoard: () => undefined,
-      pcbModels: () => JSON.stringify({ ok: true, projectDir: "/work/1/", center: [1_000_000, 2_000_000], models: listed }),
+      pcbModels: () => JSON.stringify({ ok: true, projectDir: "/work/1/", center: [1_000_000, 2_000_000], drillOrigin: [3_000_000, 0], gridOrigin: [0, 0], models: listed }),
+      pcbHideModels: (_board, footprints) => void hidden.push(...(JSON.parse(footprints) as string[])),
       pcbExportJob: (_board, command, o) => {
         asked.push({ command, options: JSON.parse(o) as Record<string, unknown> });
-        return JSON.stringify({ ok: true, files: [{ name: `board.${command.replace("3d", "")}`, data: btoa("made") }], report: [] });
+        const names = command === "idf" ? ["board.emn", "board.emp"] : [`board.${command.replace("3d", "")}`];
+        return JSON.stringify({ ok: true, files: names.map((name) => ({ name, data: btoa("made") })), report: [] });
       },
     };
-    return { c, files, asked };
+    return { c, files, asked, hidden };
   }
   const job = (change: Partial<Export3DOptions> = {}, selected: string[] = []): Export3DJob => ({
     ...command3d(options(change), selected),
@@ -133,6 +145,23 @@ describe("the models", () => {
     // (A 3D PDF is a mesh too, and isn't named as a plot of the board is)
     const pdf = core(["${KIPRJMOD}/3d/a.wrl"]);
     expect(await export3d(pdf.c, job({ format: "3dpdf" }), server({ [at("a.wrl")]: "a.wrl" }, []), () => undefined)).toMatchObject({ name: "My board-3D.pdf", missing: [] });
+  });
+
+  test("VRML: the parts that aren't asked for lose their models, a STEP file stands where the VRML one is named, and what's missing is said", async () => {
+    const { c, files, asked, hidden } = core([`${LIB}One.wrl`, `${LIB}Two.wrl`, `${LIB}Three.wrl`]);
+    const got = await export3d(c, job({ format: "vrml", parts: "selected", origin: "drill" }, ["f0", "f1"]), server({ "/api/models3d/A.3dshapes/One.wrl": "One.step" }, []), () => undefined);
+    expect(got).toMatchObject({ name: "My board.vrml", missing: [{ file: `${LIB}Two.wrl`, why: "Not here", references: ["U1"] }] });
+    expect(hidden).toEqual(["f2"]);
+    expect([...files]).toEqual([["/models3d/A.3dshapes/One.wrl", "/api/models3d/A.3dshapes/One.wrl"]]);
+    expect(asked).toEqual([{ command: "vrml", options: { units: "mm", "user-origin": "3.000000x0.000000mm" } }]);
+  });
+
+  test("IDF: both files in a zip, and no models without a use for them", async () => {
+    const { c, files } = core([`${LIB}One.wrl`]);
+    const got = await export3d(c, job({ format: "idf", modelHeights: false }), server({}, []), () => undefined);
+    expect(got).toMatchObject({ name: "My board-IDF.zip", missing: [] });
+    expect(files.size).toBe(0);
+    expect(await zipNames(new Blob([got.data as Uint8Array<ArrayBuffer>]))).toEqual(["board.emn", "board.emp"]);
   });
 
   test("only the parts asked for", async () => {

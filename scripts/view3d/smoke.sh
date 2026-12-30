@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # M13 core-level test: the 3D view's scene (core-harness/src/board_scene.h). `core-harness scene` on KiCad's demo
 # boards, native and wasm, each read and checked as the page reads it (scripts/view3d/check.mjs), native == wasm. Then
-# Render Image (core-harness/test/view3d-smoke.mjs) and a footprint's 3D models (fp-models-smoke.mjs) in the wasm core.
+# Render Image (core-harness/test/view3d-smoke.mjs) and a footprint's 3D models (fp-models-smoke.mjs) in the wasm core,
+# and the VRML and IDF exports (export-3d-smoke.mjs) in the one with OpenCASCADE.
 #
 #   scripts/view3d/smoke.sh [demos/<dir>/<name>.kicad_pcb ...]
 # Output: build/view3d/ (native/ and wasm/: the scenes; summary.txt)
@@ -60,4 +61,6 @@ for pcb in demos/pic_programmer/pic_programmer.kicad_pcb demos/ecc83/ecc83-pp.ki
 done
 in_image emsdk node "$ROOT/core-harness/test/fp-models-smoke.mjs" "$BUILD/wasm/kicad/extra/core-harness/kicad-web-core.mjs" "$SRC/demos/stickhub/StickHub.kicad_pcb" 2>"$OUT/models.txt" || status=1
 grep -E "^(ok|FAIL) " "$OUT/models.txt" | tee -a "$OUT/summary.txt" || tail -20 "$OUT/models.txt"
+in_image emsdk node "$ROOT/core-harness/test/export-3d-smoke.mjs" "$BUILD/wasm/kicad/extra/core-harness/kicad-web-core-mcad.mjs" "$SRC/demos" 2>"$OUT/exports.txt" || status=1
+grep -E "^(ok|FAIL) " "$OUT/exports.txt" | tee -a "$OUT/summary.txt" || tail -20 "$OUT/exports.txt"
 exit "$status"

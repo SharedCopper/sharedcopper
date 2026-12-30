@@ -47,8 +47,11 @@ std::string PcbExportJob( int aBoard, const std::string& aCommand, const std::st
 /// the board of the PcbExportJob() call in progress.
 int RunPcbJob( JOB* aJob, REPORTER* aReporter, PROGRESS_REPORTER* aProgressReporter );
 
+/// Adds a warning to what the PcbExportJob() call in progress reports, if there is one
+void WarnPcbExport( const std::string& aText );
+
 /// An export a build adds to PcbExportJob()'s, from a static object of its own: kicad-web-core-mcad's 3D model
-/// exports (pcb_exports_3d.cpp: step, stpz, stl, glb, and the others), which need OpenCASCADE, so the browsers'
+/// exports (pcb_exports_3d.cpp: step, stpz, stl, glb, vrml, idf, and the others), which need OpenCASCADE, so the browsers'
 /// core leaves them out. kicad-cli's command by its name, and the PCB_EXPORT_JOBS function that runs its job, by
 /// the job's type.
 void AddPcbExport( const std::string& aCommand, std::function<std::unique_ptr<CLI::COMMAND>()> aMake,
