@@ -141,15 +141,17 @@ interface Card {
   remove?: () => Promise<void>;
 }
 
+const tooLarge = (name: string) => `"${name}" is too large to be a color theme. Choose a file from the colors folder of KiCad's settings.`;
+
 /** The themes in @a files: KiCad's theme files, or zips with them, as in KiCad's catalog. */
 export async function themesIn(files: { name: string; data: Uint8Array<ArrayBuffer> }[]): Promise<OwnTheme[]> {
   const out: OwnTheme[] = [];
   for (const { name, data } of files) {
     const zipped = /\.zip$/i.test(name);
-    const inside = zipped ? (await unzip(data, 16 * MAX_THEME_BYTES, `"${name}" is too large to be a color theme`)).filter((f) => /(^|\/)colors\/[^/]+\.json$/.test(f.name)) : [{ name, data }];
-    if (zipped && !inside.length) throw new Error(`"${name}" has no color themes`);
+    const inside = zipped ? (await unzip(data, 16 * MAX_THEME_BYTES, tooLarge(name))).filter((f) => /(^|\/)colors\/[^/]+\.json$/.test(f.name)) : [{ name, data }];
+    if (zipped && !inside.length) throw new Error(`"${name}" has no color themes. Choose a color theme from KiCad's catalog, or a .json file.`);
     for (const f of inside) {
-      if (f.data.length > MAX_THEME_BYTES) throw new Error(`"${f.name}" is too large to be a color theme`);
+      if (f.data.length > MAX_THEME_BYTES) throw new Error(tooLarge(f.name));
       out.push(readTheme(new TextDecoder().decode(f.data), f.name));
     }
   }
@@ -175,7 +177,7 @@ export class ThemesView {
     const add = h(
       "section",
       { className: "themes-add", "aria-label": "Add a color theme" },
-      h("p", { text: "Drop a KiCad color theme file here, or choose one. KiCad keeps its own in the colors folder of its settings." }),
+      h("p", { text: "Drop KiCad color theme files (.json or .zip) here, or choose them. KiCad keeps the ones you made in the colors folder of its settings." }),
       h("button", { type: "button", text: "Choose files…", onclick: () => input.click() }),
       input,
     );
@@ -205,8 +207,10 @@ export class ThemesView {
     this.catalog = null;
     this.render();
     try {
-      const r = await fetch("/api/catalog/themes");
-      const body = (await r.json()) as { themes?: OwnTheme[]; error?: string };
+      const r = await fetch("/api/catalog/themes").catch(() => {
+        throw new Error("The server can't be reached.");
+      });
+      const body = (await r.json().catch(() => ({}))) as { themes?: OwnTheme[]; error?: string };
       if (r.status === 404) this.catalog = "off";
       else if (!r.ok || !body.themes) throw new Error(body.error);
       else this.catalog = { themes: body.themes };
@@ -262,7 +266,7 @@ export class ThemesView {
       id: theme.id,
       name: theme.name,
       about: theme.package
-        ? [theme.url ? h("a", { href: theme.url, target: "_blank", rel: "noopener noreferrer", text: by || "Its page" }) : by]
+        ? [theme.url ? h("a", { href: theme.url, target: "_blank", rel: "noopener noreferrer", text: by || "Homepage" }) : by]
         : ["From a file"],
       canvases: CANVASES.flatMap(([kind]) =>
         theme[kind]

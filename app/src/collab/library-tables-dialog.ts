@@ -9,12 +9,16 @@
 // and everyone gets it, into the organization's, or into the user's own, kept with their account. Save is one import of
 // the project's files (POST /api/projects/<id>/files) or one save of the others' (OwnedLibraries), with the table as it
 // was when the dialog read it: if someone changed it since, nothing is saved and the dialog says so.
+//
+// Libraries from KiCad's catalog (catalog-libraries.ts) are added the same way. A package can have symbols and footprints
+// that go together, so one save may also add to the table of the other kind.
 
 import type { CoreClient } from "../client";
 import type { HelpTopic } from "../help";
 import { iconSvg, type IconName } from "../icons";
 import { PageLibraries, pathOf, ROOT, sha256Hex, TABLE_FILE, type LibraryPages, type LibrarySide as Side } from "../libraries";
 import type { FpIndex, LibraryKind, LibraryRowStatus, LibraryTableRow, SymIndex, TableKind } from "../protocol";
+import { CatalogLibraries, type CatalogKind, type CatalogLibrary } from "./catalog-libraries";
 import { Segmented, Switch } from "./controls";
 import { DialogShell } from "./dialog-shell";
 import { readDrop, type Chosen } from "./import-plan";
@@ -55,12 +59,15 @@ interface Table {
   /** Its rows then, as JSON, for "has it changed". */
   saved: string;
   rows: LibraryTableRow[];
-  /** The library files there are. */
+  /** Every file there is, and the ones of this kind's libraries. */
+  all: string[];
   files: Set<string>;
   /** Uploads to save, by path. */
   add: Map<string, Bytes>;
   /** Libraries whose row was removed, with their files: deleted too when asked. */
   removed: { library: string; row: LibraryTableRow; at: number; deleteFiles: boolean }[];
+  /** Libraries from the catalog that belong in the other kind's table (symbols' or footprints'), which Save adds to. */
+  also: CatalogLibrary[];
   /** The table can't be read (KiCad's message). */
   error: string | null;
   /** Nothing here can be changed, and why. */
@@ -145,6 +152,8 @@ export class LibraryTablesDialog {
   private readonly files: HTMLInputElement;
   private readonly folder: HTMLInputElement;
   private readonly libraries: PageLibraries;
+  /** KiCad's catalog, which takes the table's place while someone looks through it. */
+  private readonly catalog: CatalogLibraries | null;
   private side: Side = "user";
   /** The tables as edited (tests read them). */
   tables: Partial<Record<Side, Table>> = {};
@@ -177,7 +186,21 @@ export class LibraryTablesDialog {
         this.busy = this.upload([...(input.files ?? [])].map((file) => ({ file, path: file.webkitRelativePath || file.name })));
         input.value = "";
       });
+    this.catalog =
+      kind === "block"
+        ? null
+        : new CatalogLibraries(kind, {
+            table: () => this.label(this.side),
+            has: (l) => this.hasCatalog(l),
+            add: (libraries) => (this.busy = this.addCatalog(libraries)) as Promise<void>,
+            back: () => this.showCatalog(false),
+          });
     this.shell.body.append(this.tabBar, this.note, this.list, this.tools, this.stock, this.conflict, this.files, this.folder);
+    if (this.catalog) {
+      this.catalog.el.hidden = true;
+      this.shell.body.append(this.catalog.el);
+      this.shell.dialog.addEventListener("close", () => this.catalog!.stop());
+    }
     this.shell.dialog.addEventListener("dragover", (e) => e.preventDefault());
     this.shell.dialog.addEventListener("drop", (e) => {
       e.preventDefault();
@@ -185,7 +208,7 @@ export class LibraryTablesDialog {
     });
     // Someone else's change to the table, or this user's in another tab: shown if nothing is being edited here
     this.libraries.onChange(() => {
-      if (this.shell.dialog.open && !this.changed()) void this.load().then(() => this.render());
+      if (this.shell.dialog.open && !this.changed() && !this.browsing) void this.load().then(() => this.render());
     });
   }
 
@@ -197,6 +220,8 @@ export class LibraryTablesDialog {
     this.list.replaceChildren();
     this.tools.replaceChildren();
     this.stock.hidden = true;
+    if (this.catalog) this.catalog.el.hidden = true;
+    for (const e of this.views) e.classList.remove("lib-aside");
     this.shell.open();
     try {
       await this.load();
@@ -259,9 +284,11 @@ export class LibraryTablesDialog {
       sha: data && (await sha256Hex(data)),
       saved: JSON.stringify(rows),
       rows,
+      all: files.map((f) => f.path),
       files: new Set(files.map((f) => f.path).filter((f) => libraryOf(this.kind, f))),
       add: new Map(),
       removed: [],
+      also: [],
       error,
       locked: p.readOnly() ? "You can view this project but not change it." : null,
     };
@@ -285,16 +312,18 @@ export class LibraryTablesDialog {
       sha: files?.get(TABLE_FILE[this.kind]) ?? null,
       saved: JSON.stringify(rows),
       rows,
+      all: [...(files?.keys() ?? [])],
       files: new Set([...(files?.keys() ?? [])].filter((f) => libraryOf(this.kind, f))),
       add: new Map(),
       removed: [],
+      also: [],
       error,
       locked,
     };
   }
 
   private tableChanged(t: Table | undefined) {
-    return !!t && (t.add.size > 0 || t.removed.length > 0 || JSON.stringify(t.rows) !== t.saved);
+    return !!t && (t.add.size > 0 || t.removed.length > 0 || t.also.length > 0 || JSON.stringify(t.rows) !== t.saved);
   }
 
   private changed() {
@@ -330,6 +359,8 @@ export class LibraryTablesDialog {
   private renderSave() {
     const locked = SIDES.every((s) => !this.tables[s] || !!this.tables[s].locked);
     this.shell.ok.disabled = locked || !this.conflict.hidden;
+    // (The catalog has a button of its own, and Save comes after it)
+    this.shell.ok.hidden = this.browsing;
   }
 
   private renderTools() {
@@ -350,8 +381,17 @@ export class LibraryTablesDialog {
         this.list.querySelector<HTMLInputElement>(`[data-row="${t.rows.length - 1}"] input`)?.focus();
       }),
     );
+    if (this.catalog) bar.append(button("Add from KiCad's Catalog…", () => this.showCatalog(true), "lib-from-catalog"));
     if (this.side === "user" && this.deps.official) bar.append(button("Reset to Default", () => this.reset(), "lib-reset"));
     this.tools.append(bar, el("p", "dlg-note", TEXT[this.kind].how));
+    if (t.also.length) {
+      const names = t.also.map((l) => l.name.replace(/\.[^.]+$/, ""));
+      const some = names.length > 4 ? `${names.slice(0, 3).join(", ")}, and ${names.length - 3} more` : names.join(", ");
+      const what = `${names.length} ${names.length === 1 ? "library" : "libraries"} to ${this.other === "footprint" ? "Footprint" : "Symbol"} Libraries`;
+      const line = el("div", "lib-bar lib-also");
+      line.append(el("span", "dlg-note", `Save also adds ${what}: ${some}.`), button("Don't Add", () => ((t.also = []), this.render())));
+      this.tools.append(line);
+    }
     // Libraries among the files that no row names
     const named = new Set(t.rows.map((r) => pathOf(this.side, r.uri)));
     const removed = new Set(t.removed.map((r) => r.library));
@@ -573,6 +613,7 @@ export class LibraryTablesDialog {
     t.error = null;
     t.add.clear();
     t.removed = [];
+    t.also = [];
     if (this.side === "user" && this.kind !== "block") this.overrides[this.kind] = {};
     // (an unreadable table is replaced even if nothing else is changed)
     t.saved = "";
@@ -609,14 +650,34 @@ export class LibraryTablesDialog {
     this.shell.error.textContent = "";
     if (!chosen.length || t.locked || t.error) return;
     const libraries = await this.grouped(chosen);
+    const problems = libraries.length ? await this.take(libraries) : [TEXT[this.kind].none];
+    this.render();
+    this.shell.error.textContent = problems.join("\n");
+    await this.reveal(libraries);
+  }
+
+  /** Scroll to the first of @a libraries that has a row. */
+  private async reveal(libraries: { name: string }[]) {
+    await this.refreshStatus(); // (a row is taller with what it says under it)
+    const i = this.table.rows.findIndex((r) => libraries.some((l) => `/${pathOf(this.side, r.uri)}`.endsWith(`/${l.name}`)));
+    this.list.querySelector(`[data-row="${i}"]`)?.scrollIntoView({ block: "nearest" });
+  }
+
+  /** Why KiCad's reader refuses @a l, a library of a @a kind; null: it doesn't. */
+  private async wrongWith(kind: TableKind, l: Library): Promise<string | null> {
+    const files = Object.fromEntries([...l.files].map(([p, d]) => [p, d.slice().buffer]));
+    const check = await this.deps.core.request("sharedcopper.libs.v1.Check", { kind, files, library: l.name });
+    return check.ok ? null : `${l.name}: ${check.error}`;
+  }
+
+  /** Put @a libraries in the table shown. What KiCad's reader refuses isn't, and why is returned. */
+  private async take(libraries: (Library & { descr?: string })[]): Promise<string[]> {
+    const t = this.table;
     const problems: string[] = [];
-    if (!libraries.length)
-      problems.push(TEXT[this.kind].none);
     for (const l of libraries) {
-      const files = Object.fromEntries([...l.files].map(([p, d]) => [p, d.slice().buffer]));
-      const check = await this.deps.core.request("sharedcopper.libs.v1.Check", { kind: this.kind, files, library: l.name });
-      if (!check.ok) {
-        problems.push(`${l.name}: ${check.error}`);
+      const wrong = await this.wrongWith(this.kind, l);
+      if (wrong) {
+        problems.push(wrong);
         continue;
       }
       // Where a library of this file name is already, or libs/
@@ -626,9 +687,103 @@ export class LibraryTablesDialog {
       for (const p of [...t.add.keys()]) if (inLibrary(library, p)) t.add.delete(p);
       for (const [p, data] of l.files) t.add.set(library + p.slice(l.name.length), data);
       await this.addRow(library);
+      if (l.descr) for (const r of t.rows) if (pathOf(this.side, r.uri) === library) r.descr = l.descr;
     }
-    this.render();
-    this.shell.error.textContent = problems.join("\n");
+    return problems;
+  }
+
+  // ---- KiCad's catalog
+
+  private get other(): CatalogKind {
+    return this.kind === "symbol" ? "footprint" : "symbol";
+  }
+
+  /** The dialog's own view, which the catalog takes the place of. */
+  private get views() {
+    return [this.tabBar, this.note, this.list, this.tools, this.stock];
+  }
+
+  private get browsing() {
+    return !!this.catalog && !this.catalog.el.hidden;
+  }
+
+  private showCatalog(on: boolean) {
+    this.shell.error.textContent = "";
+    for (const e of this.views) e.classList.toggle("lib-aside", on);
+    this.catalog!.el.hidden = !on;
+    this.renderSave();
+    if (on) void this.catalog!.open();
+    else {
+      this.catalog!.stop();
+      this.tools.querySelector<HTMLElement>(".lib-from-catalog")?.focus();
+    }
+  }
+
+  /** Whether the table shown, or the other kind's of the same side, has @a l already. */
+  private hasCatalog(l: CatalogLibrary) {
+    const t = this.table;
+    const path = `libs/${l.name}`;
+    if (l.kind !== this.kind) return t.also.some((a) => a.name === l.name) || t.all.some((p) => inLibrary(path, p));
+    return t.rows.some((r) => pathOf(this.side, r.uri) === path);
+  }
+
+  private async addCatalog(libraries: CatalogLibrary[]) {
+    const t = this.table;
+    try {
+      const problems = await this.take(libraries.filter((l) => l.kind === this.kind));
+      for (const l of libraries.filter((l) => l.kind !== this.kind)) {
+        const wrong = await this.wrongWith(l.kind, l);
+        if (wrong) problems.push(wrong);
+        else t.also = [...t.also.filter((a) => a.name !== l.name), l];
+      }
+      this.showCatalog(false);
+      this.render();
+      this.shell.error.textContent = problems.join("\n");
+      await this.reveal(libraries.filter((l) => l.kind === this.kind));
+    } catch (e) {
+      this.showCatalog(false);
+      this.render();
+      this.shell.error.textContent = `${e instanceof Error ? e.message : e}`;
+    }
+  }
+
+  /** What saving @a t's libraries of the other kind takes: their files, and their table with their rows, as it was read.
+   *  The files of an older version of them, to remove. */
+  private async saveAlso(side: Side, t: Table, files: Map<string, Bytes>, expect: Record<string, string | null>): Promise<string[]> {
+    if (!t.also.length) return [];
+    const kind = this.other;
+    const name = TABLE_FILE[kind];
+    let text: string | null;
+    if (side === "project") {
+      const r = await fetch(`/api/projects/${encodeURIComponent(this.deps.project!.id)}/files/${name}`);
+      if (!r.ok && r.status !== 404) throw new Error(`${name}: HTTP ${r.status}`);
+      const data = r.ok ? await r.arrayBuffer() : null;
+      text = data && new TextDecoder().decode(data);
+      expect[name] = data && (await sha256Hex(data));
+    } else {
+      const owned = this.libraries.owned(side)!;
+      text = owned.text.get(name) ?? null;
+      expect[name] = owned.files?.get(name) ?? null;
+    }
+    const read = await this.deps.core.request("sharedcopper.libs.v1.Read", { kind, text: text ?? "" });
+    if (!read.ok) throw new Error(`${this.label(side)}: the ${kind} library table can't be read: ${read.error}`);
+    const rows = text === null ? (side === "user" ? defaultRows(kind) : []) : (read.rows ?? []);
+    for (const l of t.also) {
+      const library = `libs/${l.name}`;
+      for (const [p, data] of l.files) files.set(`libs/${p}`, data);
+      const had = rows.find((r) => pathOf(side, r.uri) === library);
+      if (had) {
+        had.descr = l.descr;
+        continue;
+      }
+      const r = await this.deps.core.request("sharedcopper.libs.v1.RowFor", { kind, uri: `${ROOT[side]}/${library}` });
+      if (!r.ok) throw new Error(r.error);
+      rows.push({ ...r.row, descr: l.descr });
+    }
+    const w = await this.deps.core.request("sharedcopper.libs.v1.Write", { kind, rows });
+    if (!w.ok) throw new Error(`${this.label(side)}: ${w.error}`);
+    files.set(name, new TextEncoder().encode(w.text));
+    return t.all.filter((p) => !files.has(p) && t.also.some((l) => inLibrary(`libs/${l.name}`, p)));
   }
 
   // ---- Saving
@@ -643,6 +798,7 @@ export class LibraryTablesDialog {
       if (!table && (side !== "user" || JSON.stringify(this.overrides) === this.savedOverrides)) continue;
       const files = new Map(t.add);
       const expect: Record<string, string | null> = {};
+      let older: string[] = [];
       if (table) {
         // (KiCad drops rows without a path)
         t.rows = t.rows.filter((r) => r.uri.trim());
@@ -657,11 +813,12 @@ export class LibraryTablesDialog {
         }
         files.set(TABLE_FILE[this.kind], new TextEncoder().encode(w.text));
         expect[TABLE_FILE[this.kind]] = t.sha;
+        older = await this.saveAlso(side, t, files, expect);
       }
       // A removed library's files, and the ones a replaced library no longer has
       const gone = t.removed.filter((r) => r.deleteFiles).map((r) => r.library);
       const replaced = [...new Set([...t.add.keys()].map((p) => libraryOf(this.kind, p)!))];
-      const remove = [...t.files].filter((p) => !files.has(p) && [...gone, ...replaced].some((l) => inLibrary(l, p)));
+      const remove = [...older, ...[...t.files].filter((p) => !files.has(p) && [...gone, ...replaced].some((l) => inLibrary(l, p)))];
       if (side === "user" && JSON.stringify(this.overrides) !== this.savedOverrides) {
         files.set(OVERRIDES, new TextEncoder().encode(JSON.stringify(this.overrides, null, 2)));
         expect[OVERRIDES] = this.overridesSha;
@@ -673,7 +830,7 @@ export class LibraryTablesDialog {
         return false;
       }
       // (saved: the other table may still be refused)
-      Object.assign(t, { add: new Map(), removed: [], saved: JSON.stringify(t.rows) });
+      Object.assign(t, { add: new Map(), removed: [], also: [], saved: JSON.stringify(t.rows) });
       if (side === "user") this.savedOverrides = JSON.stringify(this.overrides);
     }
     this.deps.status(TEXT[this.kind].saved);

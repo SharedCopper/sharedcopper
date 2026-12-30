@@ -6,6 +6,7 @@
 // models.lock) or a project's own. A scene the renders made of the same file (SceneCache) saves the loading.
 //
 //   GET /api/models3d/<library>.3dshapes/<file>            KiCad's library's (anyone)
+//   GET /api/models3d/3rd-party/3dmodels/<package>/<file>  one of a library in KiCad's catalog (catalog.ts; anyone)
 //   GET /api/projects/<id>/models3d?path=<path>            a file of the project, or of its repository (who can read it)
 //   GET /api/boards/<id>/models3d?footprint=<uuid>&name=<name>&v=<hash>   one embedded in a footprint or the board
 //   POST /api/models3d?name=<name>                        a file in the request's body, kept nowhere (a user): one that
@@ -21,7 +22,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { gzipSync } from "node:zlib";
-import { libraryPath, type ModelLibrary, type SceneCache } from "./models.ts";
+import { modelPath, type ModelLibrary, type SceneCache } from "./models.ts";
 import type { ModelJob, ModelReply } from "./model-worker.ts";
 import { isModelFile } from "./projects.ts";
 
@@ -83,7 +84,7 @@ export class ModelGlbs {
 
   /** The file itself. With @a solid, a STEP file before the VRML one asked for: the exact shape, not a mesh of it. */
   async libraryFile(path: string, solid = false): Promise<ModelFile | null> {
-    const p = libraryPath(path);
+    const p = modelPath(path);
     if (!p || !isModelFile(p)) return null;
     const until = this.missing.get(p);
     if (until && until > Date.now()) return null;

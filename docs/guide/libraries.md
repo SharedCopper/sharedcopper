@@ -66,6 +66,20 @@ SharedCopper checks that KiCad can read each library before adding it.
 
 To update a library, add its new version with the same file or folder name. It replaces the old one.
 
+**Add from KiCad's Catalog…** lists the symbol and footprint libraries in the catalog of KiCad's Plugin and Content
+Manager.
+
+1. Choose a package to see its libraries, and turn on the ones you want. Everyone who opens a project with them loads
+   all of them, so choose only what you need from a large package.
+2. Click **Add Libraries**. If you chose both symbols and footprints, each kind goes to its own table.
+3. Click **Save**.
+
+As in KiCad, these libraries get `PCM_` in front of their names, which is how their symbols find their footprints. To
+update one, add it again from the package's newer version.
+
+A package's 3D models aren't added to the project, but the 3D view and 3D exports have them. Desktop KiCad needs the
+package installed to show them.
+
 If there are library files that aren't in the table, the dialog lists them with a button to add each one.
 
 ### Open a library

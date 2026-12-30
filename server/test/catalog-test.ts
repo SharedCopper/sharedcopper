@@ -5,6 +5,7 @@
 //  - each package in its newest version that this KiCad takes; what isn't as it should be is left out
 //  - the themes with their colors, what each is for, and whether it's light; a broken one is left out
 //  - a package only as the list says it is; its file is kept, and asked for once
+//  - its libraries' 3D models, out of their packages, where a board that is drawn finds them
 //  - no private address, no plain http, and no more bytes than allowed, whatever a host redirects to
 //  - the last list when the catalog is down, after a restart too
 //
@@ -20,7 +21,9 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { strToU8, zipSync } from "fflate";
 import { readColor, readTheme } from "../../app/src/color-theme.ts";
-import { Catalog, isPrivate, readPackages } from "../src/catalog.ts";
+import { Catalog, CatalogModels, isPrivate, readPackages } from "../src/catalog.ts";
+import { BoardRenderer, SceneCache, type ModelLibrary } from "../src/models.ts";
+import type { JobRunner } from "../src/jobs.ts";
 
 const sha = (d: Uint8Array | string) => createHash("sha256").update(d).digest("hex");
 const theme = (name: string, more: object) => JSON.stringify({ meta: { name, version: 5 }, ...more });
@@ -34,7 +37,7 @@ const files: Record<string, Uint8Array> = {
   }),
   "/broken.zip": zip({ "colors/broken.json": "no JSON" }),
   "/other.zip": zip({ "colors/other.json": theme("Other", { board: { background: "rgb(0, 0, 0)" } }) }),
-  "/parts.zip": zip({ "symbols/Parts.kicad_sym": "(kicad_symbol_lib)" }),
+  "/parts.zip": zip({ "symbols/Parts.kicad_sym": "(kicad_symbol_lib)", "3dmodels/Parts.3dshapes/a.step": "a model", "secret.step": "not one" }),
 };
 const asked: string[] = [];
 let down = false;
@@ -72,7 +75,7 @@ const packages = [
   ]),
   pkg("moved", "library", [version("/moved.zip")]),
   pkg("inside", "library", [version("/inside.zip")]),
-  pkg("plain", "library", [version("/plain.zip")]),
+  pkg("plain", "library", [version("/plain.zip", { download_sha256: sha("plain") })]),
   pkg("huge", "library", [version("/parts.zip", { download_size: 1e9 })]),
   pkg("old", "library", [version("/parts.zip", { kicad_version_max: "8.0" })]),
   pkg("../up", "library", [version("/parts.zip")]),
@@ -120,6 +123,29 @@ test("the list: each package's newest version that this KiCad takes, and nothing
   assert.throws(() => readPackages({}), /no packages/);
 });
 
+test("3D models: a package's, by the folder KiCad gives it, and KiCad's own beside them; a board that is drawn has them", async () => {
+  const own: ModelLibrary = { name: "KiCad's", id: "k", get: async (p) => (p === "A.3dshapes/b.step" ? strToU8("KiCad's model") : null), list: async () => ["A.3dshapes/b.step"] };
+  const models = new CatalogModels(own, catalog);
+  const at = async (path: string) => Buffer.from((await models.get(path)) ?? "none").toString("utf8");
+  assert.equal(await at("3rd-party/3dmodels/parts/Parts.3dshapes/a.step"), "a model");
+  assert.equal(await at("A.3dshapes/b.step"), "KiCad's model");
+  for (const p of ["Parts.3dshapes/b.step", "../secret.step", "../../3dmodels/parts/Parts.3dshapes/no.step"]) assert.equal(await at(`3rd-party/3dmodels/parts/${p}`), "none", p);
+  assert.equal(await at("3rd-party/3dmodels/nobody/Parts.3dshapes/a.step"), "none");
+  await assert.rejects(models.get("3rd-party/3dmodels/plain/Parts.3dshapes/a.step"));
+
+  const names = ["/models3d/3rd-party/3dmodels/parts/Parts.3dshapes/a.step", "/models3d/3rd-party/3dmodels/plain/x.step", "/models3d/3rd-party/3dmodels/parts/no.step", "/models3d/A.3dshapes/b.step"];
+  const listed = names.map((expanded, i) => ({ reference: `U${i}`, model: expanded, expanded, path: "", scene: "" }));
+  let given: Record<string, Uint8Array> = {};
+  const jobs = {
+    pcbModels: async () => ({ models: listed, projectDir: "/project/" }),
+    pcbRender: async (o: { libraryFiles: Record<string, Uint8Array> }) => ((given = o.libraryFiles), { newScenes: {}, models: listed.map((m) => ({ ...m, loaded: o.libraryFiles[m.expanded.slice(10)] })), views: {} }),
+  } as unknown as JobRunner;
+  const drawn = await new BoardRenderer(jobs, models, new SceneCache(mkdtempSync(join(tmpdir(), "sc-scenes-"))), () => {}).render({ pcb: strToU8(""), pro: null, stem: "b" }, async () => null, {});
+  assert.deepEqual(Object.keys(given).sort(), [names[0].slice(10), names[3].slice(10)].sort());
+  assert.equal(drawn.retry, false);
+  assert.deepEqual(drawn.models.missing.map((m) => [m.reference, m.reason]), [["U1", "its package in KiCad's catalog couldn't be downloaded"], ["U2", "not in KiCad's catalog"]]);
+});
+
 test("themes: what each is for and its colors; a broken one and one with other bytes are left out", async () => {
   const themes = await catalog.themes();
   assert.deepEqual(
@@ -148,7 +174,7 @@ test("a package: its bytes, kept; not one the list doesn't have, nor one on a pr
   assert.deepEqual(new Uint8Array(await fresh().package("moved", is)), files["/parts.zip"]);
   await assert.rejects(fresh().package("inside", is), { status: 502 });
   assert.match(said.at(-1)!, /private network/);
-  await assert.rejects(fresh().package("plain", is), { status: 502 });
+  await assert.rejects(fresh().package("plain", sha("plain")), { status: 502 });
   assert.match(said.at(-1)!, /isn't an https address/);
   for (const a of ["10.1.2.3", "127.0.0.1", "192.168.1.1", "169.254.169.254", "::1", "fd00::1", "fe80::1", "::ffff:10.0.0.1"]) assert.ok(isPrivate(a), a);
   for (const a of ["192.0.2.1", "2001:db8::1"]) assert.ok(!isPrivate(a), a);

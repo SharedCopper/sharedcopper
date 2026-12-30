@@ -21,10 +21,15 @@ import type { JobRunner, ModelFit, PcbExportOptions, PcbModel } from "./jobs.ts"
 export const LIBRARY_MODELS_DIR = "/models3d";
 /** The variables a board names KiCad's library models with (the versioned ones, KiCad 6 on, and the legacy one). */
 export const LIBRARY_MODEL_VARS = [...[6, 7, 8, 9, 10, 11].map((v) => `KICAD${v}_3DMODEL_DIR`), "KISYS3DMOD"];
+/** Where KiCad's Plugin and Content Manager would have put the packages of its catalog, in there: every KICAD<n>_3RD_PARTY
+ *  points at it. A footprint of a package names its models 3dmodels/<package>/... from there. */
+export const THIRD_PARTY = "3rd-party";
+export const THIRD_PARTY_VARS = [6, 7, 8, 9, 10, 11].map((v) => `KICAD${v}_3RD_PARTY`);
 /** Where the core reads the models' scenes (its SHAREDCOPPER_3D_SCENES). */
 export const MODEL_SCENES_DIR = "/scenes";
 
-/** KiCad's library of 3D models: a file by its path in the library ("Package_SO.3dshapes/SOIC-8.step"). */
+/** KiCad's library of 3D models: a file by its path in the library ("Package_SO.3dshapes/SOIC-8.step"). With the
+ *  packages of KiCad's catalog, thirdPartyPath()'s too (catalog.ts). */
 export interface ModelLibrary {
   /** What it is, for logs and the render index ("kicad-packages3D 10.0.8"). */
   readonly name: string;
@@ -58,6 +63,16 @@ export function libraryPath(path: string): string | null {
   const p = posix.normalize(path);
   return /^[^/\\]+\.3dshapes\/[^/\\]+$/.test(p) && !p.split("/").some((s) => s === ".." || s.startsWith(".")) ? p : null;
 }
+
+/** A path of a model in a package of KiCad's catalog, "3rd-party/3dmodels/<package>/<file>", or null. */
+export function thirdPartyPath(path: string): { path: string; folder: string; file: string } | null {
+  const p = posix.normalize(path);
+  const m = new RegExp(`^${THIRD_PARTY}/3dmodels/([^/\\\\]+)/([^\\\\]+)$`).exec(p);
+  return m && !p.endsWith("/") && !p.split("/").some((s) => s.startsWith(".")) ? { path: p, folder: m[1], file: m[2] } : null;
+}
+
+/** A path that a ModelLibrary may have a model at, or null. */
+export const modelPath = (path: string) => libraryPath(path) ?? thirdPartyPath(path)?.path ?? null;
 
 /**
  * kicad-packages3D at a pinned commit, over HTTPS from its forge (a file at a commit never changes), each file kept
@@ -306,7 +321,7 @@ export class BoardRenderer {
         for (const u of uses) missing.set(`${u.reference}\0${u.model}`, { reference: u.reference, model: u.model, reason });
       };
       if (expanded.startsWith(libraryDir)) {
-        const p = libraryPath(expanded.slice(libraryDir.length));
+        const p = modelPath(expanded.slice(libraryDir.length));
         if (!p || !this.library) miss(this.library ? "not in KiCad's 3D model library" : "no 3D model library on this server");
         else libraryWanted.set(p, [...(libraryWanted.get(p) ?? []), ...uses]);
         continue;
@@ -356,12 +371,18 @@ export class BoardRenderer {
     let unreachable = false;
     await Promise.all(
       [...found.libraryWanted].map(async ([p, uses]) => {
+        const miss = (reason: string) => {
+          for (const u of uses) missing.set(`${u.reference}\0${u.model}`, { reference: u.reference, model: u.model, reason });
+        };
+        const packaged = !!thirdPartyPath(p);
         try {
           const data = await this.library!.get(p);
           if (data) libraryFiles[p] = data;
-          else for (const u of uses) missing.set(`${u.reference}\0${u.model}`, { reference: u.reference, model: u.model, reason: `not in ${this.library!.name}` });
+          else miss(`not in ${packaged ? "KiCad's catalog" : this.library!.name}`);
         } catch (e) {
-          unreachable = true;
+          // (Packages are on their authors' hosts: the board isn't kept waiting for one)
+          if (packaged) miss("its package in KiCad's catalog couldn't be downloaded");
+          else unreachable = true;
           this.log(`3D models: ${p}: ${(e as Error).message}`);
         }
       }),

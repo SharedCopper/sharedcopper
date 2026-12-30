@@ -73,6 +73,12 @@ describe("where a model is", () => {
   test("KiCad's library, by any version's variable, or none", () => {
     for (const v of ["${KICAD10_3DMODEL_DIR}/", "${KICAD6_3DMODEL_DIR}/", "${KISYS3DMOD}/", "$(KISYS3DMOD)/", ""]) expect(modelSource(`${v}Package_SO.3dshapes/SOIC-8 x.step`, ALONE)).toEqual(library);
   });
+  test("a library's from KiCad's catalog, in its package", () => {
+    const path = "3rd-party/3dmodels/com_example_parts/Parts.3dshapes/a b.step";
+    for (const v of ["${KICAD6_3RD_PARTY}/", "${KICAD10_3RD_PARTY}/"])
+      expect(modelSource(`${v}3dmodels/com_example_parts/Parts.3dshapes//a b.step`, ALONE)).toEqual({ url: "/api/models3d/3rd-party/3dmodels/com_example_parts/Parts.3dshapes/a%20b.step", library: true, path });
+    for (const f of ["symbols/a.step", "3dmodels/a.step", "../3dmodels/p/a.step"]) expect(modelSource(`\${KICAD9_3RD_PARTY}/${f}`, IN)).toHaveProperty("problem");
+  });
   test("the project's own files, by its folder or beside the board", () => {
     const own = { url: "/api/projects/p1/models3d?path=lib%2F3d%2Fa.step", library: false, path: "lib/3d/a.step" };
     expect(modelSource("${KIPRJMOD}/lib/3d/a.step", IN)).toEqual(own);

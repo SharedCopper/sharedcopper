@@ -92,8 +92,8 @@ server/src/owned-library-docs.ts -> library-editor footprint-editor library-tabl
 server/test/jobs-test-worker.ts -> jobs metrics
 server/test/metrics-test.ts -> metrics
 server/test/catalog-test.ts -> catalog
-server/src/catalog.ts -> catalog themes
-app/test/fake-catalog.mjs -> themes
+server/src/catalog.ts -> catalog themes library-tables view3d
+app/test/fake-catalog.mjs -> themes library-tables
 app/test/themes.mjs -> themes
 scripts/themes-test.sh -> themes
 app/src/color-theme.ts -> catalog themes
@@ -234,6 +234,8 @@ core-harness/src/sch_symbols.cpp -> sch-symbols
 core-harness/src/sch_exports.cpp -> sch-exports sch
 core-harness/src/sch_decoupling.cpp -> sch-decoupling
 core-harness/src/decoupling.cpp -> decoupling
+app/src/collab/catalog-libraries.ts -> library-tables
+app/src/catalog-types.ts -> library-tables themes catalog
 app/src/collab/library-tables-dialog.ts -> library-tables library-editor footprint-editor org-libraries
 app/src/collab/exchange-dialog.ts -> library-loop project-sync
 app/src/collab/design-block*.ts -> design-blocks
@@ -270,7 +272,7 @@ app/src/placed.ts -> library-loop
 app/src/collab/footprints-placed.ts -> library-loop
 app/src/schematic/symbols-placed.ts -> library-loop
 server/src/library-parts.ts -> library-loop org-libraries
-app/test/library-harness.mjs -> library-editor footprint-editor library-loop design-blocks org-libraries drawing-sheet project-files other-half sharing follow areas checks remote-fill sch-history merge-copy offline touch plugins
+app/test/library-harness.mjs -> library-editor footprint-editor library-loop design-blocks org-libraries drawing-sheet project-files other-half sharing follow areas checks remote-fill sch-history merge-copy offline touch
 app/src/loading.ts -> loading app
 app/src/pages/file{name}.ts -> project-files
 app/src/collab/import-plan.ts -> project-files library-tables project other-half
@@ -278,6 +280,9 @@ app/src/new-board.ts -> other-half
 app/src/collab/follow.ts -> follow areas library-editor
 app/src/collab/areas.ts -> areas project board-moves
 app/src/collab/unsent.ts -> offline
+app/src/collab/connection.ts -> offline
+app/src/collab/loss-card.ts -> offline
+app/src/unzip.ts -> library-tables
 app/src/touch.ts -> touch
 app/src/touch-bar.ts -> touch
 app/src/module-memory.ts -> touch browsers convert

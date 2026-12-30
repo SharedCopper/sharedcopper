@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { withSpokenErrors } from "../../app/src/core-errors.ts";
 import { coreModuleArgs } from "./core-log.ts";
-import { LIBRARY_MODEL_VARS, LIBRARY_MODELS_DIR, MODEL_SCENES_DIR } from "./models.ts";
+import { LIBRARY_MODEL_VARS, LIBRARY_MODELS_DIR, MODEL_SCENES_DIR, THIRD_PARTY, THIRD_PARTY_VARS } from "./models.ts";
 
 /** The Embind surface of kicad-web-core.mjs the server uses (core-harness/src/embind.cpp). */
 export interface KiCadCore {
@@ -220,6 +220,7 @@ export async function loadCore(opts: CoreOptions): Promise<KiCadCore> {
   // 3D models (models.ts): KiCad's library models are in one folder, whatever version's variable a board names them
   // by, and the models' scenes in another
   for (const v of LIBRARY_MODEL_VARS) core.setEnv(v, LIBRARY_MODELS_DIR);
+  for (const v of THIRD_PARTY_VARS) core.setEnv(v, `${LIBRARY_MODELS_DIR}/${THIRD_PARTY}`);
   core.setEnv("SHAREDCOPPER_3D_SCENES", MODEL_SCENES_DIR);
   // A fixed time in what KiCad writes the time of writing into (the STEP header: KiCad patch 0100), so the same board
   // makes the same file

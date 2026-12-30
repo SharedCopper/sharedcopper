@@ -20,6 +20,9 @@
 //   T12 a board without a project (the smaller core, kicad-web-board): Alice's own footprint library and KiCad's
 //   T13 a design block library: added to the project as a folder, its blocks known to Bob at once; its sheets aren't the
 //       project's; one of Alice's own; both in their tables, and the project's in the download
+//   T14 a package from KiCad's catalog (a catalog of the test's): its symbols and footprints go into the project in one
+//       import, called PCM_<name> as KiCad calls them; then into Alice's own; a file KiCad can't read, and the width of a
+//       phone
 // Then the project downloaded for KiCad 10.0 is written to <out>/kicad10/ for scripts/compare/sch-v10-check.sh.
 //
 //   node library-tables.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --fplib <dir> --symlib <dir>
@@ -28,6 +31,7 @@ import { spawn } from "node:child_process";
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { createRequire } from "node:module";
+import { fakeCatalog } from "./fake-catalog.mjs";
 import { WEBGPU_FLAGS } from "./webgpu-flags.mjs";
 import { TEST_ORG, signedIn, testAccount, withTestAccount } from "../../server/test/test-org.ts";
 
@@ -63,22 +67,22 @@ async function walk(dir) {
 }
 
 // ---- The libraries added: each has one symbol or footprint X, `width` telling them apart
-const symbolLib = (width, name = "X") => `(kicad_symbol_lib (version 20241209) (generator "kicad_symbol_editor") (generator_version "9.0")
+const symbolLib = (width, name = "X", fp = "") => `(kicad_symbol_lib (version 20241209) (generator "kicad_symbol_editor") (generator_version "9.0")
   (symbol "${name}" (exclude_from_sim no) (in_bom yes) (on_board yes)
     (property "Reference" "U" (at 0 5.08 0) (effects (font (size 1.27 1.27))))
     (property "Value" "${name}" (at 0 -5.08 0) (effects (font (size 1.27 1.27))))
-    (property "Footprint" "" (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))
+    (property "Footprint" "${fp}" (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))
     (property "Datasheet" "" (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))
     (property "Description" "library test part ${width}" (at 0 0 0) (effects (font (size 1.27 1.27)) (hide yes)))
     (symbol "${name}_0_1" (rectangle (start 0 0) (end ${width * 2.54} 2.54) (stroke (width 0) (type default)) (fill (type none))))
     (symbol "${name}_1_1" (pin passive line (at -2.54 0 0) (length 2.54) (name "A" (effects (font (size 1.27 1.27)))) (number "1" (effects (font (size 1.27 1.27))))))
     (embedded_fonts no)))
 `;
-const footprint = (width) => `(footprint "X" (version 20241229) (generator "pcbnew") (generator_version "9.0") (layer "F.Cu")
+const footprint = (width, more = "") => `(footprint "X" (version 20241229) (generator "pcbnew") (generator_version "9.0") (layer "F.Cu")
   (descr "library test part ${width}") (attr smd)
   (property "Reference" "REF**" (at 0 -2 0) (layer "F.SilkS") (effects (font (size 1 1) (thickness 0.15))))
   (property "Value" "X" (at 0 2 0) (layer "F.Fab") (effects (font (size 1 1) (thickness 0.15))))
-  (pad "1" smd rect (at 0 0) (size ${width} 1) (layers "F.Cu" "F.Mask" "F.Paste")))
+  (pad "1" smd rect (at 0 0) (size ${width} 1) (layers "F.Cu" "F.Mask" "F.Paste"))${more})
 `;
 const libraries = join(out, "libraries");
 await mkdir(join(libraries, "Parts.pretty"), { recursive: true });
@@ -93,9 +97,33 @@ for (const [lib, block] of [["Blocks", "Filter"], ["Own blocks", "Mine"]]) {
 }
 const symFile = (name, text) => ({ name, mimeType: "application/octet-stream", buffer: Buffer.from(text) });
 
+// KiCad's catalog: a package with both kinds, one that has a file KiCad can't read, and one that's no library
+const MODEL = "3dmodels/com_example_sensors/Sensors.3dshapes/X.wrl";
+const TRIANGLE = `#VRML V2.0 utf8
+Shape { appearance Appearance { material Material { diffuseColor 0.8 0.2 0.2 } }
+  geometry IndexedFaceSet { coord Coordinate { point [ 0 0 0, 1 0 0, 0 1 0.5 ] } coordIndex [ 0, 1, 2, -1 ] } }
+`;
+const bytes = (s) => new TextEncoder().encode(s);
+const catalog = await fakeCatalog([
+  {
+    identifier: "com.example.sensors",
+    type: "library",
+    name: "Example Sensors",
+    description: "Sensors for the test",
+    zip: zipSync({
+      "metadata.json": bytes("{}"),
+      "symbols/Sensors.kicad_sym": bytes(symbolLib(7, "CatalogSensor", "PCM_Sensors:X")),
+      "footprints/Sensors.pretty/X.kicad_mod": bytes(footprint(7, `\n  (model "\${KICAD9_3RD_PARTY}/${MODEL}" (offset (xyz 0 0 0)) (scale (xyz 1 1 1)) (rotate (xyz 0 0 0)))`)),
+      "3dmodels/Sensors.3dshapes/X.wrl": bytes(TRIANGLE),
+    }),
+  },
+  { identifier: "com.example.broken", type: "library", name: "Broken Parts", description: "It can't be read", zip: zipSync({ "symbols/Broken.kicad_sym": bytes("(kicad_symbol_lib (version") }) },
+  { identifier: "com.example.theme", type: "colortheme", name: "Some Theme", zip: zipSync({ "colors/some.json": bytes("{}") }) },
+]);
+
 const server = spawn(
   process.execPath,
-  withTestAccount([serverPath, "--core", opt("core"), "--fonts", opt("fonts"), "--fplib", opt("fplib"), "--symlib", opt("symlib"), "--app", opt("app"), "--port", String(port), "--data", dataDir]),
+  withTestAccount([serverPath, "--core", opt("core"), "--fonts", opt("fonts"), "--fplib", opt("fplib"), "--symlib", opt("symlib"), "--app", opt("app"), "--port", String(port), "--data", dataDir, "--catalog", catalog.url]),
   { stdio: ["ignore", "pipe", "pipe"] },
 );
 const serverLog = [];
@@ -640,6 +668,120 @@ try {
       download: ["Filter.kicad_sch", "Filter.json"].every((n) => Buffer.from(z[`${at}/${n}`] ?? []).toString("utf8") === blockFiles("Filter")[n]) && !!z[`${PROJECT}/design-block-lib-table`],
       noReload: !(await reloaded(alice, bob)),
     }, { empty, hers, his, state });
+  }
+
+  // T14 a package from KiCad's catalog
+  {
+    const view = (p, kind) => p.page.locator(`${dlg(kind)} .lib-catalog`);
+    /** The catalog, from the dialog's table of @a side. */
+    const browse = async (p, kind, side) => {
+      await manage(p, kind);
+      await tab(p, kind, side);
+      await p.page.click(`${dlg(kind)} .lib-from-catalog`);
+      await view(p, kind).locator(".lib-package").first().waitFor({ timeout: 30000 });
+    };
+    const pick = async (p, kind, name) => {
+      await view(p, kind).locator(`.lib-package:has(b:text-is("${name}"))`).click();
+      await view(p, kind).locator(".primary-btn").waitFor({ timeout: 30000 });
+    };
+    const names = (p, kind) => view(p, kind).locator(".lib-package b").allTextContents();
+    const add = (p, kind) => view(p, kind).locator(".primary-btn").click();
+    /** The libraries of the package shown: file, chosen, there before. */
+    const offered = (p, kind) =>
+      view(p, kind).locator(".lib-stock-row").evaluateAll((e) => e.map((r) => [r.dataset.library, r.querySelector("[role=switch]").getAttribute("aria-checked") === "true", /already added/.test(r.textContent)]));
+    const has = async (p, kind, nickname) => (await rows(p, kind)).some((r) => r.nickname === nickname);
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+    await browse(alice, "symbol", "project");
+    const all = await names(alice, "symbol");
+    const saveOff = await alice.page.locator(`${dlg("symbol")} button[type=submit]`).isHidden();
+    await alice.page.locator(dlg("symbol")).screenshot({ path: join(out, "catalog-list.png") });
+    await view(alice, "symbol").locator("input[type=search]").fill("sens");
+    const filtered = await names(alice, "symbol");
+    await pick(alice, "symbol", "Example Sensors");
+    const first = await offered(alice, "symbol");
+    const label = await view(alice, "symbol").locator(".primary-btn").textContent();
+    await alice.page.locator(dlg("symbol")).screenshot({ path: join(out, "catalog-package.png") });
+    await add(alice, "symbol");
+    await rowState(alice, "symbol", "PCM_Sensors", /Uploads when you save/);
+    const also = await alice.page.locator(`${dlg("symbol")} .lib-also`).textContent();
+    await alice.page.locator(dlg("symbol")).screenshot({ path: join(out, "catalog-added.png") });
+    const [n0, v] = [await imports(), await ev(bob, () => window.sharedcopper.project.libraries.version)];
+    await save(alice, "symbol");
+    await closed(alice, "symbol");
+    await bob.page.waitForFunction((x) => window.sharedcopper.project.libraries.version > x, v, { timeout: 30000 });
+    const n1 = await imports();
+    const tables = [await tableOf("sym-lib-table"), await tableOf("fp-lib-table")];
+    const have = await paths();
+    const bobs = await symbolsFor(bob, "CatalogSensor");
+
+    // (its 3D model stays in the package, and is shown from there)
+    const model = await fetch(`${base}/api/models3d/3rd-party/${MODEL}`);
+
+    // They're there now, and the footprints' dialog knows it too
+    await browse(alice, "footprint", "project");
+    await pick(alice, "footprint", "Example Sensors");
+    const again = await offered(alice, "footprint");
+    await view(alice, "footprint").locator('button:text-is("Back")').click();
+    await view(alice, "footprint").locator('button:text-is("Back")').click();
+    const back = await alice.page.locator(`${dlg("footprint")} .lib-rows`).isVisible();
+    await cancel(alice, "footprint");
+
+    // Alice's own, without the symbols
+    await browse(alice, "footprint", "user");
+    await pick(alice, "footprint", "Example Sensors");
+    await add(alice, "footprint");
+    await rowState(alice, "footprint", "PCM_Sensors", /Uploads when you save/);
+    await alice.page.click(`${dlg("footprint")} .lib-also button`);
+    const leftOut = (await alice.page.locator(`${dlg("footprint")} .lib-also`).count()) === 0;
+    await save(alice, "footprint");
+    await closed(alice, "footprint");
+    await manage(alice, "footprint");
+    await tab(alice, "footprint", "user");
+    const own = { footprints: await has(alice, "footprint", "PCM_Sensors") };
+    await cancel(alice, "footprint");
+
+    // One that can't be read
+    await browse(alice, "symbol", "user");
+    await pick(alice, "symbol", "Broken Parts");
+    await add(alice, "symbol");
+    await alice.page.waitForFunction((d) => document.querySelector(`${d} .dlg-error`).textContent, dlg("symbol"), { timeout: 30000 });
+    const broken = { error: await errorOf(alice, "symbol"), added: await has(alice, "symbol", "PCM_Broken") };
+    own.symbols = await has(alice, "symbol", "PCM_Sensors");
+    await cancel(alice, "symbol");
+
+    // On a phone
+    const phone = await open("Alice", { context: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } });
+    await browse(phone, "symbol", "project");
+    await phone.page.screenshot({ path: join(out, "phone-catalog-list.png") });
+    await pick(phone, "symbol", "Example Sensors");
+    await phone.page.screenshot({ path: join(out, "phone-catalog-package.png") });
+    const fits = await ev(phone, (d) => {
+      const e = document.querySelector(d);
+      return e.getBoundingClientRect().right <= innerWidth && e.scrollWidth <= e.clientWidth && document.documentElement.scrollWidth <= innerWidth;
+    }, dlg("symbol"));
+    await phone.ctx.close();
+
+    step("T14 a package from KiCad's catalog: symbols and footprints in one import, as PCM_<name>; Alice's own; an unreadable library", {
+      all: same(all, ["Broken Parts", "Example Sensors"]),
+      saveOff: saveOff === true,
+      filtered: same(filtered, ["Example Sensors"]),
+      first: same(first, [["PCM_Sensors.kicad_sym", true, false], ["PCM_Sensors.pretty", true, false]]),
+      label: label === "Add 2 Libraries to This Project",
+      also: /Save also adds 1 library to Footprint Libraries: PCM_Sensors\./.test(also),
+      oneImport: n1 === n0 + 1,
+      tables: ["PCM_Sensors.kicad_sym", "PCM_Sensors.pretty"].every((f, i) => tables[i].includes(`\${KIPRJMOD}/libs/${f}`) && tables[i].includes("Example Sensors 1.0") && tables[i].includes(`(name "${PROJECT}`)),
+      files: ["libs/PCM_Sensors.kicad_sym", "libs/PCM_Sensors.pretty/X.kicad_mod"].every((f) => have.includes(f)) && !have.some((f) => f.endsWith(".wrl")),
+      model: model.status === 200 && /gltf-binary/.test(model.headers.get("content-type")),
+      bobs: same(bobs, ["PCM_Sensors:CatalogSensor · project"]),
+      again: same(again, [["PCM_Sensors.pretty", false, true], ["PCM_Sensors.kicad_sym", false, true]]),
+      back: back === true,
+      leftOut,
+      own: own.footprints && !own.symbols,
+      broken: /PCM_Broken\.kicad_sym: ./.test(broken.error) && !broken.added,
+      fits: fits === true,
+      noReload: !(await reloaded(alice, bob)),
+    }, { all, filtered, first, label, also, imports: [n0, n1], tables, bobs, again, own, broken });
   }
 
   // The project for KiCad 10.0, for the round trip

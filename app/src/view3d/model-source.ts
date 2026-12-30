@@ -9,6 +9,8 @@ export type ModelSource = { url: string; library: boolean; /** Its path in KiCad
 
 /** The variables KiCad's library models are named with (server/src/models.ts LIBRARY_MODEL_VARS). */
 const LIBRARY_VAR = /^(?:KICAD\d+_3DMODEL_DIR|KISYS3DMOD)$/;
+/** The variables that a library from KiCad's catalog names its models with (THIRD_PARTY_VARS there). */
+const THIRD_PARTY_VAR = /^KICAD\d+_3RD_PARTY$/;
 const NAMED = /^\$[{(]([^})]+)[})][/\\]*(.*)$/;
 
 /** "a/./b/../c" as "a/c", or null when it leaves the folder it starts in. */
@@ -38,7 +40,7 @@ export const EMBED = "kicad-embed://";
 /** The name an embedded file is kept under, when @a file is one. */
 export const embeddedName = (file: string) => (file.startsWith(EMBED) ? file.slice(EMBED.length) : null);
 
-/** Where the model a footprint names @a file is: KiCad's library, the project's files, or in the board itself. */
+/** Where the model a footprint names @a file is: KiCad's library, a package of its catalog, the project's files, or in the board itself. */
 export function modelSource(file: string, { project, board }: ModelPlace, embedded?: Embedded): ModelSource {
   const library = (path: string): ModelSource => ({ url: `/api/models3d/${path.split("/").map(encodeURIComponent).join("/")}`, library: true, path });
   const own = (path: string | null): ModelSource => {
@@ -55,6 +57,7 @@ export function modelSource(file: string, { project, board }: ModelPlace, embedd
   if (named) {
     const path = within(named[2]);
     if (named[1] === "KIPRJMOD") return own(path);
+    if (THIRD_PARTY_VAR.test(named[1])) return path && /^3dmodels\/[^/]+\/./.test(path) ? library(`3rd-party/${path}`) : { problem: "This isn't the path of a 3D model from KiCad's catalog" };
     if (!LIBRARY_VAR.test(named[1])) return { problem: `The path variable ${named[1]} isn't set here` };
     if (path === null || path.split("/").length !== 2) return { problem: "This model isn't in KiCad's 3D model library" };
     return library(path);

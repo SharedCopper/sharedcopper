@@ -75,7 +75,7 @@ export class Models {
       });
       if (!res.ok) {
         const said = ((await res.json().catch(() => ({}))) as { error?: string }).error;
-        if (res.status === 404) throw new ModelProblem(library ? "This model isn't in KiCad's 3D model library" : url.startsWith("/api/projects/") ? "The file isn't in the project. Add it with Update Files… in the project's ⋯ menu" : "The board doesn't have this embedded file anymore");
+        if (res.status === 404) throw new ModelProblem(library ? `This model isn't in KiCad's ${url.startsWith("/api/models3d/3rd-party/") ? "catalog" : "3D model library"}` : url.startsWith("/api/projects/") ? "The file isn't in the project. Add it with Update Files… in the project's ⋯ menu" : "The board doesn't have this embedded file anymore");
         throw new ModelProblem(said ?? `It couldn't be loaded (HTTP ${res.status}); it will be tried again in a minute`, ![401, 413, 422].includes(res.status));
       }
       data = await res.arrayBuffer();

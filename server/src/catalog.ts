@@ -7,6 +7,8 @@
 //   GET /api/catalog/libraries                    {packages: [CatalogPackage]}
 //   GET /api/catalog/packages/<identifier>/<sha>  a package's zip (signed in)
 //
+// The 3D models of its libraries stay in their packages: whatever shows or renders a board gets them here (CatalogModels).
+//
 // A page can't read any of it itself: the hosts of the files don't let other sites' pages do that. So this server gets
 // the list when somebody first asks for it, and again a day later. A package is what the list says it is, by its
 // SHA-256, and stays on disk (<data>/catalog/<sha>.zip) until others need the room.
@@ -21,8 +23,11 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { BlockList, isIP } from "node:net";
 import { join } from "node:path";
 import { unzipSync } from "fflate";
+import type { CatalogPackage } from "../../app/src/catalog-types.ts";
 import { MAX_THEME_BYTES, readTheme, type ColorTheme } from "../../app/src/color-theme.ts";
 import { bad, cacheHeaders, isolation, json } from "./http.ts";
+import { thirdPartyPath, type ModelLibrary } from "./models.ts";
+import { MAX_MODEL_BYTES } from "./projects.ts";
 
 export const KICAD_CATALOG = "https://repository.kicad.org/repository.json";
 
@@ -36,22 +41,10 @@ const MAX_LIST_BYTES = 16 * MB;
 export const MAX_PACKAGE_BYTES = 64 * MB;
 const MAX_KEPT_BYTES = 1024 * MB;
 const DOWNLOADS_AT_ONCE = 4;
+/** A board asks for its models one by one: their package stays in memory this long. */
+const HELD_MS = 30_000;
 /** The version of KiCad whose code SharedCopper runs. */
 const KICAD = [10, 0];
-
-export interface CatalogPackage {
-  identifier: string;
-  name: string;
-  description: string;
-  author: string;
-  license: string;
-  /** Its page, at https. */
-  url?: string;
-  version: string;
-  sha256: string;
-  /** The zip's size, in bytes. */
-  bytes: number;
-}
 
 export type CatalogTheme = ColorTheme & { package: string; url?: string };
 
@@ -125,6 +118,7 @@ export class Catalog {
   private downUntil = 0;
   private themesOf: { packages: Listed[]; until: number; themes: Promise<CatalogTheme[]> } | null = null;
   private readonly getting = new Map<string, Promise<Buffer>>();
+  private held: { sha256: string; data: Promise<Buffer>; timer: NodeJS.Timeout } | null = null;
   private running = 0;
   private readonly waiting: (() => void)[] = [];
 
@@ -297,16 +291,54 @@ export class Catalog {
       .sort((a, b) => a.name.localeCompare(b.name, "en"));
   }
 
+  /** The 3D model @a file of the library that KiCad keeps in a folder named @a folder. Null when there is none. */
+  async model(folder: string, file: string): Promise<Uint8Array | null> {
+    const p = (await this.packages()).find((p) => p.type === "library" && p.identifier.replaceAll(".", "_") === folder);
+    if (!p || p.bytes > MAX_PACKAGE_BYTES) return null;
+    if (this.held?.sha256 !== p.sha256) {
+      clearTimeout(this.held?.timer);
+      const held = { sha256: p.sha256, data: this.zip(p), timer: setTimeout(() => this.held === held && (this.held = null), HELD_MS).unref() };
+      held.data.catch(() => this.held === held && (this.held = null));
+      this.held = held;
+    } else this.held.timer.refresh();
+    const name = `3dmodels/${file}`;
+    return unzipSync(await this.held.data, { filter: (f) => f.name === name && f.originalSize <= MAX_MODEL_BYTES })[name] ?? null;
+  }
+
   /** The zip of the package @a identifier, whose content is @a sha256. */
   async package(identifier: string, sha256: string): Promise<Buffer> {
     const p = (await this.packages()).find((p) => p.identifier === identifier && p.sha256 === sha256);
-    if (!p) throw bad(404, "KiCad's catalog doesn't have this package any more. Reload the page to see what it has now.");
+    if (!p) throw bad(404, "This version of the package isn't in KiCad's catalog anymore. Reload the page for the latest list.");
     try {
       return await this.zip(p);
     } catch (e) {
       this.log(`catalog: ${identifier}: ${(e as Error).message}`);
       throw bad(502, `Couldn't download ${p.name} from its author's site. Try again later.`);
     }
+  }
+}
+
+/** KiCad's library of 3D models, with the ones in the packages of its catalog. */
+export class CatalogModels implements ModelLibrary {
+  readonly name: string;
+  readonly id: string;
+  private readonly library: ModelLibrary;
+  private readonly catalog: Catalog;
+
+  constructor(library: ModelLibrary, catalog: Catalog) {
+    this.name = library.name;
+    this.id = library.id;
+    this.library = library;
+    this.catalog = catalog;
+  }
+
+  get(path: string) {
+    const packaged = thirdPartyPath(path);
+    return packaged ? this.catalog.model(packaged.folder, packaged.file) : this.library.get(path);
+  }
+
+  list() {
+    return this.library.list();
   }
 }
 
@@ -320,7 +352,7 @@ export async function catalogRoute(catalog: Catalog, req: IncomingMessage, res: 
   if (what === "themes" && parts.length === 1) return json(res, 200, { themes: await catalog.themes() }, FOR_A_WHILE);
   if (what === "libraries" && parts.length === 1) return json(res, 200, { packages: await catalog.of("library") }, FOR_A_WHILE);
   if (what === "packages" && parts.length === 3) {
-    if (!(await signedIn())) throw bad(401, "sign in to add something from KiCad's catalog");
+    if (!(await signedIn())) throw bad(401, "Sign in to add packages from KiCad's catalog.");
     const data = await catalog.package(identifier, sha256);
     res.writeHead(200, { ...isolation, ...cacheHeaders("private"), "Content-Type": "application/zip", "Content-Length": data.length });
     return void res.end(data);

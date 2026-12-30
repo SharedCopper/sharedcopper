@@ -22,12 +22,12 @@ Boards open on a dark canvas and schematics on a light one. To change that, clic
 **Dark**, **Light**, or **System** for each under **Appearance**. **Sync both to system** makes both canvases follow your
 computer's light or dark mode.
 
-**Color Themes…**, below that, opens every theme you can choose: SharedCopper's own, and the ones in KiCad's catalog. Each
-is shown as a small board and a small schematic. Click one, and that canvas changes at once. You can use one theme for
-boards and another for schematics.
+**Color Themes…**, below that, opens every theme you can choose: SharedCopper's own and the ones in KiCad's catalog. They
+are in your account settings too. A theme shows a small board, a small schematic, or both: click one, and that canvas
+changes at once. You can use one theme for boards and another for schematics.
 
-To use a color theme from your own KiCad, drop its `.json` file on the dialog. KiCad keeps these files in the `colors`
-folder of its settings.
+To use a color theme from desktop KiCad, drop its `.json` file on the dialog, or click **Choose files…**. KiCad keeps the
+themes you made in the `colors` folder of its settings. A `.zip` package with color themes works too.
 
 Your choice is saved in your account, only you see it, and it also applies to the symbol and footprint editors and the
 [Gerber viewer](gerber-viewer.md). Exports and plots keep their own colors.
@@ -35,9 +35,10 @@ Your choice is saved in your account, only you see it, and it also applies to th
 ### Pointers
 
 On the canvas of the board, schematic, symbol, and footprint editors, the pointer shows the active tool. While you hold
-`Shift` or `Ctrl`, it also shows whether a click adds items to the selection, removes them, or toggles them. To use your
-system's pointers instead, turn off **Tool pointers** under **Appearance** in **Settings** (or in your account settings).
-Phones, tablets, and browsers that don't support tool pointers always use the system's pointers.
+`Shift` or `Ctrl` (`Cmd` in place of `Ctrl` on macOS), it also shows whether a click adds items to the selection,
+removes them, or toggles them. To use your system's pointers instead, turn off **Tool pointers** under **Appearance**
+in **Settings** (or in your account settings). Phones, tablets, and browsers that don't support tool pointers always
+use the system's pointers.
 
 ## Navigating the canvas
 
@@ -94,7 +95,8 @@ The colors come from the board's stackup. The view updates as anyone edits the b
   body, solder mask, silkscreen, and solder paste, and draws a grid under the board. **Clip silkscreen at mask
   openings** leaves out the silkscreen that a board house would remove from pads.
 
-Parts use the models their footprints name: from KiCad's 3D model library, from the project's own files, or embedded in
+Parts use the models their footprints name: from KiCad's 3D model library, from a library in
+[KiCad's catalog](libraries.md#add-a-library), from the project's own files, or embedded in
 the footprint or the board. [A part's 3D models](#a-parts-3d-models) can be changed here. To add a model of your own to
 a project, upload it with the project or with **Update Files…**, in the folder where the footprint looks for it, such as
 `${KIPRJMOD}/3d/`. STEP, IGES, VRML, and X3D files up to 50 MB work.

@@ -50,6 +50,7 @@ export type Export3DProgress = { stage: "models"; done: number; total: number } 
 /** Where the core finds KiCad's library, and the variables boards name it by (server/src/models.ts). */
 const LIBRARY_DIR = "/models3d";
 const LIBRARY_VARS = [...[6, 7, 8, 9, 10, 11].map((v) => `KICAD${v}_3DMODEL_DIR`), "KISYS3DMOD"];
+const THIRD_PARTY_VARS = [6, 7, 8, 9, 10, 11].map((v) => `KICAD${v}_3RD_PARTY`);
 /** What the exporter is shown of a VRML file whose STEP file it is to read. */
 const VRML_STUB = "#VRML V2.0 utf8\n";
 /** Model files fetched at a time. */
@@ -75,6 +76,7 @@ export function prepareCore(core: Core3D, threads: number, now: number) {
     core.FS.writeFile(`${dir}/sym-lib-table`, "(sym_lib_table\n  (version 7)\n)\n");
   }
   for (const v of LIBRARY_VARS) core.setEnv(v, LIBRARY_DIR);
+  for (const v of THIRD_PARTY_VARS) core.setEnv(v, `${LIBRARY_DIR}/3rd-party`);
   // (When a STEP file says it was written)
   core.setEnv("SOURCE_DATE_EPOCH", String(Math.floor(now / 1000)));
 }
@@ -150,7 +152,7 @@ export async function export3d(core: Core3D, job: Export3DJob, fetchModel: (url:
         if (own && "problem" in got) got = await fetchModel(withExtension(source.url, ".stp"));
         if (own && "problem" in got) got = await fetchModel(source.url);
         if ("problem" in got) problems.set(model, got.problem);
-        else if (!mesh && isVrml(got.name)) problems.set(model, `STEP, BREP, and XAO files can't hold VRML models. ${source.library ? "KiCad's library has no STEP file of it, so give the footprint another model" : "Add a STEP file of the same name beside it with Update Files…"}, or export a mesh, such as GLB`);
+        else if (!mesh && isVrml(got.name)) problems.set(model, `STEP, BREP, and XAO files can't hold VRML models. ${source.library ? "Its library has no STEP file of it, so give the footprint another model" : "Add a STEP file of the same name beside it with Update Files…"}, or export a mesh, such as GLB`);
         else if (whole) put(to, got.data); // (KiCad's loaders go by what a file holds)
         else {
           const file = withExtension(to, extension(got.name));

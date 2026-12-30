@@ -212,7 +212,7 @@ import { copiedFiles } from "./copy-project.ts";
 import { theirChanges } from "./merge.ts";
 import { emptyProjectFiles, projectName } from "./new-project.ts";
 import { Templates } from "./templates.ts";
-import { Catalog, catalogRoute, KICAD_CATALOG } from "./catalog.ts";
+import { Catalog, CatalogModels, catalogRoute, KICAD_CATALOG } from "./catalog.ts";
 import { libraryDocId, libraryOf, ownedLibraryDocId, parseLibraryDoc, parseOwnedLibraryDoc, type OwnerKind } from "./library-docs.ts";
 import { OwnedLibraries } from "./owned-libs.ts";
 import { OwnedLibraryDocs, type OwnedLibraryDocsOptions } from "./owned-library-docs.ts";
@@ -517,7 +517,8 @@ if (projects && db) {
   if (existsSync(join(coreOptions.coreDir, "kicad-web-models.wasm"))) {
     const lock = readModelsLock(env.MODELS_LOCK ? resolve(env.MODELS_LOCK) : fileURLToPath(new URL("../../models.lock", import.meta.url)));
     const models3d = join(resolve(cfg.dataDir!), "models3d");
-    const library = new Packages3D(lock, join(models3d, "packages3D"));
+    const packages3d = new Packages3D(lock, join(models3d, "packages3D"));
+    const library = catalog ? new CatalogModels(packages3d, catalog) : packages3d;
     const build = modelsBuildId(coreOptions.coreDir);
     const scenes = new SceneCache(join(models3d, "scenes", build));
     renderer = new BoardRenderer(jobs, library, scenes);
@@ -2481,14 +2482,14 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     const data = await readBytes(req, MAX_MODEL_BYTES, `${MAX_MODEL_BYTES / 1e6} MB`);
     return sendModel(req, res, () => modelGlbs!.glb(name, data), { "Cache-Control": "no-store" }, { post: true });
   }
-  // KiCad's library's 3D models: the same for everyone, and a file changes only with models.lock
+  // KiCad's library's 3D models, and its catalog's: the same for everyone, and they seldom change
   if (parts[0] === "api" && parts[1] === "models3d" && parts.length === 2) {
     if (!modelGlbs) return json(res, 404, { error: "this server has no 3D models" });
     return sendModel(req, res, () => modelGlbs!.list(), { "Cache-Control": "public, max-age=3600" }, { type: "application/json; charset=utf-8" });
   }
-  if (parts[0] === "api" && parts[1] === "models3d" && parts.length === 4) {
+  if (parts[0] === "api" && parts[1] === "models3d" && parts.length >= 4) {
     if (!modelGlbs) return json(res, 404, { error: "this server has no 3D models" });
-    const path = `${parts[2]}/${parts[3]}`;
+    const path = parts.slice(2).join("/");
     const cache = { "Cache-Control": "public, max-age=86400" };
     if (url.searchParams.get("file")) return sendModelFile(req, res, () => modelGlbs!.libraryFile(path, true), cache);
     return sendModel(req, res, () => modelGlbs!.library(path), cache);

@@ -3057,6 +3057,79 @@ body.showing-3d:not(.only-3d) .view3d-panel ~ .dock-section:not(.layers-section)
   gap: 8px;
 }
 
+/* (The table, while someone looks through KiCad's catalog) */
+.library-tables-dialog .lib-aside {
+  display: none;
+}
+
+.lib-catalog:not([hidden]) {
+  display: grid;
+  gap: 10px;
+}
+
+.lib-catalog :is(h4, h5) {
+  margin: 0;
+  font-size: 13px;
+  outline: none;
+}
+
+.lib-catalog h5 {
+  font-size: 12px;
+}
+
+.lib-catalog .lib-bar > button:not(:first-child) {
+  margin-left: auto;
+}
+
+.lib-catalog > input[type="search"] {
+  width: 100%;
+}
+
+.lib-catalog-list {
+  display: grid;
+  gap: 6px;
+  max-height: 50vh;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.lib-catalog a {
+  color: inherit;
+}
+
+.lib-package {
+  display: grid;
+  gap: 2px;
+  justify-items: start;
+  justify-content: start;
+  width: 100%;
+  height: auto;
+  padding: 8px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--panel-elev);
+  font-size: 12.5px;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.lib-package:hover {
+  border-color: var(--border);
+  background: var(--hover);
+}
+
+.lib-package b {
+  font-weight: 600;
+}
+
+.lib-package-by {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
 .lib-chip {
   font-size: 11.5px;
 }
