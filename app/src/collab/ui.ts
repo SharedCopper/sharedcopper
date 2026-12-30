@@ -1703,6 +1703,11 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     status: page.status,
     selection: () => itemProperties.kiids,
     activeLayer: () => (route.info?.ok ? route.info.activeLayer : null),
+    highlightedNet: async () => {
+      if (!view.highlightedNet) return null;
+      const { nets } = await page.client.request("sharedcopper.board.v1.Nets", {});
+      return nets.find((n) => n.code === view.highlightedNet)?.name ?? null;
+    },
     boardSetup: () => void boardSetup.show("board-teardrops"),
   });
   /**

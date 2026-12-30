@@ -22,6 +22,8 @@ export interface TeardropsDeps {
   selection(): string[];
   /** The router's active layer (the layer filter's first choice, as pcbnew's). */
   activeLayer(): number | null;
+  /** The highlighted net's name (the net filter's first choice, as pcbnew's). */
+  highlightedNet(): Promise<string | null>;
   /** Board Setup at its Teardrops page ("Edit default values in Board Setup"). */
   boardSetup(): void;
 }
@@ -96,9 +98,10 @@ export class TeardropsDialog {
   }
 
   async open() {
-    const [info, td]: [TracksAndViasInfo, TeardropsInfo] = await Promise.all([
+    const [info, td, highlighted]: [TracksAndViasInfo, TeardropsInfo, string | null] = await Promise.all([
       this.deps.client.request("sharedcopper.edit.v1.TracksAndViasInfo", {}),
       this.deps.client.request("sharedcopper.edit.v1.TeardropsInfo", {}),
+      this.deps.highlightedNet(),
     ]);
     if (!info.ok || !td.ok) {
       this.deps.status(info.error ?? td.error ?? "Could not open Edit Teardrops.");
@@ -112,6 +115,7 @@ export class TeardropsDialog {
     if (s.layer !== null && !info.layers.some((l) => l.id === s.layer)) s.layer = null;
     if (s.netclass !== null && !info.netclasses.includes(s.netclass)) s.netclass = null;
     if (s.net !== null && !info.nets.includes(s.net)) s.net = null;
+    if (highlighted && info.nets.includes(highlighted)) s.net = highlighted;
     s.netclass ??= info.netclass || info.netclasses[0] || null;
     const active = this.deps.activeLayer();
     if (s.layer === null && active !== null && info.layers.some((l) => l.id === active)) s.layer = active;
