@@ -20,10 +20,10 @@
 //   7. deterministic SHAs: a restart (same refs, nothing new to fetch, a new clone has the same SHAs),
 //      and two servers making the same history from scratch make the same commits
 //   8. non-fast-forward pushes: git's own refusal, and a forced one refused by SharedCopper
-//   9. live edits after the fetch: refused, pull first, naming the version (B3d: a push's
-//      advertisement doesn't commit live edits); pull --rebase, push again: taken
-//  10. a push racing a live edit (a proxy makes the edit between the advertisement and the push):
-//      refused with "pull first", naming the version, nothing imported, master unchanged
+//   9. live edits after the fetch (B3d: a push's advertisement doesn't commit them): to something else, a merge
+//      commit of both, which the pusher pulls as a fast-forward; to the same symbol, refused naming the
+//      version, nothing imported; pull --rebase, push again: taken
+//  10. a push racing a live edit (a proxy makes the edit between the advertisement and the push): merged too
 //  11. B3d: README prose and firmware pushed: taken, nothing imported, kept by the next live edit's
 //      commit (the README's section and prose kept); refused: a second PCB, a sheet KiCad
 //      can't read (B3a's 422), a deleted sheet the hierarchy still uses
@@ -427,6 +427,7 @@ try {
   const valueAt = text.indexOf('(property "Value" "', inst);
   const valueEnd = text.indexOf('"', valueAt + 19);
   const oldValue = text.slice(valueAt + 19, valueEnd);
+  const pushedRef = /\(property "Reference" "([^"]+)"/.exec(text.slice(inst))![1];
   text = `${text.slice(0, valueAt + 19)}PUSHED-1${text.slice(valueEnd)}`;
   writeFileSync(schPath, text);
   gitOk(c1, ["commit", "-am", "Carol's value change"], "Carol");
@@ -513,12 +514,40 @@ try {
   writeFileSync(schPath, readFileSync(schPath, "utf8").replace('(property "Value" "PUSHED-1"', '(property "Value" "PUSHED-2"'));
   gitOk(c1, ["commit", "-am", "Carol again"], "Carol");
   const b3 = await bob2.set(footprints[2].kiid, { Value: "BOB-3" });
+  const carol9 = head(c1);
   r = git(c1, ["push"]);
-  check("live edit after the fetch: refused, pull first, naming the version", r.code !== 0 && /SharedCopper has changes you don't have yet/.test(r.err) && r.err.includes(`PCB version ${b3} by Bob`), r.err);
-  r = git(c1, ["pull", "--rebase"]);
+  check("live edit to something else after the fetch: taken, naming the version it merged with", r.code === 0 && /SharedCopper: merged with the changes made since:/.test(r.err) && r.err.includes(`PCB version ${b3} by Bob`), r.err);
+  r = git(c1, ["pull", "--ff-only"]);
+  const parents9 = gitOk(c1, ["log", "-1", "--format=%P"]).trim().split(" ");
+  check(
+    "live edit to something else after the fetch: a merge commit of Bob's edit and Carol's commit, with both",
+    r.code === 0 &&
+      parents9.length === 2 &&
+      parents9[1] === carol9 &&
+      logOf(c1, "HEAD^1")[0].body.includes(`PCB version ${b3} by Bob`) &&
+      logOf(c1)[0].subject === `Merge git push ${carol9.slice(0, 12)} by Carol` &&
+      readFileSync(schPath, "utf8").includes('"PUSHED-2"') &&
+      readFileSync(join(c1, "esp-xb2-head.kicad_pcb"), "utf8").includes('"BOB-3"'),
+    { parents9, err: r.err, log: logOf(c1).slice(0, 3).map((c) => c.subject) },
+  );
+  // The same symbol's Value on both sides
+  const carols = alice2.items("SCH_SYMBOL").find((s) => s.ref === pushedRef)!;
+  const s9 = await alice2.set(carols.kiid, { Value: "ALICE-9" });
+  writeFileSync(schPath, readFileSync(schPath, "utf8").replace('(property "Value" "PUSHED-2"', '(property "Value" "PUSHED-9"'));
+  gitOk(c1, ["commit", "-am", "Carol and Alice on one symbol"], "Carol");
+  const tip9 = remoteTip(url);
+  const imports9 = (await getJson<unknown[]>(`/api/projects/${id}/imports`)).length;
+  r = git(c1, ["push"]);
+  check(
+    "live edit to the same symbol after the fetch: refused, naming the symbol and the version",
+    r.code !== 0 && /SharedCopper has newer changes to the same items:/.test(r.err) && r.err.includes(pushedRef) && r.err.includes(`schematic version ${s9} by Alice`) && /Run git pull, then push again/.test(r.err),
+    r.err,
+  );
+  check("live edit to the same symbol after the fetch: nothing imported, master as it was", (await getJson<unknown[]>(`/api/projects/${id}/imports`)).length === imports9 && remoteTip(url) === tip9);
+  r = git(c1, ["pull", "--rebase", "-X", "theirs"]);
   const rebased = r.code === 0;
   r = git(c1, ["push"]);
-  check("then pull --rebase and push: taken; the tip is the rebased commit", rebased && r.code === 0 && remoteTip(url) === head(c1) && logOf(c1)[1].body.includes(`PCB version ${b3} by Bob`), r.err);
+  check("then pull --rebase and push: taken; the tip is the rebased commit", rebased && r.code === 0 && remoteTip(url) === head(c1) && logOf(c1)[1].body.includes(`schematic version ${s9} by Alice`), r.err);
 
   // ---- 10. a push racing a live edit
   const proxyPort = port + 10;
@@ -541,28 +570,18 @@ try {
     } else forward();
   });
   await new Promise<void>((ok) => proxy.listen(proxyPort, "127.0.0.1", ok));
-  writeFileSync(schPath, readFileSync(schPath, "utf8").replace('(property "Value" "PUSHED-2"', '(property "Value" "PUSHED-3"'));
+  writeFileSync(schPath, readFileSync(schPath, "utf8").replace('(property "Value" "PUSHED-9"', '(property "Value" "PUSHED-3"'));
   gitOk(c1, ["commit", "-am", "Carol races Bob"], "Carol");
-  const tipRace = remoteTip(url);
-  const importsRace = (await getJson<unknown[]>(`/api/projects/${id}/imports`)).length;
+  const carolsRace = head(c1);
   r = await gitAsync(c1, ["push", `http://127.0.0.1:${proxyPort}${created.gitUrl}`, "HEAD:master"]);
   proxy.close();
+  check("push racing a live edit: taken, merged with it", r.code === 0 && raced !== null && r.err.includes(`PCB version ${raced} by Bob`), { raced, err: r.err });
+  r = git(c1, ["pull", "--ff-only"]);
   check(
-    "push racing a live edit: refused, pull first, naming the version",
-    r.code !== 0 && raced !== null && /SharedCopper has changes you don't have yet/.test(r.err) && r.err.includes(`PCB version ${raced} by Bob`) && /git pull/.test(r.err),
-    { raced, err: r.err },
+    "push racing a live edit: a merge commit of both",
+    r.code === 0 && remoteTip(url) === head(c1) && gitOk(c1, ["log", "-1", "--format=%P"]).trim().endsWith(` ${carolsRace}`) && logOf(c1, "HEAD^1")[0].author === "Bob" && readFileSync(join(c1, "esp-xb2-head.kicad_pcb"), "utf8").includes('"BOB-RACE"'),
+    logOf(c1).slice(0, 3).map((c) => `${c.author}: ${c.subject}`),
   );
-  const carolsRace = head(c1);
-  gitOk(c1, ["fetch"]);
-  const afterRace = logOf(c1, "origin/master");
-  check(
-    "push racing a live edit: nothing imported; master moves on with Bob's edit only",
-    (await getJson<unknown[]>(`/api/projects/${id}/imports`)).length === importsRace && afterRace[1].sha === tipRace && afterRace[0].author === "Bob" && afterRace[0].sha !== carolsRace,
-    afterRace.slice(0, 2).map((c) => `${c.author}: ${c.subject}`),
-  );
-  r = git(c1, ["pull", "--rebase"]);
-  const r2 = git(c1, ["push"]);
-  check("then pull --rebase and push: taken", r.code === 0 && r2.code === 0 && remoteTip(url) === head(c1), r2.err);
 
   // ---- 11. files outside the project (B3d): kept in git, never imported; README prose kept
   const readmeNow = readFileSync(join(c1, "README.md"), "utf8");

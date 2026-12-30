@@ -1133,15 +1133,17 @@ git push                                          # your commits, imported as ed
   `-` (`Rev A` → `Rev-A`), on the first commit containing that version, tagged by `SharedCopper` at the time it was
   named (`SharedCopper-Version: schematic <seq>` in the message). Tags never move or disappear: renaming a version adds
   a tag for the new name, and a second version with an already-used name gets `<name>-2`.
-- **Pushing**: Accepted only on `master`, as a fast-forward. A push that changes the KiCad project must build on the
-  commit for the live state: SharedCopper imports the pushed project files (as `POST .../files` does) as one version of
+- **Pushing**: Accepted only on `master`, as a fast-forward. SharedCopper imports the
+  pushed project files (as `POST .../files` does) as one version of
   the schematic and one of the PCB, by the pushed commit's author, labelled `Update files (git push <sha>)`, and
   `master` becomes your commit so your clone stays clean. Everyone editing live sees the change immediately (pages
-  reload for settings changes). A push that changes only non-KiCad files is taken as is, even while others edit live
+  reload for settings changes). When the project changed after your last pull (even while you pushed), your push merges
+  with those edits: `master` becomes a merge commit of both (`Merge git push <sha> by <author>`), and your next
+  `git pull` is a fast-forward. A push that changes only non-KiCad files is taken as is, even while others edit live
   (their edits appear in SharedCopper's next commit on top of yours).
 - **Refused pushes** explain the reason in git's output (`remote: ...`):
-  - The push changes the project and SharedCopper has changes you do not have yet (an edit since your last pull, even
-    one made while you pushed): run `git pull` (or `git pull --rebase`), then push again.
+  - The push changes the same items as an edit made after your last pull (the output lists them with the version that
+    changed each): run `git pull` (or `git pull --rebase`), then push again.
   - Not a fast-forward (`git push --force`): pull, then push without `--force`.
   - A symlink or submodule in the KiCad project's files, a schematic file no sheet references, a second board, a
     deleted file the project still needs, or files KiCad cannot read or the import cannot express as edits (B3a's
@@ -1155,7 +1157,7 @@ git push                                          # your commits, imported as ed
 - **Limits**: Pushes and fetch requests are limited to `MAX_UPLOAD_MB`. A version that KiCad 10.0 cannot hold without
   loss cannot be fetched (the fetch fails listing what would be lost); download it with **Zip (Nightly)** on the
   project list instead. Git repositories are for projects only (a board uploaded alone has no repository yet). A push
-  cannot add a board to a project without one, rename a sheet file, or be merged with live edits (pull first).
+  cannot add a board to a project without one or rename a sheet file.
 - **Server requirements**: The server needs git 2.38 or later (bundled in the image; `git merge-tree --write-tree`
   merges mirrors) and runs git's own `git http-backend`. It refuses to start without git or with a hook it cannot
   execute (`server/git-hooks/pre-receive`).
@@ -1184,7 +1186,7 @@ seconds after a version is named. The token is never returned by the API; it is 
 
 ### How a sync runs
 
-A sync builds the commits and tags up to the live state, fetches the mirror's branches, and then handles one of five
+A sync builds the commits and tags up to the live state, fetches the mirror's branches, and then handles one of six
 cases:
 
 - **Mirror behind (or branch missing)**: SharedCopper pushes `master` to the mirror.
@@ -1196,7 +1198,9 @@ cases:
 - **Diverged, mirror changed only non-KiCad files** (docs, firmware, README): SharedCopper merges them with its own
   (`Merge <branch> of <host/owner/name>`) and pushes the merge as a fast-forward for the mirror. Where both sides
   changed the README, the mirror's text wins and SharedCopper's section is written again on top.
-- **Diverged otherwise**: SharedCopper never force-pushes. Its `master` is pushed to a branch `sharedcopper/<date>` (US
+- **Diverged, mirror changed the KiCad project**: its commits are imported and merged with what changed here since the
+  last sync, as for a `git push`, and the merge is pushed as a fast-forward for the mirror.
+- **Diverged, both changed the same items**: SharedCopper never force-pushes. Its `master` is pushed to a branch `sharedcopper/<date>` (US
   Pacific date; `-2`, and so on when that branch cannot accept a fast-forward), the mirror's branch is left untouched,
   and the project list reports this. Merge that branch into the mirror's branch on the host, and the next sync imports
   the merge.

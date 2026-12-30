@@ -191,16 +191,23 @@ class FakeSource implements GitProjectSource {
       ...(coarser ? { coarser } : {}),
     };
   }
+  private imported: ({ state: GitState } & NonNullable<ReturnType<GitProjectSource["importOf"]>>) | null = null;
+  importOf(_id: string, state: GitState) {
+    return this.imported && sameState(this.imported.state, state) ? this.imported : null;
+  }
   async importPush(_id: string, push: PushInput): Promise<PushOutcome> {
     const live = this.live();
     const changed = push.changed.size > 0 || push.removed.length > 0;
-    if (changed && !sameState(live, push.base)) return { ok: false, lines: ["SharedCopper has changes you don't have yet:", "Run git pull, then push again."] };
+    // (Each file is one item: both sides changing it is a conflict)
+    const both = (["schematic", "board"] as const).some((doc) => push.changed.has(`fake.kicad_${doc === "board" ? "pcb" : "sch"}`) && live[doc] !== push.base[doc]);
+    if (both) return { ok: false, conflict: true, lines: ["SharedCopper has newer changes to the same items:", "Run git pull, then push again."] };
     for (const [path, data] of push.changed) {
       if (path === "fake.kicad_sch") this.edit("schematic", push.author, Buffer.from(data).toString());
       else if (path === "fake.kicad_pcb") this.edit("board", push.author, Buffer.from(data).toString());
       else return { ok: false, lines: ["SharedCopper can't accept this push:", `  ${path}: the fake keeps only its sheet and PCB.`] };
     }
     if (push.removed.length) return { ok: false, lines: ["SharedCopper can't accept this push:", `  ${push.removed[0]}: required project file; can't be deleted.`] };
+    if (changed) this.imported = { state: this.live(), before: live, at: this.clock, author: push.author, source: `${push.via} ${push.sha.slice(0, 12)}` };
     return { ok: true, state: changed ? this.live() : push.base, lines: [changed ? "SharedCopper: imported." : "SharedCopper: nothing to import.", ...(push.opaque.length ? [`  kept as they are: ${push.opaque.join(", ")}`] : [])] };
   }
 }
@@ -412,18 +419,66 @@ try {
   r = await git(c1, ["push", "-q", "origin", "HEAD:master"]);
   const pushed5 = await head(c1);
   check("opaque push during live edits: taken as a fast-forward (the live edit waits)", r.code === 0 && (await head(c1, "origin/master")) === pushed5 && (await gitOk(c1, ["rev-parse", `${pushed5}^`])).trim() === before5, r.err);
+  // (The push's own answer comes a moment before the record)
+  for (let i = 0; i < 50 && commits.last()!.sha !== pushed5; i++) await new Promise((r) => setTimeout(r, 100));
   check("opaque push during live edits: recorded with the state it builds on", JSON.stringify(commits.last()!.state) === JSON.stringify({ schematic: 1, board: 1, imports: 0 }) && commits.last()!.kind === "push", commits.last());
   await gitOk(c1, ["pull", "-q"]);
   check("then a pull: the live edit on top of the push, the notes kept", (await gitOk(c1, ["rev-parse", "HEAD^"])).trim() === pushed5 && read(c1, "docs/notes.md") === "notes, v2\n" && read(c1, "fake.kicad_sch")!.includes("(version 2)"));
 
-  // ---- 6. a project push while the project moved: pull first
+  // ---- 6. a project push while the same file changed here: pull first
   source.edit("board", "Bob");
   write(c1, "fake.kicad_pcb", "(kicad_pcb (version 99))\n");
   await gitOk(c1, ["commit", "-q", "-am", "PCB from git"]);
   r = await git(c1, ["push", "-q", "origin", "HEAD:master"]);
-  check("project push while the project moved: refused, pull first", r.code !== 0 && /SharedCopper has changes you don't have yet/.test(r.err), r.err);
+  check("project push while the same changed here: refused, pull first", r.code !== 0 && /SharedCopper has newer changes to the same items/.test(r.err), r.err);
   await gitOk(c1, ["reset", "-q", "--hard", "HEAD^"]);
   await gitOk(c1, ["pull", "-q"]);
+
+  // ---- 6b. a project push while something else changed here: merged, a fast-forward for the pusher
+  const board6 = source.edit("board", "Bob");
+  const base6 = await head(c1);
+  write(c1, "fake.kicad_sch", '(kicad_sch (version 49) (by "Carol"))\n');
+  write(c1, "firmware/main.c", "int main() { return 6; }\n");
+  await gitOk(c1, ["commit", "-q", "-am", "Sheet and firmware from git"]);
+  const pushed6 = await head(c1);
+  r = await git(c1, ["push", "-q", "origin", "HEAD:master"]);
+  await gitOk(c1, ["pull", "-q", "--ff-only"]);
+  const last6 = commits.last()!;
+  const listed6 = commits.list().slice(-2);
+  const parents6 = (await gitOk(c1, ["log", "-1", "--format=%P"])).trim().split(" ");
+  check(
+    "project push while something else changed here: a merge commit of both",
+    r.code === 0 && (await head(c1)) === last6.sha && last6.kind === "merge" && sameState(last6.state, source.live()) && parents6.join() === [listed6[0].sha, pushed6].join() && (await head(c1, `${parents6[0]}^`)) === base6,
+    { r, listed6, parents6, pushed6, base6 },
+  );
+  check(
+    "with the files of both",
+    read(c1, "fake.kicad_pcb")!.includes(`(version ${board6})`) && read(c1, "fake.kicad_sch")!.includes("(version 49)") && read(c1, "firmware/main.c") === "int main() { return 6; }\n" && read(c1, "README.md") !== null,
+    await gitOk(c1, ["log", "-3", "--stat"]),
+  );
+  check("its message says whose", (await subjects(c1, "-1"))[0] === `Merge git push ${pushed6.slice(0, 12)} by Carol`, await subjects(c1, "-3"));
+
+  // ---- 6c. the server stops after git took such a push, before its merge commit: made at the next fetch
+  const repo6 = join(out, "p1/git/repo.git");
+  const last6c = commits.last()!;
+  source.edit("board", "Bob");
+  write(c1, "fake.kicad_sch", '(kicad_sch (version 51) (by "Carol"))\n');
+  await gitOk(c1, ["commit", "-q", "-am", "Sheet before a crash"]);
+  const pushed6c = await head(c1);
+  const paths6c = ["fake.kicad_pro", "fake.kicad_sch", "fake.kicad_pcb"];
+  const crash = await source.importPush("p1", {
+    base: last6c.state, sha: pushed6c, author: "Carol", via: "git push", removed: [], opaque: [], oldPaths: paths6c, paths: paths6c,
+    changed: new Map([["fake.kicad_sch", readFileSync(join(c1, "fake.kicad_sch"))]]),
+  });
+  await gitOk(repo6, ["fetch", "-q", c1, "HEAD"]);
+  await gitOk(repo6, ["update-ref", "refs/heads/master", pushed6c]);
+  commits.setPending("p1", { sha: pushed6c, state: (crash as { state: GitState }).state, kind: "push", at: Date.now() });
+  await gitOk(c1, ["pull", "-q", "--ff-only"]);
+  check(
+    "a crash before the merge commit: made at the next fetch",
+    crash.ok && !commits.pending() && commits.last()!.kind === "merge" && (await head(c1)) === commits.last()!.sha && (await gitOk(c1, ["log", "-1", "--format=%P"])).trim().endsWith(` ${pushed6c}`) && sameState(commits.last()!.state, source.live()),
+    { crash, last: commits.list().slice(-3), log: await subjects(c1, "-4") },
+  );
 
   // ---- 7. a mixed push: the sheet imported, the docs kept
   write(c1, "fake.kicad_sch", '(kicad_sch (version 50) (by "Carol"))\n');
@@ -843,7 +898,7 @@ try {
   st = await bridge.syncMirror("p1", remote);
   await gitOk(m1, [...adminArgs, "pull", "-q"]);
   const parents = (await gitOk(m1, ["log", "-1", "--format=%P", st.ours])).trim().split(" ");
-  const mergeSha = commits.list().find((c) => c.kind === "merge")?.sha;
+  const mergeSha = commits.list().findLast((c) => c.kind === "merge")?.sha;
   const mergeParents = mergeSha ? (await gitOk(m1, ["log", "-1", "--format=%P", mergeSha])).trim().split(" ") : [];
   check(
     "diverged with docs only on the mirror: merged, never forced; the mirror's master is the merge",
@@ -904,7 +959,32 @@ try {
     { st, r14 },
   );
 
-  // ---- 15. diverged with a project file on the mirror: a dated branch, as before, and no renders
+  // ---- 14d. diverged with a project file on the mirror, and something else changed here: merged
+  await gitOk(c1, ["pull", "-q"]);
+  write(m1, "fake.kicad_sch", '(kicad_sch (version 76) (by "Erin"))\n');
+  write(m1, "docs/from-github.md", "hello again\n");
+  await gitOk(m1, ["commit", "-q", "-am", "Sheet and docs on GitHub"], "Erin");
+  await gitOk(m1, [...adminArgs, "push", "-q", "origin", "master"], "Erin");
+  const erin14 = await head(m1);
+  const board14 = source.edit("board", "Bob");
+  await gitOk(c1, ["pull", "-q"]);
+  const ours14 = await head(c1);
+  st = await bridge.syncMirror("p1", remote);
+  await gitOk(m1, [...adminArgs, "pull", "-q", "--ff-only"]);
+  const merge14 = commits.list().findLast((c) => c.kind === "merge")!;
+  check(
+    "diverged with a project file on the mirror: merged, and pushed as a fast-forward",
+    st.result === "merged" && (await head(m1)) === st.ours && (await gitOk(m1, ["log", "-1", "--format=%P", merge14.sha])).trim() === [ours14, erin14].join(" ") && sameState(merge14.state, source.live()),
+    { st, merge14, ours14, erin14 },
+  );
+  check(
+    "with the files of both sides",
+    read(m1, "fake.kicad_sch")!.includes("(version 76)") && read(m1, "fake.kicad_pcb")!.includes(`(version ${board14})`) && read(m1, "docs/from-github.md") === "hello again\n",
+  );
+  st = await bridge.syncMirror("p1", remote);
+  check("and the next mirror sync: up to date again", st.result === "up-to-date", st);
+
+  // ---- 15. diverged with the same project file changed on both sides: a dated branch, and no renders
   await gitOk(c1, ["pull", "-q"]);
   write(m1, "fake.kicad_sch", '(kicad_sch (version 77) (by "Erin"))\n');
   await gitOk(m1, ["commit", "-q", "-am", "Sheet on GitHub"], "Erin");
@@ -916,7 +996,7 @@ try {
   await gitOk(c1, ["pull", "-q"]);
   st = await bridge.syncMirror("p1", remote);
   check(
-    "diverged with a project file on the mirror: SharedCopper's master on a dated branch, the mirror's left alone, no renders",
+    "diverged with the same project file changed on both sides: SharedCopper's master on a dated branch, the mirror's left alone, no renders",
     st.result === "diverged" && !!st.branch?.startsWith("sharedcopper/") && (await gitOk(out, [...adminArgs, "ls-remote", mirrorUrl, "refs/heads/master"])).startsWith(erin3) && source.renders === renders15 && (await theirs()) === theirs15,
     st,
   );

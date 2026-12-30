@@ -521,22 +521,24 @@ The documents stay the truth: commits are made from their history, and a push is
   commit.
 - **A push** runs git's own `receive-pack`, whose `pre-receive` hook asks the server (a private socket,
   a per-push token) while the pushed objects are still in quarantine. Taken only if: it updates `master`
-  alone; it is a fast-forward; and, when it changes any project path, it builds on the mapping's newest
-  commit **and that commit is still the live state** (else "pull first", naming the versions since), and
+  alone; it is a fast-forward; and, when it changes any project path,
   every changed project file is one B3a keeps at that path (not a link or a submodule; not a sheet no
   sheet uses; not a second board; not a deleted file the project still needs). A push that changes only
   other files is taken without an import, live edits or not; its state is its parent's. Then it is imported through B3a (`importFiles`, `base` = the commit's seqs,
   `source: "git push <sha>"`, author = the pushed commit's author) as one version per document, the last
-  checks running in `importFiles`'s `accept` right before anything changes. The check against the live
-  state and the import run in one synchronous call, so no live edit can land between them; one that lands
+  checks running in `importFiles`'s `accept` right before anything changes, in the import's own synchronous
+  call, so no live edit can land between them; one that lands
   after it is simply newer than the pushed commit. When the hook says yes, receive-pack moves `master` to
   the pushed commit and the mapping takes it for the new state, so the pusher's clone is clean and the next
-  live edit's commit has the pushed one as its parent. A push that changes no file is taken without an
+  live edit's commit has the pushed one as its parent.
+  When the project has changed since the pushed commit's parent, the import merges (Imports, above): the same item
+  changed on both sides refuses the push, naming it; otherwise the server commits the edits made since, on
+  the parent, and a merge of that with the pushed commit (`FileGitBridge.land`), which `master` and the mapping take. The pusher's next
+  `git pull` fast-forwards to it. A push that changes no file is taken without an
   import; one whose files B3a refuses (KiCad can't read them, an item moved to another sheet file) is
   refused with B3a's reason.
 - **Races**: one lock per project around syncs and receive-packs. A live edit any time after the pusher's
-  fetch (before the push, or between its advertisement and the hook) fails the live-state check ("pull
-  first") for a push that changes the project; git itself refuses ("fetch first") once a fetch has made
+  fetch (before the push, or between its advertisement and the hook) merges as above; git itself refuses ("fetch first") once a fetch has made
   that edit a commit. Crash safety: the mapping is written
   before `master` moves, and `master` is reset to the mapping's newest commit when they differ; a push
   imported before receive-pack moved `master` is kept in `push-pending.json` until it settles. If `master`
@@ -728,5 +730,5 @@ the same module as it does for the M0 tests.
 
 Board Setup's dialog (the project settings travel as the `project-file` item since B3a; nothing edits
 them in the page yet but an import); groups and generators as ops; net creation and renames; opening a document offline (one that is open can be edited, and its
-edits outlive the tab); merging a git push that doesn't build on the live state (it is refused: pull first); the git remote
+edits outlive the tab); the git remote
 for a board uploaded alone; zone refill as a server job.

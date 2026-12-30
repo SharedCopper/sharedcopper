@@ -13,9 +13,10 @@
 //     old ones (the project file store)
 //  3. undo: restoring the versions before the import, as one group each, gives the documents back
 //     (sheets, and the board's project file)
-//  4. 409: an import whose base is older than the schematic is refused with what changed; force
-//     takes it; `expect` refuses one made from a file that changed since
-//  5. a board file: one board group (a footprint's value changed in the file); 409 on a stale base
+//  4. an import whose base is older than the schematic merges with what changed since; the same item changed
+//     on both sides is a 409 that lists it, until `take` or force; `expect` refuses one made from a file that
+//     changed since
+//  5. a board file: one board group (a footprint's value changed in the file), merged when its base is older
 //  6. sheets: removing a sheet from a hierarchy and adding it back (KiCad's complex_hierarchy demo)
 //  7. 3D models: kept from an upload, added, replaced, and removed by imports without touching the documents; one that is
 //     too large is skipped; which ones the project had after each import (for git)

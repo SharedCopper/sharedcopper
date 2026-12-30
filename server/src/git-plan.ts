@@ -275,6 +275,13 @@ export function otherFilesCommit(state: GitState, at: number, by: string | null,
   return { state, kind: "edits", author: gitName(by), at, message: message(title, lines.length === 1 ? [] : lines, trailers(state, [])) };
 }
 
+/** The merge of commits that changed the project (@a what: "git push by Carol") with what changed in SharedCopper since they
+ *  were made. @a state: the import's. */
+export function joinCommit(state: GitState, at: number, what: string): CommitPlan {
+  const body = ["SharedCopper merged these commits with the changes made here since the version they start from."];
+  return { state, kind: "edits", author: COMMITTER, at, message: message(`Merge ${what}`, body, trailers(state, [])) };
+}
+
 export function mergeCommit(state: GitState, at: number, label: string, branch: string): CommitPlan {
   return {
     state,

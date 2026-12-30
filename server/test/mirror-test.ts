@@ -13,9 +13,9 @@
 //      version by its author; the renders branch redrawn for it, the 3D views and model kept
 //   4. named versions are tags: on the mirror shortly after naming (the "named" sync) and in clones of
 //      /<org>/<repo>.git; a second version with the same name gets "-2"
-//   5. diverged (an import here, a commit there): the mirror's master untouched, SharedCopper's master
-//      on sharedcopper/<Pacific date>, the project list says so; the next sync fast-forwards that
-//      branch; a merge on the mirror then comes back in
+//   5. an import here, a commit there: of different files, merged (both parents) and pushed; of the same file,
+//      diverged: the mirror's master untouched, SharedCopper's master on sharedcopper/<Pacific date>, the project
+//      list says so; the next sync fast-forwards that branch; a merge on the mirror then comes back in
 //   6. B3d: README prose on the mirror comes in without an import; blocked (a second PCB on the
 //      mirror): nothing imported, the reason in the status, removing it brings the mirror back in; the
 //      board's own 3D model beside the project (${KIPRJMOD}/lib/3d/, only in git) drawn in the 3D views and
@@ -381,13 +381,33 @@ try {
   const tagMsg = gitOk(m1, ["cat-file", "tag", "Rev-A"]);
   check("tags: annotated, by SharedCopper, naming the version", /^tagger SharedCopper <> \d+ \+0000$/m.test(tagMsg) && tagMsg.includes(`Schematic version ${info3.schSeq}, named by Alice.`) && tagMsg.includes(`SharedCopper-Version: schematic ${info3.schSeq}`), tagMsg);
 
-  // ---- 5. diverged
+  // ---- 5. both sides moved: different files, merged; the same file, diverged
   const fp0 = fps[0];
   const fp1 = fps[1];
+  const fpNow = async (path: string) => (await fetch(`${base}/api/projects/${id}/files/${path}`)).text();
   await importFile(id, fp0, descr(Buffer.from(live[fp0]).toString(), "here"), "Dana");
   hostGit(m1, ["pull", "-q", "--ff-only"]);
   writeFileSync(join(m1, fp1), descr(readFileSync(join(m1, fp1), "utf8"), "there"));
   hostGit(m1, ["commit", "-qam", "A footprint description on the mirror"], "Erin");
+  hostGit(m1, ["push", "-q"]);
+  const erinFp1 = gitOk(m1, ["rev-parse", "HEAD"]).trim();
+  const ours5 = refsOf(scUrl).get("refs/heads/master")!;
+  st = await syncNow(id);
+  hostGit(m1, ["pull", "-q", "--ff-only"]);
+  check(
+    "another file on each side: merged and pushed; both sides' files on both",
+    st.result === "merged" &&
+      refsOf(glUrl, true).get("refs/heads/master") === refsOf(scUrl).get("refs/heads/master") &&
+      gitOk(m1, ["log", "-1", "--format=%P"]).trim() === `${ours5} ${erinFp1}` &&
+      readFileSync(join(m1, fp0), "utf8").includes("(here)") &&
+      readFileSync(join(m1, fp1), "utf8").includes("(there)") &&
+      (await fpNow(fp0)).includes("(here)") &&
+      (await fpNow(fp1)).includes("(there)"),
+    { st, parents: gitOk(m1, ["log", "-1", "--format=%P"]).trim(), ours5, erinFp1 },
+  );
+  await importFile(id, fp0, descr(Buffer.from(live[fp0]).toString(), "here, 2"), "Dana");
+  writeFileSync(join(m1, fp0), descr(readFileSync(join(m1, fp0), "utf8"), "there too"));
+  hostGit(m1, ["commit", "-qam", "The same footprint's on the mirror"], "Erin");
   hostGit(m1, ["push", "-q"]);
   const erin2 = gitOk(m1, ["rev-parse", "HEAD"]).trim();
   const t5 = new Date();
@@ -406,13 +426,13 @@ try {
   check("diverged: the next sync fast-forwards the same branch", st.result === "diverged" && st.branch === `sharedcopper/${day}` && host.get(`refs/heads/sharedcopper/${day}`) === sc.get("refs/heads/master") && host.get("refs/heads/master") === erin2, st);
   // The mirror's owner merges SharedCopper's branch: a descendant of SharedCopper's master again
   hostGit(m1, ["fetch", "-q", "origin"]);
-  hostGit(m1, ["merge", "-q", "--no-edit", `origin/sharedcopper/${day}`], "Erin");
+  hostGit(m1, ["merge", "-q", "--no-edit", "-X", "ours", `origin/sharedcopper/${day}`], "Erin");
   hostGit(m1, ["push", "-q"]);
   const merged = gitOk(m1, ["rev-parse", "HEAD"]).trim();
   st = await syncNow(id);
   sc = refsOf(scUrl);
-  const fpNow = await (await fetch(`${base}/api/projects/${id}/files/${fp1}`)).text();
-  check("merged on the mirror: imported; SharedCopper's master is the merge", st.result === "imported" && sc.get("refs/heads/master") === merged && fpNow.includes("(there)"), { st, fp: fpNow.slice(0, 120) });
+  const fp0Now = await fpNow(fp0);
+  check("merged on the mirror: imported; SharedCopper's master is the merge", st.result === "imported" && sc.get("refs/heads/master") === merged && fp0Now.includes("(there too)"), { st, fp: fp0Now.slice(0, 120) });
 
   // ---- 6. B3d: README prose on the mirror comes in; a second PCB is blocked; docs while SharedCopper moved: merged
   const readmePath = join(m1, "README.md");

@@ -57,15 +57,17 @@ commit SHAs:
 
 SharedCopper only accepts fast-forward pushes to `master`:
 
-- **Must build on the live state**: if your push modifies KiCad project files, it must be based on the commit
-  representing the latest live state. SharedCopper imports your changed KiCad files through the same path as **Update
+- **KiCad files**: SharedCopper imports your changed KiCad files through the same path as **Update
   Files…**, adding at most one schematic version and one PCB version (only for what changed), labelled `Update files
   (git push <12-character sha>)` by your commit's author. Your commit becomes `master` so your local clone stays clean,
   and connected editors see the update right away (reloading automatically if settings such as `.kicad_dru` changed).
+- **Merging with newer edits**: if someone edited the project after your last pull, your push merges with their edits.
+  `master` becomes a merge commit of both, and your next `git pull` is a fast-forward.
 - **Non-KiCad-only pushes**: a push that changes only non-KiCad files is accepted even while collaborators are making
   live edits; their edits appear in SharedCopper's next commit on top of yours.
 - **Refused pushes**: SharedCopper prints the reason in `remote: ...` output and refuses the push if:
-  - Live KiCad edits happened since your last pull — run `git pull` (or `git pull --rebase`) and push again.
+  - Your push and an edit made after your last pull change the same items (SharedCopper lists them) — run `git pull` (or
+    `git pull --rebase`) and push again.
   - The push is not a fast-forward (`git push --force` is rejected) — pull first, then push normally.
   - The push targets another branch or pushes tags — push only to `master`.
   - The KiCad files contain a symlink or submodule, an unreferenced `.kicad_sch`, a second `.kicad_pcb`, a missing
@@ -109,7 +111,7 @@ up. With the webhook, it also follows the repository when it's renamed or moved 
 is deleted, the mirror says so: remove it, or set it to another repository. Other mirrors pull in commits made directly on the remote host at the next scheduled or manual (**Sync now**)
 sync.
 
-During a sync, SharedCopper builds commits and tags up to the live state, fetches the mirror, and handles one of five
+During a sync, SharedCopper builds commits and tags up to the live state, fetches the mirror, and handles one of six
 outcomes:
 
 - **Mirror behind (or branch missing)**: pushes SharedCopper's `master` to the mirror.
@@ -118,7 +120,9 @@ outcomes:
 - **Diverged, mirror changed only non-KiCad files**: merges the non-KiCad changes automatically (`Merge <branch> of
   <host/owner/name>`) and fast-forwards the mirror. If both sides edited `README.md`, the mirror's prose wins and
   SharedCopper regenerates its marked section on top.
-- **Diverged with KiCad changes on both sides**: SharedCopper never force-pushes your mirror's branch. Instead, it
+- **Diverged with KiCad changes on the mirror**: imports them, merges them with the edits made in SharedCopper since the
+  last sync, and fast-forwards the mirror.
+- **Diverged with changes to the same items on both sides**: SharedCopper never force-pushes your mirror's branch. Instead, it
   pushes its `master` to a `sharedcopper/<YYYY-MM-DD>` branch (with `-2`, `-3`, and so on if needed) and reports the
   branch name on the home page. Merge that branch into your mirror's branch on the host, and the next sync imports the
   merge.

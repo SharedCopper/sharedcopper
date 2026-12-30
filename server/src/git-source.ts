@@ -295,12 +295,27 @@ export class ProjectGitSource implements GitProjectSource {
     });
   }
 
+  /** The project as it was at every version and import, from its upload on, and when each was made. */
+  private async timeline(id: string): Promise<{ state: GitState; at: number }[]> {
+    const first = await this.initial(id);
+    return [{ state: first.state, at: first.plan.at }, ...(await this.steps(id, first.state, await this.state(id)))];
+  }
+
   /** The project as it was when version @a seq of its @a doc was made, and when that was. Null: there's no such version. */
   async stateAt(id: string, doc: GitVersion["doc"], seq: number): Promise<{ state: GitState; at: number } | null> {
-    const first = await this.initial(id);
-    if (first.state[doc] === seq) return { state: first.state, at: first.plan.at };
-    const step = (await this.steps(id, first.state, await this.state(id))).find((s) => s.state[doc] === seq);
-    return step ? { state: step.state, at: step.at } : null;
+    const then = (await this.timeline(id)).find((s) => s.state[doc] === seq);
+    return then ? { state: then.state, at: then.at } : null;
+  }
+
+  /** What files brought into the project may have been made from (Update Files…): the project as it is now, and at each
+   *  of its named versions, the newest first. */
+  async bases(id: string) {
+    const steps = await this.timeline(id);
+    const names = (await this.names(id)).flatMap(({ doc, seq, name }) => {
+      const then = steps.find((s) => s.state[doc] === seq);
+      return then ? [{ doc, seq, name, state: then.state, at: then.at }] : [];
+    });
+    return { now: steps.at(-1)!.state, names: names.sort((a, b) => b.at - a.at) };
   }
 
   /** The project's files at @a state, in this KiCad's own format, and which of them are its sheets (Make a Copy). */
@@ -372,7 +387,19 @@ export class ProjectGitSource implements GitProjectSource {
     });
   }
 
-  /** Everything after @a state, one line per version (for "pull first"). */
+  /** The project's state right after import @a n. */
+  private importedState(id: string, n: number): GitState {
+    const { versions, seqsBefore, files } = this.projects.imports(id).find((r) => r.n === n)!;
+    return { schematic: versions.schematic ?? seqsBefore.schematic, board: versions.board ?? seqsBefore.board ?? (addsBoard(files) ? 0 : null), imports: n };
+  }
+
+  importOf(id: string, state: GitState) {
+    const r = this.projects.imports(id).find((x) => x.n === state.imports);
+    if (!r || !sameState(this.importedState(id, r.n), state)) return null;
+    return { before: { ...r.seqsBefore, imports: r.n - 1 }, at: r.at, author: r.author, source: r.source };
+  }
+
+  /** Everything after @a state, one line per version. */
   private newer(id: string, { sch, board }: Docs, state: GitState) {
     const lines = sch.versions(state.schematic, sch.seq).map((v) => versionLine("schematic", v));
     if (board && state.board !== null) lines.push(...board.versions(state.board, board.seq).map((v) => versionLine("PCB", v)));
@@ -388,24 +415,12 @@ export class ProjectGitSource implements GitProjectSource {
 
   private async importPushNow(id: string, d: Docs, push: PushInput): Promise<PushOutcome> {
     const { meta } = d;
-    const reject = (...lines: string[]): PushOutcome => ({ ok: false, lines });
+    const reject = (...lines: string[]) => ({ ok: false as const, lines });
     const sha = push.sha.slice(0, 12);
-    const pullFirst = () => {
-      const lines = this.newer(id, d, push.base);
-      return reject(
-        "SharedCopper has changes you don't have yet:",
-        ...lines.slice(0, 5).map((l) => `  ${l}`),
-        ...(lines.length > 5 ? [`  ... and ${lines.length - 5} more`] : []),
-        PULL,
-      );
-    };
 
-    // A push that changes the project must start from the live state: anything newer is the pusher's
-    // to pull first. One that changes only other files (README.md, docs/: B3d) is taken whatever the
-    // live state, as a commit of the state it builds on (the live edits become a commit on top of it)
-    const live = this.stateOf(id, d);
-    const projectChanged = push.changed.size > 0 || push.removed.length > 0;
-    if (projectChanged && !sameState(live, push.base)) return pullFirst();
+    // What changed here since the state the push builds on is merged with it (projects.ts importNow). One that changes
+    // only other files (README.md, docs/: B3d) is taken whatever the live state, as a commit of the state it builds on
+    // (the live edits become a commit on top of it)
     const others = push.opaque.length
       ? [`  kept as they are: ${push.opaque.slice(0, 5).join(", ")}${push.opaque.length > 5 ? `, and ${push.opaque.length - 5} more` : ""}`]
       : [];
@@ -430,15 +445,20 @@ export class ProjectGitSource implements GitProjectSource {
 
     // The project's files after the import must be exactly the pushed tree's
     const pushed = new Set(push.paths);
+    // (Gone here too, since)
+    const here = (p: string) => meta.files.some((f) => f.path === p);
+    const gone = removedFiles.filter((p) => !here(p));
+    const remove = removedFiles.filter(here);
     const check = (result: ImportResult | null) => {
       const expected = new Set(push.oldPaths);
+      for (const p of gone) expected.delete(p);
       if (result?.sheets) {
         for (const p of [...expected]) if (kindOf(p) === "schematic") expected.delete(p);
         for (const p of result.sheets) expected.add(p);
       }
       for (const f of result?.files ?? []) {
-        if (f.action === "added") expected.add(f.path);
-        else if (f.action === "removed") expected.delete(f.path);
+        if (f.action === "removed") expected.delete(f.path);
+        else expected.add(f.path);
       }
       const lines: string[] = [];
       const unexpected = [...pushed].filter((p) => !expected.has(p)).sort();
@@ -458,7 +478,7 @@ export class ProjectGitSource implements GitProjectSource {
         throw new ImportError(422, ["SharedCopper can't accept this push:", ...lines.map((l) => `  ${l}`), ...(result?.warnings ?? []).map((w) => `  warning: ${w}`), FIX].join("\n"));
     };
 
-    const nothing = !push.changed.size && !removedFiles.length;
+    const nothing = !push.changed.size && !remove.length;
     if (nothing) {
       // A commit that changes no file (or only deletes sheets, which needs a sheet edit as well)
       try {
@@ -474,28 +494,33 @@ export class ProjectGitSource implements GitProjectSource {
     }
 
     let result: ImportResult;
-    let moved = false;
+    let newer: string[] = [];
     try {
       result = await this.projects.importFiles(id, {
         files: push.changed,
-        remove: removedFiles,
-        base: { schematic: push.base.schematic, ...(push.base.board !== null ? { board: push.base.board } : {}) },
+        remove,
+        base: { schematic: push.base.schematic, ...(push.base.board !== null ? { board: push.base.board } : {}), imports: push.base.imports },
         source: `${push.via} ${sha}`,
         author: push.author,
-        // The live state again, now that nothing can change until the import is in: the project's
-        // files were read meanwhile, and an import may have come first
         accept: (r) => {
-          if (!sameState(this.stateOf(id, d), push.base)) {
-            moved = true;
-            throw new ImportError(409, "the project changed meanwhile");
-          }
           check(r);
+          // (Nothing can change until the import is in)
+          newer = this.newer(id, d, push.base);
         },
       });
     } catch (e) {
       if (!(e instanceof ImportError)) throw e;
-      if (moved) return pullFirst();
-      if (e.status === 409) return reject("SharedCopper has changes you don't have yet.", PULL);
+      const conflicts = e.status === 409 ? (e.body.conflicts as ImportResult["conflicts"]) : null;
+      if (conflicts) {
+        const lines = [
+          ...[...(conflicts.schematic ?? []).map((c) => ["schematic", c] as const), ...(conflicts.board ?? []).map((c) => ["PCB", c] as const)].map(
+            ([doc, c]) => `${c.label}: ${c.by ? versionLine(doc, c.by) : `${c.reason} in the ${doc}`}`,
+          ),
+          ...(conflicts.files ?? []).map((f) => `${f.path}: updated by ${f.by.author}`),
+        ];
+        const shown = lines.slice(0, 5).map((l) => `  ${l}`);
+        return { ...reject("SharedCopper has newer changes to the same items:", ...shown, ...(lines.length > 5 ? [`  ... and ${lines.length - 5} more`] : []), PULL), conflict: true };
+      }
       const lines = e.message.split("\n");
       return reject(...(lines[0].startsWith("SharedCopper") ? lines : [`SharedCopper can't import this push: ${e.message}${/[.?!]$/.test(e.message) ? "" : "."}`, "Fix the files, commit, and push again."]));
     }
@@ -509,9 +534,13 @@ export class ProjectGitSource implements GitProjectSource {
     if (files) made.push(`${files} library, settings, or 3D model file${files === 1 ? "" : "s"}`);
     return {
       ok: true,
-      // (@a d was opened before the project had its board)
-      state: { ...this.stateOf(id, d), ...(newBoard ? { board: 0 } : {}) },
-      lines: [`SharedCopper: imported ${sha}: ${listText(made)}.`, ...result.warnings.map((w) => `  warning: ${w}`), ...others],
+      state: this.importedState(id, result.import!),
+      lines: [
+        `SharedCopper: imported ${sha}: ${listText(made)}.`,
+        ...(newer.length ? ["SharedCopper: merged with the changes made since:", ...newer.slice(0, 5).map((l) => `  ${l}`), ...(newer.length > 5 ? [`  ... and ${newer.length - 5} more`] : [])] : []),
+        ...result.warnings.map((w) => `  warning: ${w}`),
+        ...others,
+      ],
     };
   }
 }
