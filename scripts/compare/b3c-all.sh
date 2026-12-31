@@ -37,5 +37,6 @@ step project bash "$S/project-test.sh"
 step image docker build -t sharedcopper:b3c "$ROOT"
 step deploy bash "$S/deploy-test.sh" sharedcopper:b3c
 step git-image bash "$S/git-image-test.sh" sharedcopper:b3c
+step image-clean docker image rm sharedcopper:b3c
 echo "done $(date -u +%TZ)" >>"$status"
 cat "$status"

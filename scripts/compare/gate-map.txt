@@ -53,6 +53,10 @@ Dockerfile -> all
 docker/** -> all
 web/** -> all
 *.lock -> all
+# How the images are built and cleaned up, not what is in them (run core-image.sh itself too)
+scripts/images.sh -> image deploy
+scripts/core-image.sh -> image deploy
+scripts/bases.sh -> image deploy
 
 # The corpus comparisons and their tools
 scripts/compare/parallel-jobs.sh -> pcb-exports-smoke sch-exports-smoke

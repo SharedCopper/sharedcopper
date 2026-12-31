@@ -10,6 +10,7 @@
 # Meant to run detached (setsid nohup), so it survives the caller going away.
 set -uo pipefail
 . "$(dirname "$0")/../lib/common.sh"
+. "$(dirname "$0")/../images.sh"
 
 status=$LOGS/m10-all.status
 mkdir -p "$LOGS"

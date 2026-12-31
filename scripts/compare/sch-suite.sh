@@ -112,6 +112,8 @@ one_schematic() { # root
     while IFS= read -r f; do
       copy_project "$root" "$w/$f.d"
       run "$project" "$side" upgrade "$f" "$w/$f.d"
+      # keep the saved sheet and the log: a copy of vme-wren per sheet and side is 13 GB
+      find "$w/$f.d" -type f ! -samefile "$w/$f.d/$f" ! -name 'log-*.txt' -delete
     done < <(cd "$w/.src" && find . -name '*.kicad_sch' | sed 's|^\./||' | sort)
     rm -rf "$w/.src"
     for job in erc netlist nets; do

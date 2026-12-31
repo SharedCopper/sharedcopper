@@ -39,5 +39,6 @@ step exchange bash "$S/exchange-test.sh"
 # the image, then its end-to-end test
 step image docker build -t sharedcopper:b3a "$ROOT"
 step deploy bash "$S/deploy-test.sh" sharedcopper:b3a
+step image-clean docker image rm sharedcopper:b3a
 echo "done $(date -u +%TZ)" >>"$status"
 cat "$status"

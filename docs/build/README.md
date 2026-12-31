@@ -47,6 +47,9 @@ Every step is safe to re-run:
   `core-harness/` rebuilds), run `bash scripts/core-image.sh` (outputs to `build/wasm/kicad/extra/core-harness`;
   `WITH_CLI=1` also builds the command-line harness the comparisons run, `core-harness.js`). It records which image
   that core came from (`build/wasm/core-image`), and the gate's `image` step builds the service image on that core.
+- **Old images.** The scripts remove the images later builds won't use (`scripts/images.sh`): the gate keeps one service
+  image per checkout, and `core-image.sh` keeps the current core and toolchain images plus one older of each. The
+  layers stay in BuildKit's cache, which the host limits. Remove an image you build by hand when you're done with it.
 - **Compiler cache.** The builds that run in our images (`in_image`: the native harness and oracles, the wasm build
   above) share one ccache per host, outside any checkout: `~/.cache/sharedcopper/ccache` (`$XDG_CACHE_HOME`;
   `SHAREDCOPPER_SHARED_CACHE` moves it), capped at 20 GB, so a fresh checkout compiles warm. `CCACHE_BASEDIR` and

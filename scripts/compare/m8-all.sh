@@ -56,4 +56,5 @@ step exchange bash "$S/exchange-test.sh"
 # the service image
 step image docker build -t sharedcopper:m8 "$ROOT"
 step deploy bash "$S/deploy-test.sh" sharedcopper:m8
+step image-clean docker image rm sharedcopper:m8
 echo "done $(date -u +%TZ)" >>"$status"
