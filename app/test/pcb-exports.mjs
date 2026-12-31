@@ -282,6 +282,42 @@ try {
     });
   }
 
+  // F8 the silkscreen without what lies in the solder mask's openings, in a plot and in Gerbers
+  {
+    const plot = async (on) => {
+      const f = await generate(alice, "Plot", async () => {
+        await pick(alice, "plotFormat", "SVG");
+        await alice.page.locator("#fab-outputs .fab-layers").fill("F.SilkS");
+        await pick(alice, "plotMode", "One file per layer");
+        await setSwitch(alice, "clipSilkscreen", on);
+      });
+      return f.name.endsWith(".zip") ? text(Object.values(unzipSync(f.data))[0]) : text(f.data);
+    };
+    const gerber = async (on) => {
+      const f = await generate(alice, "Gerbers", async () => {
+        await setSwitch(alice, "boardPlotParams", false);
+        await setSwitch(alice, "clipSilkscreen", on);
+      });
+      const z = unzipSync(f.data);
+      const silk = Object.keys(z).find((n) => /\.gto$|F_Silk/i.test(n));
+      return silk ? text(z[silk]) : "";
+    };
+    const drawing = [await plot(false), await plot(true)];
+    const gerbers = [await gerber(false), await gerber(true)];
+    // (A Gerber takes the openings away with clear polarity)
+    const clear = gerbers.map((g) => g.includes("%LPC*%"));
+    await openDialog(alice);
+    await setSwitch(alice, "clipSilkscreen", false);
+    await setSwitch(alice, "boardPlotParams", true);
+    await ev(alice, () => window.sharedcopper.collab.fabOutputs.close());
+    step({
+      name: "F8 Subtract solder mask from silkscreen: a plot's and a Gerber's silkscreen without the mask's openings",
+      ...checked({ svg: drawing.every((d) => d.includes("<svg")) && drawing[1].length > drawing[0].length, gerber: !clear[0] && clear[1] }),
+      sizes: [...drawing, ...gerbers].map((s) => s.length),
+      clear,
+    });
+  }
+
   // F6 the endpoint's refusals as kicad-cli's, and one in the dialog
   {
     const api = `${base}/api/boards/${boardId}/export`;

@@ -1032,6 +1032,8 @@ export interface ViewerOptions {
   flip?: boolean;
   /** Board: what is drawn as outlines. */
   outlines?: Partial<Outlines>;
+  /** Board: what is written on the copper. */
+  labels?: Partial<CopperLabels>;
   /** Board: whether zones show their fills, or only their outlines. */
   zoneFills?: boolean;
   /** Board: the angles its lines, polygons, and zones are drawn at. */
@@ -1047,6 +1049,13 @@ export interface Outlines {
   pads: boolean;
   graphics: boolean;
   text: boolean;
+}
+
+/** What is written on the copper: pads' numbers, and the names of nets. */
+export interface CopperLabels {
+  padNumbers: boolean;
+  padNets: boolean;
+  trackNets: boolean;
 }
 
 /** What moves snap to: other items' points (pads and tracks are for the track tools even when false), on any layer

@@ -8,8 +8,8 @@
 //   S4  Save Preset…: a built-in name is refused; one saved is an edit the other person has; replaced, undone, deleted
 //   S5  a preset of the project's shows its layers, objects, and side; a built-in one brings the objects back
 //   S6  Save Viewport…, and going to one (from a flipped view too)
-//   S7  K, "Draw as outlines", and Zones: Outlines change what is drawn, for one person only
-//   S8  a reload keeps the view: flipped, the layers, and the outlines
+//   S7  K, "Draw as outlines", "Labels on copper", and Zones: Outlines change what is drawn, for one person only
+//   S8  a reload keeps the view: flipped, the layers, the outlines, and the labels
 //   S9  someone who can only watch has the presets, and nothing to save or delete
 //
 //   node saved-views.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist> --out <dir>
@@ -481,6 +481,18 @@ try {
       if (name === "Text") await shot(alice, "text-outlines");
       await chip.click();
     }
+    // (Closer: a track has its net's name once it's wide enough on the screen)
+    await zoomTo(alice, 17, 16, 14);
+    const labelled = await drawn(alice);
+    await shot(alice, "labels");
+    const unlabelled = {};
+    for (const name of ["Pad numbers", "Nets on pads", "Nets on tracks"]) {
+      const chip = A.locator(".label-chips .chip", { hasText: name });
+      await chip.click();
+      unlabelled[name] = await drawn(alice);
+      await chip.click();
+    }
+    const relabelled = await drawn(alice);
     await zoomTo(alice, 55, 50, 50);
     const zoneFilled = await drawn(alice);
     await A.getByRole("radiogroup", { name: "Zones" }).getByText("Outlines", { exact: true }).click();
@@ -489,15 +501,16 @@ try {
     await A.getByRole("radiogroup", { name: "Zones" }).getByText("Filled", { exact: true }).click();
     const zoneAgain = await drawn(alice);
     step(
-      "S7 K, Draw as outlines, and Zones: Outlines change what is drawn, for one person only",
+      "S7 K, Draw as outlines, Labels on copper, and Zones: Outlines change what is drawn, for one person only",
       {
         tracks: tracks !== filled && again === filled,
         said: said === "Draw as outlines: Tracks on", // (the Display panel is collapsed)
         chips: new Set([filled, ...Object.values(looks)]).size === 4,
+        labels: relabelled === labelled && new Set([labelled, ...Object.values(unlabelled)]).size === 4,
         zones: zoneOutline !== zoneFilled && zoneAgain === zoneFilled,
         bob: (await drawn(bob)) === bobsBefore,
       },
-      { filled, tracks, again, said, looks, zoneFilled, zoneOutline, zoneAgain },
+      { filled, tracks, again, said, looks, labelled, unlabelled, relabelled, zoneFilled, zoneOutline, zoneAgain },
     );
   }
 
@@ -505,15 +518,17 @@ try {
     await A.locator("#layers-back").click();
     await openDisplay(alice);
     await A.locator(".outline-chips .chip", { hasText: "Pads" }).click();
+    await A.locator(".label-chips .chip", { hasText: "Nets on pads" }).click();
     await A.waitForTimeout(1500);
     const before = { shown: await shown(alice), flipped: await flipped(alice), quick: await quick(alice) };
     await A.close();
     alice = await open("Alice", made.url, alice.ctx);
     const after = { shown: await shown(alice), flipped: await flipped(alice), quick: await quick(alice) };
     const pads = await alice.page.locator(".outline-chips .chip", { hasText: "Pads" }).getAttribute("aria-pressed");
+    const labels = await alice.page.locator(".label-chips .chip").evaluateAll((l) => l.map((e) => e.getAttribute("aria-pressed")).join());
     const chip = await alice.page.locator("#view-flipped").isVisible();
     await shot(alice, "reloaded");
-    step("S8 a reload keeps the side, the layers, and the outlines", { same: same(before, after), flipped: after.flipped && chip, pads: pads === "true" }, { before, after, pads });
+    step("S8 a reload keeps the side, the layers, the outlines, and the labels", { same: same(before, after), flipped: after.flipped && chip, pads: pads === "true", labels: labels === "true,false,true" }, { before, after, pads, labels });
   }
 
   if (wanted("S9")) {

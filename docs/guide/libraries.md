@@ -447,7 +447,8 @@ canvas says what the next click does. A tool stays on until you press `Esc`.
 
 New graphics go on the active layer: click a layer's name under **Layers**, on the right, to make it the active one. The
 eye next to a name shows or hides that layer, for you only. **Flip View** shows the footprint from the back, and
-**Draw as outlines** draws pads, graphics, or text as outlines. These change only your own view too.
+**Draw as outlines** draws pads, graphics, or text as outlines. **Pad numbers** shows or hides the numbers on the pads.
+These change only your own view too.
 
 - Select a shape to see its points, and drag one to reshape it.
 - `E`, or a double click, opens the properties of text, a table, a dimension, a barcode, an image, or a rule area. Anything

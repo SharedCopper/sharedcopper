@@ -30,6 +30,8 @@ export interface FabOptions {
   netlistAttributes: boolean;
   protelExtensions: boolean;
   gerberDrillOrigin: boolean;
+  /** Gerbers and plots: no silkscreen where the solder mask is open. */
+  clipSilkscreen: boolean;
   // Drill files
   drillFormat: "excellon" | "gerber";
   drillUnits: "mm" | "in";
@@ -67,6 +69,7 @@ export interface FabOptions {
 }
 
 const KEY = "sharedcopper.faboutputs.options";
+const CLIP = "Subtract solder mask from silkscreen";
 
 export const FAB_DEFAULTS: FabOptions = {
   output: "gerbers",
@@ -75,6 +78,7 @@ export const FAB_DEFAULTS: FabOptions = {
   netlistAttributes: true,
   protelExtensions: true,
   gerberDrillOrigin: false,
+  clipSilkscreen: false,
   drillFormat: "excellon",
   drillUnits: "mm",
   zeros: "decimal",
@@ -137,6 +141,7 @@ export function fabRequest(o: FabOptions): { command: string; params: [string, s
         flag("no-netlist", !o.netlistAttributes);
         flag("no-protel-ext", !o.protelExtensions);
         flag("use-drill-file-origin", o.gerberDrillOrigin);
+        flag("subtract-soldermask", o.clipSilkscreen);
       }
       return { command: "gerbers", params: p };
     case "drill":
@@ -172,6 +177,7 @@ export function fabRequest(o: FabOptions): { command: string; params: [string, s
     case "plot": {
       const f = o.plotFormat;
       value("layers", o.layers);
+      flag("subtract-soldermask", o.clipSilkscreen);
       // (SVG plots the drawing sheet unless told not to; the others when told to)
       if (f === "svg") flag("exclude-drawing-sheet", !o.drawingSheet);
       else flag("include-border-title", o.drawingSheet);
@@ -375,7 +381,7 @@ export class FabOutputsDialog {
       case "gerbers":
         groups.push(fieldset("Options", sw("boardPlotParams", "Use board plot settings (layers and options)", true),
           ...(o.boardPlotParams ? [] : [sw("x2", "Use extended X2 format"), sw("netlistAttributes", "Include netlist attributes"),
-            sw("protelExtensions", "Use Protel filename extensions"), sw("gerberDrillOrigin", "Use drill/place file origin")])));
+            sw("protelExtensions", "Use Protel filename extensions"), sw("gerberDrillOrigin", "Use drill/place file origin"), sw("clipSilkscreen", CLIP)])));
         break;
       case "drill":
         groups.push(fieldset("Drill File Format", seg("drillFormat", "Format", [["excellon", "Excellon"], ["gerber", "Gerber X2"]], true),
@@ -411,7 +417,7 @@ export class FabOutputsDialog {
         groups.push(fieldset("Options", seg("plotFormat", "Format", [["pdf", "PDF"], ["svg", "SVG"], ["dxf", "DXF"], ["ps", "PostScript"], ["png", "PNG"]], true),
           labelled("Layers", layers),
           ...(o.plotFormat === "png" ? [] : [seg("plotMode", "Output", [["separate", "One file per layer"], ["one", one]])]),
-          sw("drawingSheet", "Plot drawing sheet"), ...(o.plotFormat === "dxf" ? [] : [sw("blackAndWhite", "Black and white", true)]),
+          sw("drawingSheet", "Plot drawing sheet"), sw("clipSilkscreen", CLIP), ...(o.plotFormat === "dxf" ? [] : [sw("blackAndWhite", "Black and white", true)]),
           ...(o.plotFormat === "dxf" || o.blackAndWhite ? [] : [labelled("Color theme", plotThemeSelect("pcb", this.deps.themes, o.theme, (theme) => this.set("theme", theme)))])));
         break;
       }

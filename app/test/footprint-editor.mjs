@@ -34,7 +34,7 @@
 //   G8  Trim Shape: a line cut off at the one that crosses it
 //   G9  the lasso around a pad, and that pad's number up; a rule area at right angles, a corner of it in the table; a
 //       barcode
-//   G10 Flip View: a pad picked where it is seen, and turned as seen; pads and graphics as outlines; for Alice alone
+//   G10 Flip View: a pad picked where it is seen, and turned as seen; pads as outlines, and without their numbers; for Alice alone
 //   D1  Footprint Properties, and someone else's change meanwhile; what is refused
 //   D2  3D models, one embedded, with their offsets; an extruded body
 //   D3  net ties, jumper groups, a stackup, and private layers
@@ -1576,9 +1576,22 @@ try {
     await page.screenshot({ path: join(out, "flipped.png") });
     const outlined = (await page.locator(".outline-chips .chip", { hasText: "Pads" }).getAttribute("aria-pressed")) === "true";
     await page.locator(".outline-chips .chip", { hasText: "Pads" }).click();
+    // Pad numbers off, and on again
+    const numbers = page.locator(".label-chips .chip", { hasText: "Pad numbers" });
+    const look = async () => {
+      await page.mouse.move(5, 5);
+      await page.waitForTimeout(300);
+      return page.locator("#stage").screenshot();
+    };
+    const numbered = await look();
+    await numbers.click();
+    const plain = await look();
+    await page.screenshot({ path: join(out, "no-pad-numbers.png") });
+    await numbers.click();
+    const unnumbered = !plain.equals(numbered) && (await look()).equals(numbered);
     await chip.click();
     const back = (await until(async () => !(await mirrored(alice)), 5000)) && !(await chip.isVisible());
-    step("G10 Flip View: a pad picked and turned as seen, and pads as outlines, for one person", { flipped, said, sides: sides[0] > sides[1], turned, outlined, bob: !(await mirrored(bob)), back, converged: await converge([alice, bob]) }, { sides, angle: await angle() });
+    step("G10 Flip View: a pad picked and turned as seen, pads as outlines, and pads without numbers, for one person", { flipped, said, sides: sides[0] > sides[1], turned, outlined, unnumbered, bob: !(await mirrored(bob)), back, converged: await converge([alice, bob]) }, { sides, angle: await angle() });
   }
 
   // D1 Footprint Properties, by two people at once

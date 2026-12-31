@@ -1576,6 +1576,32 @@ void SHAREDCOPPER::ViewerConfigure( int aViewer, const std::string& aJson )
             shapes( *cfg );
     }
 
+    // What is written on the copper: pads' numbers, and nets' names (KiCad: on pads 1, on tracks 2, on both 3)
+    if( j.contains( "labels" ) && j["labels"].is_object() )
+    {
+        const nlohmann::json& l = j["labels"];
+        const auto            numbers = [&]( PCB_VIEWERS_SETTINGS_BASE& aSettings )
+        {
+            const bool now = l.value( "padNumbers", aSettings.m_ViewersDisplay.m_DisplayPadNumbers );
+
+            redraw |= now != aSettings.m_ViewersDisplay.m_DisplayPadNumbers;
+            aSettings.m_ViewersDisplay.m_DisplayPadNumbers = now;
+        };
+
+        if( PCBNEW_SETTINGS* cfg = GetAppSettings<PCBNEW_SETTINGS>( "pcbnew" ) )
+        {
+            const int was = cfg->m_Display.m_NetNames;
+            const int now = ( l.value( "padNets", ( was & 1 ) != 0 ) ? 1 : 0 ) | ( l.value( "trackNets", ( was & 2 ) != 0 ) ? 2 : 0 );
+
+            redraw |= now != was;
+            cfg->m_Display.m_NetNames = now;
+            numbers( *cfg );
+        }
+
+        if( FOOTPRINT_EDITOR_SETTINGS* cfg = GetAppSettings<FOOTPRINT_EDITOR_SETTINGS>( "fpedit" ) )
+            numbers( *cfg );
+    }
+
     if( recolour )
     {
         // A previewed layer's faded opacity is laid over these: take it off and put it back

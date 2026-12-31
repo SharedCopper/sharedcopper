@@ -14,7 +14,7 @@
 // remember. A board uploaded again gets a new id, and starts from the defaults.
 
 import { currentAccount } from "./account";
-import type { GridOverrides, GridStyle, HighContrastMode, LibraryPartKind, NetColorMode, ObjectOpacity, Outlines, RatsnestMode, Renderer, SelectionFilter } from "./protocol";
+import type { CopperLabels, GridOverrides, GridStyle, HighContrastMode, LibraryPartKind, NetColorMode, ObjectOpacity, Outlines, RatsnestMode, Renderer, SelectionFilter } from "./protocol";
 import type { KeyChanges } from "./keys/keys";
 import type { PersonalKind } from "./thumbnail-kinds";
 import type { OwnTheme, ThemePrefs } from "./theme";
@@ -28,6 +28,8 @@ export interface ViewState {
   flipped?: boolean;
   /** What is drawn as outlines, and whether zones show their fills. */
   outlines?: Outlines;
+  /** What is written on the copper. */
+  labels?: CopperLabels;
   zoneFills?: boolean;
   opacity?: ObjectOpacity;
   highContrast?: HighContrastMode;

@@ -232,6 +232,9 @@ export const GROUPS = [
       "board.outlines.pads": ["", "Draw pads as outlines, or fill them again", "any"],
       "board.outlines.graphics": ["", "Draw graphics as outlines, or fill them again", "any"],
       "board.outlines.text": ["", "Draw text as outlines, or fill it again", "any"],
+      "board.labels.padNumbers": ["", "Show or hide pad numbers", "any"],
+      "board.labels.padNets": ["", "Show or hide net names on pads", "any"],
+      "board.labels.trackNets": ["", "Show or hide net names on tracks", "any"],
       "board.opacityPreset": ["Shift+T", "Switch the opacity between opaque and translucent", "any"],
       "board.opacityDown": ["{", "Decrease the opacity by 10%", "any"],
       "board.opacityUp": ["}", "Increase the opacity by 10%", "any"],
@@ -564,6 +567,7 @@ export const GROUPS = [
       "fp.outlines.pads": ["", "Draw pads as outlines, or fill them again", "any"],
       "fp.outlines.graphics": ["", "Draw graphics as outlines, or fill them again", "any"],
       "fp.outlines.text": ["", "Draw text as outlines, or fill it again", "any"],
+      "fp.labels.padNumbers": ["", "Show or hide pad numbers", "any"],
     },
   },
   {

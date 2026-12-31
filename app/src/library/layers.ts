@@ -5,7 +5,7 @@
 // as outlines. All of it is this page's own.
 
 import type { CoreClient } from "../client";
-import { NO_OUTLINES, OutlineChips } from "../collab/display-panel";
+import { ALL_LABELS, labelChips, NO_OUTLINES, outlineChips } from "../collab/display-panel";
 import { iconSvg } from "../icons";
 import { commandTip, keyed } from "../keys/controls";
 import { h } from "../pages/ui";
@@ -52,9 +52,10 @@ export class LayersPanel {
     keyed(flip, "fp.flipView");
     attachTooltip(flipped, "You're seeing the footprint from the back. Click to turn it to the front", document.body, "above");
     status.before(flipped);
-    const outlines = new OutlineChips("fp", NO_OUTLINES, (o) => configure({ outlines: o }), ["pads", "graphics", "text"]);
+    const outlines = outlineChips("fp", NO_OUTLINES, (o) => configure({ outlines: o }));
+    const labels = labelChips("fp", ALL_LABELS, (o) => configure({ labels: o }));
     host.append(
-      h("div", { className: "lib-layer-view lib-layer-group" }, flip, h("h3", { text: "Draw as outlines" }), outlines.el),
+      h("div", { className: "lib-layer-view lib-layer-group" }, flip, h("h3", { text: "Draw as outlines" }), outlines.el, h("h3", { text: "Labels on copper" }), labels.el),
       this.list,
     );
   }

@@ -69,6 +69,8 @@ either horizontal and vertical (**Full**) or diagonal (**45°**). It's on every 
 - **Outlines**: in the **Display** panel, choose what to **Draw as outlines**: tracks, vias, pads, graphics, or text. It
   helps when filled shapes cover each other. Press `K` to turn it on or off for tracks. **Zones** shows
   copper zones **Filled** or as **Outlines** only.
+- **Labels on copper**: in the **Display** panel, choose what is written on the copper: **Pad numbers**, **Nets on pads**,
+  and **Nets on tracks**. The names on tracks appear as you zoom in.
 
 ### Grids
 
@@ -1565,6 +1567,9 @@ using KiCad's exporters (`kicad-cli pcb export`) against the live board:
 
 Adjust options and click **Generate**. Multi-file outputs download as a `.zip`. Your dialog options are remembered in
 your browser.
+
+**Subtract solder mask from silkscreen** leaves out silkscreen wherever the solder mask is open, so none is printed on
+pads. It's under **Plot**, and under **Gerbers** when **Use board plot settings** is off.
 
 Color plots can use KiCad Default, KiCad Classic, SharedCopper Light, or one of your own [color themes](#colors): choose
 one under **Color theme**.

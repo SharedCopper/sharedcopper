@@ -12,7 +12,7 @@
 import type { CoreClient } from "../client";
 import type { CommandId } from "../keys/commands";
 import { commandTip, keyed } from "../keys/controls";
-import type { GridStyle, HighContrastMode, NetColorMode, ObjectOpacity, Outlines, RatsnestMode } from "../protocol";
+import type { CopperLabels, GridStyle, HighContrastMode, NetColorMode, ObjectOpacity, Outlines, RatsnestMode } from "../protocol";
 import { attachTooltip } from "../tooltip";
 import { Segmented, Slider } from "./controls";
 
@@ -49,37 +49,31 @@ const OPACITY_LABELS: [keyof ObjectOpacity, string][] = [
 /** pcbnew's: everything filled. */
 export const NO_OUTLINES: Outlines = { tracks: false, vias: false, pads: false, graphics: false, text: false };
 
-const OUTLINE_LABELS: [keyof Outlines, string][] = [
-  ["tracks", "Tracks"],
-  ["vias", "Vias"],
-  ["pads", "Pads"],
-  ["graphics", "Graphics"],
-  ["text", "Text"],
-];
+/** pcbnew's: everything written. */
+export const ALL_LABELS: CopperLabels = { padNumbers: true, padNets: true, trackNets: true };
 
-/** Chips for what is drawn as outlines, @a kinds of it. */
-export class OutlineChips {
+/** Chips that each turn something on or off: its name, its label, its tooltip, and its command. */
+class ToggleChips<K extends string> {
   readonly el = document.createElement("div");
-  private readonly chips = new Map<keyof Outlines, HTMLButtonElement>();
+  private readonly chips = new Map<K, HTMLButtonElement>();
 
   constructor(
-    editor: "board" | "fp",
-    private shown: Outlines,
-    private readonly onChange: (o: Outlines) => void,
-    kinds: (keyof Outlines)[] = OUTLINE_LABELS.map(([k]) => k),
+    name: string,
+    label: string,
+    kinds: readonly [K, string, string, CommandId][],
+    private shown: Record<K, boolean>,
+    private readonly onChange: (o: Record<K, boolean>) => void,
   ) {
-    this.el.className = "chips outline-chips";
+    this.el.className = `chips ${name}`;
     this.el.setAttribute("role", "group");
-    this.el.setAttribute("aria-label", "Draw as outlines");
-    for (const [kind, label] of OUTLINE_LABELS) {
-      if (!kinds.includes(kind)) continue;
-      const b = Object.assign(document.createElement("button"), { type: "button", className: "chip", textContent: label });
+    this.el.setAttribute("aria-label", label);
+    for (const [kind, textContent, tip, command] of kinds) {
+      const b = Object.assign(document.createElement("button"), { type: "button", className: "chip", textContent });
       b.addEventListener("click", () => {
         this.set({ ...this.shown, [kind]: !this.shown[kind] });
         this.onChange(this.shown);
       });
-      const command = (editor === "board" ? `board.outlines.${kind}` : `fp.outlines.${kind}`) as CommandId;
-      commandTip(b, `Draw ${label.toLowerCase()} as outlines`, command, document.body);
+      commandTip(b, tip, command, document.body);
       keyed(b, command);
       this.chips.set(kind, b);
       this.el.append(b);
@@ -87,16 +81,55 @@ export class OutlineChips {
     this.set(shown);
   }
 
-  set(o: Outlines) {
+  set(o: Record<K, boolean>) {
     this.shown = o;
     for (const [kind, b] of this.chips) b.setAttribute("aria-pressed", String(o[kind]));
   }
 }
 
+/** Chips for what is drawn as outlines. (A footprint has no tracks or vias) */
+export const outlineChips = (editor: "board" | "fp", shown: Outlines, onChange: (o: Outlines) => void) =>
+  new ToggleChips<keyof Outlines>(
+    "outline-chips",
+    "Draw as outlines",
+    editor === "board"
+      ? [
+          ["tracks", "Tracks", "Draw tracks as outlines", "board.outlines.tracks"],
+          ["vias", "Vias", "Draw vias as outlines", "board.outlines.vias"],
+          ["pads", "Pads", "Draw pads as outlines", "board.outlines.pads"],
+          ["graphics", "Graphics", "Draw graphics as outlines", "board.outlines.graphics"],
+          ["text", "Text", "Draw text as outlines", "board.outlines.text"],
+        ]
+      : [
+          ["pads", "Pads", "Draw pads as outlines", "fp.outlines.pads"],
+          ["graphics", "Graphics", "Draw graphics as outlines", "fp.outlines.graphics"],
+          ["text", "Text", "Draw text as outlines", "fp.outlines.text"],
+        ],
+    { ...shown },
+    (o) => onChange(o as Outlines),
+  );
+
+/** Chips for what is written on the copper. (A footprint has no nets) */
+export const labelChips = (editor: "board" | "fp", shown: CopperLabels, onChange: (o: CopperLabels) => void) =>
+  new ToggleChips<keyof CopperLabels>(
+    "label-chips",
+    "Labels on copper",
+    editor === "board"
+      ? [
+          ["padNumbers", "Pad numbers", "Show pad numbers", "board.labels.padNumbers"],
+          ["padNets", "Nets on pads", "Show net names on pads", "board.labels.padNets"],
+          ["trackNets", "Nets on tracks", "Show net names on tracks", "board.labels.trackNets"],
+        ]
+      : [["padNumbers", "Pad numbers", "Show pad numbers", "fp.labels.padNumbers"]],
+    { ...shown },
+    (o) => onChange(o as CopperLabels),
+  );
+
 export interface DisplaySettings {
   /** (the grid itself, and whether it shows, is the page's: SetGrid) */
   gridStyle: GridStyle;
   outlines: Outlines;
+  labels: CopperLabels;
   zoneFills: boolean;
   opacity: ObjectOpacity;
   highContrast: HighContrastMode;
@@ -113,7 +146,8 @@ export class DisplayPanel {
   private readonly contrast: Segmented<HighContrastMode>;
   private readonly ratsnest: Segmented<RatsnestMode>;
   private readonly netColors: Segmented<NetColorMode>;
-  private readonly outlines: OutlineChips;
+  private readonly outlines: ReturnType<typeof outlineChips>;
+  private readonly labels: ReturnType<typeof labelChips>;
   private readonly grid: Segmented<GridStyle>;
   private readonly zones: Segmented<"fills" | "outlines">;
   private readonly sliders = new Map<keyof ObjectOpacity, Slider>();
@@ -132,6 +166,7 @@ export class DisplayPanel {
     this.settings = {
       gridStyle: initial.gridStyle ?? "off",
       outlines: { ...NO_OUTLINES, ...initial.outlines },
+      labels: { ...ALL_LABELS, ...initial.labels },
       zoneFills: initial.zoneFills ?? true,
       opacity: { ...DEFAULT_OPACITY, ...initial.opacity },
       highContrast: initial.highContrast ?? "normal",
@@ -194,7 +229,8 @@ export class DisplayPanel {
       this.settings.gridStyle,
       (v) => void this.set({ gridStyle: v }),
     );
-    this.outlines = new OutlineChips("board", this.settings.outlines, (outlines) => void this.set({ outlines }));
+    this.outlines = outlineChips("board", this.settings.outlines, (outlines) => void this.set({ outlines }));
+    this.labels = labelChips("board", this.settings.labels, (labels) => void this.set({ labels }));
     this.zones = new Segmented<"fills" | "outlines">(
       "Zones",
       [
@@ -265,6 +301,8 @@ export class DisplayPanel {
       ...choice("Grid", this.grid.el, "board.gridStyle"),
       sub("Draw as outlines"),
       this.outlines.el,
+      sub("Labels on copper"),
+      this.labels.el,
       ...choice("Zones", this.zones.el, "board.zoneDisplay"),
       opacity,
       presets,
@@ -370,6 +408,7 @@ export class DisplayPanel {
     if (change.netColorMode) this.netColors.set(change.netColorMode);
     if (change.gridStyle) this.grid.set(change.gridStyle);
     if (change.outlines) this.outlines.set(change.outlines);
+    if (change.labels) this.labels.set(change.labels);
     if (change.zoneFills !== undefined) this.zones.set(change.zoneFills ? "fills" : "outlines");
     if (change.opacity) {
       for (const [k, s] of this.sliders) s.set(this.settings.opacity[k], false, false);
