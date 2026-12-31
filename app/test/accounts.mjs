@@ -184,7 +184,7 @@ try {
     await page.goto(`${base}/join/not-a-real-code`);
     await page.waitForSelector(".notice.error");
     const dead = { url: new URL(page.url()).pathname + new URL(page.url()).search, notice: await page.textContent(".notice.error") };
-    step({ name: "A2 ?error=invite_required and a dead /join link explain themselves", ok: /need an invite/.test(notice) && dead.url === "/login?error=invite_invalid" && /doesn't work anymore/.test(dead.notice), notice, dead });
+    step({ name: "A2 ?error=invite_required and a dead /join link explain themselves", ok: /need a sign-up invite/.test(notice) && dead.url === "/login?error=invite_invalid" && /doesn't work anymore/.test(dead.notice), notice, dead });
     await shot(page, "login-invite-invalid");
     await ctx.close();
   }
