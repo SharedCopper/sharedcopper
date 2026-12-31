@@ -97,6 +97,8 @@ last **server-confirmed** state.
   before the server had it, the group is **made again** without that item (see "Connection loss and resume"),
   sent, and keeps its place on the undo stack. Edits of a board remake the teardrops they touch, so without
   this two people's edits at one moment could lose one of them. What our later pending groups set stays theirs.
+  A sheet's wires are different: an edit that broke a wire has its pieces as items of their own, and if the wire is
+  gone they mean nothing, so such a group is refused whole.
 - **During a drag** incoming groups are held and applied right after the drag's own commit, so
   the dragged items don't jump under the pointer. All core work (local edits, server groups,
   undo) goes through one queue.

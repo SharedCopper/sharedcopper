@@ -1476,6 +1476,9 @@ export class CollabSession {
       return r;
     }
     const now = await this.states(ops);
+    // A wire that was broken for the edit is in pieces: with the wire gone, a piece or a junction of it is only litter
+    if (ops.some((op) => op.kind === "modify" && op.type === "SCH_LINE" && now.get(op.kiid)!.state === null) && ops.some((op) => op.kind === "add" && (op.type === "SCH_LINE" || op.type === "SCH_JUNCTION")))
+      return { ok: true, ops: [], gone: 1 };
     let gone = 0;
     const plan = ops.flatMap((op): ApplyOp[] => {
       const local = now.get(op.kiid)!.state;
