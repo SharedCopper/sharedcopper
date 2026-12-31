@@ -126,16 +126,6 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Why it matters:** an intermittent failure of a gate suite; the report reads as if another change reached the
   schematic first.
 
-## The placement test reads the journal mid-write on vme-wren
-
-- **What:** 2026-12-15 (M11 a4+a5 gate, `m10-all.sh`, sentinel tree `8dcf0a9a`, 12:00 PM PST (20:00Z)): the
-  placement test passed every step on its first board, then stopped at `start` on vme-wren: `SyntaxError:
-  Unterminated string in JSON at position 2097152` from `journal()` (`app/test/placement.mjs:111`). The journal's
-  line ends at exactly 2 MiB.
-- **Repro:** `bash scripts/placement-test.sh` on sentinel; seen once.
-- **Why it matters:** the placement step fails without testing anything on vme-wren, so a red run there says
-  nothing about placement.
-
 ## The auth schema is behind the API key plugin's options
 
 - **What:** `bun run auth:schema` now changes `apikey`'s column defaults (`rate_limit_time_window` 86400000 ->

@@ -25,6 +25,7 @@ import { spawn } from "node:child_process";
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { createRequire } from "node:module";
+import { journalEntries } from "./journal.mjs";
 import { WEBGPU_FLAGS } from "./webgpu-flags.mjs";
 import { TEST_ORG, signedIn, withTestAccount } from "../../server/test/test-org.ts";
 
@@ -109,11 +110,7 @@ const ev = (p, fn, arg) => p.page.evaluate(fn, arg);
 const schServer = async () => (await (await fetch(`${base}/api/projects/${projectId}/schematic`)).json());
 const boardServer = async () => (await (await fetch(`${base}/api/boards/${boardId}`)).json());
 const boardSeq = async () => (await boardServer()).seq;
-const journal = async () =>
-  (await readFile(join(dataDir, "boards", boardId, "journal.jsonl"), "utf8").catch(() => ""))
-    .split("\n")
-    .filter(Boolean)
-    .map((l) => JSON.parse(l));
+const journal = () => journalEntries(join(dataDir, "boards", boardId, "journal.jsonl"));
 
 /** Every page applied the server's latest groups (board and schematic) and agrees with it. */
 async function converge(pages) {

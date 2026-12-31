@@ -16,9 +16,10 @@
 //                       --board <pcb> --sch <dir with the .kicad_sch files> --out <dir>
 //                       --expect "C203=U202,C208=U203"  (capacitor=part pairs D1 must suggest)
 import { spawn } from "node:child_process";
-import { copyFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readdir, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { createRequire } from "node:module";
+import { journalEntries } from "./journal.mjs";
 import { passed } from "./step-passed.mjs";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
@@ -83,10 +84,8 @@ const B = await openClient("Bob");
 const ev = (c, fn, arg) => c.page.evaluate(fn, arg);
 const shot = (c, name) => c.page.screenshot({ path: join(out, `${name}-${c.name}.png`) });
 const links = (c) => ev(c, () => window.sharedcopper.collab.decouplingLinks());
-const journal = async () =>
-  (await readFile(join(out, "journal", "demo.jsonl"), "utf8").catch(() => "")).trim().split("\n").filter(Boolean)
-    // (without the server's refills after them)
-    .map((l) => JSON.parse(l)).filter((e) => e.seq && !e.gid?.startsWith("fill-auto-"));
+// (without the server's refills after them)
+const journal = async () => (await journalEntries(join(out, "journal", "demo.jsonl"))).filter((e) => e.seq && !e.gid?.startsWith("fill-auto-"));
 
 async function groupsReach(n, timeout = 30000) {
   const t = Date.now();

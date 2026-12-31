@@ -442,6 +442,7 @@ scripts/history-test.sh -> history
 server/test/history-bench.ts -> history
 server/test/history-ops.ts -> history
 server/src/derived.ts -> history merge-copy remote-fill
+app/test/journal.mjs -> cvpcb decoupling exchange fields-table placement project-sync viewstate
 app/test/step-passed.mjs -> collab decoupling deploy exchange history layout placement project selection viewstate
 app/test/edits-since.mjs -> find-properties board-append board-commands board-moves board-setup board-tables cleanup-teardrops constraints drc generator-edit history import-settings item-properties net-find pcb-drawing place-vias repeat-layout saved-views touch track-via via-stitch zone-manager
 app/test/sch-history.mjs -> sch-history

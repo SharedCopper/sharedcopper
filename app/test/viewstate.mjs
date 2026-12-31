@@ -14,9 +14,10 @@
 //
 //   node viewstate.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist> --board <pcb> --out <dir>
 import { spawn } from "node:child_process";
-import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { createRequire } from "node:module";
+import { journalEntries } from "./journal.mjs";
 import { passed } from "./step-passed.mjs";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
@@ -124,9 +125,7 @@ async function snapshot(page) {
   });
 }
 
-const journal = async () =>
-  (await readFile(join(out, "journal", "demo.jsonl"), "utf8").catch(() => "")).trim().split("\n").filter(Boolean)
-    .map((l) => JSON.parse(l)).filter((e) => e.seq);
+const journal = async () => (await journalEntries(join(out, "journal", "demo.jsonl"))).filter((e) => e.seq);
 
 try {
   const ctxA = await context();

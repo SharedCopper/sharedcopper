@@ -18,6 +18,7 @@ import { spawn } from "node:child_process";
 import { mkdir, writeFile, copyFile, readFile } from "node:fs/promises";
 import { join, basename } from "node:path";
 import { createRequire } from "node:module";
+import { journalEntries } from "./journal.mjs";
 import { passed } from "./step-passed.mjs";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
@@ -109,8 +110,7 @@ const step = (s) => {
   console.error(`${ok ? "ok  " : "FAIL"} ${s.name}${s.note ? ` (${s.note})` : ""}${ok ? "" : " " + JSON.stringify(s).slice(0, 800)}`);
 };
 const info = (c, ref) => ev(c, (r) => window.sharedcopper.collab.footprintInfo(r), ref);
-const journal = async () =>
-  (await readFile(join(out, "journal", "demo.jsonl"), "utf8")).trim().split("\n").map((l) => JSON.parse(l)).filter((e) => e.seq);
+const journal = async () => (await journalEntries(join(out, "journal", "demo.jsonl"))).filter((e) => e.seq);
 
 try {
   const start = await converged("start");
