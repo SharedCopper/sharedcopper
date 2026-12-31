@@ -30,6 +30,9 @@
 #include <string>
 
 class BOARD;
+class JOB_PCB_DRC;
+class REPORTER;
+class wxString;
 
 namespace SHAREDCOPPER
 {
@@ -41,6 +44,10 @@ inline constexpr const char* DRC_EXCLUSIONS_KIID = "board-drc-exclusions";
 /// the report. With @a aSch (a schematic handle, or 0) and "parity", the schematic parity tests run on its
 /// netlist. Zone refill is the caller's (an edit everyone gets).
 std::string PcbDrcRun( int aBoard, int aSch, const std::string& aOptsJson );
+
+/// A jobset's DRC (kicad-cli's `pcb drc`): its options, and its report in the file @a aPath. kicad-cli's exit code.
+int PcbDrcJob( int aBoard, int aSch, JOB_PCB_DRC& aJob, const wxString& aPath, const std::string& aLibRoot,
+               REPORTER& aReporter );
 
 /// The markers on the board now, as the report (after an exclusion or severity changed, or ops applied).
 std::string PcbDrcReport( int aBoard );

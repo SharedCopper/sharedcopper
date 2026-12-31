@@ -17,7 +17,7 @@
 # patches/kicad/ touch. A path no rule matches runs everything: when in doubt, run the step.
 
 area pcb: board-module-smoke asserts-smoke view3d-smoke view3d pcb-drawing-smoke import-graphics pcb-drawing item-properties-smoke item-properties track-edit-smoke track-via cleanup-edit-smoke bulk-edit-smoke cleanup-teardrops board-commands-smoke board-commands board-moves-smoke board-moves place-vias-smoke place-vias via-stitch-smoke via-stitch via-stack-smoke via-stack sub-grid-smoke sub-grid router-tracks-smoke router-tracks microwave-smoke microwave generator-edit-smoke generator-edit board-setup-smoke board-setup import-settings page-settings pcb-exports-smoke pcb-exports drc-smoke drc net-find-smoke net-find find-properties-smoke find-properties compare-file board-files-smoke board-files net-chains-smoke net-chains library-links-smoke library-links inspect-smoke inspect measure-smoke measure layer-pairs-smoke layer-pairs saved-views-smoke saved-views board-tables-smoke board-tables board-reannotate-smoke board-reannotate board-append-smoke board-append repeat-layout-smoke repeat-layout net-colors-smoke net-colors collab-smoke router-smoke router-rules zones-smoke zone-edits zone-manager constraints-smoke constraints basics-smoke selection-smoke placement-smoke collab collab-webgpu layout selection placement viewstate zoom gpu decoupling exchange app app-webgpu remote-fill
-area sch: library-tables-smoke library-tables library-editor-smoke library-editor footprint-editor-smoke footprint-editor browsers library-loop org-libraries project-files other-half sharing follow areas checks sch-history history merge-copy offline touch drawing-sheet-smoke drawing-sheet side-bar-keys tool-pointers guide sch-groups-smoke sch-shapes-smoke sch-commands-smoke sheet-drawing design-blocks-smoke design-blocks project-sync-smoke project-sync-oracle project-sync pin-swap-smoke pin-swap cvpcb-smoke cvpcb sch-decoupling-smoke sch-decoupling pin-planner fields-table-smoke fields-table sch-symbols-smoke sch-symbols sch-setup-smoke sch-setup sch-find-smoke sch-find sch-exports-smoke sch-exports sch-collab-smoke sch-collab project schview
+area sch: library-tables-smoke library-tables library-editor-smoke library-editor footprint-editor-smoke footprint-editor browsers library-loop org-libraries project-files other-half sharing follow areas checks sch-history history merge-copy offline touch drawing-sheet-smoke drawing-sheet side-bar-keys tool-pointers guide sch-groups-smoke sch-shapes-smoke sch-commands-smoke sheet-drawing design-blocks-smoke design-blocks project-sync-smoke project-sync-oracle project-sync pin-swap-smoke pin-swap cvpcb-smoke cvpcb sch-decoupling-smoke sch-decoupling pin-planner fields-table-smoke fields-table sch-symbols-smoke sch-symbols sch-setup-smoke sch-setup sch-find-smoke sch-find sch-exports-smoke sch-exports jobsets-smoke sch-collab-smoke sch-collab project schview
 area gerber: gerber-smoke gerbers
 area corpus: convert convert-test sch m0 plotrefs
 area service: jobs load-errors router metrics catalog themes loading plugin-smoke plugins simulator-smoke image deploy
@@ -240,7 +240,7 @@ scripts/sheet-drawing-test.sh -> sheet-drawing
 scripts/sch-shapes/** -> sch-shapes-smoke
 scripts/sch-commands/** -> sch-commands-smoke
 scripts/page-settings-test.sh -> page-settings
-core-harness/src/pcb_drc.cpp -> drc board-setup inspect layer-pairs net-colors plugin-smoke plugins
+core-harness/src/pcb_drc.cpp -> drc jobsets-smoke board-setup inspect layer-pairs net-colors plugin-smoke plugins
 core-harness/src/drc_libraries.* -> drc board-setup
 core-harness/src/pcb_drawing.cpp -> pcb-drawing place-vias via-stitch via-stack-smoke via-stack sub-grid-smoke sub-grid import-graphics footprint-editor
 core-harness/src/dimension_properties.cpp -> pcb-drawing footprint-editor
@@ -257,7 +257,8 @@ app/src/collab/import-dialog.ts -> pcb-drawing footprint-editor library-editor s
 app/src/graphics.worker.ts -> pcb-drawing library-editor
 core-harness/src/constraint_steps.* -> constraints
 core-harness/src/pcb_exports_3d.cpp -> view3d pcb-exports @corpus
-core-harness/src/pcb_exports*.cpp -> pcb-exports board-files @corpus
+core-harness/src/jobset_type.h -> jobsets-smoke
+core-harness/src/pcb_exports*.cpp -> pcb-exports jobsets-smoke board-files @corpus
 core-harness/src/cvpcb.cpp -> cvpcb
 core-harness/src/lib_tables.* -> drc checks library-tables cvpcb project-sync sch-symbols exchange library-loop org-libraries
 core-harness/src/design_blocks.* -> library-tables design-blocks
@@ -301,6 +302,8 @@ core-harness/spice/** -> simulator-smoke plugins image
 core-harness/test/spice-smoke.mjs -> simulator-smoke
 core-harness/test/simulation-* -> simulator-smoke
 scripts/simulator/** -> simulator-smoke
+core-harness/test/jobsets-* -> jobsets-smoke
+scripts/jobsets/** -> jobsets-smoke
 plugins/simulator/src/engine.ts -> simulator-smoke plugins
 core-harness/src/sch_find.* -> sch-find
 core-harness/src/sch_groups.* -> sch-groups-smoke sch-symbols
@@ -315,10 +318,10 @@ core-harness/test/sch-commands-smoke.mjs -> sch-commands-smoke
 core-harness/test/sch-groups-smoke.mjs -> sch-groups-smoke
 core-harness/src/groups.* -> selection footprint-editor
 core-harness/src/sch_setup.cpp -> sch-setup
-core-harness/src/sch_fields_table.cpp -> fields-table
+core-harness/src/sch_fields_table.cpp -> fields-table jobsets-smoke
 core-harness/src/sch_symbols.cpp -> sch-symbols library-links-smoke
 core-harness/src/design_parts.h -> library-links-smoke library-loop
-core-harness/src/sch_exports.cpp -> sch-exports sch
+core-harness/src/sch_exports.cpp -> sch-exports jobsets-smoke sch
 core-harness/src/sch_decoupling.cpp -> sch-decoupling
 core-harness/src/decoupling.cpp -> decoupling
 app/src/collab/catalog-libraries.ts -> library-tables

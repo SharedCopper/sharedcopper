@@ -45,6 +45,15 @@ namespace SHAREDCOPPER
 ///         options), "files": [{"name" (relative path), "data" (base64)}]} (every file the job wrote, by path)
 std::string PcbExportJob( int aBoard, const std::string& aCommand, const std::string& aOptionsJson );
 
+/// A job of a KiCad jobset (`.kicad_jobset`) on the board: {"type", "settings"} as the file has them, and "libRoot" (as
+/// PcbDrcRun() takes it) for a DRC, which compares with the schematic @a aSch (0: none). Its files have the names that
+/// they have in the jobset's output folder.
+/// @return as PcbExportJob(); "exitCode" 5 is a check that found something, when that shall fail the job
+std::string PcbJobsetJob( int aBoard, int aSch, const std::string& aJson );
+
+/// PcbExportJob()'s @a aCommand with its options as a jobset has them: {"ok", "type", "settings"}, or with "error".
+std::string PcbJobsetSettings( int aBoard, const std::string& aCommand, const std::string& aOptionsJson );
+
 /// The headless pcbnew kiface's HandleJob(): a job kicad-cli's command sent through KIWAY::ProcessJob, run on
 /// the board of the PcbExportJob() call in progress.
 int RunPcbJob( JOB* aJob, REPORTER* aReporter, PROGRESS_REPORTER* aProgressReporter );

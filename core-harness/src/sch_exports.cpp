@@ -10,13 +10,18 @@
 #include "sch_exports.h"
 #include "base64.h"
 #include "drawing_sheets.h"
+#include "jobset_type.h"
 #include "report_collector.h"
 #include "sch_collab.h"
+#include "sch_erc.h"
+#include "sch_fields_table.h"
 #include "schematic.h"
 
 #include <cli/exit_codes.h>
+#include <jobs/job_export_bom.h>
 #include <jobs/job_export_sch_netlist.h>
 #include <jobs/job_export_sch_plot.h>
+#include <jobs/job_sch_erc.h>
 #include <plotters/plotter_png.h>
 #include <sch_export_jobs.h>
 #include <schematic.h>
@@ -110,15 +115,15 @@ struct VARIANT_KEEPER
 
 std::atomic<int> g_serial{ 0 };
 
-} // namespace
 
-
-std::string SHAREDCOPPER::SchPlotJob( int aSch, const std::string& aOptionsJson )
+/// kicad-cli's `sch export <format>` with its options read, or null with why
+std::unique_ptr<JOB_EXPORT_SCH_PLOT> makePlotJob( const SCHEMATIC& aSch, const std::string& aOptionsJson, std::string* aError )
 {
-    SCHEMATIC* sch = GetSchematic( aSch );
-
-    if( !sch )
-        return errorReply( "bad schematic handle" ).dump();
+    auto refused = [&]( const std::string& aWhy )
+    {
+        *aError = aWhy;
+        return nullptr;
+    };
 
     // CLI::SCH_EXPORT_PLOT_COMMAND's arguments
     static const json defaults = { { "format", "pdf" },
@@ -136,11 +141,10 @@ std::string SHAREDCOPPER::SchPlotJob( int aSch, const std::string& aOptionsJson 
                                    { "no-background-color", false },
                                    { "dpi", DEFAULT_PNG_DPI },
                                    { "no-antialias", false } };
-    json        o;
-    std::string err;
+    json o;
 
-    if( !options( defaults, aOptionsJson, &o, &err ) )
-        return errorReply( err ).dump();
+    if( !options( defaults, aOptionsJson, &o, aError ) )
+        return nullptr;
 
     const std::string fmt = o["format"];
     std::unique_ptr<JOB_EXPORT_SCH_PLOT> job;
@@ -173,7 +177,7 @@ std::string SHAREDCOPPER::SchPlotJob( int aSch, const std::string& aOptionsJson 
     }
     else
     {
-        return errorReply( "format is pdf, svg, dxf, ps or png" ).dump();
+        return refused( "format is pdf, svg, dxf, ps or png" );
     }
 
     // SCH_EXPORT_PLOT_COMMAND::doPerform()
@@ -183,7 +187,7 @@ std::string SHAREDCOPPER::SchPlotJob( int aSch, const std::string& aOptionsJson 
     while( tokenizer.HasMoreTokens() )
         pages.push_back( tokenizer.GetNextToken().Trim( true ).Trim( false ) );
 
-    job->m_filename = sch->GetFileName();
+    job->m_filename = aSch.GetFileName();
     job->m_plotFormat = format;
     job->m_plotPages = pages;
     job->m_plotDrawingSheet = !o["exclude-drawing-sheet"].get<bool>();
@@ -217,12 +221,66 @@ std::string SHAREDCOPPER::SchPlotJob( int aSch, const std::string& aOptionsJson 
         int dpi = o["dpi"].get<int>();
 
         if( dpi < MIN_PNG_DPI || dpi > MAX_PNG_DPI )
-            return errorReply( "DPI must be between " + std::to_string( MIN_PNG_DPI ) + " and " + std::to_string( MAX_PNG_DPI ) ).dump();
+            return refused( "DPI must be between " + std::to_string( MIN_PNG_DPI ) + " and " + std::to_string( MAX_PNG_DPI ) );
 
         auto* png = static_cast<JOB_EXPORT_SCH_PLOT_PNG*>( job.get() );
         png->m_dpi = dpi;
         png->m_antialias = !o["no-antialias"].get<bool>();
     }
+
+    return job;
+}
+
+
+/// kicad-cli's `sch export netlist` with its options read, or null with why
+std::unique_ptr<JOB_EXPORT_SCH_NETLIST> makeNetlistJob( const SCHEMATIC& aSch, const std::string& aOptionsJson, std::string* aError )
+{
+    static const json defaults = { { "format", "kicadsexpr" }, { "variant", "" } };
+    json              o;
+
+    if( !options( defaults, aOptionsJson, &o, aError ) )
+        return nullptr;
+
+    // SCH_EXPORT_NETLIST_COMMAND::doPerform()
+    using FORMAT = JOB_EXPORT_SCH_NETLIST::FORMAT;
+    static const std::map<std::string, FORMAT> formats = {
+        { "kicadsexpr", FORMAT::KICADSEXPR }, { "kicadxml", FORMAT::KICADXML },   { "cadstar", FORMAT::CADSTAR },
+        { "orcadpcb2", FORMAT::ORCADPCB2 },   { "spice", FORMAT::SPICE },         { "spicemodel", FORMAT::SPICEMODEL },
+        { "pads", FORMAT::PADS },             { "allegro", FORMAT::ALLEGRO } };
+
+    auto it = formats.find( o["format"].get<std::string>() );
+
+    if( it == formats.end() )
+    {
+        *aError = "Invalid format";
+        return nullptr;
+    }
+
+    auto job = std::make_unique<JOB_EXPORT_SCH_NETLIST>();
+    job->m_filename = aSch.GetFileName();
+    job->format = it->second;
+
+    if( !o["variant"].get<std::string>().empty() )
+        job->m_variantNames = { wx( o["variant"].get<std::string>() ) };
+
+    return job;
+}
+
+} // namespace
+
+
+std::string SHAREDCOPPER::SchPlotJob( int aSch, const std::string& aOptionsJson )
+{
+    SCHEMATIC* sch = GetSchematic( aSch );
+
+    if( !sch )
+        return errorReply( "bad schematic handle" ).dump();
+
+    std::string                                err;
+    const std::unique_ptr<JOB_EXPORT_SCH_PLOT> job = makePlotJob( *sch, aOptionsJson, &err );
+
+    if( !job )
+        return errorReply( err ).dump();
 
     // The output: a scratch folder (one file per sheet), or a file in one for a PDF
     wxString dir = wxFileName::GetTempDir() + wxString::Format( wxS( "/sharedcopper-plot-%d" ), ++g_serial );
@@ -264,50 +322,30 @@ std::string SHAREDCOPPER::SchNetlistJob( int aSch, const std::string& aOptionsJs
     if( !sch )
         return errorReply( "bad schematic handle" ).dump();
 
-    static const json defaults = { { "format", "kicadsexpr" }, { "variant", "" } };
-    json              o;
-    std::string       err;
+    std::string                                   err;
+    const std::unique_ptr<JOB_EXPORT_SCH_NETLIST> job = makeNetlistJob( *sch, aOptionsJson, &err );
 
-    if( !options( defaults, aOptionsJson, &o, &err ) )
+    if( !job )
         return errorReply( err ).dump();
-
-    // SCH_EXPORT_NETLIST_COMMAND::doPerform()
-    using FORMAT = JOB_EXPORT_SCH_NETLIST::FORMAT;
-    static const std::map<std::string, FORMAT> formats = {
-        { "kicadsexpr", FORMAT::KICADSEXPR }, { "kicadxml", FORMAT::KICADXML },   { "cadstar", FORMAT::CADSTAR },
-        { "orcadpcb2", FORMAT::ORCADPCB2 },   { "spice", FORMAT::SPICE },         { "spicemodel", FORMAT::SPICEMODEL },
-        { "pads", FORMAT::PADS },             { "allegro", FORMAT::ALLEGRO } };
-
-    auto it = formats.find( o["format"].get<std::string>() );
-
-    if( it == formats.end() )
-        return errorReply( "Invalid format" ).dump();
-
-    JOB_EXPORT_SCH_NETLIST job;
-    job.m_filename = sch->GetFileName();
-    job.format = it->second;
-
-    if( !o["variant"].get<std::string>().empty() )
-        job.m_variantNames = { wx( o["variant"].get<std::string>() ) };
 
     // The job names the file (its extension by format) inside the folder it is given
     wxString dir = wxFileName::GetTempDir() + wxString::Format( wxS( "/sharedcopper-netlist-%d/" ), ++g_serial );
     wxFileName::Mkdir( dir, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL );
-    job.SetConfiguredOutputPath( dir );
+    job->SetConfiguredOutputPath( dir );
 
     SHAREDCOPPER::REPORT_COLLECTOR reporter;
     int                        code;
 
     {
         VARIANT_KEEPER keep( *sch );
-        code = RunSchNetlistJob( &job, sch, nullptr, &reporter );
+        code = RunSchNetlistJob( job.get(), sch, nullptr, &reporter );
     }
 
     std::string name, text;
 
-    if( !job.GetOutputs().empty() )
+    if( !job->GetOutputs().empty() )
     {
-        const wxString& path = job.GetOutputs().front().m_outputPath;
+        const wxString& path = job->GetOutputs().front().m_outputPath;
         name = std::string( wxFileName( path ).GetFullName().utf8_str() );
         text = readFile( path );
     }
@@ -331,4 +369,120 @@ std::string SHAREDCOPPER::SchNetlistJob( int aSch, const std::string& aOptionsJs
     return json{ { "ok", code == CLI::EXIT_CODES::OK }, { "exitCode", code }, { "report", reporter.Json() }, { "name", name },
                  { "text", text }, { "files", files } }
             .dump();
+}
+
+
+std::string SHAREDCOPPER::SchJobsetSettings( int aSch, const std::string& aKind, const std::string& aOptionsJson )
+{
+    SCHEMATIC* sch = GetSchematic( aSch );
+
+    if( !sch )
+        return errorReply( "bad schematic handle" ).dump();
+
+    std::unique_ptr<JOB> job;
+    std::string          err = "unknown export '" + aKind + "'";
+
+    if( aKind == "plot" )
+        job = makePlotJob( *sch, aOptionsJson, &err );
+    else if( aKind == "netlist" )
+        job = makeNetlistJob( *sch, aOptionsJson, &err );
+    else if( aKind == "bom" )
+        job = MakeSchBomJob( *sch, aOptionsJson, &err );
+
+    return ( job ? JobsetEntry( *job, KIWAY::FACE_SCH ) : errorReply( err ) ).dump();
+}
+
+
+std::string SHAREDCOPPER::SchJobsetJob( int aSch, const std::string& aJson )
+{
+    SCHEMATIC* sch = GetSchematic( aSch );
+    const json in = json::parse( aJson, nullptr, false );
+
+    if( !sch )
+        return errorReply( "bad schematic handle" ).dump();
+
+    std::string                err;
+    const std::unique_ptr<JOB> job = MakeJobsetJob( in, KIWAY::FACE_SCH, &err );
+
+    if( !job )
+        return errorReply( err ).dump();
+
+    const wxString dir = wxFileName::GetTempDir() + wxString::Format( wxS( "/sharedcopper-jobset-%d" ), ++g_serial );
+    wxFileName::Mkdir( dir, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL );
+    job->SetTempOutputDirectory( dir );
+
+    SHAREDCOPPER::REPORT_COLLECTOR reporter;
+    int                        code = CLI::EXIT_CODES::ERR_UNKNOWN;
+
+    {
+        VARIANT_KEEPER keep( *sch );
+
+        if( auto* plot = dynamic_cast<JOB_EXPORT_SCH_PLOT*>( job.get() ) )
+        {
+            code = RunSchPlotJob( plot, sch, &reporter );
+        }
+        else if( auto* netlist = dynamic_cast<JOB_EXPORT_SCH_NETLIST*>( job.get() ) )
+        {
+            code = RunSchNetlistJob( netlist, sch, nullptr, &reporter );
+        }
+        else if( auto* bom = dynamic_cast<JOB_EXPORT_BOM*>( job.get() ) )
+        {
+            code = RunSchBomJob( bom, sch, &reporter );
+        }
+        else if( auto* erc = dynamic_cast<JOB_SCH_ERC*>( job.get() ) )
+        {
+            const wxString name = wxFileName( sch->GetFileName() ).GetName()
+                                  + ( erc->m_format == JOB_SCH_ERC::OUTPUT_FORMAT::JSON ? wxS( "-erc.json" ) : wxS( "-erc.rpt" ) );
+
+            if( erc->GetConfiguredOutputPath().IsEmpty() )
+                erc->SetWorkingOutputPath( name );
+
+            const wxString path = JOB::AppendDefaultFileName( erc->GetFullOutputPath( &sch->Project() ), name );
+            wxFileName::Mkdir( wxFileName( path ).GetPath(), wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL );
+            code = SchErcJob( aSch, *erc, path, aJson, reporter );
+        }
+        else
+        {
+            err = "The \"" + in.value( "type", std::string() ) + "\" job doesn't run here.";
+        }
+    }
+
+    // (a plot reads a drawing sheet into the document's: the one in its options, or its own again)
+    ReloadDrawingSheet( sch );
+
+    // Every file it wrote, by its path in the folder
+    json          files = json::array();
+    wxArrayString found;
+    wxDir::GetAllFiles( dir, &found, wxEmptyString, wxDIR_FILES | wxDIR_DIRS );
+    found.Sort();
+
+    for( const wxString& path : found )
+    {
+        wxFileName fn( path );
+        fn.MakeRelativeTo( dir );
+        files.push_back( { { "name", std::string( fn.GetFullPath( wxPATH_UNIX ).utf8_str() ) },
+                           { "data", SHAREDCOPPER::Base64Encode( readFile( path ) ) } } );
+    }
+
+    // (one with an absolute path in its settings, by name)
+    for( const JOB_OUTPUT& output : job->GetOutputs() )
+    {
+        const wxFileName fn( output.m_outputPath );
+
+        if( !fn.IsAbsolute() || fn.GetFullPath().StartsWith( dir + wxS( "/" ) ) || !fn.FileExists() )
+            continue;
+
+        files.push_back( { { "name", std::string( fn.GetFullName().utf8_str() ) },
+                           { "data", SHAREDCOPPER::Base64Encode( readFile( output.m_outputPath ) ) } } );
+        wxRemoveFile( output.m_outputPath );
+    }
+
+    wxFileName::Rmdir( dir, wxPATH_RMDIR_RECURSIVE );
+
+    json reply = { { "ok", code == CLI::EXIT_CODES::OK }, { "exitCode", code }, { "report", reporter.Json() }, { "files", files } };
+
+    if( !err.empty() )
+        reply["error"] = err;
+
+    return reply.dump();
 }

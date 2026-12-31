@@ -23,11 +23,14 @@
 #include <api/schematic/schematic_rules.pb.h>
 #include <google/protobuf/any.pb.h>
 #include <base_units.h>
+#include <cli/exit_codes.h>
 #include <drawing_sheet/ds_proxy_view_item.h>
 #include <erc/erc.h>
 #include <erc/erc_exclusion.h>
 #include <erc/erc_item.h>
+#include <erc/erc_report.h>
 #include <erc/erc_settings.h>
+#include <jobs/job_sch_erc.h>
 #include <kiway.h>
 #include <lib_id.h>
 #include <libraries/library_manager.h>
@@ -479,6 +482,39 @@ std::string SHAREDCOPPER::SchErcRun( int aSch, const std::string& aOptsJson )
     json r = report( *sch );
     r["ms"] = std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now() - start ).count();
     return r.dump();
+}
+
+
+int SHAREDCOPPER::SchErcJob( int aSch, JOB_SCH_ERC& aJob, const wxString& aPath, const std::string& aOptsJson, REPORTER& aReporter )
+{
+    // EESCHEMA_JOBS_HANDLER::JobSchErc(), with its messages
+    SCHEMATIC* sch = GetSchematic( aSch );
+    const json ran = json::parse( SchErcRun( aSch, aOptsJson ) );
+
+    if( !sch || !ran.value( "ok", false ) )
+    {
+        aReporter.Report( wxString::FromUTF8( ran.value( "error", std::string( "ERC failed" ) ) ), RPT_SEVERITY_ERROR );
+        return CLI::EXIT_CODES::ERR_UNKNOWN;
+    }
+
+    auto markers = std::make_shared<SHEETLIST_ERC_ITEMS_PROVIDER>( sch );
+    markers->SetSeverities( aJob.m_severity );
+    aReporter.Report( wxString::Format( _( "Found %d violations\n" ), markers->GetCount() ), RPT_SEVERITY_INFO );
+
+    EDA_UNITS units = EDA_UNITS::MM;
+
+    if( aJob.m_units == JOB_SCH_ERC::UNITS::INCH )
+        units = EDA_UNITS::INCH;
+    else if( aJob.m_units == JOB_SCH_ERC::UNITS::MILS )
+        units = EDA_UNITS::MILS;
+
+    ERC_REPORT writer( sch, units, markers );
+    const bool asJson = aJob.m_format == JOB_SCH_ERC::OUTPUT_FORMAT::JSON;
+
+    if( !( asJson ? writer.WriteJsonReport( aPath ) : writer.WriteTextReport( aPath ) ) )
+        return CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
+
+    return aJob.m_exitCodeViolations && markers->GetCount() > 0 ? CLI::EXIT_CODES::ERR_RC_VIOLATIONS : CLI::EXIT_CODES::SUCCESS;
 }
 
 

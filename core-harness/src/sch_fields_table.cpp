@@ -1007,27 +1007,29 @@ void SHAREDCOPPER::SchFieldsTableForget( int aSch )
 }
 
 
-std::string SHAREDCOPPER::SchBomJob( int aSch, const std::string& aOptionsJson )
+std::unique_ptr<JOB_EXPORT_BOM> SHAREDCOPPER::MakeSchBomJob( const SCHEMATIC& aSch, const std::string& aOptionsJson,
+                                                             std::string* aError )
 {
-    SCHEMATIC* sch = GetSchematic( aSch );
-
-    if( !sch )
-        return errorReply( "bad schematic handle" ).dump();
+    auto refused = [&]( const std::string& aWhy )
+    {
+        *aError = aWhy;
+        return nullptr;
+    };
 
     json in = json::parse( aOptionsJson.empty() ? "{}" : aOptionsJson, nullptr, false );
 
     if( !in.is_object() )
-        return errorReply( "expected a JSON object" ).dump();
+        return refused( "expected a JSON object" );
 
     json o = bomDefaults();
 
     for( const auto& [key, value] : in.items() )
     {
         if( !o.contains( key ) )
-            return errorReply( "unknown option '" + key + "'" ).dump();
+            return refused( "unknown option '" + key + "'" );
 
         if( o[key].is_boolean() != value.is_boolean() )
-            return errorReply( "option '" + key + "' has the wrong type" ).dump();
+            return refused( "option '" + key + "' has the wrong type" );
 
         o[key] = value;
     }
@@ -1035,45 +1037,62 @@ std::string SHAREDCOPPER::SchBomJob( int aSch, const std::string& aOptionsJson )
     auto str = [&]( const char* aKey ) { return wx( o[aKey].get<std::string>() ); };
 
     // CLI::EXPORT_BOM_COMMAND::doPerform()
-    JOB_EXPORT_BOM job;
-    job.m_filename = sch->GetFileName();
-    job.m_bomPresetName = str( "preset" );
-    job.m_bomFmtPresetName = str( "format-preset" );
-    job.m_fieldDelimiter = str( "field-delimiter" );
-    job.m_stringDelimiter = str( "string-delimiter" );
-    job.m_refDelimiter = str( "ref-delimiter" );
-    job.m_refRangeDelimiter = str( "ref-range-delimiter" );
-    job.m_keepTabs = o["keep-tabs"].get<bool>();
-    job.m_keepLineBreaks = o["keep-line-breaks"].get<bool>();
-    job.m_includeByteOrderMark = o["include-byte-order-mark"].get<bool>();
-    job.m_fieldsOrdered = stringList( str( "fields" ) );
-    job.m_fieldsLabels = stringList( str( "labels" ) );
+    auto job = std::make_unique<JOB_EXPORT_BOM>();
+    job->m_filename = aSch.GetFileName();
+    job->m_bomPresetName = str( "preset" );
+    job->m_bomFmtPresetName = str( "format-preset" );
+    job->m_fieldDelimiter = str( "field-delimiter" );
+    job->m_stringDelimiter = str( "string-delimiter" );
+    job->m_refDelimiter = str( "ref-delimiter" );
+    job->m_refRangeDelimiter = str( "ref-range-delimiter" );
+    job->m_keepTabs = o["keep-tabs"].get<bool>();
+    job->m_keepLineBreaks = o["keep-line-breaks"].get<bool>();
+    job->m_includeByteOrderMark = o["include-byte-order-mark"].get<bool>();
+    job->m_fieldsOrdered = stringList( str( "fields" ) );
+    job->m_fieldsLabels = stringList( str( "labels" ) );
 
     // We only apply the default labels if the default fields are used
     if( in.contains( "fields" ) && !in.contains( "labels" ) )
-        job.m_fieldsLabels.clear();
+        job->m_fieldsLabels.clear();
 
-    job.m_fieldsGroupBy = stringList( str( "group-by" ) );
-    job.m_sortField = str( "sort-field" );
-    job.m_sortAsc = o["sort-asc"].get<bool>();
-    job.m_filterString = str( "filter" );
+    job->m_fieldsGroupBy = stringList( str( "group-by" ) );
+    job->m_sortField = str( "sort-field" );
+    job->m_sortAsc = o["sort-asc"].get<bool>();
+    job->m_filterString = str( "filter" );
 
     if( o["filter-scope"] == "visible" )
-        job.m_filterScope = BOM_FILTER_SCOPE::VISIBLE;
+        job->m_filterScope = BOM_FILTER_SCOPE::VISIBLE;
     else if( o["filter-scope"] == "all" )
-        job.m_filterScope = BOM_FILTER_SCOPE::ALL;
+        job->m_filterScope = BOM_FILTER_SCOPE::ALL;
 
-    job.m_excludeDNP = o["exclude-dnp"].get<bool>();
+    job->m_excludeDNP = o["exclude-dnp"].get<bool>();
 
     // kicad-cli's --variant (one; the default variant without it). kicad-cli loads the schematic
     // fresh, in the default variant, and the job sets the variant asked for on the schematic: the
     // variant this copy's user views is put back after.
     if( !o["variant"].get<std::string>().empty() )
-        job.m_variantNames = { str( "variant" ) };
+        job->m_variantNames = { str( "variant" ) };
+
+    return job;
+}
+
+
+std::string SHAREDCOPPER::SchBomJob( int aSch, const std::string& aOptionsJson )
+{
+    SCHEMATIC* sch = GetSchematic( aSch );
+
+    if( !sch )
+        return errorReply( "bad schematic handle" ).dump();
+
+    std::string                           err;
+    const std::unique_ptr<JOB_EXPORT_BOM> job = MakeSchBomJob( *sch, aOptionsJson, &err );
+
+    if( !job )
+        return errorReply( err ).dump();
 
     wxString viewed = sch->GetCurrentVariant();
     sch->SetCurrentVariant( wxEmptyString );
-    std::string out = runJob( &job, ".csv", [&]( REPORTER& r ) { return RunSchBomJob( &job, sch, &r ); } );
+    std::string out = runJob( job.get(), ".csv", [&]( REPORTER& r ) { return RunSchBomJob( job.get(), sch, &r ); } );
     sch->SetCurrentVariant( viewed );
     return out;
 }

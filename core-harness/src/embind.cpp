@@ -23,6 +23,9 @@
  *                                 "data" (base64)}]}: `kicad-cli pcb export <command>` with its options
  *                                 (pcb_exports.h; the job may change the board: run it on a copy); "render"
  *                                 is `kicad-cli pcb render`
+ *   pcbJobsetJob(h, sch, entryJson) -> the same: a job of a KiCad jobset, {"type", "settings"} as the file has them (a DRC
+ *                                 compares with sch, or 0)
+ *   pcbJobsetSettings(h, command, optsJson) -> JSON {"ok", "type", "settings"}: pcbExportJob()'s options in a jobset
  *   pcbModels(h)                  -> JSON {"ok", "projectDir", "center", "models": [{"footprint", "reference",
  *                                 "model", "expanded", "path", "scene"}]}: the
  *                                 footprints' 3D models as the raytracer resolves them, and the scene file
@@ -696,6 +699,8 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "fillZones", &fillZones );
     emscripten::function( "exportOlder", &exportOlder );
     emscripten::function( "pcbExportJob", &SHAREDCOPPER::PcbExportJob );
+    emscripten::function( "pcbJobsetJob", &SHAREDCOPPER::PcbJobsetJob );
+    emscripten::function( "pcbJobsetSettings", &SHAREDCOPPER::PcbJobsetSettings );
     emscripten::function( "pcbModels", &SHAREDCOPPER::PcbModels );
     emscripten::function( "pcbHideModels", &SHAREDCOPPER::PcbHideModels );
     emscripten::function( "stats", &stats );

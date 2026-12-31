@@ -18,6 +18,7 @@
 #include "sch_collab.h"
 #include "selection.h"
 #include "viewer.h"
+#include "zones.h"
 
 #include <api/board/board_rules.pb.h>
 #include <google/protobuf/any.pb.h>
@@ -25,6 +26,7 @@
 #include <board.h>
 #include <board_commit.h>
 #include <board_design_settings.h>
+#include <cli/exit_codes.h>
 #include <drawing_sheet/ds_proxy_view_item.h>
 #include <drc/drc_engine.h>
 #include <drc/drc_exclusion.h>
@@ -32,6 +34,7 @@
 #include <drc/drc_report.h>
 #include <drc/drc_rule.h>
 #include <footprint_library_adapter.h>
+#include <jobs/job_pcb_drc.h>
 #include <netlist_reader/pcb_netlist.h>
 #include <pcb_marker.h>
 #include <project.h>
@@ -517,6 +520,88 @@ std::string SHAREDCOPPER::PcbDrcRun( int aBoard, int aSch, const std::string& aO
 
     r["ms"] = std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now() - start ).count();
     return r.dump();
+}
+
+
+int SHAREDCOPPER::PcbDrcJob( int aBoard, int aSch, JOB_PCB_DRC& aJob, const wxString& aPath, const std::string& aLibRoot,
+                             REPORTER& aReporter )
+{
+    BOARD* board = GetBoard( aBoard );
+
+    if( !board )
+        return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
+
+    // PCBNEW_JOBS_HANDLER::JobExportDrc(), with its messages
+    if( !aJob.m_variant.IsEmpty() && aJob.m_variant.CmpNoCase( GetDefaultVariantName() ) != 0
+        && !board->HasVariant( aJob.m_variant ) )
+    {
+        aReporter.Report( wxString::Format( _( "The board has no variant named '%s'.\n" ), aJob.m_variant ),
+                          RPT_SEVERITY_ERROR );
+        return CLI::EXIT_CODES::ERR_ARGS;
+    }
+
+    const wxString viewed = board->GetCurrentVariant();
+    board->SetCurrentVariant( aJob.m_variant );
+
+    if( aJob.m_refillZones )
+        ZoneFill( aBoard, "[]", false );
+
+    const json ran = json::parse( PcbDrcRun( aBoard, aSch,
+                                             json{ { "allTrackErrors", aJob.m_reportAllTrackErrors },
+                                                   { "parity", aJob.m_parity },
+                                                   { "libRoot", aLibRoot } }
+                                                     .dump() ) );
+    int        code = CLI::EXIT_CODES::SUCCESS;
+
+    if( ran.contains( "rulesError" ) || !ran.value( "ok", false ) )
+    {
+        const wxString why = wxString::FromUTF8( ran.value( ran.contains( "rulesError" ) ? "rulesError" : "error", std::string() ) );
+        aReporter.Report( ran.contains( "rulesError" )
+                                  ? _( "DRC incomplete: could not compile custom design rules." ) + wxS( "\n" ) + why
+                                  : why,
+                          RPT_SEVERITY_ERROR );
+        code = CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
+    }
+    else
+    {
+        if( ran.contains( "parityError" ) )
+            aReporter.Report( wxString::FromUTF8( ran["parityError"].get<std::string>() ), RPT_SEVERITY_ERROR );
+
+        auto markers = std::make_shared<DRC_ITEMS_PROVIDER>( board, MARKER_BASE::MARKER_DRC, MARKER_BASE::MARKER_DRAWING_SHEET );
+        auto ratsnest = std::make_shared<DRC_ITEMS_PROVIDER>( board, MARKER_BASE::MARKER_RATSNEST );
+        auto footprints = std::make_shared<DRC_ITEMS_PROVIDER>( board, MARKER_BASE::MARKER_PARITY );
+
+        markers->SetSeverities( aJob.m_severity );
+        ratsnest->SetSeverities( aJob.m_severity );
+        footprints->SetSeverities( aJob.m_severity );
+
+        aReporter.Report( wxString::Format( _( "Found %d violations\n" ), markers->GetCount() ), RPT_SEVERITY_INFO );
+        aReporter.Report( wxString::Format( _( "Found %d unconnected items\n" ), ratsnest->GetCount() ), RPT_SEVERITY_INFO );
+
+        if( ran.value( "parity", false ) )
+        {
+            aReporter.Report( wxString::Format( _( "Found %d schematic parity issues\n" ), footprints->GetCount() ),
+                              RPT_SEVERITY_INFO );
+        }
+
+        EDA_UNITS units = EDA_UNITS::MM;
+
+        if( aJob.m_units == JOB_PCB_DRC::UNITS::INCH )
+            units = EDA_UNITS::INCH;
+        else if( aJob.m_units == JOB_PCB_DRC::UNITS::MILS )
+            units = EDA_UNITS::MILS;
+
+        DRC_REPORT writer( board, units, markers, ratsnest, footprints );
+        const bool asJson = aJob.m_format == JOB_PCB_DRC::OUTPUT_FORMAT::JSON;
+
+        if( !( asJson ? writer.WriteJsonReport( aPath ) : writer.WriteTextReport( aPath ) ) )
+            code = CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
+        else if( aJob.m_exitCodeViolations && markers->GetCount() + ratsnest->GetCount() + footprints->GetCount() > 0 )
+            code = CLI::EXIT_CODES::ERR_RC_VIOLATIONS;
+    }
+
+    board->SetCurrentVariant( viewed );
+    return code;
 }
 
 

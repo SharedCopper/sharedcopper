@@ -31,8 +31,10 @@
 #ifndef SHAREDCOPPER_SCH_FIELDS_TABLE_H
 #define SHAREDCOPPER_SCH_FIELDS_TABLE_H
 
+#include <memory>
 #include <string>
 
+class JOB_EXPORT_BOM;
 class SCHEMATIC;
 
 namespace SHAREDCOPPER
@@ -82,6 +84,9 @@ void SchFieldsTableForget( int aSch );
 /// "variant" (one design variant)}, kicad-cli's defaults for any left out; run in the default variant
 /// as kicad-cli loads the schematic, this copy's own variant put back after). {"ok", "exitCode", "text", "report": [{"severity", "text"}]}.
 std::string SchBomJob( int aSch, const std::string& aOptionsJson );
+
+/// That job, with its options read, or null with why.
+std::unique_ptr<JOB_EXPORT_BOM> MakeSchBomJob( const SCHEMATIC& aSch, const std::string& aOptionsJson, std::string* aError );
 
 /// kicad-cli's `sch export python-bom` (RunSchPythonBomJob(), patch 0067): the XML netlist the legacy
 /// BOM generator scripts read. {"ok", "exitCode", "text", "report"}.

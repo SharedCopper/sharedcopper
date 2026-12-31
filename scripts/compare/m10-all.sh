@@ -239,6 +239,7 @@ step sch-find-smoke bash "$S/sch-find/smoke.sh"
 step sch-find bash "$S/sch-find-test.sh" cairo webgpu
 step sch-exports-smoke bash "$S/sch-exports/smoke.sh"
 step sch-exports bash "$S/sch-exports-test.sh" cairo webgpu
+step jobsets-smoke bash "$S/jobsets/smoke.sh"
 # M9
 step sch-collab-smoke bash "$S/sch-collab/smoke.sh"
 step sch-collab bash "$S/sch-collab-test.sh" cairo webgpu

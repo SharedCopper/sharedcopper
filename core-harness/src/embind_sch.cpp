@@ -86,6 +86,7 @@
  *
  * kicad-cli's plots and netlists (sch_exports.h, the server's export jobs): schPlotJob(sch, optionsJson),
  *   schNetlistJob(sch, optionsJson) -> {"ok", "exitCode", "report", "files": [{"name", "data"}]}
+ * A jobset's (`.kicad_jobset`): schJobsetJob(sch, entryJson) -> the same, schJobsetSettings(sch, kind, optionsJson)
  *
  * Schematic <-> board (project_sync.h; pcbnew's Update PCB from Schematic and eeschema's Update
  * Schematic from PCB on a project's board and schematic): projectUpdatePcbDefaults(),
@@ -425,6 +426,8 @@ EMSCRIPTEN_BINDINGS( kicad_web_sch )
     emscripten::function( "schNetNavigatorNets", &SHAREDCOPPER::SchNetNavigatorNets );
     emscripten::function( "schNetNavigatorNet", &SHAREDCOPPER::SchNetNavigatorNet );
     emscripten::function( "schPlotJob", &SHAREDCOPPER::SchPlotJob );
+    emscripten::function( "schJobsetJob", &SHAREDCOPPER::SchJobsetJob );
+    emscripten::function( "schJobsetSettings", &SHAREDCOPPER::SchJobsetSettings );
     emscripten::function( "schNetlistJob", &SHAREDCOPPER::SchNetlistJob );
     emscripten::function( "schSheetRename", &SHAREDCOPPER::SchSheetRename );
     emscripten::function( "schSheetSetPage", &SHAREDCOPPER::SchSheetSetPage );

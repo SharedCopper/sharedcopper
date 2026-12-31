@@ -28,6 +28,14 @@ std::string SchPlotJob( int aSch, const std::string& aOptionsJson );
 /// "pads"|"allegro", "variant"} -> {"ok", "exitCode", "report", "name" (the netlist's file name), "text", "files":
 /// [{"name" (relative path), "data" (base64)}] (every file written: Allegro's comes with a folder of devices)}.
 std::string SchNetlistJob( int aSch, const std::string& aOptionsJson );
+
+/// A job of a KiCad jobset (`.kicad_jobset`) on the schematic, as PcbJobsetJob() (pcb_exports.h): {"type", "settings"},
+/// and for an ERC what SchErcRun() takes.
+std::string SchJobsetJob( int aSch, const std::string& aJson );
+
+/// An export's options as a jobset has them, as PcbJobsetSettings(): "plot" (SchPlotJob()), "netlist" (SchNetlistJob()),
+/// or "bom" (sch_fields_table.h SchBomJob()).
+std::string SchJobsetSettings( int aSch, const std::string& aKind, const std::string& aOptionsJson );
 } // namespace SHAREDCOPPER
 
 #endif

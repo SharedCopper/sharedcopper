@@ -26,7 +26,10 @@
 #include <set>
 #include <string>
 
+class JOB_SCH_ERC;
+class REPORTER;
 class SCHEMATIC;
+class wxString;
 class SCH_SHEET;
 
 namespace SHAREDCOPPER
@@ -43,6 +46,9 @@ std::string SchErcLibraryNeeds( int aSch, const std::string& aSymbolRoot, const 
 /// the official libraries are that SchErcLibraryNeeds() asked for; without them, KiCad's own configuration counts): the
 /// report.
 std::string SchErcRun( int aSch, const std::string& aOptsJson );
+
+/// A jobset's ERC (kicad-cli's `sch erc`): its options, and its report in the file @a aPath. kicad-cli's exit code.
+int SchErcJob( int aSch, JOB_SCH_ERC& aJob, const wxString& aPath, const std::string& aOptsJson, REPORTER& aReporter );
 
 /// The markers on the sheets now, as the report (after an exclusion changed or ops applied).
 std::string SchErcReport( int aSch );

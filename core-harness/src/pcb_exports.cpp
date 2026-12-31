@@ -12,6 +12,8 @@
 #include "drawing_sheets.h"
 #include "harness.h"
 #include "headless_app.h"
+#include "jobset_type.h"
+#include "pcb_drc.h"
 #include "report_collector.h"
 
 #include <cli/command_export_bom.h>
@@ -38,7 +40,12 @@
 #include <exporters/place_file_exporter.h>
 #include <footprint.h>
 #include <jobs/job.h>
+#include <jobs/job_export_pcb_gerbers.h>
+#include <jobs/job_export_pcb_plot.h>
+#include <jobs/job_export_pcb_specctra_dsn.h>
+#include <jobs/job_pcb_drc.h>
 #include <locale_io.h>
+#include <pcb_plot_params.h>
 #include <pcb_export_jobs.h>
 #include <string_utils.h>
 
@@ -72,6 +79,13 @@ struct EXPORT_CALL
     SHAREDCOPPER::REPORT_COLLECTOR reporter;
     std::vector<wxString>      outputs;
     bool                       ran = false;
+
+    /// Not to run: what the job is in a jobset (PcbJobsetSettings())
+    json* entry = nullptr;
+
+    /// For a jobset's DRC: the schematic it compares with (0: none), and where the official footprints are
+    int         sch = 0;
+    std::string libRoot;
 };
 
 EXPORT_CALL*     g_call = nullptr;
@@ -344,6 +358,206 @@ bool arguments( const std::string& aCommand, const std::string& aJson, const std
     return true;
 }
 
+/// Where @a aJob writes: the name in its settings, or the board's with @a aSuffix
+wxString outputFile( JOB& aJob, PCB_EXPORT_JOBS& aJobs, BOARD& aBoard, const wxString& aSuffix )
+{
+    if( aJob.GetConfiguredOutputPath().IsEmpty() )
+        aJob.SetWorkingOutputPath( wxFileName( aBoard.GetFileName() ).GetName() + aSuffix );
+
+    const wxString path = aJobs.resolveJobOutputPath( &aJob, &aBoard );
+    wxFileName::Mkdir( wxFileName( path ).GetPath(), wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL );
+    return path;
+}
+
+
+/// PCBNEW_JOBS_HANDLER::JobExportSpecctraDsn(), with the text of pcbnew's File > Export here
+int exportSpecctra( EXPORT_CALL& aCall, JOB& aJob, PCB_EXPORT_JOBS& aJobs )
+{
+    const wxString path = outputFile( aJob, aJobs, *aCall.board, wxS( ".dsn" ) );
+    const json     dsn = json::parse( SHAREDCOPPER::AutorouteExportDsn( aCall.handle, "{}" ) );
+
+    if( !dsn.contains( "dsn" ) )
+    {
+        aCall.reporter.Report( wxString::FromUTF8( dsn.value( "error", std::string( "The export failed." ) ) ),
+                               RPT_SEVERITY_ERROR );
+        return CLI::EXIT_CODES::ERR_UNKNOWN;
+    }
+
+    std::ofstream out( path.ToStdString( wxConvUTF8 ), std::ios::binary );
+    out << dsn["dsn"].get<std::string>();
+    aJob.AddOutput( path );
+    return out.good() ? CLI::EXIT_CODES::OK : CLI::EXIT_CODES::ERR_INVALID_OUTPUT_CONFLICT;
+}
+
+
+/// What a plot's job finds out only when it runs, for a jobset, which has the result: the layers that kicad-cli's options
+/// name, and for `board-plot-params` the board's own plot settings (as DIALOG_PLOT gives them to a job)
+void settleLayers( JOB& aJob, const PCB_EXPORT_JOBS& aJobs, BOARD& aBoard )
+{
+    auto* plot = dynamic_cast<JOB_EXPORT_PCB_PLOT*>( &aJob );
+
+    if( !plot )
+        return;
+
+    if( plot->m_argLayers && !plot->m_argLayers->empty() )
+        plot->m_plotLayerSequence = aJobs.convertLayerArg( plot->m_argLayers.value(), &aBoard );
+
+    if( plot->m_argCommonLayers )
+        plot->m_plotOnAllLayersSequence = aJobs.convertLayerArg( plot->m_argCommonLayers.value(), &aBoard );
+
+    auto* gerbers = dynamic_cast<JOB_EXPORT_PCB_GERBERS*>( plot );
+
+    if( !gerbers || !gerbers->m_useBoardPlotParams )
+        return;
+
+    const PCB_PLOT_PARAMS& board = aBoard.GetPlotOptions();
+    gerbers->m_disableApertureMacros = board.GetDisableGerberMacros();
+    gerbers->m_useProtelFileExtension = board.GetUseGerberProtelExtensions();
+    gerbers->m_useX2Format = board.GetUseGerberX2format();
+    gerbers->m_includeNetlistAttributes = board.GetIncludeGerberNetlistInfo();
+    gerbers->m_precision = board.GetGerberPrecision();
+    gerbers->m_createJobsFile = board.GetCreateGerberJobFile();
+    gerbers->m_subtractSolderMaskFromSilk = board.GetSubtractMaskFromSilk();
+    gerbers->m_useDrillOrigin = board.GetUseAuxOrigin();
+    gerbers->m_crossoutDNPFPsOnFabLayers = board.GetCrossoutDNPFPsOnFabLayers();
+    gerbers->m_hideDNPFPsOnFabLayers = board.GetHideDNPFPsOnFabLayers();
+    gerbers->m_sketchDNPFPsOnFabLayers = board.GetSketchDNPFPsOnFabLayers();
+    gerbers->m_sketchPadsOnFabLayers = board.GetSketchPadsOnFabLayers();
+    gerbers->m_plotDrawingSheet = board.GetPlotFrameRef();
+    gerbers->m_plotPadNumbers = board.GetPlotPadNumbers();
+    gerbers->m_plotFootprintValues = board.GetPlotValue();
+    gerbers->m_plotRefDes = board.GetPlotReference();
+    gerbers->m_plotLayerSequence = LSET( ( board.GetLayerSelection() & LSET::AllNonCuMask() )
+                                         | ( aBoard.GetEnabledLayers() & LSET::AllCuMask() ) )
+                                           .SeqStackupForPlotting();
+    gerbers->m_plotAllCopperLayers = true;
+    gerbers->m_plotOnAllLayersSequence = board.GetPlotOnAllLayersSequence();
+}
+
+
+int runDrc( EXPORT_CALL& aCall, JOB_PCB_DRC& aJob, PCB_EXPORT_JOBS& aJobs )
+{
+    const bool     asJson = aJob.m_format == JOB_PCB_DRC::OUTPUT_FORMAT::JSON;
+    const wxString path = outputFile( aJob, aJobs, *aCall.board, asJson ? wxS( "-drc.json" ) : wxS( "-drc.rpt" ) );
+
+    return SHAREDCOPPER::PcbDrcJob( aCall.handle, aCall.sch, aJob, path, aCall.libRoot, aCall.reporter );
+}
+
+
+/// Run @a aRun, which sends a job to RunPcbJob() for @a aCall, in a scratch folder of its own: the reply, with every
+/// file it wrote
+json runInScratch( EXPORT_CALL& aCall, const std::function<int()>& aRun )
+{
+    BOARD* board = aCall.board;
+
+    // ${KIPRJMOD} as this board's folder, not the first project's (harness.h): the models it names in its own
+    // folder (the 3D render, STEP, ...)
+    SHAREDCOPPER::PROJECT_DIR_ENV projectDir( board->GetProject() ? wxFileName( board->GetProject()->GetProjectFullName() ).GetPath() : wxString() );
+
+    aCall.dir = wxFileName::GetTempDir() + wxString::Format( wxS( "/sharedcopper-pcb-export-%d" ), ++g_serial );
+    wxFileName::Mkdir( aCall.dir, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL );
+
+    int            code;
+    STDERR_CAPTURE stderrText( aCall.dir + wxS( ".stderr" ) );
+    g_call = &aCall;
+
+    try
+    {
+        code = aRun();
+    }
+    catch( const std::exception& e )
+    {
+        g_call = nullptr;
+        stderrText.Finish();
+        wxFileName::Rmdir( aCall.dir, wxPATH_RMDIR_RECURSIVE );
+        return errorReply( e.what() );
+    }
+
+    g_call = nullptr;
+
+    // (a "drawing-sheet" option was read into the board's)
+    SHAREDCOPPER::ReloadDrawingSheet( board );
+
+    std::string printed = stderrText.Finish();
+
+    // Every file the job wrote, by its path in the folder (ODB++ uncompressed is a folder tree), and any it
+    // listed as an output outside the folder (an absolute path in the options), by name
+    json          files = json::array();
+    wxArrayString found;
+    wxDir::GetAllFiles( aCall.dir, &found, wxEmptyString, wxDIR_FILES | wxDIR_DIRS );
+    found.Sort();
+
+    for( const wxString& path : found )
+    {
+        wxFileName fn( path );
+        fn.MakeRelativeTo( aCall.dir );
+        files.push_back( { { "name", std::string( fn.GetFullPath( wxPATH_UNIX ).utf8_str() ) },
+                           { "data", base64( readFile( path ) ) } } );
+    }
+
+    for( const wxString& path : aCall.outputs )
+    {
+        wxFileName fn( path );
+
+        if( !fn.IsAbsolute() || fn.GetFullPath().StartsWith( aCall.dir + wxS( "/" ) ) || !fn.FileExists() )
+            continue;
+
+        files.push_back( { { "name", std::string( fn.GetFullName().utf8_str() ) },
+                           { "data", base64( readFile( path ) ) } } );
+        wxRemoveFile( path );
+    }
+
+    wxFileName::Rmdir( aCall.dir, wxPATH_RMDIR_RECURSIVE );
+
+    json reply = { { "ok", code == CLI::EXIT_CODES::OK }, { "exitCode", code }, { "report", aCall.reporter.Json() },
+                   { "files", files } };
+
+    // kicad-cli's refusals before the job come only as what it prints
+    while( !printed.empty() && ( printed.back() == '\n' || printed.back() == '\r' ) )
+        printed.pop_back();
+
+    if( !aCall.ran && code != CLI::EXIT_CODES::OK )
+        reply["error"] = printed.empty() ? "kicad-cli refused the options (exit code " + std::to_string( code ) + ")"
+                                         : printed;
+    else if( !printed.empty() )
+        reply["stderr"] = printed;
+
+    return reply;
+}
+
+
+/// kicad-cli's command @a aCommand with its options read, or null with why
+std::unique_ptr<CLI::COMMAND> parsedCommand( const BOARD& aBoard, const std::string& aCommand,
+                                             const std::string& aOptionsJson, std::string* aError )
+{
+    std::unique_ptr<CLI::COMMAND> command = makeCommand( aCommand );
+
+    if( !command )
+    {
+        *aError = "unknown export '" + aCommand + "'";
+        return nullptr;
+    }
+
+    std::vector<std::string> args;
+
+    if( !arguments( aCommand, aOptionsJson, std::string( aBoard.GetFileName().utf8_str() ), &args, aError ) )
+        return nullptr;
+
+    try
+    {
+        // (kicad-cli parses its arguments in the C locale)
+        LOCALE_IO dummy;
+        command->GetArgParser().parse_args( args );
+    }
+    catch( const std::exception& e )
+    {
+        *aError = e.what();
+        return nullptr;
+    }
+
+    return command;
+}
+
 } // namespace
 
 
@@ -354,6 +568,7 @@ int SHAREDCOPPER::RunPcbJob( JOB* aJob, REPORTER* aReporter, PROGRESS_REPORTER* 
 
     EXPORT_CALL& call = *g_call;
     call.ran = true;
+
 
     // The job's outputs go into the call's folder, as a jobset's do into its output folder
     aJob->SetTempOutputDirectory( call.dir );
@@ -392,6 +607,19 @@ int SHAREDCOPPER::RunPcbJob( JOB* aJob, REPORTER* aReporter, PROGRESS_REPORTER* 
         { "odb", &PCB_EXPORT_JOBS::JobExportOdb },
         { "render", &PCB_EXPORT_JOBS::JobExportRender },
     };
+
+    if( call.entry )
+    {
+        settleLayers( *aJob, jobs, *call.board );
+        *call.entry = JobsetEntry( *aJob, KIWAY::FACE_PCB );
+        return CLI::EXIT_CODES::OK;
+    }
+
+    if( auto* drc = dynamic_cast<JOB_PCB_DRC*>( aJob ) )
+        return runDrc( call, *drc, jobs );
+
+    if( dynamic_cast<JOB_EXPORT_PCB_SPECCTRA_DSN*>( aJob ) )
+        return exportSpecctra( call, *aJob, jobs );
 
     RUN_JOB fn = nullptr;
 
@@ -441,102 +669,65 @@ std::string SHAREDCOPPER::PcbExportJob( int aBoard, const std::string& aCommand,
     if( std::optional<json> made = fileMenuExport( aBoard, *board, aCommand, aOptionsJson ) )
         return made->dump();
 
-    std::unique_ptr<CLI::COMMAND> command = makeCommand( aCommand );
+    std::string                   err;
+    std::unique_ptr<CLI::COMMAND> command = parsedCommand( *board, aCommand, aOptionsJson, &err );
 
     if( !command )
-        return errorReply( "unknown export '" + aCommand + "'" ).dump();
-
-    std::vector<std::string> args;
-    std::string              err;
-
-    if( !arguments( aCommand, aOptionsJson, std::string( board->GetFileName().utf8_str() ), &args, &err ) )
         return errorReply( err ).dump();
-
-    try
-    {
-        // (kicad-cli parses its arguments in the C locale)
-        LOCALE_IO dummy;
-        command->GetArgParser().parse_args( args );
-    }
-    catch( const std::exception& e )
-    {
-        return errorReply( e.what() ).dump();
-    }
-
-    // ${KIPRJMOD} as this board's folder, not the first project's (harness.h): the models it names in its own
-    // folder (the 3D render, STEP, ...)
-    PROJECT_DIR_ENV projectDir( board->GetProject() ? wxFileName( board->GetProject()->GetProjectFullName() ).GetPath() : wxString() );
 
     EXPORT_CALL call;
     call.handle = aBoard;
     call.board = board;
-    call.dir = wxFileName::GetTempDir() + wxString::Format( wxS( "/sharedcopper-pcb-export-%d" ), ++g_serial );
-    wxFileName::Mkdir( call.dir, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL );
+    return runInScratch( call, [&] { return command->Perform( *HeadlessKiway() ); } ).dump();
+}
 
-    int            code;
-    STDERR_CAPTURE stderrText( call.dir + wxS( ".stderr" ) );
-    g_call = &call;
 
-    try
-    {
-        code = command->Perform( *HeadlessKiway() );
-    }
-    catch( const std::exception& e )
-    {
-        g_call = nullptr;
-        stderrText.Finish();
-        wxFileName::Rmdir( call.dir, wxPATH_RMDIR_RECURSIVE );
-        return errorReply( e.what() ).dump();
-    }
+std::string SHAREDCOPPER::PcbJobsetSettings( int aBoard, const std::string& aCommand, const std::string& aOptionsJson )
+{
+    BOARD* board = GetBoard( aBoard );
 
-    g_call = nullptr;
+    if( !board )
+        return errorReply( "bad board handle" ).dump();
 
-    // (a "drawing-sheet" option was read into the board's)
-    ReloadDrawingSheet( board );
+    // (pcbnew's File > Export: no kicad-cli command fills this job)
+    if( aCommand == "specctra" )
+        return JobsetEntry( JOB_EXPORT_PCB_SPECCTRA_DSN(), KIWAY::FACE_PCB ).dump();
 
-    std::string printed = stderrText.Finish();
+    std::string                   err;
+    std::unique_ptr<CLI::COMMAND> command = parsedCommand( *board, aCommand, aOptionsJson, &err );
 
-    // Every file the job wrote, by its path in the folder (ODB++ uncompressed is a folder tree), and any it
-    // listed as an output outside the folder (an absolute path in the options), by name
-    json          files = json::array();
-    wxArrayString found;
-    wxDir::GetAllFiles( call.dir, &found, wxEmptyString, wxDIR_FILES | wxDIR_DIRS );
-    found.Sort();
+    if( !command )
+        return errorReply( err ).dump();
 
-    for( const wxString& path : found )
-    {
-        wxFileName fn( path );
-        fn.MakeRelativeTo( call.dir );
-        files.push_back( { { "name", std::string( fn.GetFullPath( wxPATH_UNIX ).utf8_str() ) },
-                           { "data", base64( readFile( path ) ) } } );
-    }
+    json        entry;
+    EXPORT_CALL call;
+    call.handle = aBoard;
+    call.board = board;
+    call.entry = &entry;
 
-    for( const wxString& path : call.outputs )
-    {
-        wxFileName fn( path );
+    const json ran = runInScratch( call, [&] { return command->Perform( *HeadlessKiway() ); } );
+    return ( entry.is_null() ? ran : entry ).dump();
+}
 
-        if( !fn.IsAbsolute() || fn.GetFullPath().StartsWith( call.dir + wxS( "/" ) ) || !fn.FileExists() )
-            continue;
 
-        files.push_back( { { "name", std::string( fn.GetFullName().utf8_str() ) },
-                           { "data", base64( readFile( path ) ) } } );
-        wxRemoveFile( path );
-    }
+std::string SHAREDCOPPER::PcbJobsetJob( int aBoard, int aSch, const std::string& aJson )
+{
+    BOARD* board = GetBoard( aBoard );
+    json   in = json::parse( aJson, nullptr, false );
 
-    wxFileName::Rmdir( call.dir, wxPATH_RMDIR_RECURSIVE );
+    if( !board )
+        return errorReply( "bad board handle" ).dump();
 
-    json reply = { { "ok", code == CLI::EXIT_CODES::OK }, { "exitCode", code }, { "report", call.reporter.Json() },
-                   { "files", files } };
+    std::string          err;
+    std::unique_ptr<JOB> job = MakeJobsetJob( in, KIWAY::FACE_PCB, &err );
 
-    // kicad-cli's refusals before the job come only as what it prints
-    while( !printed.empty() && ( printed.back() == '\n' || printed.back() == '\r' ) )
-        printed.pop_back();
+    if( !job )
+        return errorReply( err ).dump();
 
-    if( !call.ran && code != CLI::EXIT_CODES::OK )
-        reply["error"] = printed.empty() ? "kicad-cli refused the options (exit code " + std::to_string( code ) + ")"
-                                         : printed;
-    else if( !printed.empty() )
-        reply["stderr"] = printed;
-
-    return reply.dump();
+    EXPORT_CALL call;
+    call.handle = aBoard;
+    call.board = board;
+    call.sch = aSch;
+    call.libRoot = in.value( "libRoot", std::string() );
+    return runInScratch( call, [&] { return RunPcbJob( job.get(), nullptr, nullptr ); } ).dump();
 }
