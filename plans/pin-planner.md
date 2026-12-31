@@ -23,10 +23,10 @@ Branch `pin-planner`. Status (2026-12-28): step 1 is done, Cameron said yes to t
 - [ ] 2. The panel: functions per pin or per peripheral, conflicts and why, locks
   - [x] The field `SharedCopper Pins` (`chips/field.ts`), and a plan from the sheet's pins to what Apply changes (`chips/plan.ts`), tested
   - [x] The core's half (`core-harness/src/sch_pins.*`): compiles on the build host (2026-12-30)
-  - [x] The panel (`app/src/schematic/pin-planner-panel.ts`), its button, Plan Pins… in the properties, guide section: typechecked, not run yet
+  - [x] The panel (`app/src/schematic/pin-planner-panel.ts`), its button, Plan Pins… in the properties, guide section: all 11 steps of `app/test/pin-planner.mjs` pass on a local run with the real core (2026-12-30)
   - [ ] `scripts/pin-planner-test.sh` passes on the build host (core build first: `build-kicad-wasm.sh build kicad-web-core`), and `pin-swap` still does (it shares `sch_swap.cpp`)
   - [x] Copy review by Gemini; layout checked in screenshots against a stand-in core
-  - [ ] Look at the screenshots of the build-host test (the real core)
+  - [x] Looked at the screenshots with the real core, at the dock's real width (236 px) and on a phone, and fixed what they showed
   - [x] Rebased onto `master` at `b8307430`; the branch to merge is `pin-planner-land` (`origin/pin-planner` holds the first two commits as they were before the rebase)
   - [ ] Push the tested branch and tell the roadmap thread: it merges it into one of its landings on `master`, and that deploys it (Cameron, 2026-12-30: yes to this, instead of landing it from here). It was told on 2026-12-30 that the branch is coming, and not to merge it yet
 - [ ] 3. Back from a routed board (the choice in the schematic came with the panel): a moved pin's new function, marked as a firmware change
@@ -66,6 +66,7 @@ Changes from the first proposal, and why:
 - All alternates of KiCad 10's 27 STM32G431 symbols are in the module but the ADC and DAC triggers (`ADC1_EXTI11`), which choose no function. Pin numbers agree for all three chips. (KiCad has a symbol for the ESP32-WROOM-32E but none for the bare chip.)
 - **KiCad drops a pin's `alternate` without a word if the symbol doesn't list that function** (`kicad-cli` 10.0.9, `sch upgrade --force`). With the function added to the symbol's copy in the schematic, it stays. KiCad's RP2040 and ESP32 symbols list none.
 - Sizes: the modules as JSON are 28, 17, and 202 KB (5, 1.5, and 5 KB gzipped). A design with 14 to 29 signals is planned in 6 to 26 ms, and its list for the router is 25 to 49 KB.
+- **A pin's own `Connection()` is empty now**: KiCad keeps nets in `SCHEMATIC::Connectivity()` (`eeschema/connectivity/`), so a pin's net is `sch.Connectivity().Connection( pin->m_Uuid, path.PathRef() )`. `sch_pins.cpp` read the old one and saw no nets; `sch_decoupling.cpp` did too (its links said no net), fixed in its own commit.
 - The router's side is tested only for its shape. No list from here has been through SharedCopper Router yet.
 
 ## Open questions
@@ -76,6 +77,7 @@ Changes from the first proposal, and why:
 
 - The `Swap` field, the router's constraints, and carrying swaps back belong to the thread "SharedCopper Router as a second autorouter" (`plans/autoroute.md`, "Pin swaps"). Build on `swap_tags`, `sch_swap`, `autoroute_swap`, and `project_swap`.
 - "SharedCopper: build out the rest of the roadmap" works in the same editors (`plans/roadmap-push.md`). Look before changing shared files. Step 1 touches none: it is all in `chips/`.
+- Conflicts with the roadmap thread's branch (2026-12-30): both sides only add lines. In `drawing-bar.ts` its list of tools has no keys any more, so the entry becomes `["pinPlanner", "Pin Planner"]`; in `help.ts` keep its new `decoupling` target; in `tsconfig.json` keep both `paths` and `allowImportingTsExtensions`.
 - Changes the router needs: none so far.
 
 ## Things not to do
