@@ -535,19 +535,21 @@ try {
   const s9 = await alice2.set(carols.kiid, { Value: "ALICE-9" });
   writeFileSync(schPath, readFileSync(schPath, "utf8").replace('(property "Value" "PUSHED-2"', '(property "Value" "PUSHED-9"'));
   gitOk(c1, ["commit", "-am", "Carol and Alice on one symbol"], "Carol");
-  const tip9 = remoteTip(url);
+  // (nothing asks for the refs before the push: a fetch's makes a commit of Alice's edit, and git itself would refuse)
   const imports9 = (await getJson<unknown[]>(`/api/projects/${id}/imports`)).length;
   r = git(c1, ["push"]);
   check(
     "live edit to the same symbol after the fetch: refused, naming the symbol and the version",
-    r.code !== 0 && /SharedCopper has newer changes to the same items:/.test(r.err) && r.err.includes(pushedRef) && r.err.includes(`schematic version ${s9} by Alice`) && /Run git pull, resolve any conflicts, and push again/.test(r.err),
+    r.code !== 0 && /SharedCopper has newer changes to the same items:/.test(r.err) && r.err.includes("PUSHED-9") && r.err.includes(`schematic version ${s9} by Alice`) && /Run git pull, resolve any conflicts, and push again/.test(r.err),
     r.err,
   );
-  check("live edit to the same symbol after the fetch: nothing imported, master as it was", (await getJson<unknown[]>(`/api/projects/${id}/imports`)).length === imports9 && remoteTip(url) === tip9);
+  gitOk(c1, ["fetch"]);
+  const theirs9 = logOf(c1, "origin/master")[0];
+  check("live edit to the same symbol after the fetch: nothing imported, master has only Alice's edit", (await getJson<unknown[]>(`/api/projects/${id}/imports`)).length === imports9 && theirs9.body.includes(`Schematic version ${s9} by Alice`) && gitOk(c1, ["rev-parse", "origin/master^"]).trim() === gitOk(c1, ["rev-parse", "HEAD^"]).trim(), theirs9);
   r = git(c1, ["pull", "--rebase", "-X", "theirs"]);
   const rebased = r.code === 0;
   r = git(c1, ["push"]);
-  check("then pull --rebase and push: taken; the tip is the rebased commit", rebased && r.code === 0 && remoteTip(url) === head(c1) && logOf(c1)[1].body.includes(`schematic version ${s9} by Alice`), r.err);
+  check("then pull --rebase and push: taken; the tip is the rebased commit", rebased && r.code === 0 && remoteTip(url) === head(c1) && logOf(c1)[1].body.includes(`Schematic version ${s9} by Alice`), { rebased, err: r.err, log: logOf(c1).slice(0, 3).map((c) => c.body) });
 
   // ---- 10. a push racing a live edit
   const proxyPort = port + 10;
@@ -630,7 +632,9 @@ try {
   gitOk(out, ["clone", url, "clone-final"]);
   const finalLog = logOf(join(out, "clone-final"));
   results.finalLog = finalLog.map((c) => `${c.sha.slice(0, 12)} ${c.author}: ${c.subject}`);
-  check("final clone: every commit is linear, the tip is the server's", finalLog[0].sha === remoteTip(url) && gitOk(join(out, "clone-final"), ["rev-list", "--merges", "HEAD"]).trim() === "", results.finalLog);
+  // (a push that met newer edits is a merge; nothing else is)
+  const merges = gitOk(join(out, "clone-final"), ["log", "--merges", "--format=%s"]).trim().split("\n");
+  check("final clone: only the pushes that met newer edits are merges, the tip is the server's", finalLog[0].sha === remoteTip(url) && merges.length > 0 && merges.every((s) => /^Merge git push [0-9a-f]{12} by Carol$/.test(s)), results.finalLog);
   for (const c of [alice2, bob2]) c.close();
 } catch (e) {
   status = 1;
