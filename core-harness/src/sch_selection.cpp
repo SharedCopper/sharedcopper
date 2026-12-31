@@ -1054,6 +1054,18 @@ std::string SHAREDCOPPER::SchSelectionActions( int aSch )
 
     // Change / Update Symbol(s): offered for a selection of symbols only
     j["symbols"] = sel.OnlyContains( { SCH_SYMBOL_T } ) ? (int) sel.CountType( SCH_SYMBOL_T ) : 0;
+
+    // Set / Clear Variant Symbol: for one symbol, while a design variant is shown (sch_symbol_edits.h)
+    if( j["symbols"] == 1 && !variant.IsEmpty() )
+    {
+        const SCH_SYMBOL*                 symbol = static_cast<SCH_SYMBOL*>( sel.Front() );
+        std::optional<SCH_SYMBOL_VARIANT> own = symbol->GetVariant( sheet, variant );
+        j["variantSymbol"] = { { "variant", variant.utf8_string() },
+                               { "libId", own && own->m_SymbolOverride
+                                                  ? UnescapeString( own->m_SymbolOverride->Format() ).utf8_string()
+                                                  : std::string() } };
+    }
+
     SchCommandsOffered( aSch, j );
     return j.dump();
 }

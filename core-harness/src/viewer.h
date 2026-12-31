@@ -112,7 +112,8 @@ std::string ViewerHighlight( int aViewer );
 ///   "drawingSheet": bool, "ratsnest": bool
 ///   "opacity": {"tracks", "vias", "pads", "zones", "images", "shapes": 0..1}   pcbnew's object opacities
 ///   "highContrast": "normal" | "dimmed" | "hidden"   inactive layers (pcbnew's high contrast mode)
-///   "ratsnestMode": "all" | "visible"                ratsnest on all layers or the visible ones only
+///   "ratsnestMode": "all" | "visible" | "selected"   ratsnest on all layers, the visible ones only, or only of what
+///                    is selected
 ///   "snap": {"pads", "tracks", "graphics", "allLayers", "guides": bool}   what moves and drawing snap to besides the
 ///                    grid (pcbnew's magnetic options), and alignment guides
 ///   "hiddenNets": [net names]                        nets left out of the ratsnest (Hide Net in Ratsnest)

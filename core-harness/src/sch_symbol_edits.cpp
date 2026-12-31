@@ -39,6 +39,7 @@
 #include <settings/settings_manager.h>
 #include <string_utils.h>
 #include <template_fieldnames.h>
+#include <variant_symbol_utils.h>
 
 #include <nlohmann/json.hpp>
 
@@ -777,6 +778,108 @@ std::string SHAREDCOPPER::SchEditSetPinAlt( int aSch, const std::string& aPinKii
         pin->SetAlt( alt );
 
     json ops = SchPushCaptured( aSch, *commit, wxS( "Set Pin Function" ) );
+    return json{ { "ok", true }, { "ops", ops } }.dump();
+}
+
+
+std::string SHAREDCOPPER::SchSetVariantSymbol( int aSch, const std::string& aJson )
+{
+    SCHEMATIC* sch = GetSchematic( aSch );
+    json       in = json::parse( aJson, nullptr, false );
+
+    if( !sch || !SchToolManager( aSch ) || !in.is_object() )
+        return errorReply( "bad schematic handle or request" ).dump();
+
+    // SCH_EDIT_TOOL::SetVariantSymbol() and ClearVariantSymbol()
+    const std::string kiid = in.value( "kiid", std::string() );
+    const wxString    variant = sch->GetCurrentVariant();
+    SCH_SHEET_PATH&   sheet = sch->CurrentSheet();
+    SCH_SCREEN*       screen = sheet.LastScreen();
+    SCH_SYMBOL*       symbol = dynamic_cast<SCH_SYMBOL*>( sch->ResolveItem( KIID( wx( kiid ) ), nullptr, true ) );
+
+    if( !symbol || !screen || symbol->GetParent() != screen )
+        return errorReply( "no symbol " + kiid + " on this sheet" ).dump();
+
+    if( variant.IsEmpty() )
+        return errorReply( "Show a design variant first." ).dump();
+
+    std::optional<SCH_SYMBOL_VARIANT> had = symbol->GetVariant( sheet, variant );
+    const wxString before = had && had->m_SymbolOverride ? wxString( had->m_SymbolOverride->Format() ) : wxString();
+    const std::string to = in.value( "libId", std::string() );
+    const LIB_ID      id = to.empty() ? LIB_ID() : parseLibId( to );
+
+    std::unique_ptr<SCH_COMMIT> commit = SchMakeCaptureCommit( aSch );
+
+    if( to.empty() || id == symbol->GetLibId() )
+    {
+        if( before.IsEmpty() )
+            return json{ { "ok", true }, { "ops", json::array() } }.dump();
+
+        commit->Modify( symbol, screen );
+        symbol->ClearVariantSymbolOverride( sheet, variant );
+    }
+    else
+    {
+        SYMBOL_LIBS       libs( *sch, in.value( "libRoot", std::string( "/symlib" ) ) );
+        const LIB_SYMBOL* candidate = libs.Get( id );
+
+        if( !candidate )
+            return errorReply( "The library doesn't have " + to + "." ).dump();
+
+        std::unique_ptr<LIB_SYMBOL> flat = candidate->Flatten();
+
+        if( const std::unique_ptr<LIB_SYMBOL>& base = symbol->GetLibSymbolRef() )
+        {
+            std::vector<VARIANT_COMPAT_RESULT> issues = ValidateVariantSymbolCompatibility( *base->Flatten(), *flat );
+
+            if( !issues.empty() )
+            {
+                json j = errorReply( "The pins don't match" );
+                j["issues"] = json::array();
+
+                for( const VARIANT_COMPAT_RESULT& issue : issues )
+                {
+                    const std::string pin = "Pin " + utf8( issue.pinNumber );
+                    std::string       says = utf8( issue.detail );
+
+                    switch( issue.error )
+                    {
+                    case VARIANT_COMPAT_ERROR::MISSING_PIN_NUMBER:    says = pin + " is missing.";                    break;
+                    case VARIANT_COMPAT_ERROR::EXTRA_PIN_NUMBER:      says = pin + " is one too many.";               break;
+                    case VARIANT_COMPAT_ERROR::PIN_POSITION_MISMATCH: says = pin + " is in another place.";           break;
+                    case VARIANT_COMPAT_ERROR::PIN_TYPE_MISMATCH:     says = pin + " has another electrical type.";   break;
+                    case VARIANT_COMPAT_ERROR::INSUFFICIENT_UNITS:    says = "It has fewer units.";                   break;
+                    case VARIANT_COMPAT_ERROR::MISSING_BODY_STYLE:    says = "It has no alternate body style.";       break;
+                    default:                                                                                         break;
+                    }
+
+                    if( std::find( j["issues"].begin(), j["issues"].end(), json( says ) ) == j["issues"].end() )
+                        j["issues"].push_back( says );
+                }
+
+                return j.dump();
+            }
+        }
+
+        commit->Modify( symbol, screen );
+
+        if( const wxString key = id.Format(); !screen->GetLibSymbols().contains( key ) )
+        {
+            flat->SetParent();
+            screen->AddLibSymbol( key, std::move( flat ) );
+        }
+
+        symbol->SetVariantSymbolOverride( sheet, variant, id );
+    }
+
+    for( SCH_ITEM* item : screen->Items().OfType( SCH_SYMBOL_T ) )
+        item->ClearCaches();
+
+    json ops = SchPushCaptured( aSch, *commit, to.empty() ? wxS( "Clear Variant Symbol" ) : wxS( "Set Variant Symbol" ) );
+
+    if( !before.IsEmpty() )
+        screen->PruneUnusedLibSymbol( before );
+
     return json{ { "ok", true }, { "ops", ops } }.dump();
 }
 

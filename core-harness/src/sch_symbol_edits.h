@@ -67,6 +67,11 @@ std::string SchCompareSymbol( int aSch, const std::string& aKiid, const std::str
 /// Set a symbol pin's alternate function ("" or the pin's own name: the default). The ops.
 std::string SchEditSetPinAlt( int aSch, const std::string& aPinKiid, const std::string& aAlt );
 
+/// eeschema's Set Variant Symbol and Clear Variant Symbol, for the variant that is shown: {"kiid", "libId": the library
+/// symbol it has there ("": its own again), "libRoot"?}. {"ok", "ops"}, or {"ok": false, "error", "issues"?: why its pins
+/// don't fit, a sentence each}.
+std::string SchSetVariantSymbol( int aSch, const std::string& aJson );
+
 /// {"ok", "variants": [{"name", "description"}], "current"} ("" is KiCad's default variant).
 std::string SchVariants( int aSch );
 

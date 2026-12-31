@@ -9,6 +9,7 @@
 //   C4  a net's eye hides its ratsnest (listed in the Display panel) and shows it again
 //   C5  a net class's eye hides every net in it; its chip in the Display panel shows them again
 //   C6  Hide Other Nets, Show All Nets; Clear Net Color reaches Bob
+//   C7  Ratsnest: Selected (the board without its tracks): no lines with nothing selected, a part's own with it selected
 //
 //   node net-colors.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist>
 //                       --demos <kicad demos dir> --out <dir> [--renderer cairo|webgpu]
@@ -230,6 +231,36 @@ try {
     step({
       name: "C6 Hide Other Nets, Show All Nets; Clear Net Color reaches Bob",
       ...checked({ others: others.hiddenNets.length === total - 1 && !others.hiddenNets.includes(target), bobCleared: !theirs.nets[target] }),
+    });
+  }
+
+  // C7 the ratsnest of the selection only
+  {
+    await ev(alice, async () => {
+      const { collab } = window.sharedcopper;
+      await collab.tool.select((await collab.list("PCB_TRACK")).map((t) => t.kiid));
+      await collab.tool.deleteSelection();
+      await collab.session.settled(20000);
+    });
+    const parts = await ev(alice, async () => (await window.sharedcopper.collab.list("FOOTPRINT")).map((f) => f.kiid));
+    const nets = await ev(alice, () => window.sharedcopper.collab.netInspector.nets.map((n) => n.name));
+    const look = async (ratsnestMode, hiddenNets, select) => {
+      await ev(alice, (d) => window.sharedcopper.collab.display.set(d), { ratsnestMode, hiddenNets });
+      await ev(alice, (s) => window.sharedcopper.collab.tool.select(s), select);
+      await A.waitForTimeout(800);
+      return stageShot(A);
+    };
+    const none = await look("all", nets, []);
+    const all = await look("all", [], []);
+    const nothing = await look("selected", [], []);
+    const [one, other] = [await look("selected", [], [parts[0]]), await look("selected", [], [parts[1]])];
+    await A.screenshot({ path: join(out, "ratsnest-selected.png") });
+    const oneNone = await look("all", nets, [parts[0]]);
+    const oneAll = await look("all", [], [parts[0]]);
+    await look("all", [], []);
+    step({
+      name: "C7 Ratsnest: Selected shows no lines with nothing selected, and a part's own with it selected",
+      ...checked({ lines: all !== none, nothing: nothing === none, own: one !== oneNone, onlyOwn: one !== oneAll, follows: one !== other, back: (await look("all", [], [])) === all }),
     });
   }
 } catch (e) {

@@ -164,6 +164,7 @@ export class DisplayPanel {
       [
         ["all", "All layers"],
         ["visible", "Visible layers"],
+        ["selected", "Selected"],
       ],
       this.settings.ratsnestMode,
       (v) => void this.set({ ratsnestMode: v }),

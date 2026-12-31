@@ -7,6 +7,8 @@
 //   refused  a symbol the library doesn't have, and one with too few units, change nothing and say so
 //   compare  a symbol and a footprint are the same as their libraries', or not, with what differs; one turned and flipped
 //            is still the same; what a library no longer has is said
+//   variant  a symbol has another library symbol in a design variant: refused with other pins; in the file with its drawing,
+//            which leaves it again when nothing uses it
 //
 //   node library-links-smoke.mjs <kicad-web-core.mjs> <project folder> <root sheet>
 
@@ -189,6 +191,44 @@ const edit = (l, updateFields = false) => J(core.schEditSymbolLinks(A, JSON.stri
   check("compare symbols: one the library no longer has", gone.ok && /no longer has 7805/.test(gone.missing) && !!gone.placed && !gone.saved, { ...gone, placed: "" });
   check("compare symbols: not a symbol", !J(core.schCompareSymbol(A, "00000000-0000-0000-0000-000000000000", ROOT)).ok);
   check("compare symbols: nothing changed", save(A) === start);
+}
+
+// ---- a design variant's own symbol
+{
+  const start = save(A);
+  const variants = (h, r) => J(core.schVariantEdit(h, JSON.stringify(r)));
+  const made = variants(A, { action: "add", name: "Lite" });
+  share("variant added", made);
+  const sym = placed(A).find((s) => s.libId === `${name}:R` && J(core.schSelectionSet(A, JSON.stringify([s.uuid]))).selection?.length !== 0 && J(core.schSelectionActions(A)).symbols === 1);
+  const offered = () => (core.schSelectionSet(A, JSON.stringify([sym.uuid])), J(core.schSelectionActions(A)).variantSymbol);
+  const set = (libId) => J(core.schSetVariantSymbol(A, JSON.stringify({ kiid: sym.uuid, libId, libRoot: ROOT })));
+  check("variant symbol: not offered while no variant is shown", sym && offered() === undefined && !set("other:R").ok, offered());
+  core.schSetCurrentVariant(A, "Lite");
+  check("variant symbol: offered in a variant", offered()?.variant === "Lite" && offered().libId === "", offered());
+  const bad = set(`${name}:LED`), none = set("other:Nope");
+  check("variant symbol: other pins are refused, and it says which", !bad.ok && bad.issues?.length > 0 && bad.issues.every((s) => /^(Pin \S+ |It has )/.test(s)), bad);
+  check("variant symbol: one that the library doesn't have", !none.ok && !none.issues && /other:Nope/.test(none.error), none);
+  const before = save(A);
+  const r = set("other:R");
+  check("variant symbol: set, one op", r.ok && r.ops.length === 1 && r.ops[0].kind === "modify", { ok: r.ok, error: r.error, ops: r.ops?.length });
+  share("variant symbol", r);
+  const sheets = (h) => Object.values(J(save(h))).join("");
+  check("variant symbol: in the file, with its drawing", /\(symbol_override "other:R"\)/.test(sheets(B)) && sheets(B).includes('(symbol "other:R"') && sheets(B).includes("(start -2.54 "), /symbol_override[^)]*\)/.exec(sheets(B)));
+  check("variant symbol: the symbol names its own as before", placed(B).find((s) => s.uuid === sym.uuid).libId === `${name}:R`);
+  check("variant symbol: said of the selection", offered()?.libId === "other:R", offered());
+  const again = core.schLoad({ ...files, ...Object.fromEntries(Object.entries(J(save(B))).map(([k, v]) => [k, Buffer.from(v)])) }, root);
+  check("variant symbol: read back, the files are the same", save(again) === save(B));
+  const cleared = set("");
+  check("variant symbol: cleared, one op", cleared.ok && cleared.ops.length === 1);
+  share("variant symbol cleared", cleared);
+  check("variant symbol: its drawing leaves the file too", !sheets(A).includes('(symbol "other:R"') && !sheets(B).includes("symbol_override"));
+  undo(cleared);
+  check("variant symbol: undone, it is back with its drawing", /\(symbol_override "other:R"\)/.test(sheets(B)) && sheets(B).includes('(symbol "other:R"'));
+  undo(r);
+  check("variant symbol: undone", save(A) === before);
+  core.schSetCurrentVariant(A, "");
+  undo(made);
+  check("variant symbol: and the variant too", save(A) === start);
 }
 
 // ---- compare a footprint

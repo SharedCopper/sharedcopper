@@ -135,6 +135,9 @@ struct VIEWER
     std::map<int, bool>                 userVisibility; ///< toggles made through the API
     bool                                showSheet = true;
     bool                                showRatsnest = true;
+
+    /// The items' own ratsnest flags are those of what is selected (syncSelectedRatsnest)
+    bool                                selectedRatsnest = false;
     bool                                showDecoupling = true;
     double                              updateMs = 0;
     double                              drawMs = 0;
@@ -439,6 +442,35 @@ void updateRatsnest( VIEWER& aViewer )
         aViewer.view->Update( aViewer.localRatsnest.get() );
 
     aViewer.view->MarkDirty();
+}
+
+
+/// "ratsnestMode": "selected" is pcbnew's local ratsnest (BOARD_INSPECTION_TOOL::LocalRatsnestTool) of whatever is
+/// selected: with its global ratsnest off, RATSNEST_VIEW_ITEM draws the lines that end on an item with the flag.
+/// True if a flag changed.
+bool syncSelectedRatsnest( VIEWER& aViewer )
+{
+    PCBNEW_SETTINGS* cfg = GetAppSettings<PCBNEW_SETTINGS>( "pcbnew" );
+    const bool       selected = cfg && !cfg->m_Display.m_ShowGlobalRatsnest;
+
+    if( !aViewer.ratsnest || ( !selected && !aViewer.selectedRatsnest ) )
+        return false;
+
+    bool changed = false;
+
+    for( BOARD_CONNECTED_ITEM* item : aViewer.board->AllConnectedItems() )
+    {
+        const bool show = !selected || item->IsSelected();
+
+        if( item->GetLocalRatsnestVisible() != show )
+        {
+            item->SetLocalRatsnestVisible( show );
+            changed = true;
+        }
+    }
+
+    aViewer.selectedRatsnest = selected;
+    return changed;
 }
 
 
@@ -959,8 +991,8 @@ bool SHAREDCOPPER::ViewerRender( int aViewer, bool aForce )
     GetBoard( v->boardHandle );
 
     // Nothing else updates the cached board lines when a move starts or ends or a highlight changes
-    // (PCB_DRAW_PANEL_GAL::beforeRedraw)
-    if( v->localRatsnest && v->ratsnest->BoardInputsChanged( v->view.get() ) )
+    // (PCB_DRAW_PANEL_GAL::beforeRedraw), or the selection whose lines they are
+    if( syncSelectedRatsnest( *v ) || ( v->localRatsnest && v->ratsnest->BoardInputsChanged( v->view.get() ) ) )
         v->view->Update( v->ratsnest.get() );
 
     if( v->gpu )
@@ -1358,8 +1390,9 @@ void SHAREDCOPPER::ViewerConfigure( int aViewer, const std::string& aJson )
         // RATSNEST_VIEW_ITEM reads it from the app settings, as in pcbnew
         if( PCBNEW_SETTINGS* cfg = GetAppSettings<PCBNEW_SETTINGS>( "pcbnew" ) )
         {
-            cfg->m_Display.m_RatsnestMode = j["ratsnestMode"].get<std::string>() == "visible" ? RATSNEST_MODE::VISIBLE
-                                                                                              : RATSNEST_MODE::ALL;
+            const std::string mode = j["ratsnestMode"].get<std::string>();
+            cfg->m_Display.m_RatsnestMode = mode == "visible" ? RATSNEST_MODE::VISIBLE : RATSNEST_MODE::ALL;
+            cfg->m_Display.m_ShowGlobalRatsnest = mode != "selected";
         }
 
         updateRatsnest( *v );

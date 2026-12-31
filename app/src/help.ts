@@ -73,6 +73,7 @@ export const HELP = {
   "compare-footprint": "board-editor#updating-and-changing-footprints",
   variants: "schematic-editor#design-variants",
   "schematic-setup": "schematic-editor#schematic-setup",
+  textMarkup: "schematic-editor#bus-names-markup-and-variables",
   find: "schematic-editor#find-and-replace-and-net-navigator",
   plots: "schematic-editor#plots-and-netlists",
   "update-pcb": "sync#update-pcb-from-schematic",

@@ -472,6 +472,7 @@ interface KiCadCore extends CanvasCore {
   schEditSetPinAlt(sch: number, pinKiid: string, alt: string): string;
   schChangeSymbolsInfo(sch: number, json: string): string;
   schChangeSymbols(sch: number, json: string): string;
+  schSetVariantSymbol(sch: number, json: string): string;
   schSymbolLinks(sch: number, libRoot: string): string;
   schEditSymbolLinks(sch: number, json: string): string;
   schCompareSymbol(sch: number, kiid: string, libRoot: string): string;
@@ -1331,6 +1332,9 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   },
   "sharedcopper.schvariant.v1.List"() {
     return JSON.parse(need().schVariants(needSch()));
+  },
+  "sharedcopper.schvariant.v1.SetSymbol"(request) {
+    return schEdit((c, s) => c.schSetVariantSymbol(s, JSON.stringify({ ...request, libRoot: LIB_ROOT.symbol })));
   },
   "sharedcopper.schvariant.v1.Edit"(request) {
     return schEdit((c, s) => c.schVariantEdit(s, JSON.stringify(request)));

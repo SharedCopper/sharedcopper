@@ -376,9 +376,13 @@ std::string encodeState( SCHEMATIC& aSch, SCH_SCREEN* aScreen, SCH_ITEM* aItem )
 }
 
 
+/// The definitions of the library symbols that design variants use in place of a symbol's own, by library identifier
+using ALTERNATES = std::map<wxString, std::unique_ptr<LIB_SYMBOL>>;
+
+
 /// An item parsed from its s-expression into a scratch sheet, as eeschema's paste reads its
-/// clipboard; a symbol gets its library definition from the text.
-std::unique_ptr<SCH_ITEM> parseSexpr( SCHEMATIC& aSch, const std::string& aText, std::string* aError )
+/// clipboard; a symbol gets its library definition from the text, and @a aAlternates those of its variants.
+std::unique_ptr<SCH_ITEM> parseSexpr( SCHEMATIC& aSch, const std::string& aText, std::string* aError, ALTERNATES* aAlternates )
 {
     SCH_SHEET   tempSheet;
     SCH_SCREEN* tempScreen = new SCH_SCREEN( &aSch );
@@ -416,6 +420,15 @@ std::unique_ptr<SCH_ITEM> parseSexpr( SCHEMATIC& aSch, const std::string& aText,
 
         if( it != tempScreen->GetLibSymbols().end() && it->second )
             symbol->SetLibSymbol( new LIB_SYMBOL( *it->second ) );
+
+        for( const LIB_ID& id : aAlternates ? symbol->GetVariantSymbolOverrides() : std::vector<LIB_ID>() )
+        {
+            const wxString key = id.Format();
+            auto           alternate = tempScreen->GetLibSymbols().find( key );
+
+            if( alternate != tempScreen->GetLibSymbols().end() && alternate->second )
+                ( *aAlternates )[key] = alternate->second->Flatten();
+        }
     }
 
     // The scratch screen gives the item up instead of freeing it
@@ -501,7 +514,8 @@ std::string definitionsOf( const std::string& aState )
 /// A detached item from a state of either encoding: not in @a aContainer's items, but its parent.
 /// @a aOther: gets the state's own library definition when the sheet file has another one that the symbol took instead.
 std::unique_ptr<SCH_ITEM> decodeState( SCHEMATIC& aSch, SCH_SCREEN* aContainer, const std::string& aState,
-                                       std::string* aError, std::unique_ptr<LIB_SYMBOL>* aOther = nullptr )
+                                       std::string* aError, std::unique_ptr<LIB_SYMBOL>* aOther = nullptr,
+                                       ALTERNATES* aAlternates = nullptr )
 {
     std::string bytes = SHAREDCOPPER::Base64Decode( aState );
 
@@ -511,7 +525,7 @@ std::unique_ptr<SCH_ITEM> decodeState( SCHEMATIC& aSch, SCH_SCREEN* aContainer, 
         return nullptr;
     }
 
-    std::unique_ptr<SCH_ITEM> item = bytes[0] == '(' ? parseSexpr( aSch, bytes, aError )
+    std::unique_ptr<SCH_ITEM> item = bytes[0] == '(' ? parseSexpr( aSch, bytes, aError, aAlternates )
                                                      : parseProto( aContainer, bytes, aError );
 
     // A symbol takes its library definition from its sheet file's cache when the file has it, as
@@ -547,6 +561,24 @@ std::unique_ptr<SCH_ITEM> decodeState( SCHEMATIC& aSch, SCH_SCREEN* aContainer, 
         item->SetParent( aContainer );
 
     return item;
+}
+
+
+/// The sheet file gets the definitions that @a aAlternates has and it doesn't (SCH_SCREEN::IncludeVariantSymbols()).
+void addAlternates( SCH_SCREEN* aScreen, ALTERNATES& aAlternates )
+{
+    for( auto& [key, definition] : aAlternates )
+    {
+        if( aScreen->GetLibSymbols().contains( key ) )
+            continue;
+
+        definition->SetParent();
+        aScreen->AddLibSymbol( key, std::move( definition ) );
+
+        // (a symbol remembers that it found none)
+        for( SCH_ITEM* item : aScreen->Items().OfType( SCH_SYMBOL_T ) )
+            item->ClearCaches();
+    }
 }
 
 
@@ -1333,6 +1365,7 @@ std::string schCollabApply( int aSch, const std::string& aOpsJson, bool aCapture
         std::unique_ptr<SCH_ITEM> item;
         /// The state's own library definition, when the sheet file has another (decodeState())
         std::unique_ptr<LIB_SYMBOL> definition;
+        ALTERNATES                alternates;        ///< the definitions its variants use
         std::string               state;             ///< as the op has it
         std::vector<wxString>     props;
         json                      files;
@@ -1441,7 +1474,7 @@ std::string schCollabApply( int aSch, const std::string& aOpsJson, bool aCapture
                 return errorJson( "add: no sheet file '" + op.value( "parent", "" ) + "'", i );
 
             p.state = op.value( "state", "" );
-            p.item = decodeState( *sch, p.screen, p.state, &err );
+            p.item = decodeState( *sch, p.screen, p.state, &err, nullptr, &p.alternates );
 
             if( !p.item )
                 return errorJson( "add: " + err, i );
@@ -1463,7 +1496,8 @@ std::string schCollabApply( int aSch, const std::string& aOpsJson, bool aCapture
             if( p.kind != "remove" )
             {
                 p.state = op.value( "state", "" );
-                p.item = decodeState( *sch, p.screen, p.state, &err, p.kind == "modify" ? &p.definition : nullptr );
+                p.item = decodeState( *sch, p.screen, p.state, &err, p.kind == "modify" ? &p.definition : nullptr,
+                                      &p.alternates );
 
                 if( !p.item )
                     return errorJson( p.kind + ": " + err, i );
@@ -1632,6 +1666,18 @@ std::string schCollabApply( int aSch, const std::string& aOpsJson, bool aCapture
     std::map<KIID, SCH_ITEM*> made;
     std::set<SCH_ITEM*>       gone;
 
+    // The definitions that symbols' variants no longer use, if nothing else does
+    std::set<std::pair<SCH_SCREEN*, wxString>> dropped;
+
+    auto dropAlternates = [&]( const SCH_ITEM* aItem, SCH_SCREEN* aScreen )
+    {
+        if( const SCH_SYMBOL* symbol = dynamic_cast<const SCH_SYMBOL*>( aItem ) )
+        {
+            for( const LIB_ID& id : symbol->GetVariantSymbolOverrides() )
+                dropped.emplace( aScreen, id.Format() );
+        }
+    };
+
     auto addItem = [&]( SCH_ITEM* aItem, const PREPARED& aPrepared )
     {
         commit.Add( aItem, aPrepared.screen );
@@ -1643,6 +1689,7 @@ std::string schCollabApply( int aSch, const std::string& aOpsJson, bool aCapture
 
     auto removeItem = [&]( const PREPARED& aPrepared )
     {
+        dropAlternates( aPrepared.target, aPrepared.screen );
         commit.Remove( aPrepared.target, aPrepared.screen );
         gone.insert( aPrepared.target );
 
@@ -1656,6 +1703,8 @@ std::string schCollabApply( int aSch, const std::string& aOpsJson, bool aCapture
 
     for( PREPARED& p : prepared )
     {
+        addAlternates( p.screen, p.alternates );
+
         if( p.kind == "add" )
         {
             SCH_ITEM* item = p.item.release();
@@ -1701,6 +1750,7 @@ std::string schCollabApply( int aSch, const std::string& aOpsJson, bool aCapture
             // As the API's update handler: the live item takes the new data (the temporary leaves
             // with the old). A sheet keeps its own sheet file.
             commit.Modify( p.target, p.screen );
+            dropAlternates( p.target, p.screen );
             p.target->SwapItemData( p.item.get() );
 
             // Its file's own page number (a file that is also a schematic by itself, as a design block is) is not
@@ -1747,6 +1797,10 @@ std::string schCollabApply( int aSch, const std::string& aOpsJson, bool aCapture
         setGroupState( g.group, g.screen, g.state, made, gone, commit );
 
     json captured = pushCaptured( aSch, commit, wxS( "Remote edit" ), true );
+
+    // (after the states before the edit were written, which can need them)
+    for( const auto& [screen, key] : dropped )
+        screen->PruneUnusedLibSymbol( key );
 
     if( projectFile )
     {
@@ -2036,7 +2090,7 @@ std::string SHAREDCOPPER::SchFidelityReport( int aSch, int aMaxExamples )
 
                 std::unique_ptr<SCH_ITEM> copy =
                         std::string( enc ) == "protobuf" ? parseProto( screen, serializeProto( item ), &err )
-                                                         : parseSexpr( *sch, original, &err );
+                                                         : parseSexpr( *sch, original, &err, nullptr );
 
                 if( !copy )
                 {

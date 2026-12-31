@@ -10,6 +10,8 @@
 //   G3  Swap (the selection action, then Alt+S): the two symbols trade places and back (one group each)
 //   G4  Change Symbol from the selection: Bob's change to an official library symbol (fetched first), KiCad's
 //       report line; Alice converged
+//   G4v Set Variant Symbol: in Alice's variant C103 has another symbol; one with other pins is refused in the chooser;
+//       Bob's copy has it, his default is as before; Clear Variant Symbol
 //   G5  Update Symbols from Library (all, the project's library): one group, KiCad's report; undo is one step
 //   G6  a pin's alternate function from the Properties panel (a symbol changed to one whose pins have them)
 //   G7  Annotate's Reused Sheets choice is the project's: the op joins the annotation's group; Bob's panel
@@ -280,6 +282,54 @@ try {
         report: report.some((l) => l.severity === "action" && /Change symbol C103 from '.*' to 'Device:C': OK/.test(l.text)),
       }),
       report,
+    });
+  }
+
+  // G4v Another symbol in Alice's variant, for the symbol that G4 changed
+  {
+    const { kiid } = await symbol(alice, "C103");
+    const chooser = "#sch-symbol-chooser";
+    const offered = (p) => ev(p, () => window.sharedcopper.project.inspector.actions?.variantSymbol ?? null);
+    const pick = async (query) => {
+      await alice.page.fill(`${chooser} input[type=search]`, query);
+      await alice.page.locator(`${chooser} .sym-open[aria-label*="${query}"]`).waitFor({ state: "visible", timeout: 60000 });
+      await alice.page.locator(`${chooser} .primary-btn`).click();
+    };
+    const seq0 = (await schServer()).seq;
+    for (const p of [alice, bob]) await ev(p, (k) => window.sharedcopper.project.showAndSelect(k), [kiid]);
+    await alice.page.waitForFunction(() => window.sharedcopper.project.inspector.actions?.variantSymbol?.libId === "", null, { timeout: 30000 });
+    const before = { alice: await offered(alice), bob: await offered(bob) };
+    await alice.page.locator('#sch-props [data-action="setVariantSymbol"]').click();
+    await alice.page.waitForSelector(`${chooser}[open]`, { timeout: 60000 });
+    const words = [await alice.page.locator(`${chooser} h3`).textContent(), await alice.page.locator(`${chooser} .primary-btn`).textContent()];
+    await pick("Device:Q_NPN_BCE");
+    await alice.page.waitForFunction((c) => document.querySelector(`${c} .dlg-error`).textContent, chooser, { timeout: 60000 }).catch(() => {});
+    const refused = await alice.page.locator(`${chooser} .dlg-error`).textContent();
+    await alice.page.locator(chooser).screenshot({ path: join(out, "variant-symbol-refused.png") });
+    await pick("Device:C_Polarized");
+    await alice.page.waitForSelector(`${chooser}:not([open])`, { state: "attached", timeout: 60000 });
+    await alice.page.waitForFunction(() => window.sharedcopper.project.inspector.actions?.variantSymbol?.libId === "Device:C_Polarized", null, { timeout: 30000 });
+    const c1 = await converge([alice, bob]);
+    const seq1 = (await schServer()).seq;
+    const has = await symbol(bob, "C103");
+    await alice.page.screenshot({ path: join(out, "variant-symbol.png") });
+    await alice.page.locator('#sch-props [data-action="clearVariantSymbol"]').click();
+    await alice.page.waitForFunction(() => window.sharedcopper.project.inspector.actions?.variantSymbol?.libId === "", null, { timeout: 30000 });
+    const c2 = await converge([alice, bob]);
+    step({
+      name: "G4v Set Variant Symbol: another symbol in Alice's variant only, with the same pins; Clear Variant Symbol; one group each",
+      ...checked({
+        converged: c1.converged && c2.converged,
+        offeredInVariant: before.alice?.variant === "Assembly-A" && before.bob === null,
+        words: words[0] === "Symbol in “Assembly-A”" && words[1] === "Use Symbol",
+        refused: /^Q_NPN_BCE needs the same pins as this symbol\. ./.test(refused),
+        oneGroup: seq1 === seq0 + 1,
+        inVariant: /\(symbol_override "Device:C_Polarized"\)/.test(has.text) && libIdOf(has.text) === "Device:C",
+        cleared: !(await symbol(bob, "C103")).text.includes("C_Polarized"),
+      }),
+      before,
+      words,
+      refused,
     });
   }
 

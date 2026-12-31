@@ -26,6 +26,7 @@ import { MoveQueue } from "../collab/route";
 import { TextPropertiesDialog } from "../collab/text-dialog";
 import type { CommandId } from "../keys/commands";
 import { keys } from "../keys/keys";
+import { helpLink } from "../help";
 import { askText } from "../library/text-dialog";
 import type {
   DesignBlockPlacement,
@@ -529,7 +530,7 @@ export class LabelDialog {
     head.className = "dialog-head";
     this.title = document.createElement("h3");
     this.title.id = "sch-label-dialog-title";
-    head.append(this.title);
+    head.append(this.title, helpLink("textMarkup", "bus names, markup, and variables"));
     const body = document.createElement("div");
     body.className = "dlg-stack";
     const textEntry = labelledInput("sch-label-text");

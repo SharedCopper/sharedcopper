@@ -115,6 +115,37 @@ While a drawing tool is active, a hint bar at the bottom of the sheet shows inst
 (**Done** when nothing is in progress). Line tools add **Free** / **90°** / **45°**, and while a line is in progress,
 **Undo Segment** and **Finish**. Press `Esc` once to cancel what is in progress and again to return to **Select**.
 
+### Bus names, markup, and variables
+
+A bus gets its nets from its label:
+
+| Label | Nets |
+|---|---|
+| `D[0..7]` | `D0` to `D7` |
+| `{SCL SDA}` | `SCL` and `SDA` |
+| `USB{DP DM}` | `USB.DP` and `USB.DM` |
+| `MEM{A[0..15] D[0..7] CS}` | `MEM.A0` to `MEM.A15`, `MEM.D0` to `MEM.D7`, and `MEM.CS` |
+
+To use a list of nets in several places, name it in **Schematic Setup > Bus Alias Definitions** and put the alias in the
+braces: `{USB}`, or `PORT1{USB}`.
+
+Labels, texts, fields, and the texts on a board can have markup and variables:
+
+| You type | You get |
+|---|---|
+| `~{RESET}` | RESET with a line over it |
+| `V_{DD}` | DD as a subscript |
+| `10^{6}` | 6 as a superscript |
+| `${REVISION}` | A value from **Page Settings**, or one of the project's **Text Variables** |
+| `${R3:VALUE}` | Another symbol's field |
+| `${U1:NET_NAME(5)}` | The net at a pin |
+| `@{2 * 3.3}` | The result of a calculation |
+| `@{if("${VARIANT}" == "Lite", "LITE", "FULL")}` | One text or another |
+| `\${TEXT}` | The characters themselves: `${TEXT}` |
+
+In a table, `${ROW}`, `${COL}`, and `${ADDR}` are the cell's row, column, and address, and `${CELL("A0")}` is what
+another cell says.
+
 ### Drawing shapes, text boxes, tables, and images
 
 Each of these is one undoable edit. The tool stays active, so you can draw another one.
@@ -333,6 +364,9 @@ Click **Design Variants** in the schematic toolbar to manage KiCad 10 design var
   made while viewing a variant apply only to that variant.
 - **Variants**: click **Add Variant…** or use a variant row's **Rename…**, **Copy…**, **Edit Description…**, and
   **Delete…** buttons (saved to the project as one edit for everyone).
+- **Another symbol in a variant**: while you view the variant, right-click a symbol and choose **Set Variant Symbol…**.
+  The symbol you pick needs the same pins in the same places. The sheet, BOM, and netlist then use its drawing, value,
+  and footprint in that variant. **Clear Variant Symbol** goes back to the symbol's own.
 
 BOM exports respect variants just as `kicad-cli sch export bom --variant` does.
 

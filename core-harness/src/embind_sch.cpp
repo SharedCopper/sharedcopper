@@ -402,6 +402,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_sch )
     emscripten::function( "schCommand", &SHAREDCOPPER::SchCommand );
     emscripten::function( "schChangeSymbolsInfo", &SHAREDCOPPER::SchChangeSymbolsInfo );
     emscripten::function( "schChangeSymbols", &SHAREDCOPPER::SchChangeSymbols );
+    emscripten::function( "schSetVariantSymbol", &SHAREDCOPPER::SchSetVariantSymbol );
     emscripten::function( "schSymbolLinks", &SHAREDCOPPER::SchSymbolLinks );
     emscripten::function( "schEditSymbolLinks", &SHAREDCOPPER::SchEditSymbolLinks );
     emscripten::function( "schCompareSymbol", &SHAREDCOPPER::SchCompareSymbol );

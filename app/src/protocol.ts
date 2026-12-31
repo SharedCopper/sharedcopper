@@ -960,7 +960,7 @@ export interface ObjectOpacity {
 export type HighContrastMode = "normal" | "dimmed" | "hidden";
 
 /** Ratsnest on all layers, or only between items on visible layers. */
-export type RatsnestMode = "all" | "visible";
+export type RatsnestMode = "all" | "visible" | "selected";
 
 /** pcbnew's net colors (NET_COLOR_MODE): on copper and the ratsnest, on the ratsnest only, or not at all. */
 export type NetColorMode = "all" | "ratsnest" | "off";
@@ -2832,6 +2832,8 @@ export interface SchSelectionActions {
   links?: SchLink[];
   /** One symbol that has a datasheet. */
   datasheet?: boolean;
+  /** One symbol, while a design variant is shown: the library symbol it has there ("": its own). */
+  variantSymbol?: { variant: string; libId: string };
 }
 
 export type SchOfferName = SchCommandName | "break" | "slice" | "placeSheetPin" | "assignNetClass";
@@ -4209,6 +4211,8 @@ export interface Requests extends GerberRequests {
   "sharedcopper.schchange.v1.Compare": [{ kiid: string }, SymbolComparison];
   /** Design variants: the project's (an op group per change) and the one this browser views (not an op). */
   "sharedcopper.schvariant.v1.List": [Record<string, never>, SchVariants];
+  /** The library symbol ("lib:name") that a symbol has in the variant that is shown; "": its own again. */
+  "sharedcopper.schvariant.v1.SetSymbol": [{ kiid: string; libId: string }, EditResult & { issues?: string[] }];
   "sharedcopper.schvariant.v1.Edit": [SchVariantEditRequest, EditResult & Partial<SchVariants>];
   "sharedcopper.schvariant.v1.SetCurrent": [{ name: string }, SchVariants];
   /** Schematic Setup: every page, and a page's changes (one op group; `invalid`: the pointer refused). */

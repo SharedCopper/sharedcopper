@@ -1209,6 +1209,8 @@ unrouted length. The list updates as anyone edits the board.
 
 The Net Inspector also does the work of KiCad's Appearance panel **Nets** tab:
 
+- To see only the ratsnest of what's selected, set **Ratsnest** in the **Display** panel to **Selected** (`Y` steps
+  through the choices). It shows where the pads, tracks, vias, and zones you select still need to go, and nothing else.
 - Each net's eye button shows or hides its ratsnest lines. With **Group by net class** on, each net class has an eye
   button too; hiding a class hides every net in it. A net's `⋯` menu also offers **Hide Net in Ratsnest** (or **Show
   Net in Ratsnest**), **Hide Other Nets in Ratsnest**, and **Show All Nets in Ratsnest**. Ratsnest visibility is
@@ -1340,7 +1342,7 @@ a peer's `⋯` menu for **Rename…**, **Sync log and IDX files…**, or **Unlin
 Your visual setup is private to you and never alters what teammates see:
 
 - **Per-user view state**: layer visibility, **Flip View**, the **Display** panel (**Inactive layers**: **Normal**,
-  **Dim**, or **Hide**; what is drawn as outlines; **Ratsnest**: **All layers** or **Visible layers**, plus the nets
+  **Dim**, or **Hide**; what is drawn as outlines; **Ratsnest**: **All layers**, **Visible layers**, or **Selected**, plus the nets
   and net classes hidden in the ratsnest with right-click **Hide Net in Ratsnest** or the Net Inspector, shown again
   with their `✕` chips; **Net colors**: **All**, **Ratsnest**, or **None**; and **Opacity** sliders for **Tracks**, **Vias**, **Pads**, **Zones**,
   **Images**, and **Filled shapes**), active copper layer, [layer pair](#layer-pairs), **Selection Filter**,

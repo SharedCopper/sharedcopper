@@ -69,6 +69,15 @@ export class SymbolLibrary extends LibraryList<SymRow, SymIndex> {
 
 let ids = 0;
 
+/** What a symbol is chosen for, if not to place it. */
+export interface SymbolUse {
+  title: string;
+  /** The button's. */
+  ok: string;
+  /** Take the pick: "", or why it can't be (the chooser stays open for another). */
+  take?(lib: string, name: string): Promise<string>;
+}
+
 /** eeschema's symbol chooser: search, a list of matches, the preview, units and options. */
 export class SymbolChooser {
   readonly dialog: HTMLDialogElement;
@@ -85,10 +94,13 @@ export class SymbolChooser {
   private readonly error: HTMLDivElement;
   private readonly keep: Switch;
   private readonly allUnits: Switch;
+  private readonly options: HTMLDivElement;
+  private readonly place: HTMLButtonElement;
   private preview: SymbolPreview | null = null;
   private unit = 1;
   private bodyStyle = 1;
   private power = false;
+  private use: SymbolUse | null = null;
   private imageUrl = "";
   /** The preview asked for last. */
   private loading: Promise<void> = Promise.resolve();
@@ -136,13 +148,13 @@ export class SymbolChooser {
     this.unitRow = Object.assign(document.createElement("div"), { className: "sym-units" });
     this.keep = new Switch("Keep symbol", false);
     this.allUnits = new Switch("Place all units", false);
-    const options = Object.assign(document.createElement("div"), { className: "sym-options" });
-    options.append(this.keep.el, this.allUnits.el);
+    this.options = Object.assign(document.createElement("div"), { className: "sym-options" });
+    this.options.append(this.keep.el, this.allUnits.el);
     this.editor = Object.assign(document.createElement("a"), { className: "sym-open", target: "_blank", rel: "noopener", textContent: "Open in Symbol Editor", hidden: true });
     this.pin = new PinButton(this.library, "symbol", d, () => this.relist(), (m) => (this.error.textContent = m));
     const links = Object.assign(document.createElement("div"), { className: "fp-links" });
     links.append(this.editor, this.pin.el);
-    side.append(this.image, this.info, links, this.unitRow, options);
+    side.append(this.image, this.info, links, this.unitRow, this.options);
     body.append(this.list, side);
     this.error = Object.assign(document.createElement("div"), { className: "dlg-error" });
     this.error.setAttribute("role", "alert");
@@ -151,8 +163,8 @@ export class SymbolChooser {
     this.license = Object.assign(document.createElement("span"), { className: "fp-license" });
     const cancel = Object.assign(document.createElement("button"), { type: "button", textContent: "Cancel" });
     cancel.addEventListener("click", () => d.close("cancel"));
-    const place = Object.assign(document.createElement("button"), { type: "submit", className: "primary-btn", textContent: "Place" });
-    foot.append(this.license, cancel, place);
+    this.place = Object.assign(document.createElement("button"), { type: "submit", className: "primary-btn" });
+    foot.append(this.license, cancel, this.place);
     form.append(head, searchRow, body, this.error, foot);
     form.addEventListener("submit", (e) => {
       e.preventDefault();
@@ -165,12 +177,15 @@ export class SymbolChooser {
 
   }
 
-  /** Open it (@a power: power symbols only, eeschema's P); the pick, or null (cancelled). */
-  async choose(power: boolean): Promise<SchSymbolPick | null> {
+  /** Open it (@a power: power symbols only, eeschema's P; @a use: not to place it); the pick, or null (cancelled). */
+  async choose(power: boolean, use: SymbolUse | null = null): Promise<SchSymbolPick | null> {
     const idx = await this.library.load();
     const problems = await this.library.refresh();
     this.power = power;
-    this.title.textContent = power ? "Add Power Symbol" : "Add Symbol";
+    this.use = use;
+    this.title.textContent = use?.title ?? (power ? "Add Power Symbol" : "Add Symbol");
+    this.place.textContent = use?.ok ?? "Place";
+    this.options.hidden = !!use;
     this.search.placeholder = power
       ? "Search power symbols: name, description, or keywords (e.g. GND, +3V3)"
       : "Search symbols: name, description, or keywords (e.g. resistor, op amp)";
@@ -209,8 +224,15 @@ export class SymbolChooser {
     const { loading } = this;
     await loading;
     if (this.loading !== loading || !this.dialog.open) return;
-    if (this.preview?.ok) this.dialog.close("place");
-    else this.error.textContent = this.power ? "Choose a power symbol first" : "Choose a symbol first";
+    const p = this.preview;
+    if (!p?.ok) return void (this.error.textContent = this.power ? "Choose a power symbol first" : "Choose a symbol first");
+    if (this.use?.take) {
+      this.place.disabled = true;
+      const why = await this.use.take(p.lib, p.name).finally(() => (this.place.disabled = false));
+      if (!this.dialog.open) return;
+      if (why) return void (this.error.textContent = why);
+    }
+    this.dialog.close("place");
   }
 
   /** The list in its new order, with the same symbol picked, and the same unit of it. */

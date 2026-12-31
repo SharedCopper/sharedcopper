@@ -187,7 +187,7 @@ Your keys are saved with your account, or in this browser when you're signed out
 |---|---|
 | `H` | Show, dim, or hide inactive layers |
 | `Shift+Z` | Flip the board view between front and back |
-| `Y` | Show the ratsnest on all layers, or only between visible ones |
+| `Y` | Show the ratsnest on all layers, only between visible ones, or only of what's selected |
 | `C` | Show net colors on everything, on the ratsnest, or not at all |
 | `I` | Show zones filled, or only their outlines |
 | `K` | Draw tracks as outlines, or fill them again |

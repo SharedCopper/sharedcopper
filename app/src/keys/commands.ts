@@ -208,7 +208,7 @@ export const GROUPS = [
       "board.layersBack": ["", "Show the back layers, viewed from the back", "any"],
       "board.layerPresets": ["", "Open the Presets menu, for the layers", "any"],
       "board.viewports": ["", "Open the Viewports menu", "any"],
-      "board.ratsnest": ["Y", "Show the ratsnest on all layers, or only between visible ones", "any"],
+      "board.ratsnest": ["Y", "Show the ratsnest on all layers, only between visible ones, or only of what's selected", "any"],
       "board.netColors": ["C", "Show net colors on everything, on the ratsnest, or not at all", "any"],
       "board.zoneDisplay": ["I", "Show zones filled, or only their outlines", "any"],
       "board.outlines.tracks": ["K", "Draw tracks as outlines, or fill them again", "any"],

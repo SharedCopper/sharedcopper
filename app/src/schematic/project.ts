@@ -379,6 +379,16 @@ export async function openProject(opts: {
   const pressView = () => editBar.press("view", shown.hiddenPins || shown.hiddenFields);
   if (shown.hiddenPins || shown.hiddenFields) void client.request("sharedcopper.viewer.v1.Configure", { surface: "sch", ...shown });
   const viewMenu = new PopupMenu(document.body);
+  /** One edit: the library symbol of a symbol in the variant that is shown. */
+  const variantSymbol = async (kiid: string, libId: string) => {
+    let issues: string[] | undefined;
+    const r = await session.edit(async () => {
+      const res = await client.request("sharedcopper.schvariant.v1.SetSymbol", { kiid, libId });
+      ({ issues } = res);
+      return res;
+    });
+    return { ...r, issues };
+  };
   const selectionRuns: InspectorActions = {
     plugins: opts.symbolActions,
     swap: (kind) => tools.swap(kind),
@@ -389,6 +399,21 @@ export async function openProject(opts: {
     tableProperties: (kiid) => void tools.drawing.tableDialog.open(kiid),
     changeSymbols: (mode) => void changeSymbols?.show(mode),
     compareSymbol: (kiid) => void compareSymbol.open(kiid),
+    setVariantSymbol: (kiid, variant) =>
+      void chooser.choose(false, {
+        title: `Symbol in “${variant}”`,
+        ok: "Use Symbol",
+        take: async (lib, name) => {
+          const { ok, error, issues } = await variantSymbol(kiid, `${lib}:${name}`);
+          if (ok) return "";
+          if (!issues?.length) return `Couldn't set the symbol: ${error}`;
+          return `${name} needs the same pins as this symbol. ${issues.slice(0, 3).join(" ")}${issues.length > 3 ? ` And ${issues.length - 3} more.` : ""}`;
+        },
+      }),
+    clearVariantSymbol: async (kiid) => {
+      const { ok, error } = await variantSymbol(kiid, "");
+      if (!ok) opts.status(`Couldn't clear the variant's symbol: ${error}`);
+    },
     openLink: (link) => openLink(link),
     openDatasheet: async () => {
       const link = await tools.datasheet();
@@ -550,7 +575,7 @@ export async function openProject(opts: {
       core: client,
       schematic: session,
       library: symbols,
-      chooseSymbol: () => chooser.choose(false),
+      chooseSymbol: () => chooser.choose(false, { title: "Choose Symbol", ok: "Choose" }),
       selectedSymbol: () => (inspector?.actions?.symbols ? (tools.selection[0] ?? null) : null),
       onMessage: opts.status,
     },

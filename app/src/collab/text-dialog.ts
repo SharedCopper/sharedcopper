@@ -42,7 +42,7 @@ export class TextPropertiesDialog {
   last: { ok: boolean; error?: string; warnings?: string[] } | null = null;
 
   constructor(private readonly deps: TextDialogDeps) {
-    this.shell = new DialogShell(deps.sheet ? "sch-table-props" : "text-props", "Text Properties", "OK", () => this.ok());
+    this.shell = new DialogShell(deps.sheet ? "sch-table-props" : "text-props", "Text Properties", "OK", () => this.ok(), "textMarkup");
     this.shell.dialog.classList.add("text-props-dialog");
     this.title = this.shell.dialog.querySelector("h3")!;
     const menuHost = document.createElement("div");
