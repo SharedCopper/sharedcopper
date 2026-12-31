@@ -20,8 +20,10 @@ import { windows } from "./windows";
 const HOME = "/plugin";
 /** The plugin's files that are read at once (the app lets so many calls wait, and no more). */
 const READS = 8;
-/** What is kept of what it prints, characters: the last of it. */
+/** What is kept of what it prints, characters: the last of it. (A panel's text takes as much, app/src/plugins/limits.ts) */
 const PRINTED = 200_000;
+/** Of its error, characters. */
+const SHOWN = 20_000;
 /** So many of the files that it made can be saved. */
 const SAVES = 50;
 /** Under this it keeps its settings (_kept.py). */
@@ -159,13 +161,13 @@ async function run(a: Action, app: App) {
     panel?.update();
   };
   const view = (): Items => [
-    outcome?.error ? text(outcome.error, "error") : own && printed ? text("The plugin printed this:", "note") : null,
+    outcome?.error ? text(outcome.error.slice(0, SHOWN), "error") : own && printed ? text("The plugin printed this:", "note") : null,
     printed ? code(printed) : null,
     cut ? text("Only the end of the output is shown.") : null,
     files().length ? group("Created files", [bar(files().slice(0, SAVES).map((w) => button({ label: `Save ${w.path.split("/").at(-1)!} (${size(w.size)})`, onPress: () => void save(w) })))]) : null,
     outcome || own ? null : text("Running\u2026"),
     said ? text(said, "error") : null,
-    outcome?.trace ? group("Error details", [code(outcome.trace)]) : null,
+    outcome?.trace ? group("Error details", [code(outcome.trace.slice(-SHOWN))]) : null,
   ];
   const show = () => {
     clearTimeout(timer);

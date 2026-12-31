@@ -28,6 +28,8 @@ export const LIMITS = {
   /** The numbers it has given for charts, at once: bytes, and sets of them. */
   numbersBytes: 512 * 1024 * 1024,
   numbers: 1_000,
+  /** One text in a panel, characters: a program's whole output is one. */
+  textLength: 200_000,
   /** Its panels at once. */
   panels: 8,
   /** Its package: the zip it comes in, and what is in it, bytes and files. */

@@ -55,7 +55,7 @@ describe("a panel", () => {
     const text = { type: "text", text: "x" };
     refused(panel(...Array(2001).fill(text)), /more than 2000/);
     refused(panel({ type: "group", items: Array(1500).fill(text) }, { type: "group", items: Array(1500).fill(text) }), /more than 2000 views/);
-    refused(panel({ type: "text", text: "x".repeat(4001) }), /longer than 4000/);
+    refused(panel({ type: "text", text: "x".repeat(200_001) }), /longer than 200000/);
     let deep: unknown = text;
     for (let i = 0; i < 12; i++) deep = { type: "group", items: [deep] };
     refused(panel(deep), /deeper than/);

@@ -4,6 +4,7 @@
 // is taken over, in the sizes that a page can bear. A panel that isn't right is refused as a whole, with the place and the
 // reason, for the person who writes the plugin.
 
+import { LIMITS } from "./limits";
 import type { PanelShow, View } from "../../../plugins/api/src/views";
 import { above0, bool, isObject, list, may, num, nums, object, one, orNull, text, wrong, type Check, type Json, type Shape } from "./check";
 
@@ -87,7 +88,7 @@ class Reader {
   };
 
   private readonly kinds: Record<View["type"], (depth: number) => Shape> = {
-    text: () => ({ text: text(4000), tone: TONE, code: may(bool) }),
+    text: () => ({ text: text(LIMITS.textLength), tone: TONE, code: may(bool) }),
     group: (depth) => ({ title: may(LABEL), items: this.items(depth) }),
     columns: (depth) => ({ items: this.items(depth) }),
     pages: (depth) => ({

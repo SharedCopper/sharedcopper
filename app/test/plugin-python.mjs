@@ -18,6 +18,7 @@
 //   Y15 what a plugin paints itself: pictures, presses, and drags
 //   Y16 the project's files: there, in KiCad 10's format, as they are after its edits, and what it writes to save
 //   Y17 its settings are there again after a reload, wherever it wrote them
+//   Y19 a program that prints very much: the end of it is there, and its error
 // Usage: as library-editor.mjs
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -42,13 +43,14 @@ const PROGRAMS = {
   "dialog.py": program("windows.py"),
   "files.py": program("files.py"),
   "settings.py": program("settings.py"),
+  "prints.py": "for i in range(20000):\n    print('line', i)\nprint('x' * 150000)\nprint('the end')\nraise ValueError('y' * 300000)\n",
   "config.json": "{}",
   "old.py": "import pcbnew\n",
   "leaves.py": "import sys\nsys.exit('Select a track first')\n",
   "ever.py": "print('on it', flush=True)\nwhile True:\n    pass\n",
   "sheet.py": "from kipy import KiCad\nk = KiCad()\nfrom kipy.proto.common.types import DocumentType\nds = k.get_open_documents(DocumentType.DOCTYPE_SCHEMATIC)\nprint('documents', len(ds))\nfrom kipy.project import Project\nprint('variables', type(Project(k._client, ds[0]).get_text_variables()).__name__)\n",
 };
-const TITLES = { settings: "Remember", reads: "Read All", edits: "Widen a Net", report: "Report", escapes: "Escape", fails: "Fail", needs: "Need", windows: "Open a Window", old: "Old Kind", leaves: "Leave", ever: "Never End", dialog: "Track Tool", files: "Read Files" };
+const TITLES = { settings: "Remember", reads: "Read All", edits: "Widen a Net", report: "Report", escapes: "Escape", fails: "Fail", needs: "Need", windows: "Open a Window", old: "Old Kind", leaves: "Leave", ever: "Never End", dialog: "Track Tool", files: "Read Files", prints: "Print a Lot" };
 const manifest = (o = {}) =>
   JSON.stringify({
     $schema: "https://go.kicad.org/api/schemas/v1",
@@ -182,6 +184,12 @@ try {
     const csv = readFileSync(await download.path(), "utf8");
     step("Y4 numpy, and a file", { computed: /root 1\.414214/.test(said), lines: /track 0\s+track 10/.test(said), saved: download.suggestedFilename() === "lengths.csv" && csv.startsWith("mm\r\n") && csv.split("\r\n").length > 10 }, { said, csv: csv.slice(0, 80) });
     await close(alice);
+  }
+
+  if (runs("Y19")) {
+    const said = await output(alice, TITLES.prints, /the end/);
+    await close(alice);
+    step("Y19 a lot of output", { "its end": /line 19999/.test(said) && /x{150000}\s+the end/.test(said), "says so": /Only the end of the output is shown/.test(said), "a long error": /stopped with an error: y{1000}/.test(said), over: !/Running…/.test(said) }, { said: said.slice(0, 300) });
   }
 
   if (runs("Y5")) {
