@@ -405,6 +405,8 @@ try {
     const said = (text) => alice.page.waitForFunction((t) => document.getElementById("status").textContent.startsWith(t), text, { timeout: 60000 }).then(() => true, () => false);
     const rebuild = async (start, text) => {
       const s = await seqOf(alice);
+      // The one before can have ended with the same text
+      await ev(alice, () => (document.getElementById("status").textContent = ""));
       await start();
       const ok = await said(text);
       await settled([alice, bob]);
