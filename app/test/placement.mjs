@@ -62,6 +62,8 @@ result.browser = `chromium ${browser.version()}`;
 async function openClient(name, viewport = { width: 1400, height: 900 }, extra = {}) {
   const context = await browser.newContext({ viewport, deviceScaleFactor: 1, ...extra });
   const page = await context.newPage();
+  // (a refill that takes long is left to the server, as a change of its own: these steps count the changes)
+  await page.addInitScript(() => localStorage.setItem("sharedcopper.autoRefillZones", "0"));
   const logs = [];
   page.on("console", (m) => logs.push(`${m.type()}: ${m.text()}`));
   page.on("pageerror", (e) => logs.push(`pageerror: ${e.message}`));
