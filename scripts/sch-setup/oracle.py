@@ -26,7 +26,7 @@ failed = False
 # root sheet file's; the page settings are every sheet file's, and the drawing sheet's name the project's)
 OWNERS = {"sch-formatting": ["schematic"], "annotation": ["schematic"], "symbol-parity": ["schematic"],
           "erc-severities": ["erc"], "erc-pin-map": ["erc"], "field-templates": [], "net-settings": ["net_settings"],
-          "bus-aliases": [], "text-variables": []}
+          "bus-aliases": [], "text-variables": [], "simulation": ["schematic", "ngspice"]}
 SHEET_PAGES = ("net-chains", "embedded-files", "sch-page")
 TITLE_KEYS = {"title": "title", "date": "date", "rev": "rev", "company": "company"}
 

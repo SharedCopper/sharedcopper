@@ -120,6 +120,15 @@ def differ(a, b):
     return ""
 
 
+LAST = re.compile(rb"\(pts(\s+)(\(xy [^()]*\))((?:\s+\(xy [^()]*\))+?)\s+\2(?=\s*\))")
+
+
+def outlines(files):
+    """The files without an outline's last point where it repeats the first: we keep that point, as the file has it, and KiCad
+    drops it when it turns a footprint's shape (board_text() in scripts/lib/common.sh)."""
+    return {f: LAST.sub(rb"(pts\1\2\3", data) for f, data in files.items()}
+
+
 def same(a, b, lib):
     """differ() for a library written as it came."""
     problem = differ(a, b)
@@ -140,8 +149,8 @@ for lib in libs:
     check(f"{lib}: edited the same by native and wasm", "" if native == wasm and native["steps"] else f"{wasm['error']} {first}")
     now, v10 = tree("native", lib, "now"), tree("native", lib, "v10")
     check(f"{lib}: written the same by native and wasm", same(now, tree("wasm", lib, "now"), lib))
-    check(f"{lib}: written as kicad-cli writes it", same(now, tree("oracle", "out", lib), lib))
-    check(f"{lib}: edited, then read by kicad-cli and written the same", differ(edited(native), tree("oracle", "out", "edited-" + lib)))
+    check(f"{lib}: written as kicad-cli writes it", same(outlines(now), outlines(tree("oracle", "out", lib)), lib))
+    check(f"{lib}: edited, then read by kicad-cli and written the same", differ(outlines(edited(native)), outlines(tree("oracle", "out", "edited-" + lib))))
     check(f"{lib}: exported for KiCad 10.0 the same by native and wasm", same(v10, tree("wasm", lib, "v10"), lib))
     old = {f: data for f, data in v10.items() if f not in newer(v10)}
     if old or not v10:
