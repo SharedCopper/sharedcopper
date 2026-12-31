@@ -173,7 +173,7 @@ try {
   const tracks = await ev(A, () => window.sharedcopper.collab.list("PCB_TRACK"));
   const unlocked = fps.filter((f) => !f.locked && f.bbox[2] > 2e6 && f.bbox[3] > 2e6).sort((p, q) => p.x - q.x || p.y - q.y);
   if (unlocked.length < 8) throw new Error(`need 8 unlocked footprints, have ${unlocked.length}`);
-  const [F1, F2, F3, F4, F5, F6, F7] = unlocked.slice(0, 7).map((f) => f.kiid);
+  const [F1, F2, F3, F4, F5, F6, F7, F8] = unlocked.slice(0, 8).map((f) => f.kiid);
   const center = (bb) => ({ x: bb[0] + bb[2] / 2, y: bb[1] + bb[3] / 2 });
 
   // A track to delete by clicking it: the longest track whose midpoint hits the track itself
@@ -193,7 +193,7 @@ try {
     }
   }
   if (!T1) throw new Error(`no clickable track found: ${JSON.stringify(hits.slice(0, 3))}`);
-  result.items = { F1, F2, F3, F4, F5, F6, F7, T1: T1.kiid };
+  result.items = { F1, F2, F3, F4, F5, F6, F7, F8, T1: T1.kiid };
   await shot(A, "00-start");
 
   // ---- demo 1: Alice drags F1 with the mouse
@@ -372,6 +372,31 @@ try {
       const gone = (await info(A, F5)) === null && (await info(B, F5)) === null;
       const rejected = await ev(B, () => window.sharedcopper.collab.session.rejected.map((r) => r.error));
       return { ok: gone && rejected.length === 1, rejected };
+    });
+  }
+
+  // C3b: Alice deletes F8 while Bob moves F8 and F2 together, then F2 again -> F2 still moves, and one undo each takes
+  // Bob's moves back
+  {
+    const p0 = await info(A, F2);
+    const before = await ev(B, () => window.sharedcopper.collab.session.rejected.length);
+    await concurrent(
+      () => ev(A, ([k]) => window.sharedcopper.collab.remove([k]), [F8]),
+      async () => {
+        await ev(B, (ks) => window.sharedcopper.collab.moveBy(ks, 0, 1000000), [F8, F2]);
+        await ev(B, ([k]) => window.sharedcopper.collab.setProps(k, { Value: "BOB-F2" }), [F2]);
+      },
+    );
+    await conflict("delete of one of two footprints moved together", async () => {
+      const gone = (await info(A, F8)) === null && (await info(B, F8)) === null;
+      const p = await info(A, F2);
+      const rejected = (await ev(B, () => window.sharedcopper.collab.session.rejected.length)) - before;
+      return { ok: gone && p.x === p0.x && p.y === p0.y + 1000000 && p.value === "BOB-F2" && !rejected, position: [p.x, p.y], start: [p0.x, p0.y], value: p.value, rejected };
+    });
+    for (let i = 0; i < 2; i++) await ev(B, () => window.sharedcopper.collab.session.undo());
+    await conflict("and undo of what was left", async () => {
+      const p = await info(A, F2);
+      return { ok: p.x === p0.x && p.y === p0.y && p.value === p0.value && (await info(A, F8)) === null, position: [p.x, p.y], value: p.value };
     });
   }
 

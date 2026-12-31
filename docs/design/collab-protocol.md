@@ -93,7 +93,10 @@ last **server-confirmed** state.
 - **Own echo**: the group leaves the pending list; if the server's state equals ours (the usual
   case) nothing is applied.
 - **Reject**: the group leaves the pending list and the undo stack; its items go back to the
-  confirmed state, then the remaining pending ops are re-applied.
+  confirmed state, then the remaining pending ops are re-applied. If someone else deleted one of its items
+  before the server had it, the group is **made again** without that item (see "Connection loss and resume"),
+  sent, and keeps its place on the undo stack. Edits of a board remake the teardrops they touch, so without
+  this two people's edits at one moment could lose one of them. What our later pending groups set stays theirs.
 - **During a drag** incoming groups are held and applied right after the drag's own commit, so
   the dragged items don't jump under the pointer. All core work (local edits, server groups,
   undo) goes through one queue.

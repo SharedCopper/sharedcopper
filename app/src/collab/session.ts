@@ -1441,9 +1441,10 @@ export class CollabSession {
    * Make @a g, an edit of an earlier state of the document, again on what it is now, and send that: only what the user
    * changed, so what others did meanwhile stays, and what follows from it (a board's teardrops and zone fills) comes
    * from the board as it is. What it changed on items that are gone is left out; without anything left it's refused.
+   * @a ops: the part of it to make again.
    */
-  private async remake(g: PendingGroup) {
-    const r = await this.madeAgain(g.ops);
+  private async remake(g: PendingGroup, ops = g.ops) {
+    const r = await this.madeAgain(ops);
     const error = !r.ok ? (r.error ?? "it was refused") : !r.ops.length && r.gone ? "what it changed was deleted." : null;
     if (error !== null) {
       this.refused(g, error);
@@ -1913,12 +1914,30 @@ export class CollabSession {
     if (i < 0) return;
     const [group] = this.pending.splice(i, 1);
     this.others++;
+    // Someone else deleted (or made again, as every edit of a board does with the teardrops it touches) an item of it before
+    // the server had it: what is left of it can still be done
+    const outrun = group.ops.some((op) => this.confirmed.has(op.kiid) && (op.kind === "add") === (this.confirmed.get(op.kiid) !== null));
+    if (!outrun) this.refused(group, error);
     // Items back to the server's state + our other edits
-    this.refused(group, error);
     const kiids = new Set(group.ops.map((o) => o.kiid));
     const back = [...kiids].filter((kiid) => this.confirmed.has(kiid));
     await this.rebase(new Map(back.map((kiid) => [kiid, { state: this.confirmed.get(kiid) ?? null, parent: this.parents.get(kiid), files: this.confirmedFiles.get(kiid) }])), kiids);
+    if (outrun) {
+      this.note(`made again, since the server refused it: ${error}`);
+      await this.remake(group, group.ops.flatMap((op) => this.notDoneSince(op)));
+      this.changed();
+    }
     this.forgetSettled();
+  }
+
+  /** What is left of @a op after our own edits still pending, which came later: what they set stays theirs. */
+  private notDoneSince(op: CapturedOp): CapturedOp[] {
+    const later = this.pendingOn(op.kiid);
+    if (op.kind !== "modify" || !later.length) return [op];
+    if (!op.complete || !later.every((l) => l.kind === "modify" && l.complete)) return [];
+    const set = new Set(later.flatMap((l) => l.props ?? []));
+    const props = (op.props ?? []).filter((p) => !set.has(p));
+    return props.length ? [{ ...op, props }] : [];
   }
 
   /** The edit @a group never happened (@a error): off the undo and redo stacks, with its other half on another document. */
