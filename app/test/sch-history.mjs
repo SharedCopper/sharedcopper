@@ -367,6 +367,8 @@ try {
     // (Back to that version from the live sheets, and to live again)
     await row(alice, v);
     await versionShown(alice, v);
+    // (Its sheets come a moment after its bar)
+    await until(async () => (await state(alice)).sheets.length === start.sheets.length, 5000);
     const has = await state(alice);
     await alice.page.keyboard.press("Escape");
     await liveAgain(alice);
