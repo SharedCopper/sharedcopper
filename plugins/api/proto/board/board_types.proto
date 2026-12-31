@@ -587,6 +587,12 @@ message BoardGraphicShape
   // This field must not be set for other board shapes.
   // Since: 11.0
   PadCustomShapeOptions pad_custom_shape_options = 9;
+
+  // For a shape of a footprint that is turned by other than a multiple of 90 degrees: the geometry in the
+  // footprint's own coordinates (relative to its position, before its rotation), without attributes.  On
+  // the board, that geometry is rounded, and a rectangle is a polygon.  Ignored if shape doesn't match it.
+  // Since: 11.0
+  kiapi.common.types.GraphicShape footprint_shape = 10;
 }
 
 // Options for shapes that have a special role in custom-shape pads
@@ -671,6 +677,10 @@ message BoardText
 
   // Since: 11.0
   repeated kiapi.common.types.CustomProperty custom_properties = 7;
+
+  // As for pads: the position in the coordinates of a footprint at an odd angle
+  // Since: 11.0
+  kiapi.common.types.Vector2 footprint_position = 8;
 }
 
 // A board-specific textbox, existing on a board layer
@@ -808,6 +818,12 @@ message Pad
 
   // Since: 11.0
   repeated kiapi.common.types.CustomProperty custom_properties = 17;
+
+  // For a pad of a footprint that is turned by other than a multiple of 90 degrees: the position in the
+  // footprint's own coordinates (relative to its position, before its rotation), which is rounded on the
+  // board.  Ignored if position doesn't match it.
+  // Since: 11.0
+  kiapi.common.types.Vector2 footprint_position = 18;
 }
 
 enum ZoneType
@@ -1485,6 +1501,13 @@ message FootprintUnitInfo
   repeated string pin_numbers = 2;
 }
 
+// The component classes a footprint has from its symbol (not those the project's assignments give it)
+// Since: 11.0
+message FootprintComponentClasses
+{
+  repeated string names = 1;
+}
+
 message NetTieDefinition
 {
   repeated string pad_number = 1;
@@ -1674,6 +1697,11 @@ message FootprintInstance
   // Unit metadata copied from the associated symbol
   // Since: 10.0.8
   repeated FootprintUnitInfo symbol_units = 21;
+
+  // Component classes copied from the associated symbol.  Without this message, the footprint's are not
+  // changed.
+  // Since: 11.0
+  FootprintComponentClasses component_classes = 22;
 }
 
 // Since: 10.0.7
@@ -2179,6 +2207,9 @@ message ViaStack
 
   // Optional custom user properties for this via stack generator
   repeated kiapi.common.types.CustomProperty custom_properties = 17;
+
+  // The center of the hops of a stacked stack, or of the first hop of a staggered one
+  optional kiapi.common.types.Vector2 position = 18;
 }
 
 // Since: 11.0
