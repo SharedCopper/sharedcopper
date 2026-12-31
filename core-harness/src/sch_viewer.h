@@ -123,6 +123,8 @@ std::string SchNetSheets( int aSchHandle, const std::string& aNet );
 ///   "theme": "light" | "dark" | "own:<id>"   color_themes.h (default "light": KiCad's brightfield)
 ///   "decoupling": bool     the decoupling links overlay (sch_decoupling.h; on by default)
 ///   "hiddenPins", "hiddenFields": bool   draw what is hidden, faded (off by default; every schematic open here)
+///   "directiveLabels", "pinAltIcons", "simExclusions", "ercErrors", "ercWarnings": bool   (on by default) and
+///   "ercExclusions": bool (off by default)   eeschema's other View choices (every schematic open here)
 void SchViewerConfigure( int aViewer, const std::string& aJson );
 } // namespace SHAREDCOPPER
 

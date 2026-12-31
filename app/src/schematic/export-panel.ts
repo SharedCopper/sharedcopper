@@ -67,15 +67,32 @@ function fileName(res: Response, fallback: string) {
   return m ? decodeURIComponent(m[1]) : fallback;
 }
 
-/** Run a server export and save what it answers; KiCad's report (or the error) when it fails. */
-async function download(deps: ExportDeps, path: string, params: Record<string, string>, status: HTMLElement) {
-  status.textContent = "Exporting…";
+/** Run a server export. Throws KiCad's report (or the error) when it fails. */
+async function run(deps: ExportDeps, path: string, params: Record<string, string>) {
   // (the server exports the schematic as it has it: this page's edits first)
   await deps.schematic.settled();
   const res = await fetch(`${deps.api}/export/${path}?${new URLSearchParams(params)}`);
-  if (!res.ok) {
-    const body = (await res.json().catch(() => ({}))) as { error?: string; report?: { text: string }[] };
-    status.textContent = body.report?.map((l) => l.text.trim()).filter(Boolean).join(" ") || body.error || `Export failed (HTTP ${res.status}).`;
+  if (res.ok) return res;
+  const body = (await res.json().catch(() => ({}))) as { error?: string; report?: { text: string }[] };
+  throw new Error(body.report?.map((l) => l.text.trim()).filter(Boolean).join(" ") || body.error || `Export failed (HTTP ${res.status}).`);
+}
+
+/** The sheet shown with its drawing sheet, as Plot makes a PNG of it. */
+export async function sheetPng(deps: ExportDeps): Promise<Blob> {
+  const pages = deps.currentPage();
+  if (!pages) throw new Error("No sheet is shown.");
+  const res = await run(deps, "plot", { format: "png", dpi: "300", pages });
+  return new Blob([await res.arrayBuffer()], { type: "image/png" });
+}
+
+/** Run a server export and save what it answers. */
+async function download(deps: ExportDeps, path: string, params: Record<string, string>, status: HTMLElement) {
+  status.textContent = "Exporting…";
+  let res: Response;
+  try {
+    res = await run(deps, path, params);
+  } catch (e) {
+    status.textContent = (e as Error).message;
     return null;
   }
   const name = fileName(res, `export-${path}`);

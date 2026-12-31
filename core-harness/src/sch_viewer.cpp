@@ -421,6 +421,18 @@ void applyHighlight( SCH_VIEWER& aViewer )
 }
 
 
+/// The kinds of ERC markers drawn, as eeschema's View menu has them (SCH_EDIT_FRAME::CommonSettingsChanged()).
+void showMarkers( SCH_VIEWER& aViewer )
+{
+    if( EESCHEMA_SETTINGS* cfg = GetAppSettings<EESCHEMA_SETTINGS>( "eeschema" ) )
+    {
+        aViewer.view->SetLayerVisible( LAYER_ERC_ERR, cfg->m_Appearance.show_erc_errors );
+        aViewer.view->SetLayerVisible( LAYER_ERC_WARN, cfg->m_Appearance.show_erc_warnings );
+        aViewer.view->SetLayerVisible( LAYER_ERC_EXCLUSION, cfg->m_Appearance.show_erc_exclusions );
+    }
+}
+
+
 /// Draw History's changes on the sheet shown (SchViewerShowDiff), in KiCad's diff colours.
 void drawDiff( SCH_VIEWER& aViewer )
 {
@@ -588,6 +600,7 @@ void displaySheet( SCH_VIEWER& aViewer, const SCH_SHEET_PATH& aPath )
     }
 
     aViewer.view->SetLayerVisible( LAYER_DRAWINGSHEET, aViewer.showSheet );
+    showMarkers( aViewer );
 
     if( aViewer.decoupling )
     {
@@ -1623,7 +1636,8 @@ void SHAREDCOPPER::SchViewerConfigure( int aViewer, const std::string& aJson )
         }
     }
 
-    // (SCH_EDITOR_CONTROL::ToggleHiddenPins() and ToggleHiddenFields(): the painter and the selection read the settings)
+    // (SCH_EDITOR_CONTROL's toggles, from ToggleHiddenPins() to TogglePinAltIcons(): the painter and the selection read
+    // the settings)
     if( EESCHEMA_SETTINGS* cfg = v->sch ? GetAppSettings<EESCHEMA_SETTINGS>( "eeschema" ) : nullptr )
     {
         auto show = [&]( const char* aKey, bool& aSetting )
@@ -1638,6 +1652,15 @@ void SHAREDCOPPER::SchViewerConfigure( int aViewer, const std::string& aJson )
 
         show( "hiddenPins", cfg->m_Appearance.show_hidden_pins );
         show( "hiddenFields", cfg->m_Appearance.show_hidden_fields );
+        show( "directiveLabels", cfg->m_Appearance.show_directive_labels );
+        show( "pinAltIcons", cfg->m_Appearance.show_pin_alt_icons );
+        // (print mode keeps the setting aside)
+        show( "simExclusions", v->markSimExclusions ? *v->markSimExclusions : cfg->m_Appearance.mark_sim_exclusions );
+
+        cfg->m_Appearance.show_erc_errors = j.value( "ercErrors", cfg->m_Appearance.show_erc_errors );
+        cfg->m_Appearance.show_erc_warnings = j.value( "ercWarnings", cfg->m_Appearance.show_erc_warnings );
+        cfg->m_Appearance.show_erc_exclusions = j.value( "ercExclusions", cfg->m_Appearance.show_erc_exclusions );
+        showMarkers( *v );
     }
 
     if( j.contains( "drawingSheet" ) && j["drawingSheet"].is_boolean() )

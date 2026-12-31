@@ -1002,6 +1002,13 @@ export interface ViewerOptions {
   /** Schematic: draw hidden pins and fields, faded (off by default). */
   hiddenPins?: boolean;
   hiddenFields?: boolean;
+  /** Schematic: eeschema's other View choices (KiCad's defaults: all but ercExclusions). */
+  directiveLabels?: boolean;
+  pinAltIcons?: boolean;
+  simExclusions?: boolean;
+  ercErrors?: boolean;
+  ercWarnings?: boolean;
+  ercExclusions?: boolean;
   antialias?: "none" | "fast" | "good";
   opacity?: Partial<ObjectOpacity>;
   highContrast?: HighContrastMode;

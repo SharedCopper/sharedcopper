@@ -3,6 +3,12 @@
 // KiCad's clipboard text on the system clipboard, so what is copied pastes into another document, another project, or
 // desktop KiCad. A copy is kept in the page too, for a paste the browser doesn't let the page read.
 
+/** Copy a PNG that is still being made: asked for right away, while the click counts as the user's. */
+export function copyPng(png: Promise<Blob>): Promise<void> {
+  if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") return Promise.reject(new Error("This browser can't copy images. Save the image instead."));
+  return navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+}
+
 export class TextClipboard {
   private copiedText: string | null = null;
   private copied: Promise<string | null> = Promise.resolve(null);

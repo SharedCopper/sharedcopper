@@ -19,6 +19,7 @@
 //   D14 Break and Slice from the menu; Ctrl+4 takes the whole connection
 //   D15 a table's rows and columns from the menu, and its CSV file
 //   D16 Ctrl+Shift+V asks about the designators; Ctrl+A, Ctrl+Shift+A, Ctrl+Shift+C
+//   D23 View's choices: directive labels, simulation marks, and each kind of ERC marker
 //
 //   node sheet-drawing.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist> --demos <kicad demos dir>
 //                          --out <dir> [--renderer cairo|webgpu] [--only <D..>]
@@ -1151,6 +1152,72 @@ try {
     await alice.page.waitForTimeout(500);
     checks["and gone again"] = (await picture()) === plain;
     step("D22 links, the datasheet, the field keys, and hidden fields", checks, info);
+  }
+
+  if (runs("D23")) {
+    const checks = {};
+    const info = {};
+    const picture = async () => (await alice.page.locator("#sch-canvas").screenshot()).toString("base64");
+    const choice = async (id) => {
+      await alice.page.click('#sch-draw [data-action="view"]');
+      await alice.page.click(`.popup-menu [data-id="${id}"]`);
+      await alice.page.waitForTimeout(400);
+    };
+    const pressed = () => alice.page.locator('#sch-draw [data-action="view"]').getAttribute("aria-pressed");
+    /** The picture without @a id, or with it, and as it was afterward. */
+    const toggles = async (name, id) => {
+      await alice.page.mouse.move(5, 5);
+      const before = await picture();
+      await choice(id);
+      const other = await picture();
+      const on = await pressed();
+      await choice(id);
+      checks[name] = other !== before && on === "true" && (await pressed()) !== "true" && (await picture()) === before;
+    };
+    await tool(alice, "");
+    await key(alice, "Escape");
+    await view(alice);
+    const [flag] = await place("SCH_DIRECTIVE_LABEL", `(netclass_flag "" (length 2.54) (shape round) (at 50.8 50.8 0) (effects (font (size 1.27 1.27)) (justify left bottom)) ${uuid()} (property "Netclass" "Fast" (at 52.07 48.26 0) (effects (font (size 1.27 1.27)) (justify left))))`, -30, 45);
+    await key(alice, "Escape");
+    await view(alice);
+    checks["placed"] = !!flag;
+    await toggles("directive labels", "directiveLabels");
+    // The marks on a symbol left out of the simulation
+    const symbol = (await items(alice, "SCH_SYMBOL")).find((i) => !i.power).kiid;
+    await ev(alice, (k) => window.sharedcopper.project.setProps(k, { "Exclude From Simulation": true }), symbol);
+    await settled(alice, bob);
+    const [sx, sy, sw, sh] = await boxOf(symbol);
+    await view(alice, { x: sx + sw / 2, y: sy + sh / 2 });
+    await toggles("marks of the simulation", "simExclusions");
+    // ERC's markers: each kind where one of its violations is, and an exclusion only when asked for
+    await ev(alice, () => window.sharedcopper.project.ercPanel.run());
+    const found = async (which) => {
+      const v = await ev(alice, (w) => window.sharedcopper.project.ercPanel.report.violations.filter((x) => x.sheet === window.sharedcopper.project.current().path).find((x) => (w === "excluded" ? x.excluded : !x.excluded && x.severity === w)), which);
+      if (v) await view(alice, { x: v.x, y: v.y });
+      return v;
+    };
+    info.kinds = [];
+    let last;
+    for (const [severity, id] of [["error", "ercErrors"], ["warning", "ercWarnings"]]) {
+      const v = await found(severity);
+      if (!v) continue;
+      last = v;
+      info.kinds.push(severity);
+      await toggles(`ERC ${severity}s`, id);
+    }
+    checks["some markers"] = !!last;
+    const marked = await picture();
+    await ev(alice, (k) => window.sharedcopper.project.ercPanel.exclude(k, true), last.key);
+    await settled(alice, bob);
+    checks["an exclusion"] = !!(await found("excluded"));
+    checks["isn't drawn"] = (await picture()) !== marked;
+    await toggles("ERC exclusions", "ercExclusions");
+    await choice("ercWarnings");
+    await shot(alice, "view-choices");
+    // (kept for the next page)
+    checks["remembered"] = await ev(alice, () => JSON.parse(localStorage.getItem("sharedcopper.sch.view")).ercWarnings === false);
+    await choice("ercWarnings");
+    step("D23 View: directive labels, simulation marks, and each kind of ERC marker", checks, info);
   }
 } catch (e) {
   failed = e;

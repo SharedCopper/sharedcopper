@@ -5,6 +5,7 @@
 //   X1  Plot All Pages (PDF): the schematic as the server has it, a page per sheet, the project's name
 //   X2  after Bob's edit, Plot All Pages (SVG): a zip of one SVG per sheet at the server's seq
 //   X3  Plot Current Page (PDF, no drawing sheet): one page
+//   X3c Copy as Image from the same menu: the sheet as a PNG on the clipboard
 //   X3b Download This Sheet from the empty sheet's menu: the sheet shown, for KiCad 10.0, with the last edits
 //   X4  Export Netlist: KiCad, KiCad XML, SPICE, OrcadPCB2, named by format
 //   X5  the endpoints refuse as kicad-cli does (HPGL, an unknown option, a DPI out of range, a format); a PNG page
@@ -228,6 +229,24 @@ try {
     const zip = unzipSync(new Uint8Array(await (await alice.page.request.get(`${base}/api/projects/${projectId}/download?format=kicad10`)).body()));
     const inZip = Object.entries(zip).find(([name]) => name.endsWith(`/${sheet.file}`));
     step({ name: "X3b Download This Sheet: the sheet's file for KiCad 10.0, as it is in the project's download", ...checked({ named: download.suggestedFilename() === sheet.file.split("/").at(-1), same: !!inZip && Buffer.from(inZip[1]).toString("utf8") === text, sheet: /^\(kicad_sch\s/.test(text) }), file: sheet.file, bytes: text.length });
+  }
+
+  // X3c Copy as Image: the sheet shown as a PNG on the clipboard
+  {
+    await alice.page.context().grantPermissions(["clipboard-read", "clipboard-write"]).catch(() => undefined); // (Chromium's)
+    const box = await alice.page.locator("#sch-canvas").boundingBox();
+    await alice.page.mouse.click(box.x + 12, box.y + box.height - 40, { button: "right" });
+    await alice.page.locator('.popup-menu [role="menuitem"][data-label="Copy as Image"]').click();
+    const said = await alice.page
+      .waitForFunction(() => /Copied the sheet as an image|Couldn't.*|.*blocked.*/.exec(document.getElementById("status").textContent)?.[0], null, { timeout: 60000 })
+      .then((h) => h.jsonValue(), () => "");
+    const size = await ev(alice, async () => {
+      const [item] = await navigator.clipboard.read();
+      const picture = await createImageBitmap(await item.getType("image/png"));
+      return [picture.width, picture.height];
+    });
+    // (A4 or larger at 300 DPI, wider than high)
+    step({ name: "X3c Copy as Image: a PNG of the sheet on the clipboard", ...checked({ said: said === "Copied the sheet as an image", size: size[0] >= 3300 && size[0] > size[1] }), said, size });
   }
 
   // X4 Export Netlist: KiCad's, KiCad XML and SPICE, as kicad-cli writes them (the file named by the format)

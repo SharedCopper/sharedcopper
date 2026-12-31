@@ -19,9 +19,10 @@ without a board opens the schematic, and **Board** is where you [add one](projec
   value, symbol library ID, footprint, pin info, and net) in the item card under **Sheets** and highlight its net.
   Click **Clear Highlight** or press `Esc` to clear the highlight. On a project with a board, selecting a symbol or
   highlighting a net cross-probes automatically (see [Schematic and board sync](sync.md#cross-probing)).
-- **Hidden pins and fields**: click **View** in the schematic toolbar, or right-click empty paper and choose **View**, then
-  **Show Hidden Pins** or **Show Hidden Fields**. They are drawn in gray, in this browser only: what others see doesn't
-  change.
+- **What is shown**: click **View** in the schematic toolbar, or right-click empty paper and choose **View**. **Show Hidden
+  Pins** and **Show Hidden Fields** draw them in gray. You can also hide directive labels, the icons of pins with
+  alternate functions, the marks on symbols excluded from simulation, and the ERC markers (errors, warnings, and
+  exclusions one by one; exclusions are hidden at first). This only affects your browser: what others see doesn't change.
 - **Remembered view**: your active mode (**Board**, **Schematic**, **3D**, or **Split**), current sheet, and per-sheet zoom
   and pan are remembered per account and project (or in your browser when signed out).
 
@@ -419,6 +420,9 @@ the company name, for example, and **OK** changes that field on every sheet, whi
 
 To save one sheet as a `.kicad_sch` file, right-click an empty spot on it and choose **Download This Sheet**. The file is
 in the format chosen next to **Export** and has only that sheet: the sheets below it are files of their own.
+
+To paste a sheet into a document or a chat, right-click an empty spot on it and choose **Copy as Image**. The picture has
+the whole page with its drawing sheet, at 300 DPI.
 
 Both exports run KiCad's exporters on the server against the live schematic (including your latest synced edits):
 

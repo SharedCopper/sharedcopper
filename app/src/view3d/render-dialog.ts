@@ -5,6 +5,7 @@
 import type { CoreClient } from "../client";
 import { Entry, fieldset, row, Segmented, Switch } from "../collab/controls";
 import { DialogShell } from "../collab/dialog-shell";
+import { copyPng } from "../clipboard";
 import { icon } from "../icons";
 import type { BoardRenderImage, BoardRenderOptions } from "../protocol";
 import { saveBlob } from "../save-blob";
@@ -59,12 +60,6 @@ function load(): Settings {
 export function pictureAngle(halfAngle: number, view: { width: number; height: number }, picture: { width: number; height: number }) {
   const narrower = view.width / view.height / (picture.width / picture.height);
   return Math.atan(Math.tan(halfAngle) * Math.max(1, narrower));
-}
-
-/** Copy a PNG that is still being made: asked for right away, while the click counts as the user's. */
-export function copyPng(png: Promise<Blob>): Promise<void> {
-  if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") return Promise.reject(new Error("This browser can't copy images. Save the image instead."));
-  return navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
 }
 
 const BACKGROUNDS: Record<Background, BoardRenderOptions["background"]> = { transparent: "transparent", white: [1, 1, 1], black: [0, 0, 0], gradient: "gradient" };

@@ -30,11 +30,12 @@ import { AnnotatePanel } from "./annotate-panel";
 import { ChangeSymbolsPanel } from "./change-symbols-panel";
 import { CompareLibraryDialog } from "../collab/compare-library";
 import { VariantsPanel } from "./variants-panel";
-import { SchematicNetlistPanel, SchematicPlotPanel } from "./export-panel";
+import { SchematicNetlistPanel, SchematicPlotPanel, sheetPng } from "./export-panel";
 import { NetNavigatorPanel, SchematicFindPanel } from "./find-panel";
 import { schematicSubject } from "./history";
 import { SchematicSetupPanel, type SetupDeps } from "./setup-panel";
 import { NetClassDialog } from "./net-class-dialog";
+import { copyPng } from "../clipboard";
 import { downloadFile } from "../collab/download-file";
 import { PopupMenu } from "../collab/menu";
 import { saveBlob } from "../save-blob";
@@ -48,7 +49,7 @@ import { FootprintsPanel } from "./footprints-panel";
 import { FieldsPanel } from "./fields-panel";
 import { UpdatePcbPanel, UpdateSchematicPanel } from "./update-panel";
 import { SchematicFilterPanel } from "./filter-panel";
-import { SheetContextMenu, VIEW_CHOICES, type SheetView } from "./context-menu";
+import { DEFAULT_VIEW, SheetContextMenu, viewItems, type SheetView } from "./context-menu";
 import { SchematicInspector, type InspectorActions } from "./inspector";
 import { DesignBlockChooser, saveDesignBlock, type BlockDialogDeps } from "../collab/design-block-dialogs";
 import { DesignBlockLibrary } from "../collab/design-blocks";
@@ -358,12 +359,12 @@ export async function openProject(opts: {
   };
   const setupDeps: SetupDeps = { core: client, schematic: session, board: board?.session ?? null, onMessage: opts.status };
   const netClassDialog = new NetClassDialog(setupDeps, () => void setup.show("net-settings"));
-  // eeschema's Show Hidden Pins and Show Hidden Fields, as this browser left them
-  const shown: SheetView = { hiddenPins: false, hiddenFields: false };
+  // eeschema's Show Hidden Pins and the other choices of its View menu, as this browser left them
+  const shown: SheetView = { ...DEFAULT_VIEW };
   try {
     Object.assign(shown, JSON.parse(localStorage.getItem(VIEW_KEY) ?? "{}"));
   } catch {
-    // (KiCad's defaults: neither)
+    // (KiCad's defaults)
   }
   const view = {
     shown,
@@ -378,8 +379,10 @@ export async function openProject(opts: {
       pressView();
     },
   };
-  const pressView = () => editBar.press("view", shown.hiddenPins || shown.hiddenFields);
-  if (shown.hiddenPins || shown.hiddenFields) void client.request("sharedcopper.viewer.v1.Configure", { surface: "sch", ...shown });
+  /** Something is shown or left out that KiCad's defaults don't. */
+  const changedView = () => (Object.keys(DEFAULT_VIEW) as (keyof SheetView)[]).some((k) => shown[k] !== DEFAULT_VIEW[k]);
+  const pressView = () => editBar.press("view", changedView());
+  if (changedView()) void client.request("sharedcopper.viewer.v1.Configure", { surface: "sch", ...shown });
   const viewMenu = new PopupMenu(document.body);
   /** One edit: the library symbol of a symbol in the variant that is shown. */
   const variantSymbol = async (kiid: string, libId: string) => {
@@ -442,6 +445,7 @@ export async function openProject(opts: {
     },
   };
   inspector = new SchematicInspector(client, session, $("sch-props"), document.body, opts.status, selectionRuns);
+  const exportDeps = { api: `/api/projects/${encodeURIComponent(project.id)}`, schematic: session, currentPage: () => pane.current?.page, onMessage: opts.status };
   /** The sheet shown as a file, with this page's own edits in it. */
   const downloadSheet = async () => {
     const file = pane.current?.file;
@@ -450,7 +454,22 @@ export async function openProject(opts: {
     const url = `/api/projects/${encodeURIComponent(project.id)}/download?path=${encodeURIComponent(file)}&save=1`;
     await downloadFile(url, { what: "sheet", fallback: file.split("/").at(-1)!, status: opts.status, anchor: document.getElementById("download")! });
   };
-  const contextMenu = new SheetContextMenu($("sch-canvas"), { core: client, tools, readOnly: () => session.locked, selection: selectionRuns, view, downloadSheet: () => void downloadSheet(), restoreToVersion: (kiids) => void history.pickVersion({ kiids }), showHistory: (kiids) => void history.showItems(kiids) });
+  /** The sheet shown as KiCad plots it, on the clipboard. */
+  const copyImage = async () => {
+    opts.status("Copying the sheet as an image…");
+    const png = sheetPng(exportDeps);
+    try {
+      await copyPng(png);
+      opts.status("Copied the sheet as an image");
+    } catch (e) {
+      const why = await png.then(() => null, (failed) => (failed as Error).message);
+      if (why !== null) return opts.status(`Couldn't copy the sheet as an image: ${why}`);
+      // (It was made, but the page wasn't in front when it was ready, or may not use the clipboard)
+      console.warn("Copy as Image:", e);
+      opts.status("The browser blocked copying the image. Try again, and keep this tab in front until it is copied.");
+    }
+  };
+  const contextMenu = new SheetContextMenu($("sch-canvas"), { core: client, tools, readOnly: () => session.locked, selection: selectionRuns, view, downloadSheet: () => void downloadSheet(), copyImage: () => void copyImage(), restoreToVersion: (kiids) => void history.pickVersion({ kiids }), showHistory: (kiids) => void history.showItems(kiids) });
   // eeschema's pin swap preference as this browser left it
   try {
     if (localStorage.getItem(PIN_SWAPS_KEY) === "1") await client.request("sharedcopper.schselect.v1.Configure", { allowPinSwaps: true });
@@ -679,7 +698,6 @@ export async function openProject(opts: {
   const findPanel = new SchematicFindPanel(findDeps, panelHost("sch-find"));
   const netNav = new NetNavigatorPanel(findDeps, panelHost("sch-netnav"));
   // eeschema's Plot and Export Netlist: kicad-cli's jobs on the server
-  const exportDeps = { api: `/api/projects/${encodeURIComponent(project.id)}`, schematic: session, currentPage: () => pane.current?.page, onMessage: opts.status };
   const plotPanel = new SchematicPlotPanel(exportDeps, panelHost("sch-plot"));
   const netlistPanel = new SchematicNetlistPanel(exportDeps, panelHost("sch-netlist"));
   const importDialog = new ImportGraphicsDialog({
@@ -714,7 +732,7 @@ export async function openProject(opts: {
         at: { x: r.left, y: r.bottom + 4 },
         label: "View",
         returnFocus: button,
-        items: VIEW_CHOICES.map(([id, label]) => ({ id, label, checked: shown[id] })),
+        items: viewItems(shown),
         onChoose: (id) => view.toggle(id as keyof SheetView),
       });
     },

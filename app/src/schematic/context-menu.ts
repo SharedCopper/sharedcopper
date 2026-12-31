@@ -59,12 +59,41 @@ const TABLE: [SchCommandName, string, one?: string][][] = [
 export interface SheetView {
   hiddenPins: boolean;
   hiddenFields: boolean;
+  directiveLabels: boolean;
+  pinAltIcons: boolean;
+  simExclusions: boolean;
+  ercErrors: boolean;
+  ercWarnings: boolean;
+  ercExclusions: boolean;
 }
 
-export const VIEW_CHOICES: [keyof SheetView, string][] = [
+/** As KiCad shows a sheet at first (eeschema_settings.cpp's appearance). */
+export const DEFAULT_VIEW: Readonly<SheetView> = {
+  hiddenPins: false,
+  hiddenFields: false,
+  directiveLabels: true,
+  pinAltIcons: true,
+  simExclusions: true,
+  ercErrors: true,
+  ercWarnings: true,
+  ercExclusions: false,
+};
+
+const VIEW_CHOICES: ([keyof SheetView, string] | "separator")[] = [
   ["hiddenPins", "Show Hidden Pins"],
   ["hiddenFields", "Show Hidden Fields"],
+  ["directiveLabels", "Show Directive Labels"],
+  ["pinAltIcons", "Show Alternate Pin Icons"],
+  ["simExclusions", "Mark Symbols Excluded from Simulation"],
+  "separator",
+  ["ercErrors", "Show ERC Errors"],
+  ["ercWarnings", "Show ERC Warnings"],
+  ["ercExclusions", "Show ERC Exclusions"],
 ];
+
+/** The choices as a menu, each with its id from @a id. */
+export const viewItems = (shown: SheetView, id: (what: keyof SheetView) => string = (what) => what): MenuItem[] =>
+  VIEW_CHOICES.map((c) => (c === "separator" ? c : { id: id(c[0]), label: c[1], checked: shown[c[0]] }));
 
 export interface SheetMenuDeps {
   core: CoreClient;
@@ -74,6 +103,8 @@ export interface SheetMenuDeps {
   view: { shown: SheetView; toggle(what: keyof SheetView): void };
   /** Download the sheet shown as a file (eeschema's Save Current Sheet Copy As). */
   downloadSheet(): void;
+  /** Put a picture of the sheet shown on the clipboard (eeschema's Drawing to Clipboard). */
+  copyImage(): void;
   /** Pick a version in the History panel, and restore these items to it. */
   restoreToVersion(kiids: string[]): void;
   /** List the versions that changed these items in the History panel. */
@@ -197,7 +228,11 @@ export class SheetContextMenu {
     if (!some) {
       line();
       const { shown, toggle } = this.d.view;
-      submenu("view", "View", "eye", VIEW_CHOICES.map(([id, label]) => ({ ...entry(`view:${id}`, label, () => toggle(id)), checked: shown[id] })));
+      submenu("view", "View", "eye", viewItems(shown, (what) => {
+        runs.set(`view:${what}`, () => toggle(what));
+        return `view:${what}`;
+      }));
+      add("copyImage", "Copy as Image", "", () => this.d.copyImage(), "image");
       add("downloadSheet", "Download This Sheet", "", () => this.d.downloadSheet(), "download");
     }
     if (items.at(-1) === "separator") items.pop();
