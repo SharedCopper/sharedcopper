@@ -88,10 +88,10 @@ try {
     const focus = await ev(alice, () => document.activeElement.textContent);
     step("S1 what differs from a file, in groups", {
       said: said === "3 symbols differ between this library and Parts-old.kicad_sym. 2 symbols are the same.",
-      groups: is(list, [["Different (1)", "Amp"], ["Only in this library (1)", "Gone"], ["Only in the file (1)", "New"]]),
+      groups: is(list, [["Changed (1)", "Amp"], ["Only in this library (1)", "Gone"], ["Only in the file (1)", "New"]]),
       keys: is([first, second, last, focus], ["Amp", "Gone", "New", "New"]),
       "a pin's change": what.some((r) => /electrical/i.test(r) && r.endsWith("|Passive|Input")),
-      "a pin only here": what.some((r) => /^Pin 3\|Yes\|–$/.test(r)),
+      "a pin only here": what.some((r) => /^Pin 3\|Present\|–$/.test(r)),
       "a field's": what.some((r) => r.endsWith("|Amp|AMP2")),
     }, { said, list, what, keys: [first, second, last, focus] });
     await close(alice);
@@ -192,7 +192,7 @@ try {
       await picture(p, "f1");
       const texts1 = await ev(p, async (name) => { const r = await window.sharedcopperLibrary.client.request("sharedcopper.libcompare.v1.Part", { name, unit: 1, bodyStyle: 1 }); return [r.here, r.file].map((s) => JSON.stringify(s).length); }, part(changed));
       step("F1 a footprint library against a folder", {
-        groups: is(list, [["Different (1)", part(changed)], ["Only in this library (1)", part(gone)], ["Only in the file (1)", "Added"]]), drawn: is(drawn, both),
+        groups: is(list, [["Changed (1)", part(changed)], ["Only in this library (1)", part(gone)], ["Only in the folder (1)", "Added"]]), drawn: is(drawn, ["In this library: true", "In the folder: true"]),
         "its pad": what.some((r) => /^Pad 1/.test(r)) && what.some((r) => /3\.3/.test(r)), "texts drawn alike": Math.abs(texts1[0] - texts1[1]) < 40, said: (await summary(p)).includes(`and ${FOOTPRINTS}.`),
       }, { list, drawn, what, texts1, said: await summary(p) });
       await close(p);
@@ -218,7 +218,7 @@ try {
       const wide = await ev(phone, () => document.querySelector("#library-compare").scrollWidth - document.querySelector("#library-compare").clientWidth);
       await picture(phone, "f3");
       await close(phone);
-      step("F3 on a phone the dialog fits; one footprint's file is compared with that footprint", { list: is(list, [["Different (1)", part(changed)]]), fits: box.x >= 0 && box.x + box.width <= 390 && box.y >= 0 && box.y + box.height <= 844, "nothing beside it": wide <= 0 }, { list, box, wide });
+      step("F3 on a phone the dialog fits; one footprint's file is compared with that footprint", { list: is(list, [["Changed (1)", part(changed)]]), fits: box.x >= 0 && box.x + box.width <= 390 && box.y >= 0 && box.y + box.height <= 844, "nothing beside it": wide <= 0 }, { list, box, wide });
       await phone.page.context().close();
     }
   }

@@ -30,9 +30,16 @@ export class Picture {
   readonly el: HTMLElement;
   private readonly canvas = h("canvas", { width: "560", height: "420" });
   private readonly image = h("img", { alt: "" });
+  private readonly none = h("p", { className: "compare-none", hidden: true });
+  private readonly caption: HTMLElement;
 
-  constructor(private readonly title: string) {
-    this.el = h("figure", { className: "compare-picture" }, h("div", { className: "compare-drawing" }, this.canvas, this.image), h("figcaption", { text: title }));
+  constructor(private title: string) {
+    this.caption = h("figcaption", { text: title });
+    this.el = h("figure", { className: "compare-picture" }, h("div", { className: "compare-drawing" }, this.canvas, this.image, this.none), this.caption);
+  }
+
+  rename(title: string) {
+    this.caption.textContent = this.title = title;
   }
 
   /** @a box: what both pictures show. */
@@ -40,6 +47,8 @@ export class Picture {
     const drawn = typeof part === "object";
     this.canvas.hidden = !drawn;
     this.image.hidden = !part || drawn;
+    this.none.hidden = !!part;
+    this.none.textContent = `Not ${this.title.toLowerCase()}`;
     const label = `${name}, ${this.title.toLowerCase()}`;
     if (drawn) {
       drawPreview(this.canvas, { ...part, bbox: box ?? part.bbox });

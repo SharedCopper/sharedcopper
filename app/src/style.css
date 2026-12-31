@@ -7354,6 +7354,15 @@ body:has(.popup-menu:not([hidden])) .touch-bar {
   display: none;
 }
 
+.compare-none:not([hidden]) {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  margin: 0;
+  background: var(--panel-elev);
+  color: var(--muted);
+}
+
 .compare-differences {
   max-height: min(24vh, 200px);
   overflow: auto;

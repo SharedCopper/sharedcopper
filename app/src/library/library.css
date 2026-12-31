@@ -294,6 +294,7 @@
   grid-template-columns: 220px minmax(0, 1fr);
   gap: 16px;
   height: min(600px, 92vh - 190px);
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .lib-compare-parts,
@@ -305,6 +306,10 @@
 .lib-compare-parts {
   padding-right: 8px;
   border-right: 1px solid var(--border-subtle);
+}
+
+.lib-compare-parts > [role="group"] + [role="group"] {
+  margin-top: 8px;
 }
 
 .lib-compare-group {
@@ -345,6 +350,20 @@
 
 .lib-compare-detail > * {
   flex: none;
+}
+
+.lib-compare .compare-drawing {
+  height: min(32vh, 270px);
+}
+
+.lib-compare-hint {
+  align-self: center;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.segmented[hidden] + .lib-compare-hint {
+  display: none;
 }
 
 .lib-compare-name {
@@ -392,6 +411,21 @@
   font-weight: 600;
 }
 
+.lib-compare-changes .lib-compare-item > [colspan] {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.lib-compare-changes .lib-compare-inner > :first-child {
+  padding-left: 14px;
+}
+
+@media (hover: none) {
+  .lib-compare-hint {
+    display: none;
+  }
+}
+
 @media (max-width: 720px) {
   .lib-compare-columns:not([hidden]) {
     display: flex;
@@ -413,6 +447,14 @@
 
   .lib-compare-detail {
     overflow: visible;
+  }
+
+  .lib-compare .compare-pictures:not(.one) {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .lib-compare .compare-pictures:not(.one) .compare-drawing {
+    height: 150px;
   }
 }
 

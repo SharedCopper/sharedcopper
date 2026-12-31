@@ -32,10 +32,10 @@ export interface CompareFileDeps {
   status(text: string): void;
 }
 
-const GROUPS: [LibraryPartStatus, string][] = [
-  ["changed", "Different"],
-  ["here", "Only in this library"],
-  ["file", "Only in the file"],
+const GROUPS: [LibraryPartStatus, (what: string) => string][] = [
+  ["changed", () => "Changed"],
+  ["here", () => "Only in this library"],
+  ["file", (what) => `Only in the ${what}`],
 ];
 
 const plural = (n: number, noun: string) => `${n.toLocaleString("en-US")} ${noun}${n === 1 ? "" : "s"}`;
@@ -61,7 +61,7 @@ const isPart = (path: string, noun: string) => path.toLowerCase().endsWith(endin
 export function libraryAmong(files: Map<string, Uint8Array>, noun: string, name: string): LibraryFiles {
   const symbols = noun === "symbol";
   const found = [...files].filter(([path]) => isPart(path, noun));
-  if (!found.length) throw new Error(symbols ? "No .kicad_sym file was found. Choose the library's .kicad_sym file." : "No .kicad_mod files were found. Choose the library's .pretty folder.");
+  if (!found.length) throw new Error(symbols ? "No .kicad_sym file was found. Choose the library's .kicad_sym file." : "No .kicad_mod files were found. Choose a .pretty folder, .kicad_mod files, or a .zip with them.");
   // (A symbol library is one file, or a .kicad_symdir with one for each symbol; a footprint library is always a folder)
   const libraries = new Map<string, [string, Uint8Array][]>();
   for (const file of found) {
@@ -97,6 +97,8 @@ export class LibraryCompareFile {
   private bodyStyle = 1;
   private asked = 0;
   private fileName = "";
+  /** What was chosen: "file" or "folder". */
+  private what = "file";
   /** Footprint files on their own were chosen, not a library. */
   private some = false;
   private seq = 0;
@@ -111,7 +113,8 @@ export class LibraryCompareFile {
     this.shell.cancel.hidden = true;
     this.view = new Segmented<View>("Show", [["both", "Side by side"], ["here", "This library"], ["file", "File"]], "both", () => this.show());
     this.view.el.classList.add("wrap");
-    this.detail = h("div", { className: "lib-compare-detail" }, this.name, h("div", { className: "lib-compare-bar" }, this.view.el, this.choices), this.pictures, this.changes);
+    const hint = h("span", { className: "lib-compare-hint" }, "Press ", h("kbd", { text: "/" }), " to switch");
+    this.detail = h("div", { className: "lib-compare-detail" }, this.name, h("div", { className: "lib-compare-bar" }, this.view.el, hint, this.choices), this.pictures, this.changes);
     this.columns = h("div", { className: "lib-compare-columns" }, this.list, this.detail);
     this.shell.body.append(this.summary, this.columns);
     this.shell.dialog.addEventListener("keydown", (e) => {
@@ -147,6 +150,11 @@ export class LibraryCompareFile {
     });
   }
 
+  /** The other side, in a heading. */
+  private get other() {
+    return this.what === "folder" ? "Folder" : "File";
+  }
+
   /** Ask for the file. A footprint library is a folder, which a browser asks for apart from files. */
   private choose() {
     if (this.d.noun === "symbol") return this.input.click();
@@ -156,7 +164,7 @@ export class LibraryCompareFile {
       label: "Compare with",
       items: [
         { id: "folder", label: "Choose Folder (.pretty)…" },
-        { id: "files", label: "Choose Files or a .zip…" },
+        { id: "files", label: "Choose Files (.kicad_mod, .zip)…" },
       ],
       returnFocus: this.d.button,
       onChoose: (id) => (id === "folder" ? this.folder : this.input).click(),
@@ -179,6 +187,9 @@ export class LibraryCompareFile {
       const r = await client.request("sharedcopper.libcompare.v1.Open", library);
       this.some = noun !== "symbol" && files.every((f) => !f.webkitRelativePath && !/\.zip$/i.test(f.name));
       this.fileName = files.length === 1 ? files[0].name : files[0].webkitRelativePath.split("/")[0] || plural(files.length, "file");
+      this.what = files[0].webkitRelativePath ? "folder" : "file";
+      this.file.rename(`In the ${this.what}`);
+      this.view.el.querySelector('[data-value="file"]')!.textContent = this.other;
       this.picked = "";
       this.view.set("both");
       this.fill(r);
@@ -196,7 +207,7 @@ export class LibraryCompareFile {
       const r = await this.d.client.request("sharedcopper.libcompare.v1.Again", {});
       if (this.shell.dialog.open) this.fill(r);
     } catch (e) {
-      this.shell.error.textContent = `Couldn't compare again: ${(e as Error).message}`;
+      this.shell.error.textContent = `Couldn't update the comparison: ${(e as Error).message}`;
     }
   }
 
@@ -207,7 +218,9 @@ export class LibraryCompareFile {
     const n = r.parts.length;
     this.summary.textContent = n
       ? `${n === 1 ? `1 ${noun} differs` : `${plural(n, noun)} differ`} between this library and ${this.fileName}. ${r.same ? `${plural(r.same, noun)} ${r.same === 1 ? "is" : "are"} the same.` : ""}`
-      : `No differences: ${r.same === 1 ? `the ${noun} is` : `all ${plural(r.same, noun)} are`} the same in this library and ${this.fileName}.`;
+      : !r.same
+        ? `Both are empty: this library and ${this.fileName}.`
+        : `No differences: ${r.same === 1 ? `the ${noun} is` : `all ${plural(r.same, noun)} are`} the same in this library and ${this.fileName}.`;
     this.columns.hidden = !n;
     this.list.replaceChildren(
       ...GROUPS.flatMap(([status, title]) => {
@@ -218,7 +231,7 @@ export class LibraryCompareFile {
           h(
             "div",
             { role: "group", "aria-labelledby": id },
-            h("div", { className: "lib-compare-group", id, text: `${title} (${parts.length.toLocaleString("en-US")})` }),
+            h("div", { className: "lib-compare-group", id, text: `${title(this.what)} (${parts.length.toLocaleString("en-US")})` }),
             ...parts.map((p) => h("div", { role: "option", className: "lib-compare-part", "data-name": p.name, tabindex: "-1", onclick: () => this.pick(p.name, true) }, p.name)),
           ),
         ];
@@ -266,23 +279,23 @@ export class LibraryCompareFile {
   private renderChanges(part: LibraryComparison["parts"][number]) {
     this.changes.replaceChildren();
     if (part.status !== "changed") return;
-    const row = ({ name, here, file }: LibraryChange) => h("tr", {}, h("th", { scope: "row", text: name }), h("td", { text: here || "–" }), h("td", { text: file || "–" }));
+    const row = ({ name, here, file }: LibraryChange, inside = false) => h("tr", { className: inside ? "lib-compare-inner" : "" }, h("th", { scope: "row", text: name }), h("td", { text: here || "–" }), h("td", { text: file || "–" }));
     const items = part.items.map((i) => {
       const title = [i.type, i.key].filter(Boolean).join(" ");
-      if (i.status !== "changed") return h("tbody", {}, h("tr", { className: "lib-compare-item" }, h("th", { scope: "row", text: title }), h("td", { text: i.status === "here" ? "Yes" : "–" }), h("td", { text: i.status === "file" ? "Yes" : "–" })));
-      const rows = i.changes.length ? i.changes.map(row) : [h("tr", {}, h("td", { colspan: "3", text: "Its shape, or another detail" }))];
+      if (i.status !== "changed") return h("tbody", {}, h("tr", { className: "lib-compare-item" }, h("th", { scope: "row", text: title }), h("td", { text: i.status === "here" ? "Present" : "–" }), h("td", { text: i.status === "file" ? "Present" : "–" })));
+      const rows = i.changes.length ? i.changes.map((c) => row(c, true)) : [h("tr", { className: "lib-compare-inner" }, h("td", { colspan: "3", text: "Shape or other details" }))];
       return h("tbody", {}, h("tr", { className: "lib-compare-item" }, h("th", { scope: "rowgroup", colspan: "3", text: title })), ...rows);
     });
     if (!part.changes.length && !items.length) {
-      this.changes.append(h("p", { className: "dlg-note", text: `Only details that aren't listed here differ.` }));
+      this.changes.append(h("p", { className: "dlg-note", text: "Only unlisted details differ." }));
       return;
     }
     this.changes.append(
       h(
         "table",
         {},
-        h("thead", {}, h("tr", {}, h("td", {}), h("th", { scope: "col", text: "This library" }), h("th", { scope: "col", text: "File" }))),
-        ...(part.changes.length ? [h("tbody", {}, ...part.changes.map(row))] : []),
+        h("thead", {}, h("tr", {}, h("td", {}), h("th", { scope: "col", text: "This library" }), h("th", { scope: "col", text: this.other }))),
+        ...(part.changes.length ? [h("tbody", {}, ...part.changes.map((c) => row(c)))] : []),
         ...items,
       ),
     );
