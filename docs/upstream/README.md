@@ -18,9 +18,6 @@ Bugs a desktop user can hit, fixable on their own with no web code.
 - **0024** KiCad 10 writer swaps a footprint rectangle's corners in footprints rotated by 90/180/270°.
 - **0032** GAL_MODERN draws pads at non-90° angles mirrored (shader turns the wrong way).
 - **0033** `VIEW::Clear()` leaves items' cached group numbers, so a later view frees the wrong groups.
-- Not yet a patch: `VIEW::Add` stamps the view into items that have no view layers but never stores
-  them, so `VIEW::Clear()` doesn't detach them (prototype.md M1 findings; fix: stamp only after the
-  empty-layers check).
 - **0095** An auto constraint from the drawing tools can bind a graphic of a footprint (a board line ending on a
   silkscreen outline); the board parser drops a member in another footprint's scope, so a re-save loses it.
 - **0062** Update PCB from Schematic clears a kept footprint's symbol link outside the commit: undo
@@ -110,6 +107,11 @@ Bugs a desktop user can hit, fixable on their own with no web code.
 - **0215** The text of a dimension in a footprint moves by the footprint's position each time the board is saved and
   opened: the file has it in board coordinates, and the parser takes it as a position in the footprint. (Seen in the
   RoyalBlue54L-NFC-Antenna demo.)
+- **0220** The symbol library's fields table lets you set **Exclude From BOM** and the other attributes on a derived symbol.
+  Library files store them only for its root, so what was set is gone once the library is read again. The patch shows the
+  root's there, read-only, as the table already does for the two power attributes.
+- Not yet a patch: a field added in the symbol library's fields table shows on every symbol's drawing, at its origin. In
+  Symbol Properties a new field starts hidden.
 - **0219** A field added to a turned footprint (by the fields table, a property or a netlist update) has another angle over
   the IPC API than in the file: it lies along the footprint, but its attributes, which `Serialize()` sends, say 0.
 - **0216** Spread Tracks: finishing where a track finds no way deletes that track. The patch leaves everything as it was.

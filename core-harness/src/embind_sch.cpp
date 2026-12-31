@@ -152,6 +152,7 @@
 #include "sch_viewer.h"
 #include "sym_library.h"
 #include "fp_library.h"
+#include "lib_fields_table.h"
 #include "fp_pads.h"
 #include "fp_properties.h"
 #include "sym_pin_table.h"
@@ -553,6 +554,15 @@ EMSCRIPTEN_BINDINGS( kicad_web_sch )
     emscripten::function( "symViewerShow", &SHAREDCOPPER::SymViewerShow );
     emscripten::function( "symViewerShown", &SHAREDCOPPER::SymViewerShown );
     emscripten::function( "symViewerSetDisplay", &SHAREDCOPPER::SymViewerSetDisplay );
+    // The fields tables of libraries (lib_fields_table.h)
+    emscripten::function( "libFieldsTableOpen", &SHAREDCOPPER::LibFieldsTableOpen );
+    emscripten::function( "libFieldsTableView", &SHAREDCOPPER::LibFieldsTableView );
+    emscripten::function( "libFieldsTableDo", &SHAREDCOPPER::LibFieldsTableDo );
+    emscripten::function( "libFieldsTableApply", &SHAREDCOPPER::LibFieldsTableApply );
+    emscripten::function( "libFieldsTableExport", &SHAREDCOPPER::LibFieldsTableExport );
+    emscripten::function( "libFieldsTableClose", &SHAREDCOPPER::LibFieldsTableClose );
+    emscripten::function( "libFieldsPresets", &SHAREDCOPPER::LibFieldsPresets );
+    emscripten::function( "libFieldsPresetSave", &SHAREDCOPPER::LibFieldsPresetSave );
     // Symbol Fields Table and BOM (sch_fields_table.h)
     emscripten::function( "schFieldsTableOpen", &SHAREDCOPPER::SchFieldsTableOpen );
     emscripten::function( "schFieldsTableView", &SHAREDCOPPER::SchFieldsTableView );

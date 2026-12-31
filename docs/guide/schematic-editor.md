@@ -282,8 +282,9 @@ Click **Symbol Fields Table** in the schematic toolbar to open the spreadsheet e
 1. Pick a saved view under **View presets**, or configure **Filter** (scoped to **References**, **Visible**, or
    **All**), **Scope** (**Entire Project**, **Current Sheet Only**, or **Current Sheet and Down**), **Group symbols**,
    **Exclude DNP**, and visible **Fields** (click **Add Field…** to add new fields).
-2. Sort by clicking any column header. Double-click (or double-tap) a cell to edit it; editing a grouped row updates
-   every symbol in that group. Click a **DNP** or **Exclude from BOM** cell to toggle it.
+2. Sort by clicking any column header. Click a cell and type to replace its text, or double-click it (or tap it twice) to
+   edit the text. `Delete` empties it. Editing a grouped row updates every symbol in that group. Click a **DNP** or
+   **Exclude from BOM** cell to toggle it.
 3. Click **Apply** to commit all pending edits to the schematic as a single undoable edit for everyone, or click
    **Discard Changes** to drop them.
 4. Click **Save Preset…** (or **Delete Preset**) to save your current view preset in the project for all

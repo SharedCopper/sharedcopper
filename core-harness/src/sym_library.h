@@ -25,7 +25,9 @@
 #ifndef SHAREDCOPPER_SYM_LIBRARY_H
 #define SHAREDCOPPER_SYM_LIBRARY_H
 
+#include <functional>
 #include <memory>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -90,6 +92,12 @@ std::string SymLibSymbols( int aLib );
 std::string SymLibEdit( int aLib, const std::string& aJson );
 
 LIB_SYMBOL* SymLibSymbol( int aLib, const KIID& aKiid );
+
+/// Every symbol, by name.
+std::vector<LIB_SYMBOL*> SymLibAll( int aLib );
+
+/// Run @a aEdit, which changes @a aSymbols in place: its ops.
+nlohmann::json SymLibCapture( int aLib, const std::set<KIID>& aSymbols, const std::function<void()>& aEdit );
 
 /// What is wrong with @a aName (escaped, CTX_LIBID) for the symbol @a aSelf, or for a new one (niluuid): "" if nothing
 std::string SymLibNameError( int aLib, const wxString& aName, const KIID& aSelf );

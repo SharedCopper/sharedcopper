@@ -1,21 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // KiCad's Symbol Fields Table and Footprint Fields Table as a panel beside the drawing, on KiCad's own models in the core
-// (core-harness/src/fields_table.h). What is a schematic's or a board's alone is in a FieldsSource (schematic/fields-source.ts,
-// collab/fields-source.ts). The Edit tab is the table (KiCad's view presets, the fields with Show and Group By, the filter,
+// (core-harness/src/fields_table.h). What is a schematic's, a board's or a library's alone is in a FieldsSource
+// (schematic/fields-source.ts, collab/fields-source.ts, library/fields-source.ts). The Edit tab is the table (KiCad's view presets, the fields with Show and Group By, the filter,
 // the scope, grouping, sorting, cell edits, group rows that expand), and its edits stay in the table until Apply, which is one
 // edit of the document (one undo step for everyone). The table follows collaborators' edits while it is open, as KiCad's
 // dialogs follow the document. The Export tab is the dialog's: KiCad's format presets, the delimiters, the preview, and the BOM
 // as a download (the server's export endpoint runs kicad-cli's BOM export for scripts).
 //
-// The document's own presets are part of the project file, so saving or deleting one is an edit everyone gets; the view this
-// page shows (the last preset applied, its changes) is this browser's.
+// A design's own presets are part of the project file, so saving or deleting one is an edit everyone gets; a library table's
+// are the user's. The view this page shows (the last preset applied, its changes) is this browser's.
 
 import { addToJobsetButton } from "../jobsets/add";
 import type { ExportRequest } from "../jobsets/dialog";
 import { Segmented, Switch } from "../collab/controls";
 import { plural } from "../collab/history-report";
-import type { CollabSession } from "../collab/session";
 import { iconSvg } from "../icons";
 import type { BomFormat, BomPreset, BomPresets, EditResult, FieldsAction, FieldsColumn, FieldsRow, FieldsScope, FieldsTable } from "../protocol";
 import { helpLink, type HelpTopic } from "../help";
@@ -84,13 +83,18 @@ export interface FieldsSource {
   help: HelpTopic;
   /** What a row is of. */
   item: "symbol" | "footprint";
-  /** What keeps the presets, for a person to read. */
-  keeper: "project" | "board";
+  /** A library's parts, which go by name and have no DNP, rather than a design's. */
+  library?: boolean;
+  /** Who gets a preset that is saved, for a person to read: "to the project, for everyone". */
+  presetsFor: string;
   /** Which design this browser's last view is kept for. */
   design: string;
+  /** The part of the library that the canvas shows (its row's key): its row is marked. */
+  current?(): string | null;
   /** The design's name (KiCad's ${PROJECTNAME}). */
   name(): string;
-  session: CollabSession;
+  /** The document can be edited here. */
+  editable(): boolean;
   scopes(): [FieldsScope, string][];
   /** The design variant whose values these are ("" the default). */
   variant(): string;
@@ -99,13 +103,14 @@ export interface FieldsSource {
   open(request: { preset: BomPreset | null; scope: FieldsScope; path?: string; items?: string[] }): Promise<FieldsTable>;
   view(): Promise<FieldsTable>;
   do(actions: FieldsAction[]): Promise<FieldsTable>;
+  /** The table's edits as one edit of the document. */
   apply(): Promise<EditResult & { changed?: boolean }>;
   export(format: BomFormat): Promise<{ ok: boolean; error?: string; text: string }>;
   close(): Promise<unknown>;
   presets(): Promise<BomPresets>;
-  savePreset(change: PresetChange): Promise<EditResult>;
-  /** The document a job of this BOM is of. */
-  job: ExportRequest["of"];
+  savePreset(change: PresetChange): Promise<{ ok: boolean; error?: string }>;
+  /** The document a job of this BOM is of, where there are jobs. */
+  job?: ExportRequest["of"];
   /** The XML for BOM scripts, where there is one. */
   xml?: string;
   /** Show in the drawing what a row is of. */
@@ -173,6 +178,7 @@ export class FieldsPanel {
   private readonly grid: HTMLTableElement;
   private readonly count: HTMLSpanElement;
   private readonly variantNote: HTMLElement;
+  private readonly addField: HTMLButtonElement;
   readonly applyButton: HTMLButtonElement;
   readonly discardButton: HTMLButtonElement;
   private readonly delimiters: Record<"field_delimiter" | "string_delimiter" | "ref_delimiter" | "ref_range_delimiter", HTMLInputElement>;
@@ -210,7 +216,7 @@ export class FieldsPanel {
     this.status.setAttribute("role", "status");
     this.confirm = el("div", "dlg-note ft-confirm");
     this.confirm.hidden = true;
-    this.tabs = new Segmented(`${source.title} pages`, [["edit", "Edit"], ["export", "Export"]], "edit", (t) => this.showTab(t));
+    this.tabs = new Segmented(`${source.title} pages`, [["edit", source.editable() ? "Edit" : "Table"], ["export", "Export"]], "edit", (t) => this.showTab(t));
 
     // ---- Edit: view presets, filter, scope, grouping, fields, the table
     this.viewChips = new PresetChips<BomPreset>("View presets", (p) => void this.applyPreset(p));
@@ -233,7 +239,7 @@ export class FieldsPanel {
     });
     this.filterScope = new Segmented(
       "Filter in",
-      [["reference", "References"], ["visible", "Visible"], ["all", "All"]],
+      [["reference", source.library ? "Names" : "References"], ["visible", "Visible"], ["all", "All"]],
       "reference",
       (s) => void this.act([{ filterScope: s }]),
     );
@@ -251,7 +257,7 @@ export class FieldsPanel {
     this.fieldsList = el("div", "ft-fields");
     this.fieldsList.setAttribute("role", "list");
     this.fieldsList.setAttribute("aria-label", "Fields");
-    const addField = button("Add Field…", () => this.askField());
+    this.addField = button("Add Field…", () => this.askField());
 
     this.grid = el("table", "ft-grid");
     this.grid.setAttribute("role", "grid");
@@ -287,8 +293,8 @@ export class FieldsPanel {
       [
         group("View presets", this.viewChips.el, viewActions),
         group("Filter", this.filter, this.filterScope.el),
-        group("Scope", this.scope.el, this.groupSymbols.el, this.excludeDnp.el),
-        group("Fields", this.fieldsList, addField),
+        group(source.scopes().length > 1 ? "Scope" : "Grouping", ...(source.scopes().length > 1 ? [this.scope.el] : []), this.groupSymbols.el, ...(source.library ? [] : [this.excludeDnp.el])),
+        group("Fields", this.fieldsList, this.addField),
       ],
       [this.variantNote, scroller, save],
     );
@@ -309,7 +315,7 @@ export class FieldsPanel {
     };
     const fd = delim("Field delimiter:");
     const sd = delim("String delimiter:");
-    const rd = delim("Reference delimiter:");
+    const rd = delim(source.library ? "Name delimiter:" : "Reference delimiter:");
     const rr = delim("Range delimiter:");
     this.delimiters = { field_delimiter: fd.i, string_delimiter: sd.i, ref_delimiter: rd.i, ref_range_delimiter: rr.i };
     const delims = el("div", "ft-delims");
@@ -321,10 +327,10 @@ export class FieldsPanel {
     this.previewEl.tabIndex = 0;
     this.previewEl.setAttribute("aria-label", "Preview");
     const refresh = button("Refresh Preview", () => void this.refreshPreview());
-    const download = button("Download BOM", () => void this.download(), "primary-btn");
-    const { xml } = source;
+    const download = button(source.library ? "Download Table" : "Download BOM", () => void this.download(), "primary-btn");
+    const { xml, job } = source;
     const exportActions = el("div", "dlg-actions ft-actions");
-    exportActions.append(refresh, ...(xml ? [button("Download XML for BOM Scripts", () => void this.downloadXml(xml))] : []), addToJobsetButton(() => this.asJob(), this.status), download);
+    exportActions.append(refresh, ...(xml ? [button("Download XML for BOM Scripts", () => void this.downloadXml(xml))] : []), ...(job ? [addToJobsetButton(() => this.asJob(job), this.status)] : []), download);
     this.exportTab = el("div", "ft-tab");
     this.exportTab.hidden = true;
     parts(
@@ -419,9 +425,15 @@ export class FieldsPanel {
     return this.act([{ scope: { scope, ...this.source.scope(scope) } }]);
   }
 
-  /** The selection in the drawing changed: a table of the selection follows. */
+  /** The selection in the drawing changed, or the symbol of a library that is shown: a table of it follows. */
   async followSelection() {
-    if (this.table && this.shown && this.scope.get() === "selection") await this.rescope();
+    this.markCurrent();
+    const scope = this.scope.get();
+    if (!this.table || !this.shown || (scope !== "selection" && scope !== "related")) return;
+    // (another symbol of the family that is listed already)
+    const [item] = scope === "related" ? (this.source.scope(scope).items ?? []) : [];
+    if (item && this.table.rows.some((r) => r.keys.some((k) => k.endsWith(item)))) return;
+    await this.rescope();
   }
 
   private async applyPreset(p: BomPreset) {
@@ -466,6 +478,7 @@ export class FieldsPanel {
 
   private syncButtons() {
     const edited = !!this.table?.edited;
+    this.addField.hidden = this.applyButton.hidden = this.discardButton.hidden = !this.source.editable();
     this.applyButton.disabled = !edited;
     this.discardButton.disabled = !edited;
     if (this.table) {
@@ -496,7 +509,7 @@ export class FieldsPanel {
       const groupBy = new Switch("Group by", c.group, (on) => void this.act([{ groupBy: [c.name, on] }]));
       groupBy.el.setAttribute("aria-label", `Group by ${c.name}`);
       row.append(name, label, show.el, groupBy.el);
-      if (!c.mandatory && c.kind === "field") {
+      if (!c.mandatory && c.kind === "field" && this.source.editable()) {
         row.append(
           button("Rename…", () => this.askField(c.name)),
           button("Remove", () =>
@@ -517,6 +530,7 @@ export class FieldsPanel {
   private renderGrid(t: FieldsTable) {
     const shown = t.columns.map((c, i) => ({ c, i })).filter(({ c }) => c.show);
     const sortField = t.settings.sort_field;
+    const names = t.columns.findIndex((c) => c.kind === (this.source.library ? "name" : "reference"));
     const headRow = el("tr", "");
     headRow.setAttribute("role", "row");
     for (const { c } of shown) {
@@ -534,9 +548,14 @@ export class FieldsPanel {
     const head = el("thead", "");
     head.append(headRow);
     const body = el("tbody", "");
-    for (const r of t.rows) body.append(this.renderRow(r, shown, t));
+    for (const r of t.rows) body.append(this.renderRow(r, shown, names));
     const hadFocus = this.grid.contains(document.activeElement);
     this.grid.replaceChildren(head, body);
+    // (Where all of it is to look at, nothing is dimmed for that)
+    this.grid.classList.toggle("ft-view", !this.source.editable());
+    this.markCurrent();
+    // A cell that is scrolled to comes out from under the first column, which stays in view
+    this.grid.style.setProperty("--ft-first", `${headRow.firstElementChild?.getBoundingClientRect().width ?? 0}px`);
     // Keep the focused cell where it was (rows move as anyone edits)
     if (hadFocus && this.focusCell) {
       const cell = this.grid.querySelector(`tr[data-keys="${CSS.escape(this.focusCell.keys)}"] td[data-col="${this.focusCell.col}"]`) as HTMLElement | null;
@@ -544,7 +563,13 @@ export class FieldsPanel {
     }
   }
 
-  private renderRow(r: FieldsRow, shown: { c: FieldsColumn; i: number }[], t: FieldsTable) {
+  private markCurrent() {
+    const key = this.source.current?.();
+    for (const tr of this.grid.querySelectorAll<HTMLElement>("tbody tr")) tr.classList.toggle("ft-current", !!key && tr.dataset.keys!.split("|").includes(key));
+  }
+
+  /** @a names: the column that says which part a row is. */
+  private renderRow(r: FieldsRow, shown: { c: FieldsColumn; i: number }[], names: number) {
     const tr = el("tr", `ft-row ft-${r.state}`);
     tr.setAttribute("role", "row");
     tr.dataset.keys = r.keys.join("|");
@@ -555,7 +580,7 @@ export class FieldsPanel {
       td.setAttribute("role", "gridcell");
       td.dataset.col = String(i);
       td.tabIndex = -1;
-      const readOnly = c.readOnly || (r.readOnly ?? []).includes(i);
+      const readOnly = c.readOnly || (r.readOnly ?? []).includes(i) || !this.source.editable();
       if (readOnly) td.setAttribute("aria-readonly", "true");
       if ((r.edited ?? []).includes(i)) td.classList.add("ft-edited");
       const value = r.cells[i] ?? "";
@@ -569,12 +594,14 @@ export class FieldsPanel {
         const box = el("span", "ft-check");
         box.setAttribute("role", "checkbox");
         box.setAttribute("aria-checked", value === "1" ? "true" : value === "0" ? "false" : "mixed");
-        box.setAttribute("aria-label", `${c.label} ${r.cells[t.columns.findIndex((x) => x.kind === "reference")] ?? ""}`);
+        box.setAttribute("aria-label", `${c.label} ${r.cells[names] ?? ""}`);
         td.append(box);
         if (!readOnly) td.addEventListener("click", () => void this.setCell(r, c, value === "1" ? "0" : "1"));
       } else {
         const shownText = r.resolved?.[String(i)] ?? value;
         td.append(document.createTextNode(shownText));
+        // (a derived symbol's, from its parent)
+        if (this.source.library && !c.readOnly && !value && shownText) td.classList.add("ft-inherited");
         if (!readOnly) td.addEventListener("dblclick", () => this.editCell(td, r, c, value));
       }
       td.addEventListener("focus", () => {
@@ -618,13 +645,28 @@ export class FieldsPanel {
       e.preventDefault();
       e.stopPropagation();
       next.focus();
+      return;
     }
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const empties = e.key === "Delete" || e.key === "Backspace";
+    if (!empties && e.key.length !== 1) return;
+    // A key here is the cell's: the drawing's tools don't get it. Typing replaces what the cell has.
+    e.stopPropagation();
+    const r = this.table?.rows.find((x) => x.keys.join("|") === tr.dataset.keys);
+    const i = Number(td.dataset.col);
+    const c = this.table?.columns[i];
+    if (!r || !c || c.kind === "attribute" || td.getAttribute("aria-readonly") === "true") return;
+    e.preventDefault();
+    if (empties) void this.setCell(r, c, "");
+    else this.editCell(td, r, c, r.cells[i] ?? "", e.key);
   }
 
-  private editCell(td: HTMLElement, r: FieldsRow, c: FieldsColumn, value: string) {
+  /** @a typed: what the editing starts with, in place of the value. */
+  private editCell(td: HTMLElement, r: FieldsRow, c: FieldsColumn, value: string, typed?: string) {
     if (td.querySelector("input")) return;
-    const input = textInput(`${c.label}`, value);
+    const input = textInput(`${c.label}`, typed ?? value);
     input.className = "ft-editor";
+    if (!value) input.placeholder = r.resolved?.[String(this.table?.columns.indexOf(c))] ?? "";
     let done = false;
     const finish = (commit: boolean) => {
       if (done) return;
@@ -639,7 +681,7 @@ export class FieldsPanel {
     input.addEventListener("blur", () => finish(true));
     td.replaceChildren(input);
     input.focus();
-    input.select();
+    if (typed === undefined) input.select();
   }
 
   async setCell(r: FieldsRow, c: FieldsColumn, value: string) {
@@ -651,14 +693,16 @@ export class FieldsPanel {
     if (!this.table?.edited) return { ok: true, ops: [], changed: false };
     this.applyButton.disabled = true;
     this.status.textContent = "Applying…";
-    const r = (await this.source.session.edit(() => this.source.apply())) as EditResult & { changed?: boolean };
+    const r = await this.source.apply();
     if (!r.ok) {
       this.status.textContent = `Could not apply field changes: ${r.error ?? "refused"}`;
       this.syncButtons();
       return r;
     }
     // (a board's edit has the teardrops KiCad makes anew, too)
-    const n = r.ops.filter((o) => o.type === (this.source.item === "symbol" ? "SCH_SYMBOL" : "FOOTPRINT")).length;
+    const n = this.source.library
+      ? new Set(r.ops.map((o) => o.parent || o.kiid)).size
+      : r.ops.filter((o) => o.type === (this.source.item === "symbol" ? "SCH_SYMBOL" : "FOOTPRINT")).length;
     const done = n ? `Applied field changes to ${plural(n, this.source.item)}.` : "No fields changed.";
     this.source.onMessage(done);
     await this.refresh();
@@ -717,16 +761,16 @@ export class FieldsPanel {
         run();
       }
     });
-    this.ask(`Save this ${format ? "format" : "view"} preset to the ${this.source.keeper} for everyone.`, "Save Preset", run, wrap);
+    this.ask(`Save this ${format ? "format" : "view"} preset ${this.source.presetsFor}.`, "Save Preset", run, wrap);
   }
 
   private askDelete(format: boolean) {
     const name = format ? this.appliedFormat?.name : this.applied?.name;
     if (!name) return;
-    this.ask(`Delete preset '${name}' for everyone?`, "Delete Preset", () => void this.savePreset(format, name, true));
+    this.ask(this.source.library ? `Delete preset '${name}'?` : `Delete preset '${name}' for everyone?`, "Delete Preset", () => void this.savePreset(format, name, true));
   }
 
-  /** Save (or delete) one of the project's presets: an edit everyone gets. */
+  /** Save (or delete) a preset. */
   async savePreset(format: boolean, name: string, remove = false) {
     if (!name) {
       this.status.textContent = "Enter a preset name.";
@@ -739,7 +783,7 @@ export class FieldsPanel {
       : format
         ? { format: { ...this.currentFormat(), name } }
         : { bom: { ...this.table!.settings, name } };
-    const r = await this.source.session.edit(() => this.source.savePreset(req));
+    const r = await this.source.savePreset(req);
     if (!r.ok) {
       this.status.textContent = r.error ?? "Could not save the preset.";
       return r;
@@ -810,7 +854,7 @@ export class FieldsPanel {
   }
 
   /** The BOM as it is shown, for a jobset: kicad-cli's BOM export with this view and format. */
-  asJob(): ExportRequest | string {
+  asJob(of: ExportRequest["of"]): ExportRequest | string {
     const { table } = this;
     if (!table) return "The table is still loading.";
     const shown = table.columns.filter((c) => c.show);
@@ -830,7 +874,7 @@ export class FieldsPanel {
       "ref-range-delimiter": f.ref_range_delimiter,
       ...Object.fromEntries(Object.entries(flags).map(([k, on]) => [k, String(on)])),
     });
-    return { of: this.source.job, command: "bom", params: params.toString(), settings: { output_filename: this.fileName(), sort_asc: s.sort_asc } };
+    return { of, command: "bom", params: params.toString(), settings: { output_filename: this.fileName(), sort_asc: s.sort_asc } };
   }
 
   /** kicad-cli's `sch export python-bom` from the server (it has the project's symbol libraries, which the

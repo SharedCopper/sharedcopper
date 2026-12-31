@@ -182,6 +182,8 @@ step view3d bash "$S/view3d-test.sh"
 step gerber-smoke bash "$S/gerber/smoke.sh"
 step gerbers bash "$S/gerbers-test.sh" cairo webgpu
 # M12
+step library-fields-smoke bash "$S/library-fields/smoke.sh"
+step library-fields bash "$S/library-fields-test.sh" cairo webgpu
 step library-tables-smoke bash "$S/library-tables/smoke.sh"
 step library-tables bash "$S/library-tables-test.sh" cairo webgpu
 step library-editor-smoke bash "$S/library-editor/smoke.sh"

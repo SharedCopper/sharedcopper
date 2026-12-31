@@ -517,6 +517,28 @@ else's.
 - **Delete redundant graphics** deletes duplicate shapes and shapes with no size.
 - **Merge overlapping graphics into pads** makes copper shapes part of the pad they touch.
 
+## Edit every part's fields in a table
+
+To see and edit the fields of all the parts in a library at once, click **Symbol Fields Table** or **Footprint Fields
+Table** under the list of parts. Each part has a row. Click a row to show its part on the canvas. The table works like the
+schematic's [Symbol Fields Table](schematic-editor.md#symbol-fields-table-and-bom-export), with the same filtering,
+grouping, and presets. Here's what is different in a library:
+
+- **Scope** can be **Related Symbols Only** in a symbol library: the symbol on the canvas, the symbol at the root
+  of its family, and every symbol derived from that one.
+- A value in gray italics comes from the symbol's parent. Type over it to give the derived symbol its own, or empty the
+  cell to use the parent's again. Attributes, such as **Exclude From BOM**, can only be changed on the root
+  symbol.
+- **Add Field…** adds the field to every part in the library. The new field doesn't show on the drawing. To show it for a
+  part, open the part's properties.
+- **Export** downloads the table as a file, such as a CSV, including the parts that are excluded from the BOM.
+- Presets you save are yours, and you have them in every symbol library, or in every footprint library.
+
+Your changes wait in the table until you click **Apply**, which makes them one undoable edit for everyone. If someone
+else edits the library while your changes wait, the table shows their updates and keeps yours.
+
+You can open the table in a library you can't change, such as one of KiCad's, to look through it and export it.
+
 ## Share a project that uses your own or an organization's libraries
 
 A symbol or footprint placed from your own library, or an organization's, is stored in the schematic or board, so others see it, edit it, and

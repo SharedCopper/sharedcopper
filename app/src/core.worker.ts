@@ -73,6 +73,7 @@ import type {
   BoardRemovals,
   BoardSetup,
   FieldsTable,
+  LibraryPartKind,
   PcbFindHit,
   PcbBoardStats,
   InspectionReport,
@@ -509,6 +510,14 @@ interface KiCadCore extends CanvasCore {
   schLinkParts(sch: number, json: string): string;
   schCompareSymbol(sch: number, kiid: string, libRoot: string): string;
   boardVariants(board: number): string;
+  libFieldsTableOpen(kind: string, lib: number, requestJson: string): string;
+  libFieldsTableView(kind: string, lib: number): string;
+  libFieldsTableDo(kind: string, lib: number, actionsJson: string): string;
+  libFieldsTableApply(kind: string, lib: number): string;
+  libFieldsTableExport(kind: string, lib: number, formatJson: string): string;
+  libFieldsTableClose(kind: string, lib: number): void;
+  libFieldsPresets(kind: string, ownJson: string): string;
+  libFieldsPresetSave(ownJson: string, changeJson: string): string;
   boardFieldsTableOpen(board: number, requestJson: string): string;
   boardFieldsTableView(board: number): string;
   boardFieldsTableDo(board: number, actionsJson: string): string;
@@ -847,6 +856,8 @@ function fpEdit<T>(fn: (c: KiCadCore, lib: number) => string): T {
   if (surfaces.board.viewer) scheduleFrame(surfaces.board, true);
   return r;
 }
+
+const libOf = (kind: LibraryPartKind) => (kind === "symbol" ? needSymLib() : needFpLib());
 
 function closeFpLib() {
   if (!fpLib) return;
@@ -1390,6 +1401,31 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   },
   "sharedcopper.schchange.v1.Compare"({ kiid }) {
     return JSON.parse(need().schCompareSymbol(needSch(), kiid, LIB_ROOT.symbol));
+  },
+  "sharedcopper.libfields.v1.Open"({ kind, ...request }) {
+    return JSON.parse(need().libFieldsTableOpen(kind, libOf(kind), JSON.stringify(request))) as FieldsTable;
+  },
+  "sharedcopper.libfields.v1.View"({ kind }) {
+    return JSON.parse(need().libFieldsTableView(kind, libOf(kind))) as FieldsTable;
+  },
+  "sharedcopper.libfields.v1.Do"({ kind, ...request }) {
+    return JSON.parse(need().libFieldsTableDo(kind, libOf(kind), JSON.stringify(request))) as FieldsTable;
+  },
+  "sharedcopper.libfields.v1.Apply"({ kind }) {
+    return (kind === "symbol" ? symEdit : fpEdit)<EditResult & { changed?: boolean }>((c, l) => c.libFieldsTableApply(kind, l));
+  },
+  "sharedcopper.libfields.v1.Export"({ kind, format }) {
+    return JSON.parse(need().libFieldsTableExport(kind, libOf(kind), JSON.stringify(format))) as { ok: boolean; error?: string; text: string };
+  },
+  "sharedcopper.libfields.v1.Close"({ kind }) {
+    need().libFieldsTableClose(kind, libOf(kind));
+    return {};
+  },
+  "sharedcopper.libfields.v1.Presets"({ kind, own }) {
+    return JSON.parse(need().libFieldsPresets(kind, JSON.stringify(own ?? {}))) as BomPresets;
+  },
+  "sharedcopper.libfields.v1.SavePreset"({ own, change }) {
+    return JSON.parse(need().libFieldsPresetSave(JSON.stringify(own ?? {}), JSON.stringify(change))) as { ok: boolean; error?: string; own?: unknown };
   },
   "sharedcopper.boardfields.v1.Open"(request) {
     return JSON.parse(need().boardFieldsTableOpen(needBoard(), JSON.stringify(request))) as FieldsTable;

@@ -1662,6 +1662,29 @@ LIB_SYMBOL* SHAREDCOPPER::SymLibSymbol( int aLib, const KIID& aKiid )
 }
 
 
+std::vector<LIB_SYMBOL*> SHAREDCOPPER::SymLibAll( int aLib )
+{
+    std::vector<LIB_SYMBOL*> out;
+
+    if( LIBRARY_DOC* doc = library( aLib ) )
+    {
+        for( const auto& [id, rec] : doc->symbols )
+            out.push_back( rec.symbol.get() );
+    }
+
+    std::sort( out.begin(), out.end(),
+               []( const LIB_SYMBOL* a, const LIB_SYMBOL* b ) { return a->GetName() < b->GetName(); } );
+    return out;
+}
+
+
+json SHAREDCOPPER::SymLibCapture( int aLib, const std::set<KIID>& aSymbols, const std::function<void()>& aEdit )
+{
+    LIBRARY_DOC* doc = library( aLib );
+    return doc ? capture( aLib, *doc, aSymbols, aEdit ) : json::array();
+}
+
+
 std::string SHAREDCOPPER::SymLibNameError( int aLib, const wxString& aName, const KIID& aSelf )
 {
     LIBRARY_DOC* doc = library( aLib );

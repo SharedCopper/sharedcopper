@@ -2065,6 +2065,60 @@ FOOTPRINT* SHAREDCOPPER::FpLibFootprint( int aLib, const KIID& aKiid )
 }
 
 
+std::vector<FOOTPRINT*> SHAREDCOPPER::FpLibAll( int aLib )
+{
+    std::vector<FOOTPRINT*> out;
+
+    if( LIBRARY_DOC* doc = library( aLib ) )
+    {
+        for( const auto& [id, rec] : doc->footprints )
+            out.push_back( rec.footprint.get() );
+    }
+
+    std::sort( out.begin(), out.end(),
+               []( const FOOTPRINT* a, const FOOTPRINT* b ) { return nameOf( *a ) < nameOf( *b ); } );
+    return out;
+}
+
+
+json SHAREDCOPPER::FpLibCaptureFields( int aLib, const std::set<KIID>& aFootprints,
+                                       const std::function<void( FOOTPRINT& )>& aEdit )
+{
+    LIBRARY_DOC* doc = library( aLib );
+
+    if( !doc )
+        return json::array();
+
+    return capture( *doc, aFootprints,
+                    [&]()
+                    {
+                        for( const KIID& id : aFootprints )
+                        {
+                            FOOTPRINT&    footprint = *doc->footprints.at( id ).footprint;
+                            TOOL_MANAGER* tools = doc->board && doc->shown == id ? GetToolManager( doc->board ) : nullptr;
+
+                            // The canvas knows each of its fields, and one may go
+                            if( PCB_SELECTION_TOOL* selection = tools ? tools->GetTool<PCB_SELECTION_TOOL>() : nullptr )
+                            {
+                                for( PCB_FIELD* field : footprint.GetFields() )
+                                {
+                                    if( field->IsSelected() )
+                                        selection->RemoveItemFromSel( field, true );
+                                }
+                            }
+
+                            if( tools && tools->GetView() )
+                                tools->GetView()->Remove( &footprint );
+
+                            aEdit( footprint );
+
+                            if( tools )
+                                ViewerAddFootprint( doc->board, &footprint );
+                        }
+                    } );
+}
+
+
 int SHAREDCOPPER::FpLibBoard( int aLib )
 {
     LIBRARY_DOC* doc = library( aLib );

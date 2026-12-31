@@ -20,6 +20,7 @@ import { followViewOnly } from "../collab/view-only";
 import { savedRenderer, startCore } from "../core-start";
 import { $, failed, join, people, showConnection, status } from "../doc-page";
 import type { Follow } from "../collab/follow";
+import type { FieldsPanel } from "../fields/panel";
 import { tooltipsOf } from "../keys/controls";
 import { keys } from "../keys/keys";
 import { LoadingScreen } from "../loading";
@@ -33,6 +34,7 @@ import { BoardView } from "../view";
 import { LibraryBrowser } from "./browse";
 import { DesignsPanel } from "./designs";
 import { LibraryEditor, type PartRow } from "./editor";
+import { libraryFieldsPanel } from "./fields-source";
 import { footprintPage } from "./footprint-page";
 import { LibraryHistory } from "./history";
 import type { LibraryPage, PageTools } from "./page";
@@ -56,7 +58,7 @@ new PhonePanes(
   "library",
   [
     { id: "parts", label: "Library", els: [layout.querySelector<HTMLElement>(".lib-side")!] },
-    { id: "details", label: "Details", els: ["fp-check", "item-info", "part-info", "part-designs"].map((id) => $(id)) },
+    { id: "details", label: "Details", els: ["lib-fields", "fp-check", "item-info", "part-info", "part-designs"].map((id) => $(id)) },
     { id: "layers", label: "Layers", els: [$("layers")] },
     { id: "history", label: "History", els: [$("history")] },
   ],
@@ -241,6 +243,7 @@ async function openLibrary<Row extends PartRow>(lib: LibraryPage<Row>, own: Retu
   const placedItem = params.get("for");
   const designs = new DesignsPanel({ host: $("part-designs"), item: placedItem, saved: () => (session ? allSaved(session) : Promise.resolve()), status });
   let tools: PageTools | null = null;
+  let fields: FieldsPanel | null = null;
   const editor = new LibraryEditor<Row>({
     client,
     kind,
@@ -276,10 +279,11 @@ async function openLibrary<Row extends PartRow>(lib: LibraryPage<Row>, own: Retu
       history.replaceState(null, "", url);
       overlay?.draw();
       follow?.viewChanged();
+      void fields?.followSelection().catch((e) => status(String(e)));
       const at = partAt();
       designs.show(row && at && { kind: lib.pages === "symbols" ? "symbol" : "footprint", at, name: row.name });
     },
-    onChange: () => void tools?.refresh().catch((e) => status(String(e))),
+    onChange: () => void Promise.all([tools?.refresh(), fields?.refresh()]).catch((e) => status(String(e))),
     toolKey: (e) => tools?.key(e) ?? false,
     toolPaste: async (text) => (await tools?.paste(text)) ?? false,
     saveCopy: (part) => {
@@ -292,6 +296,11 @@ async function openLibrary<Row extends PartRow>(lib: LibraryPage<Row>, own: Retu
   const chooseFootprint = footprintFieldChooser(new FootprintLibrary(client, new URL("/fplib/", location.href).href), () => footprintPages);
   const over = (overlay = new Overlay($("canvas"), view, session ?? { peers: new Map() }, (p) => !!editor.current && p.sheet === editor.current.kiid && p.drawing === kind.drawing));
   tools = await lib.tools({ client, status, editor, view, session, browsing: !!browser, project, stage, themes, chooseFootprint, redraw: () => over.draw(), painters: over.painters });
+
+  if (!browser) {
+    const kind = lib.pages === "symbols" ? "symbol" : "footprint";
+    fields = libraryFieldsPanel({ client, kind, editor: editor as unknown as LibraryEditor<PartRow>, session, name, host: $("lib-fields"), button: $<HTMLButtonElement>("part-fields"), fit: () => void view.fit(), status });
+  }
 
   $<HTMLButtonElement>("fit").addEventListener("click", () => view.fit());
   let shortcuts: ShortcutsOverlay | null = null;
@@ -347,7 +356,7 @@ async function openLibrary<Row extends PartRow>(lib: LibraryPage<Row>, own: Retu
     void keepEdits(session);
   }
   // For the browser tests (app/test/library-editor.mjs)
-  Object.assign(window, { sharedcopperLibrary: { client, session, editor, view, browser, ...tools.test } });
+  Object.assign(window, { sharedcopperLibrary: { client, session, editor, view, browser, fields, ...tools.test } });
 }
 
 open().catch((e) => {

@@ -243,6 +243,8 @@ add_library( core_harness_sch STATIC
     src/import_graphics_sch.cpp
     src/swap_tags.cpp
     src/sym_edit_script.cpp
+    src/lib_fields_table.cpp
+    src/sym_fields_table.cpp
     src/sym_library.cpp
     src/sym_pin_table.cpp
     src/sym_properties.cpp
@@ -346,6 +348,7 @@ add_library( core_harness_common STATIC
     src/groups.cpp
     src/fp_catalog.cpp
     src/fp_edit_script.cpp
+    src/fp_fields_table.cpp
     src/fp_library.cpp
     src/fp_models.cpp
     src/fp_pads.cpp

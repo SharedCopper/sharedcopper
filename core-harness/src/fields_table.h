@@ -9,7 +9,8 @@
  * its design, so pending edits survive collaborators' edits.
  *
  * View JSON: {"ok", "columns": [{"name", "label", "show", "group", "readOnly", "kind" ("reference" | "value" |
- * "footprint" | "datasheet" | "description" | "quantity" | "itemNumber" | "attribute" | "field"), "mandatory"}],
+ * "footprint" | "datasheet" | "description" | "quantity" | "itemNumber" | "attribute" | "name" and "property" (a library's part's
+ * name, and what else isn't a field) | "field"), "mandatory"}],
  * "rows": [{"keys": [KIID paths], "state" ("single" | "group" | "groupExpanded" | "parent" | "parentExpanded" |
  * "child"), "cells": [text per column], "resolved"?: {column index: text with variables resolved, where it differs},
  * "edited"?: [column indexes], "readOnly"?: [column indexes]}], "settings" (the view as a BOM preset: BOM_PRESET's
@@ -54,6 +55,8 @@ public:
     virtual size_t Conflicts() { return 0; }
     /// {"scope", ...}: which parts are listed. Why not, or "".
     virtual std::string             SetScope( const nlohmann::json& aScope ) = 0;
+    /// The export is a BOM, without the parts that are excluded from it.
+    virtual bool                    ExportsBom() { return true; }
     virtual std::vector<BOM_PRESET> BuiltInPresets() { return BOM_PRESET::BuiltInPresets(); }
 
     /// DIALOG_FIELDS_TABLE::AddField() (the view controls' duplicate check, then the model's column)
@@ -70,8 +73,8 @@ public:
     nlohmann::json View();
     nlohmann::json Do( const std::string& aActionsJson );
 
-    /// The table as the dialog's Export tab writes it (parts excluded from the BOM left out) in a format: BOM_FMT_PRESET
-    /// JSON. {"ok", "text"}.
+    /// The table as the dialog's Export tab writes it (parts excluded from the BOM left out, but for a library's) in a
+    /// format: BOM_FMT_PRESET JSON. {"ok", "text"}.
     nlohmann::json Export( const std::string& aFormatJson );
 
 private:
@@ -96,6 +99,9 @@ public:
     }
 };
 
+/// In a library's table a part goes by its name: KiCad's own presets with that column for the reference's.
+void NameInsteadOfReference( BOM_PRESET& aPreset, const wxString& aName, const wxString& aLabel );
+
 nlohmann::json FieldsTableError( const std::string& aWhy, int aIndex = -1 );
 
 /// A BOM preset given as KiCad's JSON, or by name (with @a aSettings: @a aBuiltIn, then the design's).
@@ -106,6 +112,10 @@ bool ParseBomFormat( const nlohmann::json& aJson, BOM_FMT_PRESET* aFormat, std::
 /// What a table and its export offer: {"bom": [BOM_PRESET JSON with "builtIn"], "formats": [BOM_FMT_PRESET JSON with
 /// "builtIn"], "view" (the stored view), "format" (the stored format), "fileName" (the export's)}. Built-in ones first.
 nlohmann::json BomPresetsJson( const FIELDS_TABLE_BOM_SETTINGS& aSettings, const std::vector<BOM_PRESET>& aBuiltIn );
+
+/// The presets a design keeps, by name: {"bom": {name: BOM_PRESET JSON}, "formats": {name: BOM_FMT_PRESET JSON}}
+nlohmann::json BomPresetLists( const FIELDS_TABLE_BOM_SETTINGS& aSettings );
+void           SetBomPresetLists( FIELDS_TABLE_BOM_SETTINGS& aSettings, const nlohmann::json& aLists );
 
 /// Save or delete one of a design's presets: {"bom" | "format": preset JSON} (a preset of that name is replaced) or
 /// {"deleteBom" | "deleteFormat": name}. Built-in names are KiCad's and can't be taken. Why not, or "".

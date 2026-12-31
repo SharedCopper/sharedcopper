@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Thu, 31 Dec 2026 10:52:22 -0800
+Subject: [PATCH] eeschema: attributes of derived symbols are their root
+ symbol's in the library fields table
+
+Library files store the exclude flags of a root symbol only, so one set on a derived symbol in the table was lost when the library was read again. The cells of derived symbols show the root's value and are read-only, as those for the power attributes already are.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ eeschema/lib_fields_data_model.cpp | 11 ++++++++++-
+ 1 file changed, 10 insertions(+), 1 deletion(-)
+
+diff --git a/eeschema/lib_fields_data_model.cpp b/eeschema/lib_fields_data_model.cpp
+index 4a39fa6fbc966cea3acf6598ef9d72a3a308a88a..9f566bb6cf6353873468c93c4e8bdbff67bd9ff4 100644
+--- a/eeschema/lib_fields_data_model.cpp
++++ b/eeschema/lib_fields_data_model.cpp
+@@ -259,7 +259,8 @@ bool LIB_FIELDS_EDITOR_GRID_DATA_MODEL::IsCellReadOnly( int aRow, int aCol )
+     if( FIELDS_TABLE_DATA_MODEL<LIB_SYMBOL*>::IsCellReadOnly( aRow, aCol ) )
+         return true;
+ 
+-    if( m_cols[aCol].m_fieldName == SYMBOL_IS_POWER || m_cols[aCol].m_fieldName == SYMBOL_IS_LOCAL_POWER )
++    // Attributes belong to the root symbol: library files don't store them for derived symbols.
++    if( ColIsAttribute( aCol ) )
+     {
+         for( LIB_SYMBOL* symbol : m_rows[aRow].GetCellItems() )
+         {
+@@ -529,6 +530,11 @@ void LIB_FIELDS_EDITOR_GRID_DATA_MODEL::createActualDerivedSymbol( const LIB_SYM
+ wxString LIB_FIELDS_EDITOR_GRID_DATA_MODEL::getAttributeValue( const LIB_SYMBOL* aSymbol,
+                                                                const wxString&   aAttributeName )
+ {
++    std::shared_ptr<LIB_SYMBOL> root = aSymbol->IsDerived() ? aSymbol->GetRootSymbol() : nullptr;
++
++    if( root )
++        aSymbol = root.get();
++
+     if( aAttributeName == wxS( "${DNP}" ) )
+         return aSymbol->GetDNP() ? wxS( "1" ) : wxS( "0" );
+ 
+@@ -879,6 +885,9 @@ void LIB_FIELDS_EDITOR_GRID_DATA_MODEL::ApplyData( std::function<void( LIB_SYMBO
+             // Attributes bypass the field logic, so handle them first
+             if( ColIsAttribute( static_cast<int>( i ) ) )
+             {
++                if( symbol->IsDerived() )
++                    continue;
++
+                 wxString newValue = currentlyPresent ? srcValue : wxString( wxS( "0" ) );
+ 
+                 if( getAttributeValue( symbol, srcName ) != newValue )

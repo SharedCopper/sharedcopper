@@ -65,6 +65,10 @@ std::string columnKind( FIELDS_TABLE_DATA_MODEL_BASE& aModel, int aCol )
         return "itemNumber";
     if( aModel.ColIsAttribute( aCol ) )
         return "attribute";
+    if( aModel.ColIsItemIdentifier( aCol ) )
+        return "name";
+    if( aModel.ColIsItemProperty( aCol ) || name == wxS( "${SYMBOL_PARENT}" ) || name == wxS( "${SYMBOL_ROOT}" ) )
+        return "property";
     if( name == GetDefaultFieldName( FIELD_T::DATASHEET, UNTRANSLATED ) )
         return "datasheet";
     if( name == GetDefaultFieldName( FIELD_T::DESCRIPTION, UNTRANSLATED ) )
@@ -127,11 +131,76 @@ bool has( const std::vector<PRESET>& aPresets, const wxString& aName )
     return std::any_of( aPresets.begin(), aPresets.end(), [&]( const PRESET& p ) { return p.name == aName; } );
 }
 
+
+template <typename PRESET>
+json byName( const std::vector<PRESET>& aPresets )
+{
+    json out = json::object();
+
+    for( const PRESET& preset : aPresets )
+        out[utf8( preset.name )] = preset;
+
+    return out;
+}
+
+
+template <typename PRESET>
+std::vector<PRESET> listed( const json& aState, const char* aKey )
+{
+    std::vector<PRESET> out;
+
+    if( aState.contains( aKey ) && aState[aKey].is_object() )
+    {
+        for( const auto& [name, state] : aState[aKey].items() )
+        {
+            if( !state.is_object() )
+                continue;
+
+            PRESET preset = state.get<PRESET>();
+            preset.name = wxString::FromUTF8( name );
+            preset.readOnly = false;
+            out.push_back( preset );
+        }
+    }
+
+    return out;
+}
 } // namespace
 
 
 namespace SHAREDCOPPER
 {
+void NameInsteadOfReference( BOM_PRESET& aPreset, const wxString& aName, const wxString& aLabel )
+{
+    // getBuiltInBomPresets() of KiCad's two library dialogs
+    if( aPreset.sortField == GetDefaultFieldName( FIELD_T::REFERENCE, TRANSLATED ) )
+        aPreset.sortField = aName;
+
+    for( BOM_FIELD& field : aPreset.fieldsOrdered )
+    {
+        if( field.name == GetDefaultFieldName( FIELD_T::REFERENCE, UNTRANSLATED ) )
+        {
+            field.name = aName;
+            field.label = aLabel;
+            field.groupBy = false;
+        }
+    }
+}
+
+
+json BomPresetLists( const FIELDS_TABLE_BOM_SETTINGS& aSettings )
+{
+    return { { "bom", byName( aSettings.m_BomPresets ) }, { "formats", byName( aSettings.m_BomFmtPresets ) } };
+}
+
+
+void SetBomPresetLists( FIELDS_TABLE_BOM_SETTINGS& aSettings, const json& aLists )
+{
+    aSettings.m_BomPresets = listed<BOM_PRESET>( aLists, "bom" );
+    aSettings.m_BomFmtPresets = listed<BOM_FMT_PRESET>( aLists, "formats" );
+}
+
+
 json FieldsTableError( const std::string& aWhy, int aIndex )
 {
     json j = { { "ok", false }, { "error", aWhy } };
@@ -714,13 +783,13 @@ json FIELDS_TABLE_SESSION::Export( const std::string& aFormatJson )
     FIELDS_TABLE_DATA_MODEL_BASE& model = Model();
     bool                          include = model.GetIncludeExcludedFromBOM();
 
-    model.SetIncludeExcludedFromBOM( false );
+    model.SetIncludeExcludedFromBOM( !ExportsBom() );
     model.RebuildRows();
     std::string text = utf8( model.Export( fmt ) );
 
-    if( include )
+    if( include != model.GetIncludeExcludedFromBOM() )
     {
-        model.SetIncludeExcludedFromBOM( true );
+        model.SetIncludeExcludedFromBOM( include );
         model.RebuildRows();
     }
 

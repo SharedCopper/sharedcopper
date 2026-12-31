@@ -30,7 +30,10 @@
 
 #include <nlohmann/json_fwd.hpp>
 
+#include <functional>
+#include <set>
 #include <string>
+#include <vector>
 
 class BOARD;
 class FOOTPRINT;
@@ -104,6 +107,13 @@ bool        FpLibShow( int aLib, const std::string& aKiid );
 std::string FpLibShown( int aLib );
 
 FOOTPRINT*  FpLibFootprint( int aLib, const KIID& aKiid );
+
+/// Every footprint, by name.
+std::vector<FOOTPRINT*> FpLibAll( int aLib );
+
+/// Run @a aEdit on each of @a aFootprints, whose fields (and what isn't an item) it changes in place: the ops.
+nlohmann::json FpLibCaptureFields( int aLib, const std::set<KIID>& aFootprints,
+                                   const std::function<void( FOOTPRINT& )>& aEdit );
 
 /// A tool or dialog pushed an edit of the footprint shown on @a aBoard (collab.cpp's commit): its ops. What the
 /// footprint was is what the document last knew of it.

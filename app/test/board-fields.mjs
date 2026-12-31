@@ -193,7 +193,7 @@ try {
     await panel(alice).getByRole("radio", { name: "Export", exact: true }).click();
     const preview = await until(() => ev(alice, () => window.sharedcopper.collab.fieldsTable().preview));
     await alice.page.screenshot({ path: join(out, "t6.png") });
-    const params = await ev(alice, () => window.sharedcopper.collab.fieldsTable().asJob().params);
+    const params = await ev(alice, () => window.sharedcopper.collab.fieldsTable().asJob("board").params);
     await synced(alice);
     const served = await (await fetch(`${base}/api/boards/${id}/export/bom?${params}`)).text();
     await bob.page.reload();

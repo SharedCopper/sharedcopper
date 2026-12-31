@@ -1839,6 +1839,9 @@ export interface BomPresets {
   fileName: string;
 }
 
+/** What a library holds. */
+export type LibraryPartKind = "symbol" | "footprint";
+
 /** A column of a fields table (core-harness/src/fields_table.h). */
 export interface FieldsColumn {
   name: string;
@@ -1846,7 +1849,7 @@ export interface FieldsColumn {
   show: boolean;
   group: boolean;
   readOnly: boolean;
-  kind: "reference" | "value" | "footprint" | "datasheet" | "description" | "quantity" | "itemNumber" | "attribute" | "field";
+  kind: "reference" | "value" | "footprint" | "datasheet" | "description" | "quantity" | "itemNumber" | "attribute" | "name" | "property" | "field";
   mandatory: boolean;
 }
 
@@ -1898,8 +1901,8 @@ export type FieldsAction =
   | { renameField: [string, string] }
   | { scope: { scope: FieldsScope; path?: string; items?: string[] } };
 
-/** (A selection is a board's.) */
-export type FieldsScope = "all" | "selection" | "sheet" | "sheetRecursive";
+/** (A selection is a board's; related symbols are a library's.) */
+export type FieldsScope = "all" | "selection" | "sheet" | "sheetRecursive" | "related";
 
 /** A route or router drag in progress, as the core's router reports it (core-harness/src/router.h). */
 export interface RoutePreview {
@@ -4523,6 +4526,15 @@ export interface Requests extends GerberRequests {
   "sharedcopper.boardfields.v1.Export": [{ format: BomFormat }, { ok: boolean; error?: string; text: string }];
   "sharedcopper.boardfields.v1.Close": [Record<string, never>, Record<string, never>];
   "sharedcopper.boardfields.v1.Presets": [Record<string, never>, BomPresets];
+  /** The fields tables of the library that is open (core-harness/src/lib_fields_table.h). Their presets are the user's own, "own". */
+  "sharedcopper.libfields.v1.Open": [{ kind: LibraryPartKind; preset?: BomPreset | null; scope?: FieldsScope; items?: string[] }, FieldsTable];
+  "sharedcopper.libfields.v1.View": [{ kind: LibraryPartKind }, FieldsTable];
+  "sharedcopper.libfields.v1.Do": [{ kind: LibraryPartKind; do: FieldsAction[] }, FieldsTable];
+  "sharedcopper.libfields.v1.Apply": [{ kind: LibraryPartKind }, EditResult & { changed?: boolean }];
+  "sharedcopper.libfields.v1.Export": [{ kind: LibraryPartKind; format: BomFormat }, { ok: boolean; error?: string; text: string }];
+  "sharedcopper.libfields.v1.Close": [{ kind: LibraryPartKind }, Record<string, never>];
+  "sharedcopper.libfields.v1.Presets": [{ kind: LibraryPartKind; own: unknown }, BomPresets];
+  "sharedcopper.libfields.v1.SavePreset": [{ own: unknown; change: Record<string, unknown> }, { ok: boolean; error?: string; own?: unknown }];
   "sharedcopper.boardvariant.v1.List": [Record<string, never>, DesignVariants];
   "sharedcopper.boardvariant.v1.Edit": [DesignVariantEditRequest, EditResult & Partial<DesignVariants>];
   /** Shows the variant "name" ("" the default) in this browser: no edit. */

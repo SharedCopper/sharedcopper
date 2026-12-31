@@ -269,47 +269,12 @@ BOARD_FIELDS_TABLE* tableOf( int aBoard )
     return it->second.get();
 }
 
-
-template <typename PRESET>
-json byName( const std::vector<PRESET>& aPresets )
-{
-    json out = json::object();
-
-    for( const PRESET& preset : aPresets )
-        out[utf8( preset.name )] = preset;
-
-    return out;
-}
-
-
-template <typename PRESET>
-std::vector<PRESET> listed( const json& aState, const char* aKey )
-{
-    std::vector<PRESET> out;
-
-    if( aState.contains( aKey ) && aState[aKey].is_object() )
-    {
-        for( const auto& [name, state] : aState[aKey].items() )
-        {
-            if( !state.is_object() )
-                continue;
-
-            PRESET preset = state.get<PRESET>();
-            preset.name = wxString::FromUTF8( name );
-            preset.readOnly = false;
-            out.push_back( preset );
-        }
-    }
-
-    return out;
-}
 } // namespace
 
 
 json SHAREDCOPPER::BoardBomPresetsJson( BOARD& aBoard )
 {
-    const BOARD_DESIGN_SETTINGS& bds = aBoard.GetDesignSettings();
-    return { { "bom", byName( bds.m_BomPresets ) }, { "formats", byName( bds.m_BomFmtPresets ) } };
+    return BomPresetLists( aBoard.GetDesignSettings() );
 }
 
 
@@ -318,9 +283,7 @@ std::set<std::string> SHAREDCOPPER::BoardBomPresetsSet( BOARD& aBoard, const jso
     if( BoardBomPresetsJson( aBoard ) == aState )
         return {};
 
-    BOARD_DESIGN_SETTINGS& bds = aBoard.GetDesignSettings();
-    bds.m_BomPresets = listed<BOM_PRESET>( aState, "bom" );
-    bds.m_BomFmtPresets = listed<BOM_FMT_PRESET>( aState, "formats" );
+    SetBomPresetLists( aBoard.GetDesignSettings(), aState );
     return { "bom_presets", "bom_fmt_presets" };
 }
 

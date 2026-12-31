@@ -14,7 +14,7 @@
 // remember. A board uploaded again gets a new id, and starts from the defaults.
 
 import { currentAccount } from "./account";
-import type { GridOverrides, GridStyle, HighContrastMode, NetColorMode, ObjectOpacity, Outlines, RatsnestMode, Renderer, SelectionFilter } from "./protocol";
+import type { GridOverrides, GridStyle, HighContrastMode, LibraryPartKind, NetColorMode, ObjectOpacity, Outlines, RatsnestMode, Renderer, SelectionFilter } from "./protocol";
 import type { KeyChanges } from "./keys/keys";
 import type { PersonalKind } from "./thumbnail-kinds";
 import type { OwnTheme, ThemePrefs } from "./theme";
@@ -70,6 +70,8 @@ export interface ViewState {
   colorThemes?: OwnTheme[];
   /** The keys the viewer changed (kept under KEYS_VIEW_KEY). */
   keys?: KeyChanges;
+  /** The viewer's own presets for libraries' fields tables, by what the library holds (TABLES_VIEW_KEY). */
+  fieldsPresets?: Partial<Record<LibraryPartKind, unknown>>;
 }
 
 /** This user's view of a project's schematic. */
