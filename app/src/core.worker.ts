@@ -204,6 +204,9 @@ interface KiCadCore extends CanvasCore {
   editSetFields(board: number, changesJson: string): string;
   schDecouplingLinks(sch: number): string;
   projectDecouplingAttach(sch: number, board: number): void;
+  schParts(sch: number): string;
+  schPartPins(sch: number, ref: string, field: string): string;
+  schPlanPins(sch: number, planJson: string): string;
   viewerSetGrid(viewer: number, sx: number, sy: number, ox: number, oy: number, snap: boolean, visible: boolean): void;
   viewerSetActiveLayer(viewer: number, layer: number): void;
   routerStart(board: number, x: number, y: number, layer: number, mods: number): string;
@@ -1871,6 +1874,18 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
 
   "sharedcopper.sch.v1.DecouplingLinks"() {
     return { links: JSON.parse(need().schDecouplingLinks(needSch())) as SchDecouplingLink[] };
+  },
+
+  "sharedcopper.sch.v1.Parts"() {
+    return JSON.parse(need().schParts(needSch()));
+  },
+
+  "sharedcopper.sch.v1.PartPins"({ ref, field }) {
+    return JSON.parse(need().schPartPins(needSch(), ref, field));
+  },
+
+  "sharedcopper.schedit.v1.PlanPins"(plan) {
+    return schEdit((c, s) => c.schPlanPins(s, JSON.stringify(plan)));
   },
 
   "sharedcopper.board.v1.DecouplingCandidates"() {

@@ -2,7 +2,7 @@
 
 Goal: pick what each pin of a chip does, for any chip, see conflicts and why, and let the router move what may move. What STM32CubeMX does for pins, for all chips.
 
-Branch `pin-planner`. Status (2026-12-28): step 1 is built and tested, Cameron said yes to the format, and the panel is next.
+Branch `pin-planner`. Status (2026-12-28): step 1 is done, Cameron said yes to the format, and the panel (step 2) is written. Its core build and end-to-end test have not run yet: they are queued on the build host behind another thread's gate.
 
 ## What Cameron asked for (2026-12-28)
 
@@ -21,7 +21,15 @@ Branch `pin-planner`. Status (2026-12-28): step 1 is built and tested, Cameron s
 - [x] 1. The module format, proven on an STM32G4 (a table), an RP2040 (a regular rule), and an ESP32 (nearly any pin), each checked against the maker's datasheet
 - [x] Cameron sees the format with these three before the panel (yes, 2026-12-28), and pins with a state at startup (asked for then)
 - [ ] 2. The panel: functions per pin or per peripheral, conflicts and why, locks
-- [ ] 3. The choice in the schematic (`SharedCopper Pins`, below), and back from a routed board: a moved pin's new function, marked as a firmware change
+  - [x] The field `SharedCopper Pins` (`chips/field.ts`), and a plan from the sheet's pins to what Apply changes (`chips/plan.ts`), tested
+  - [x] The core's half (`core-harness/src/sch_pins.*`): compiles on the build host (2026-12-30)
+  - [x] The panel (`app/src/schematic/pin-planner-panel.ts`), its button, Plan Pins… in the properties, guide section: typechecked, not run yet
+  - [ ] `scripts/pin-planner-test.sh` passes on the build host (core build first: `build-kicad-wasm.sh build kicad-web-core`), and `pin-swap` still does (it shares `sch_swap.cpp`)
+  - [x] Copy review by Gemini; layout checked in screenshots against a stand-in core
+  - [ ] Look at the screenshots of the build-host test (the real core)
+  - [x] Rebased onto `master` at `b8307430`; the branch to merge is `pin-planner-land` (`origin/pin-planner` holds the first two commits as they were before the rebase)
+  - [ ] Push the tested branch and tell the roadmap thread: it merges it into one of its landings on `master`, and that deploys it (Cameron, 2026-12-30: yes to this, instead of landing it from here). It was told on 2026-12-30 that the branch is coming, and not to merge it yet
+- [ ] 3. Back from a routed board (the choice in the schematic came with the panel): a moved pin's new function, marked as a firmware change
 - [ ] 4. The router gets the uses (`pins` in its constraints) from the design
 - [ ] 5. More chips: every STM32 with alternate function numbers from ST's data, then what the repo's users need
 - [ ] 6. Modules from other people, sandboxed
@@ -33,6 +41,14 @@ Branch `pin-planner`. Status (2026-12-28): step 1 is built and tested, Cameron s
 - A module gives plain data and knows no design: packages with pins and pads, each pad's functions, the kinds of thing a design can ask for (SPI, UART, PWM, ...) in the same words for every chip, and what can be shared.
 - `options.ts` turns what a design needs into choices for each signal: pins, function, what it takes up. `solve.ts`, the panel, and the router see only that list. `routerPins()` writes it as the router's `pins` constraint.
 - The solver keeps what is where it is, stays off pins to avoid, and otherwise names the smallest set of signals that clash.
+
+The panel, in short:
+
+- A signal that is on the sheet stays on its pin unless it is marked May Move. A new one gets a free pin at once, a pin chosen by hand is fixed, and choosing a pin with a net makes the signal that net.
+- A new use looks for its nets by name (`FLASH_SCK` for the SCK of `flash`), and all of its signals are found on one peripheral or none are.
+- Apply is one edit: nets change pins by the pins trading places on the symbol (as the router's swaps do, `SchFollowSwaps`), so no wire or label changes; then KiCad's alternates and the field.
+- Someone else's edit while a plan is being made keeps the plan and takes the sheet's new places. If the plan on the sheet changed, the panel says so.
+- A chip on a sheet that is used more than once is refused, as for the router's swaps. A net can't move between units of a symbol (none of the three chips has several).
 
 Changes from the first proposal, and why:
 

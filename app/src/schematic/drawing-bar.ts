@@ -90,6 +90,7 @@ const EDIT_ICONS: Record<keyof EditActions, IconName> = {
   assignFootprints: "footprint",
   fieldsTable: "table",
   decoupling: "decoupling",
+  pinPlanner: "pins",
   changeSymbols: "changeSymbols",
   variants: "variants",
   setup: "sliders",
@@ -116,6 +117,7 @@ export interface EditActions {
   assignFootprints(): void;
   fieldsTable(): void;
   decoupling(): void;
+  pinPlanner(): void;
   changeSymbols(): void;
   variants(): void;
   setup(): void;
@@ -156,6 +158,7 @@ export class EditBar {
       ["assignFootprints", "Assign Footprints", ""],
       ["fieldsTable", "Symbol Fields Table", ""],
       ["decoupling", "Decoupling Links", ""],
+      ["pinPlanner", "Pin Planner", ""],
       ["changeSymbols", "Update Symbols from Library", ""],
       ["variants", "Design Variants", ""],
       ["setup", "Schematic Setup", ""],

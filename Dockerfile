@@ -132,6 +132,8 @@ COPY app/package.json app/bun.lock app/
 RUN cd app && bun install --frozen-lockfile
 COPY server/package.json server/bun.lock server/
 RUN cd server && bun install --frozen-lockfile
+# (The page plans pins with the chip modules)
+COPY chips chips
 COPY app app
 COPY docs/guide docs/guide
 COPY server server

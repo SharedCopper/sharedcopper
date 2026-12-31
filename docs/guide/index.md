@@ -67,7 +67,7 @@ Follow these steps to bring a KiCad design into SharedCopper, edit it with a tea
   drawing and edit handles, properties, **Board Setup**, decoupling links, DRC, **Autoroute**, **Fabrication
   Outputs**, the **MCAD** panel, per-user view state, and collaborator presence.
 - [Schematic editor](schematic-editor.md): navigating sheets, collaborative editing, symbols, annotation, ERC,
-  **Symbol Fields Table** and BOM export, library updates, pin swaps, attributes, **Design Variants**, **Schematic
+  **Symbol Fields Table** and BOM export, library updates, pin swaps, **Pin Planner**, attributes, **Design Variants**, **Schematic
   Setup**, **Find and Replace**, **Net Navigator**, plots, and netlists.
 - [Libraries and design blocks](libraries.md): the project's own libraries, your organization's, and yours, **Manage Symbol Libraries…**
   and **Manage Footprint Libraries…**, and sharing a project that uses your own.

@@ -32,6 +32,7 @@ import { PopupMenu } from "../collab/menu";
 import { saveBlob } from "../save-blob";
 import { PageSettingsDialog, type ProjectSheets } from "../page-settings";
 import { DecouplingPanel } from "./decoupling-panel";
+import { PinPlannerPanel } from "./pin-planner-panel";
 import { ErcPanel } from "./erc-panel";
 import { DrawingBar, EditBar } from "./drawing-bar";
 import { SheetPinsPanel } from "./sheet-pins-panel";
@@ -313,6 +314,7 @@ export async function openProject(opts: {
   const footprintLibrary = new FootprintLibrary(client, new URL("/fplib/", location.href).href);
   // The Properties panel (eeschema's, in place of its properties dialogs), read again after every op
   let changeSymbols: ChangeSymbolsPanel | null = null;
+  let pinPlanner: PinPlannerPanel | null = null;
   const outlinesDialog = new OutlinesDialog("schematic", { client, session, status: opts.status, select: (kiids) => tools.select(kiids) });
   /** Where an item leads: a web page in a new tab, a sheet here, an embedded file as a download. */
   const openLink = async ({ url, page, file, message }: SchLink) => {
@@ -372,6 +374,8 @@ export async function openProject(opts: {
       const href = await symbols.pageOf(opts.libraryEditor.symbol, lib, name);
       return href && openedFrom(href, kiid);
     },
+    chipOf: (kiid) => pinPlanner?.chipWith(kiid) ?? Promise.resolve(null),
+    planPins: (ref) => void pinPlanner?.open(ref),
     allowPinSwaps: async (on) => {
       try {
         localStorage.setItem(PIN_SWAPS_KEY, on ? "1" : "0");
@@ -474,6 +478,17 @@ export async function openProject(opts: {
       onMessage: opts.status,
     },
     panelHost("sch-decoupling"),
+  );
+  // What each pin of a chip does (chips/)
+  pinPlanner = new PinPlannerPanel(
+    {
+      core: client,
+      schematic: session,
+      selectedSymbol: () => (inspector?.actions?.symbols === 1 ? (tools.selection[0] ?? null) : null),
+      onMessage: opts.status,
+    },
+    panelHost("sch-pin-planner"),
+    document.body,
   );
   // eeschema's Symbol Fields Table and its BOM export
   const fieldsTable = new FieldsPanel(
@@ -591,6 +606,7 @@ export async function openProject(opts: {
     assignFootprints: () => void footprints.toggle(),
     fieldsTable: () => void fieldsTable.toggle(),
     decoupling: () => void decoupling.toggle(),
+    pinPlanner: () => void pinPlanner?.toggle(),
     changeSymbols: () => void changeSymbols?.toggle(),
     variants: () => void variants.toggle(),
     setup: () => void setup.toggle(),
@@ -906,6 +922,8 @@ export async function openProject(opts: {
     fieldsTable,
     /** The decoupling links on the schematic and their pick tool. */
     decoupling,
+    /** The pin planner. */
+    pinPlanner,
     /** eeschema's Update Symbols from Library / Change Symbols, and the design variants. */
     changeSymbols,
     variants,

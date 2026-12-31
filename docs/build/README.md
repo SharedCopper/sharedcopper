@@ -607,6 +607,16 @@ bash scripts/sch-decoupling-test.sh cairo webgpu   # two browsers on pic_program
                                        # phone width, and the KiCad 10.0.8 round trip of the sheets (ERC)
 ```
 
+**Pin planner** ([plan](../../plans/pin-planner.md); `core-harness/src/sch_pins.h`, no KiCad patch): what a chip can do is
+in the chip modules (`chips/`), which the page plans with; the core reads a chip's pins and puts a plan onto its symbol:
+
+```bash
+bash scripts/pin-planner-test.sh       # the chip modules against their datasheets and the planning (node --test), then
+                                       # two browsers on a project with an STM32G431 and an RP2040: nets found by
+                                       # name, clashes, nets that move, undo, reset pins, others' edits, phone
+                                       # width, and the KiCad 10.0.8 round trip -> build/pin-planner-test/
+```
+
 **Website screenshots**: two signed-in pages ("Alex" and "Riley") staged on pic_programmer, 1680×1050 at 2×, every
 frame checked for toasts, banners, and private names. The uploaded copy's `.kicad_pro` sets `lib_footprint_issues` and
 `lib_footprint_mismatch` to ignore (the server's DRC has no global footprint table); the demo itself is unchanged:
@@ -725,6 +735,7 @@ Each helper script documents its purpose at the top:
 | `core-harness/src/design_blocks.cpp`, `sch_design_blocks.cpp`, `pcb_design_blocks.cpp` | Design blocks: what a block says about itself, the text of its sheet or layout from a selection or a whole sheet or board, its preview, and placing it as items, as a group linked to it, or as a sheet, and giving its layout to a group on the board |
 | `core-harness/src/sch_find.cpp` | Find / Find and Replace (KiCad's matching), Net Navigator data, and sheet rename and page number |
 | `core-harness/src/project_pieces.cpp` | Project file pieces shared by the schematic and the board (net settings and text variables) and KiCad's `PARAM` helpers |
+| `core-harness/src/sch_pins.cpp`, `sch_parts.h` | The pin planner's half of the core: a part's pins with their nets and functions, and a plan put onto its symbol as one edit; the lookup of parts and pins it shares with `sch_swap.cpp` |
 | `core-harness/src/sch_decoupling.cpp`, `decoupling_common.cpp` | Decoupling links on the schematic (overlay item and links list), and code shared between board (`decoupling.cpp`) and schematic links: claim parser, ground names, capacitance, and dashes |
 | `app/` | Web app: Vite + TypeScript, core in a module Worker (`src/core.worker.ts`), UI protocol (`src/protocol.ts`), collaboration client (`src/collab/`), and headless tests (`test/run.mjs`, `test/collab.mjs`) |
 | `app/src/schematic/` | Project page's schematic canvas, Sheets panel, and cross-probing |

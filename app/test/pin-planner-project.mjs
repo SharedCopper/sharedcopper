@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// A KiCad project for the pin planner's test: an STM32G431CBU6 and an RP2040, the official symbols, with labels right on
+// some of their pins. Made from the pinned symbol libraries (scripts/symlib/fetch.sh), so none of them is in this repo.
+
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+
+export const PROJECT = "pins";
+const ROOT = "00000000-0000-4000-8000-000000000001";
+
+/** Each chip: its symbol, the library's symbol that has the pins, its place (mm), and the nets on its pins. */
+export const CHIPS = {
+  U1: {
+    lib: "MCU_ST_STM32G4",
+    symbol: "STM32G431CBUx",
+    base: "STM32G431C_6-8-B_Ux",
+    value: "STM32G431CBU6",
+    at: [101.6, 101.6],
+    nets: { 13: "FLASH_SCK", 14: "FLASH_MISO", 15: "FLASH_MOSI", 41: "LED" },
+  },
+  U2: { lib: "MCU_RaspberryPi", symbol: "RP2040", base: "RP2040", value: "RP2040", at: [228.6, 101.6], nets: { 4: "SENSOR_SDA", 5: "SENSOR_SCL" } },
+};
+
+/** The text of one `(symbol "NAME" ...)` of a library file. */
+function symbolOf(text, name) {
+  const start = text.indexOf(`(symbol "${name}"`);
+  if (start < 0) throw new Error(`no symbol ${name}`);
+  let depth = 0;
+  let quoted = false;
+  for (let i = start; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c === "\\") i++;
+      else if (c === '"') quoted = false;
+    } else if (c === '"') quoted = true;
+    else if (c === "(") depth++;
+    else if (c === ")" && --depth === 0) return text.slice(start, i + 1);
+  }
+  throw new Error(`symbol ${name} does not end`);
+}
+
+const property = (name, value, [x, y], hide = false) =>
+  `(property "${name}" "${value}" (at ${x} ${y} 0) ${hide ? "(hide yes) " : ""}(effects (font (size 1.27 1.27))))`;
+
+/** The project's files by name. @a symlib: the bundled libraries' directory. */
+export async function pinsProject(symlib) {
+  let n = 0x10;
+  const uuid = () => `00000000-0000-4000-8000-${(n++).toString(16).padStart(12, "0")}`;
+  const symbols = [];
+  const items = [];
+  for (const [ref, c] of Object.entries(CHIPS)) {
+    const lib = JSON.parse(await readFile(join(symlib, "libs", `${c.lib}.json`), "utf8"));
+    const body = symbolOf(lib.symbols[c.base], c.base)
+      .replaceAll(`(symbol "${c.base}_`, `(symbol "${c.symbol}_`)
+      .replace(`(symbol "${c.base}"`, `(symbol "${c.lib}:${c.symbol}"`);
+    symbols.push(body);
+    const [x, y] = c.at;
+    items.push(`(symbol (lib_id "${c.lib}:${c.symbol}") (at ${x} ${y} 0) (unit 1) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no)
+      (uuid "${uuid()}")
+      ${property("Reference", ref, [x, y - 5])}
+      ${property("Value", c.value, [x, y + 5])}
+      ${property("Footprint", "", [x, y], true)}
+      (instances (project "${PROJECT}" (path "/${ROOT}" (reference "${ref}") (unit 1)))))`);
+    for (const pin of body.split(/\(pin (?=[a-z_]+ [a-z_]+\s)/).slice(1)) {
+      const number = /\(number "([^"]+)"/.exec(pin)[1];
+      const net = c.nets[number];
+      if (!net) continue;
+      const [, px, py] = /\(at (\S+) (\S+)/.exec(pin);
+      const at = [x + Number(px), y - Number(py)].map((v) => +v.toFixed(4));
+      items.push(`(label "${net}" (at ${at.join(" ")} 0) (effects (font (size 1.27 1.27)) (justify left bottom)) (uuid "${uuid()}"))`);
+    }
+  }
+  const sch = `(kicad_sch (version 20250114) (generator "eeschema") (generator_version "9.0") (uuid "${ROOT}") (paper "A3")
+    (lib_symbols ${symbols.join("\n")})
+    ${items.join("\n")}
+    (sheet_instances (path "/" (page "1"))))`;
+  const pcb = `(kicad_pcb (version 20241229) (generator "pcbnew") (generator_version "9.0") (general (thickness 1.6)) (paper "A4")
+    (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))
+    (setup) (net 0 ""))`;
+  return {
+    [`${PROJECT}.kicad_pro`]: JSON.stringify({ meta: { filename: `${PROJECT}.kicad_pro`, version: 3 }, schematic: {}, board: {}, sheets: [[ROOT, "Root"]] }, null, 2),
+    [`${PROJECT}.kicad_sch`]: sch,
+    [`${PROJECT}.kicad_pcb`]: pcb,
+  };
+}

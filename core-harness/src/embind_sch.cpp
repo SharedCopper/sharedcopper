@@ -109,6 +109,8 @@
  *
  * Decoupling links on the schematic (sch_decoupling.h): schDecouplingLinks(sch) -> JSON,
  *   projectDecouplingAttach(sch, h) (the project's board resolves the schematic's links; h 0 detaches)
+ *
+ * The pin planner (sch_pins.h): schParts(sch), schPartPins(sch, ref, field) -> JSON, schPlanPins(sch, json) -> ops
  */
 
 #include "embind_util.h"
@@ -132,6 +134,7 @@
 #include "sch_hierarchy.h"
 #include "sch_page.h"
 #include "sch_points.h"
+#include "sch_pins.h"
 #include "sch_properties.h"
 #include "sch_selection.h"
 #include "sch_setup.h"
@@ -522,4 +525,8 @@ EMSCRIPTEN_BINDINGS( kicad_web_sch )
     emscripten::function( "schBomPresetSave", &SHAREDCOPPER::SchBomPresetSave );
     emscripten::function( "schDecouplingLinks", &SHAREDCOPPER::SchListDecouplingLinks );
     emscripten::function( "projectDecouplingAttach", &SHAREDCOPPER::ProjectDecouplingAttach );
+    // The pin planner (sch_pins.h)
+    emscripten::function( "schParts", &SHAREDCOPPER::SchParts );
+    emscripten::function( "schPartPins", &SHAREDCOPPER::SchPartPins );
+    emscripten::function( "schPlanPins", &SHAREDCOPPER::SchPlanPins );
 }

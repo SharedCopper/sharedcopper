@@ -105,6 +105,9 @@ in the app), or press `?` in either editor for keyboard shortcuts.
     each apply as one undo step). The Net Navigator lists every net with its pins, labels, and sheet pins by sheet. The
     server exports schematic plots (PDF, SVG, DXF, Postscript, and PNG) and netlists in all KiCad formats using KiCad's
     exporters and `kicad-cli`'s options.
+- **Pin Planner** ([plan](plans/pin-planner.md)): Assign a microcontroller's pins by use (SPI, motor PWM) or pin by pin,
+  see which choices conflict and why, and apply the plan to the schematic as one edit. It knows the STM32G431, RP2040,
+  and ESP32.
 
 ### Schematic and board sync
 
