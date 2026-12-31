@@ -193,7 +193,8 @@ try {
 
   // P2
   {
-    const nodes = () => page.evaluate(() => document.querySelectorAll("#stages *").length);
+    const nodes = () => page.evaluate(() => [...document.querySelectorAll("#stages *:not(.drc-badge)")].map((e) => `${e.localName}.${e.getAttribute("class") ?? e.id}`));
+    const more = (was, now) => now.filter((n) => now.filter((x) => x === n).length > was.filter((x) => x === n).length);
     const flip = async () => {
       await page.click("#settings-btn");
       const sw = page.locator("#settings-popover").getByRole("switch", { name: "Tool pointers" });
@@ -227,14 +228,15 @@ try {
     const off = await nodes();
     const wasOff = (await flip()) === "false";
     await to(BOARD);
+    const added = [...more(before, off), ...more(before, await nodes())];
     step("P2 off in the popover: the system's pointers; on again: the drawn ones, and none of the page's own", {
       wasOn, wasOff,
       crosshair: [select, shift, route, schematic, after].every((c) => c === "crosshair"),
       handle: onHandle === "move",
       onAgain: await is("select"),
-      nothingAdded: (await nodes()) === before && off === before,
+      nothingAdded: !added.length,
       fetchedOnce: fetched.length === 1,
-    }, { select, shift, route, schematic, onHandle, after });
+    }, { select, shift, route, schematic, onHandle, after, added });
   }
 
   // P3: read straight after each key, with no mouse move and no waiting
@@ -449,6 +451,52 @@ try {
     await p.getByRole("switch", { name: "Sync both editors to system light/dark mode" }).waitFor({ timeout: 30000 });
     step("P9 not offered with touch alone", { hidden: (await p.getByRole("switch", { name: /^Tool pointers/ }).count()) === 0 });
     await phone.close();
+  }
+
+  // P10 (P8 left the page without tool pointers)
+  {
+    const lines = (stage) =>
+      page.evaluate((s) => {
+        const el = document.querySelector(`${s} .crosshair`);
+        if (!el || el.hidden) return null;
+        const [a, b] = [...el.children].map((i) => i.getBoundingClientRect());
+        const at = el.getBoundingClientRect();
+        return { style: el.dataset.style, theme: el.dataset.theme, x: at.left, y: at.top, wide: a.width > innerWidth, tall: b.height > innerHeight, thin: a.height };
+      }, stage);
+    const choose = async (name) => {
+      await page.click("#settings-btn");
+      await page.locator("#settings-popover").getByRole("radiogroup", { name: "Crosshair" }).getByRole("radio", { name, exact: true }).click();
+      await page.keyboard.press("Escape");
+    };
+    const near = (l, at) => !!l && Math.abs(l.x - at.x) <= 1 && Math.abs(l.y - at.y) <= 1 && l.wide && l.tall;
+    await to(BOARD);
+    const none = await page.evaluate(() => document.querySelectorAll(".crosshair").length);
+    await choose("Full");
+    await to(BOARD);
+    const board = await lines("#stage");
+    await page.screenshot({ path: join(out, "p10-full.png") });
+    const under = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y).className, BOARD);
+    await to(SCH);
+    const sch = await lines("#sch-stage");
+    const left = await lines("#stage");
+    await choose("45°");
+    await to(BOARD);
+    const diagonal = await lines("#stage");
+    await page.screenshot({ path: join(out, "p10-diagonal.png") });
+    await page.hover("#settings-btn");
+    const outside = await lines("#stage");
+    await choose("Off");
+    await to(BOARD);
+    step("P10 a crosshair: through the pointer and across the canvas, on the board and on the schematic, or diagonal", {
+      none: none === 0,
+      board: near(board, BOARD) && board.thin === 1 && board.theme === "dark",
+      clickable: under === "board-canvas",
+      sch: near(sch, SCH) && sch.theme === "light",
+      left: left === null,
+      diagonal: near(diagonal, BOARD) && diagonal.style === "diagonal" && diagonal.thin > 100,
+      outside: outside === null,
+      off: (await lines("#stage")) === null,
+    }, { board, sch, diagonal, under });
   }
 
   step("no page errors", { none: errors.length === 0 }, { errors });

@@ -40,6 +40,9 @@ removes them, or toggles them. To use your system's pointers instead, turn off *
 in **Settings** (or in your account settings). Phones, tablets, and browsers that don't support tool pointers always
 use the system's pointers.
 
+To line things up by eye, choose a **Crosshair** in the same place: lines through the pointer across the whole canvas,
+either horizontal and vertical (**Full**) or diagonal (**45°**). It's on every canvas, the Gerber viewer's too.
+
 ## Navigating the canvas
 
 - **Zoom**: scroll the mouse wheel (zooms around the pointer), or press `Home` (or click **Zoom to fit**) to fit the

@@ -9,6 +9,7 @@ import type { AiKeyInfo, AiKeyStatus } from "../collab/protocol";
 import type { ConnectedApp, Me, Settings, SignInMethods } from "../account-types";
 import { personalKind, setPersonalKind } from "../thumbnail";
 import { PERSONAL_KINDS, THUMBNAIL_HINTS, THUMBNAIL_LABELS, type PersonalKind } from "../thumbnail-kinds";
+import { crosshairOffered, type CrosshairStyle } from "../pointers/crosshair";
 import { toolPointersOffered } from "../pointers/pointer";
 import { ThemeController, withSystemSync, type CanvasThemeMode, type ThemePrefs } from "../theme";
 import { openThemesDialog, themesInUse } from "../theme-dialog";
@@ -214,10 +215,21 @@ export async function settingsPage(main: HTMLElement, me: Me) {
     schTheme.set(prefs.schematic);
     syncBoth.set(themes.syncedToSystem);
     pointers.set(prefs.toolPointers);
+    crosshair.set(prefs.crosshair);
     inUse.textContent = themesInUse(themes);
   });
   const syncBoth = toggle("Sync both editors to system light/dark mode", themes.syncedToSystem, (on) => void setThemes(withSystemSync(on)));
   const pointers = toggle("Tool pointers: show the active tool on the pointer", themes.current.toolPointers, (on) => void setThemes({ toolPointers: on }));
+  const crosshair = segmented<CrosshairStyle>(
+    "Crosshair",
+    [
+      { value: "off", label: "Off" },
+      { value: "full", label: "Full" },
+      { value: "diagonal", label: "45°" },
+    ],
+    themes.current.crosshair,
+    (v) => void setThemes({ crosshair: v }),
+  );
   const pcbTheme = segmented<CanvasThemeMode>(
     "PCB editor theme",
     [
@@ -255,7 +267,7 @@ export async function settingsPage(main: HTMLElement, me: Me) {
         title: "Appearance",
         subtitle: "Canvas color themes for the PCB and schematic editors, and how project thumbnails appear in your lists.",
         icon: "palette",
-        keywords: "theme dark light darkfield brightfield system canvas pointer cursor thumbnail preview",
+        keywords: "theme dark light darkfield brightfield system canvas pointer cursor crosshair thumbnail preview",
       },
       h(
         "div",
@@ -274,6 +286,7 @@ export async function settingsPage(main: HTMLElement, me: Me) {
         ),
         h("div", { className: "theme-more" }, h("button", { type: "button", className: "quiet-btn", text: "Color themes…", "aria-haspopup": "dialog", onclick: () => openThemesDialog(themes) }), inUse),
         toolPointersOffered() && pointers.el,
+        crosshairOffered() && h("div", { className: "field" }, h("span", { text: "Crosshair: lines through the pointer, across the canvas" }), crosshair.el),
         themeStatus.el,
       ),
       h(

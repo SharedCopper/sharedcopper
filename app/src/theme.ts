@@ -8,6 +8,7 @@
 //   - Color themes: KiCad's, from its catalog or a file (color-theme.ts, theme-dialog.ts). A canvas that has one is
 //     light or dark by its background, for what the page draws over it.
 //   - Tool pointers: whether the pointer over the canvases shows the active tool (pointers/pointer.ts).
+//   - Crosshair: lines through the pointer, across the canvas (pointers/crosshair.ts).
 //
 // Persisted per account in the view-state store under PREFS_VIEW_KEY (/api/viewstate/prefs when
 // signed in; localStorage when signed out) and mirrored in localStorage so the stage background
@@ -16,6 +17,7 @@
 
 import { currentAccount } from "./account";
 import type { ColorTheme } from "./color-theme";
+import type { CrosshairStyle } from "./pointers/crosshair";
 import type { CanvasColors, CanvasTheme } from "./protocol";
 import { viewStateStore, type ViewStateKey } from "./viewstate";
 import { PREFS_VIEW_KEY, THEMES_VIEW_KEY } from "./viewstate-keys";
@@ -42,6 +44,7 @@ export interface ThemePrefs {
   schematic: CanvasThemeMode;
   /** The pointer over a canvas shows the active tool; off: the system's pointers. */
   toolPointers: boolean;
+  crosshair: CrosshairStyle;
 }
 
 export interface ResolvedThemes {
@@ -54,6 +57,7 @@ export const DEFAULT_THEME_PREFS: Readonly<ThemePrefs> = Object.freeze({
   pcb: "dark",
   schematic: "light",
   toolPointers: true,
+  crosshair: "off",
 });
 
 /** Stage CSS background colors matching core-harness/src/color_themes.cpp. */
@@ -83,6 +87,7 @@ export function normalizeThemePrefs(raw: unknown): ThemePrefs {
     pcb: normalizeThemeMode(obj.pcb, DEFAULT_THEME_PREFS.pcb),
     schematic: normalizeThemeMode(obj.schematic, DEFAULT_THEME_PREFS.schematic),
     toolPointers: typeof obj.toolPointers === "boolean" ? obj.toolPointers : DEFAULT_THEME_PREFS.toolPointers,
+    crosshair: obj.crosshair === "full" || obj.crosshair === "diagonal" ? obj.crosshair : DEFAULT_THEME_PREFS.crosshair,
   };
 }
 
@@ -118,7 +123,7 @@ export function withSystemSync(sync: boolean): Pick<ThemePrefs, "pcb" | "schemat
 }
 
 export function sameThemePrefs(a: ThemePrefs, b: ThemePrefs): boolean {
-  return a.pcb === b.pcb && a.schematic === b.schematic && a.toolPointers === b.toolPointers;
+  return a.pcb === b.pcb && a.schematic === b.schematic && a.toolPointers === b.toolPointers && a.crosshair === b.crosshair;
 }
 
 /** Current OS dark-mode preference. */

@@ -1878,6 +1878,43 @@ label:is(:hover, :focus-within) > [data-keycap]::after {
   min-height: 0;
 }
 
+/* Lines through the pointer, across the canvas (pointers/crosshair.ts) */
+.crosshair {
+  position: absolute;
+  z-index: 3;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  color: rgb(255 255 255 / 60%);
+  pointer-events: none;
+}
+
+.crosshair[data-theme="light"] {
+  color: rgb(0 0 0 / 50%);
+}
+
+.crosshair i {
+  position: absolute;
+  background: currentcolor;
+}
+
+.crosshair i:first-child {
+  left: -200vmax;
+  width: 400vmax;
+  height: 1px;
+}
+
+.crosshair i:last-child {
+  top: -200vmax;
+  width: 1px;
+  height: 400vmax;
+}
+
+.crosshair[data-style="diagonal"] {
+  rotate: 45deg;
+}
+
 /* Under a finger held still, and what a finger aims at (touch.ts) */
 .touch-mark {
   position: absolute;

@@ -13,6 +13,7 @@ import type { CommandId } from "./keys/commands";
 import { commandTip, keyed, keyHints, pressControl, tooltipsOf } from "./keys/controls";
 import { keys } from "./keys/keys";
 import type { FrameEvent, FrameGpuEvent, HitItem, ItemInfo, LayerInfo, Renderer, TableKind } from "./protocol";
+import { crosshairOffered, type CrosshairStyle } from "./pointers/crosshair";
 import { toolPointersOffered } from "./pointers/pointer";
 import { ThemeController, type CanvasThemeMode } from "./theme";
 import { Segmented, Switch } from "./collab/controls";
@@ -410,6 +411,18 @@ $("color-themes").addEventListener("click", async () => {
 });
 const toolPointersSwitch = new Switch("Tool pointers", themes.current.toolPointers, (on) => void themes.set({ toolPointers: on }));
 $("tool-pointers").replaceWith(...(toolPointersOffered() ? [toolPointersSwitch.el] : []));
+const crosshairControl = new Segmented<CrosshairStyle>(
+  "Crosshair",
+  [
+    ["off", "Off"],
+    ["full", "Full"],
+    ["diagonal", "45°"],
+  ],
+  themes.current.crosshair,
+  (v) => void themes.set({ crosshair: v }),
+);
+$("crosshair").replaceWith(crosshairControl.el);
+$("crosshair-field").hidden = !crosshairOffered();
 
 async function syncViewerThemes() {
   const [pcb, sch] = [themes.look("pcb"), themes.look("schematic")];
@@ -439,6 +452,7 @@ themes.subscribe((_resolved, prefs) => {
   syncThemeSwitch.set(themes.syncedToSystem);
   void colorThemesInUse();
   toolPointersSwitch.set(prefs.toolPointers);
+  crosshairControl.set(prefs.crosshair);
   void syncViewerThemes();
 });
 void colorThemesInUse();

@@ -6,6 +6,7 @@
 
 import { modsAfterKey, modsOf } from "../collab/tools";
 import type { ThemeController } from "../theme";
+import { Crosshair } from "./crosshair";
 import { hotspot, POINTER_SCALES, systemPointer, type PointerName } from "./art";
 import type { Shown } from "./when";
 
@@ -64,6 +65,7 @@ export class ToolPointer {
     window.addEventListener("blur", () => this.setMods(0));
     host.addEventListener("pointermove", (e) => this.setMods(modsOf(e)));
     themes.subscribe(() => this.apply());
+    new Crosshair(host, themes, editor);
     this.apply();
   }
 
