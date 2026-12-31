@@ -114,9 +114,13 @@ export class ItemProperties {
     void this.refresh();
   }
 
+  open() {
+    if (this.host instanceof HTMLDetailsElement) this.host.open = true;
+  }
+
   /** Edit Corners…: the one selected item's table, in use. */
   async editCorners() {
-    if (this.host instanceof HTMLDetailsElement) this.host.open = true;
+    this.open();
     await this.corners.edit(this.kiids.length === 1 ? this.kiids[0] : null);
   }
 

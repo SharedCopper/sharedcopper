@@ -1,0 +1,556 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Wed, 30 Dec 2026 22:21:33 -0800
+Subject: [PATCH] pcbnew: tools: place sub-grids one event at a time, without a
+ frame
+
+PlaceSubGrid()'s loop becomes a run like the other drawing tools' (HostStart(), HostEvent()), which the frame's tool runs
+too. Setting the canvas's grids from the board's sub-grids is SetPcbGridSources(), which takes a GAL and a board, not the
+draw panel. The point editor's host shows a sub-grid's and a barcode's handles.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ pcbnew/pcb_draw_panel_gal.cpp     |  45 +-----
+ pcbnew/pcb_grid_sources.h         |  44 ++++++
+ pcbnew/pcb_view_layers.cpp        |  47 ++++++
+ pcbnew/tools/drawing_tool.cpp     | 252 +++++++++++++++++-------------
+ pcbnew/tools/drawing_tool.h       |   1 +
+ pcbnew/tools/pcb_point_editor.cpp |   9 +-
+ 6 files changed, 247 insertions(+), 151 deletions(-)
+ create mode 100644 pcbnew/pcb_grid_sources.h
+
+diff --git a/pcbnew/pcb_draw_panel_gal.cpp b/pcbnew/pcb_draw_panel_gal.cpp
+index e3aa0ad40b0206955180e8c0a38631ee00e37c67..e9eae67ce294313ceb4bc27c2646ff0467872a60 100644
+--- a/pcbnew/pcb_draw_panel_gal.cpp
++++ b/pcbnew/pcb_draw_panel_gal.cpp
+@@ -36,7 +36,7 @@
+ #include <pcb_generator.h>
+ #include <pcb_marker.h>
+ #include <pcb_point.h>
+-#include <pcb_grid_item.h>
++#include <pcb_grid_sources.h>
+ #include <pcb_base_frame.h>
+ #include <pcbnew_settings.h>
+ #include <ratsnest/ratsnest_data.h>
+@@ -210,58 +210,21 @@ void PCB_DRAW_PANEL_GAL::UpdateColors()
+ 
+ void PCB_DRAW_PANEL_GAL::prepareGridSources()
+ {
+-    std::vector<KIGFX::GRID_SOURCE> sources;
+-
+     BOARD* board = nullptr;
+ 
+-    if( PCB_BASE_FRAME* frame = dynamic_cast<PCB_BASE_FRAME*>( GetParentEDAFrame() ) )
+-        board = frame->GetBoard();
+-
+-    // The "Grid Items" object visibility toggle hides the rendered grid
+-    // content; the items themselves (selection decorations, snap) follow
+-    // the same flag at their own sites.
+-    if( !board || !board->IsElementVisible( LAYER_SUBGRIDS ) )
+-    {
+-        m_gal->SetGridSources( std::move( sources ) );
+-        return;
+-    }
+-
+     // Grid content color comes from the "Grid Items" entry of the color
+     // theme, falling back to the global grid color.
+     COLOR4D gridItemColor = m_gal->GetGridColor();
+ 
+     if( PCB_BASE_FRAME* frame = dynamic_cast<PCB_BASE_FRAME*>( GetParentEDAFrame() ) )
+     {
++        board = frame->GetBoard();
++
+         if( COLOR_SETTINGS* cs = frame->GetColorSettings() )
+             gridItemColor = cs->GetColor( LAYER_SUBGRIDS );
+     }
+ 
+-    for( BOARD_ITEM* item : board->Drawings() )
+-    {
+-        if( item->Type() != PCB_GRID_ITEM_T )
+-            continue;
+-
+-        PCB_GRID_ITEM* grid = static_cast<PCB_GRID_ITEM*>( item );
+-
+-        // Priority 0 is the background grid's; a grid item must never sink behind it.
+-        wxASSERT( grid->GetAssignedPriority() > 0 );
+-
+-        KIGFX::GRID_SOURCE src;
+-        static_cast<GRID_GEOMETRY&>( src ) = grid->AsGridGeometry();
+-
+-        // Pitch is a loop step in the renderer; the spacing setters keep it positive.
+-        wxASSERT( src.pitch.x > 0.0 && src.pitch.y > 0.0 );
+-
+-        src.tick = grid->GetTickInterval();
+-        src.highlighted = grid->IsSelected();
+-        src.snapCursor = grid->Affects().cursor && !grid->IsSelected();
+-        src.color = gridItemColor;
+-        src.style = m_gal->GetGridStyle(); // inherit display style
+-
+-        sources.push_back( src );
+-    }
+-
+-    m_gal->SetGridSources( std::move( sources ) );
++    SetPcbGridSources( m_gal, board, gridItemColor );
+ }
+ 
+ 
+diff --git a/pcbnew/pcb_grid_sources.h b/pcbnew/pcb_grid_sources.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..34fc7b451fe5e5f4673bd80c19ddc51c0d06e2ed
+--- /dev/null
++++ b/pcbnew/pcb_grid_sources.h
+@@ -0,0 +1,44 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program; if not, you may find one here:
++ * http://www.gnu.org/licenses/old-licenses/gpl-2.0.html
++ * or you may search the http://www.gnu.org website for the version 2 license,
++ * or you may write to the Free Software Foundation, Inc.,
++ * 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA
++ */
++
++#ifndef PCB_GRID_SOURCES_H
++#define PCB_GRID_SOURCES_H
++
++class BOARD;
++class PCB_GRID_ITEM;
++
++namespace KIGFX
++{
++class GAL;
++class COLOR4D;
++}
++
++/**
++ * Give the canvas the board's sub-grids as grid sources, while their object is visible.
++ *
++ * @param aPlacing is a sub-grid that isn't on the board yet, drawn too.
++ */
++void SetPcbGridSources( KIGFX::GAL* aGal, const BOARD* aBoard, const KIGFX::COLOR4D& aColor,
++                        const PCB_GRID_ITEM* aPlacing = nullptr );
++
++#endif
+diff --git a/pcbnew/pcb_view_layers.cpp b/pcbnew/pcb_view_layers.cpp
+index 43be3d8470f15cb5203ca8c863dc8a802917b614..1005e66be521dc8a75bb20a3cc54397bc3d03abd 100644
+--- a/pcbnew/pcb_view_layers.cpp
++++ b/pcbnew/pcb_view_layers.cpp
+@@ -26,7 +26,10 @@
+ #include "pcb_draw_panel_gal.h"
+ 
+ #include <board.h>
++#include <gal/graphics_abstraction_layer.h>
+ #include <layer_ids.h>
++#include <pcb_grid_item.h>
++#include <pcb_grid_sources.h>
+ #include <view/view.h>
+ 
+ #include <span>
+@@ -275,6 +278,50 @@ void PCB_DRAW_PANEL_GAL::SyncLayersVisibility( KIGFX::VIEW& aView, const BOARD*
+ }
+ 
+ 
++void SetPcbGridSources( KIGFX::GAL* aGal, const BOARD* aBoard, const KIGFX::COLOR4D& aColor,
++                        const PCB_GRID_ITEM* aPlacing )
++{
++    std::vector<KIGFX::GRID_SOURCE> sources;
++
++    auto add = [&]( const PCB_GRID_ITEM& aGrid )
++    {
++        // Priority 0 is the background grid's; a grid item must never sink behind it.
++        wxASSERT( aGrid.GetAssignedPriority() > 0 );
++
++        KIGFX::GRID_SOURCE src;
++        static_cast<GRID_GEOMETRY&>( src ) = aGrid.AsGridGeometry();
++
++        // Pitch is a loop step in the renderer; the spacing setters keep it positive.
++        wxASSERT( src.pitch.x > 0.0 && src.pitch.y > 0.0 );
++
++        src.tick = aGrid.GetTickInterval();
++        src.highlighted = aGrid.IsSelected();
++        src.snapCursor = aGrid.Affects().cursor && !aGrid.IsSelected();
++        src.color = aColor;
++        src.style = aGal->GetGridStyle(); // inherit display style
++
++        sources.push_back( src );
++    };
++
++    // The "Grid Items" object visibility toggle hides the rendered grid
++    // content; the items themselves (selection decorations, snap) follow
++    // the same flag at their own sites.
++    if( aBoard && aBoard->IsElementVisible( LAYER_SUBGRIDS ) )
++    {
++        for( const BOARD_ITEM* item : aBoard->Drawings() )
++        {
++            if( item->Type() == PCB_GRID_ITEM_T )
++                add( *static_cast<const PCB_GRID_ITEM*>( item ) );
++        }
++    }
++
++    if( aPlacing )
++        add( *aPlacing );
++
++    aGal->SetGridSources( std::move( sources ) );
++}
++
++
+ void ApplyPcbGalLayerOrder( KIGFX::VIEW* aView )
+ {
+     for( int i = 0; (unsigned) i < sizeof( GAL_LAYER_ORDER ) / sizeof( int ); ++i )
+diff --git a/pcbnew/tools/drawing_tool.cpp b/pcbnew/tools/drawing_tool.cpp
+index dde4f0c2dd337e345751730ae37b401fff262257..9ab210886b6ab74c4e7d0af69fcc7c7c3d294069 100644
+--- a/pcbnew/tools/drawing_tool.cpp
++++ b/pcbnew/tools/drawing_tool.cpp
+@@ -1645,6 +1645,60 @@ private:
+ };
+ 
+ 
++/// Place Sub-grid: a click for the center, one for the corner.  With a frame the new grid is on the
++/// board while its size follows the pointer, where the canvas finds the grids to draw; without one
++/// the host draws Item().
++class DRAWING_TOOL::SUBGRID_RUN : public DRAWING_TOOL::RUN
++{
++public:
++    SUBGRID_RUN( DRAWING_TOOL& aTool, const TOOL_EVENT& aEvent ) :
++            RUN( aTool, aEvent, MODE::ANCHOR ),
++            m_grid( aTool.m_toolMgr, aTool.magneticSettings() )
++    {
++    }
++
++    ~SUBGRID_RUN() override
++    {
++        discard();
++    }
++
++    bool Prepare() override;
++    void Start() override;
++    void Begin() override {}
++    bool Event( TOOL_EVENT& aEvent ) override;
++    bool End( bool aShutdown ) override;
++
++    bool                    InProgress() const override { return m_item; }
++    const BOARD_ITEM*       Item() const override { return m_item; }
++    std::optional<VECTOR2D> Primed() const override { return std::nullopt; }
++
++private:
++    void sizeTo( const VECTOR2I& aCursorPos );
++
++    /// The new grid out of the view and the board
++    void take()
++    {
++        m_tool.view()->Remove( m_item );
++
++        if( m_tool.m_frame )
++            m_tool.board()->Remove( m_item );
++    }
++
++    void discard()
++    {
++        if( m_item )
++        {
++            take();
++            delete m_item;
++            m_item = nullptr;
++        }
++    }
++
++    PCB_GRID_HELPER m_grid;
++    PCB_GRID_ITEM*  m_item = nullptr;
++};
++
++
+ /// Import Graphics: DIALOG_IMPORT_GRAPHICS' items (pcbnew's dialog; without a frame the host's,
+ /// as the action's parameter) grouped and joined as the dialog asks, then placed where the dialog
+ /// says, or following the pointer until a click places them.
+@@ -1761,6 +1815,9 @@ std::unique_ptr<DRAWING_TOOL::RUN> DRAWING_TOOL::makeRun( const TOOL_EVENT& aEve
+     if( aEvent.IsAction( &PCB_ACTIONS::setAnchor ) )
+         return std::make_unique<ANCHOR_RUN>( *this, aEvent );
+ 
++    if( aEvent.IsAction( &PCB_ACTIONS::placeSubGrid ) )
++        return std::make_unique<SUBGRID_RUN>( *this, aEvent );
++
+     if( aEvent.IsAction( &PCB_ACTIONS::drawVia ) )
+         return makeViaRun( aEvent );
+ 
+@@ -4342,140 +4399,123 @@ bool DRAWING_TOOL::ANCHOR_RUN::End( bool aShutdown )
+ 
+ int DRAWING_TOOL::PlaceSubGrid( const TOOL_EVENT& aEvent )
+ {
+-    if( !m_frame->GetModel() )
+-        return 0;
+-
+-    if( m_inDrawingTool )
+-        return 0;
++    return runDrawTool( aEvent );
++}
+ 
+-    REENTRANCY_GUARD guard( &m_inDrawingTool );
+ 
+-    enum GRIDITEM_STEPS
+-    {
+-        SET_CENTER = 0,
+-        SET_EXTENT
+-    };
++bool DRAWING_TOOL::SUBGRID_RUN::Prepare()
++{
++    if( !m_tool.board() )
++        return false;
+ 
+-    SCOPED_DRAW_MODE scopedDrawMode( m_mode, MODE::ANCHOR );
+-    PCB_GRID_HELPER  grid( m_toolMgr, m_frame->GetMagneticItemsSettings() );
+-    int              step = SET_CENTER;
++    m_tool.clearSelection();
+ 
+-    m_toolMgr->RunAction( PCB_ACTIONS::selectionClear, true );
++#ifndef KICAD_WEB_CORE  // no appearance panel in the web core
++    // Turn grid items on if they are off, so that the created object will be visible after completion
++    if( m_tool.m_frame )
++        m_tool.m_frame->SetObjectVisible( LAYER_SUBGRIDS );
++#endif
+ 
+-    // Turn grid items on if they are off, so that the created object will be visible after
+-    // completion
+-    m_frame->SetObjectVisible( LAYER_SUBGRIDS );
++    return true;
++}
+ 
+-    SCOPED_TOOL_PUSHER raii( m_frame, aEvent );
+ 
+-    auto setCursor =
+-            [&]()
+-            {
+-                m_frame->GetCanvas()->SetCurrentCursor( KICURSOR::BULLSEYE );
+-            };
++void DRAWING_TOOL::SUBGRID_RUN::Start()
++{
++    KIGFX::VIEW_CONTROLS* controls = m_tool.m_controls;
+ 
+-    Activate();
+     // Must be done after Activate() so that it gets set into the correct context
+-    m_controls->ShowCursor( true );
+-    m_controls->SetAutoPan( true );
+-    m_controls->CaptureCursor( false );
+-    m_controls->ForceCursorPosition( false );
++    controls->ShowCursor( true );
++    controls->SetAutoPan( true );
++    controls->CaptureCursor( false );
++    controls->ForceCursorPosition( false );
+     // Set initial cursor
+-    setCursor();
++    m_tool.setCursor( KICURSOR::BULLSEYE );
++}
+ 
+-    BOARD*         board = getModel<BOARD>();
+-    PCB_GRID_ITEM* griditem = nullptr;
+ 
+-    auto sizeToCursor =
+-            [&]( const VECTOR2I& aCursor )
+-            {
+-                VECTOR2I  v = aCursor - griditem->GetPosition();
+-                const int len = KiROUND( v.EuclideanNorm() );
+-
+-                griditem->SetOrientation( -EDA_ANGLE( VECTOR2D( v ) ) );
+-                griditem->SetExtent( VECTOR2I( len, len ) );
+-            };
++void DRAWING_TOOL::SUBGRID_RUN::sizeTo( const VECTOR2I& aCursorPos )
++{
++    VECTOR2I  v = aCursorPos - m_item->GetPosition();
++    const int len = KiROUND( v.EuclideanNorm() );
+ 
+-    while( TOOL_EVENT* evt = Wait() )
+-    {
+-        setCursor();
++    m_item->SetOrientation( -EDA_ANGLE( VECTOR2D( v ) ) );
++    m_item->SetExtent( VECTOR2I( len, len ) );
++}
+ 
+-        grid.SetSnap( !evt->Modifier( MD_SHIFT ) );
+-        grid.SetUseGrid( getView()->GetGAL()->GetGridSnapping() && !evt->DisableGridSnapping() );
+-        VECTOR2I cursorPos = grid.ResolveSnap( m_controls->GetMousePosition(), LSET::AllLayersMask() ).position;
+-        m_controls->ForceCursorPosition( true, cursorPos );
+ 
+-        if( evt->IsClick( BUT_LEFT ) || evt->IsDblClick( BUT_LEFT )
+-                || evt->IsAction( &ACTIONS::cursorClick ) || evt->IsAction( &ACTIONS::cursorDblClick ) )
+-        {
+-            if( step == SET_CENTER )
+-            {
+-                // Only items on the board are picked up trough a GRID_SOURCE
+-                // SetSelected highlights the grid and avoids snapping to itself
+-                griditem = new PCB_GRID_ITEM( board );
+-                griditem->SetPosition( cursorPos );
+-                griditem->SetExtent( VECTOR2I( 0, 0 ) );
+-                griditem->SetSelected();
++bool DRAWING_TOOL::SUBGRID_RUN::Event( TOOL_EVENT& aEvent )
++{
++    TOOL_EVENT* evt = &aEvent;
+ 
+-                board->Add( griditem );
+-                view()->Add( griditem );
++    m_tool.setCursor( KICURSOR::BULLSEYE );
+ 
+-                step = SET_EXTENT;
+-            }
+-            else
+-            {
+-                sizeToCursor( cursorPos );
+-                griditem->ClearSelected();
++    m_grid.SetSnap( !evt->Modifier( MD_SHIFT ) );
++    m_grid.SetUseGrid( m_tool.getView()->GetGAL()->GetGridSnapping() && !evt->DisableGridSnapping() );
++    VECTOR2I cursorPos = m_grid.ResolveSnap( m_tool.m_controls->GetMousePosition(), LSET::AllLayersMask() ).position;
++    m_tool.m_controls->ForceCursorPosition( true, cursorPos );
+ 
+-                // Remove the item from the board to add it properly through a commit again
+-                view()->Remove( griditem );
+-                board->Remove( griditem );
++    if( evt->IsClick( BUT_LEFT ) || evt->IsDblClick( BUT_LEFT )
++            || evt->IsAction( &ACTIONS::cursorClick ) || evt->IsAction( &ACTIONS::cursorDblClick ) )
++    {
++        if( !m_item )
++        {
++            // Only items on the board are picked up trough a GRID_SOURCE
++            // SetSelected highlights the grid and avoids snapping to itself
++            m_item = new PCB_GRID_ITEM( m_tool.board() );
++            m_item->SetPosition( cursorPos );
++            m_item->SetExtent( VECTOR2I( 0, 0 ) );
++            m_item->SetSelected();
+ 
+-                BOARD_COMMIT commit( m_frame );
+-                commit.Add( griditem );
+-                commit.Push( _( "Place Sub-grid" ) );
++            if( m_tool.m_frame )
++                m_tool.board()->Add( m_item );
+ 
+-                griditem = nullptr;
+-                step = SET_CENTER;
+-            }
+-        }
+-        else if( evt->IsClick( BUT_RIGHT ) )
+-        {
+-            m_menu->ShowContextMenu( selection() );
++            m_tool.view()->Add( m_item );
+         }
+-        else if( evt->IsCancelInteractive() || evt->IsActivate() || ( griditem && evt->IsAction( &ACTIONS::undo ) ) )
++        // (a double click's second click is where the first one was: there is no size yet)
++        else if( cursorPos != m_item->GetPosition() )
+         {
+-            bool restart = griditem && !evt->IsActivate();
++            sizeTo( cursorPos );
++            m_item->ClearSelected();
+ 
+-            if( griditem )
+-            {
+-                view()->Remove( griditem );
+-                board->Remove( griditem );
+-                delete griditem;
+-                griditem = nullptr;
+-            }
++            // Remove the item from the board to add it properly through a commit again
++            take();
+ 
+-            if( restart )
+-                step = SET_CENTER;
+-            else
+-                break;
+-        }
+-        else if( griditem && (   evt->IsMotion()
+-                              || evt->IsAction( &ACTIONS::refreshPreview ) ) )
+-        {
+-            sizeToCursor( cursorPos );
+-            view()->Update( griditem );
+-        }
+-        else
+-        {
+-            evt->SetPassEvent();
++            std::unique_ptr<BOARD_COMMIT> commit = m_tool.makeCommit();
++            commit->Add( std::exchange( m_item, nullptr ) );
++            commit->Push( _( "Place Sub-grid" ) );
+         }
+     }
++    else if( evt->IsClick( BUT_RIGHT ) )
++    {
++        m_tool.m_menu->ShowContextMenu( m_tool.selection() );
++    }
++    else if( evt->IsCancelInteractive() || evt->IsActivate() || ( m_item && evt->IsAction( &ACTIONS::undo ) ) )
++    {
++        const bool restart = m_item && !evt->IsActivate();
+ 
+-    m_frame->GetCanvas()->SetCurrentCursor( KICURSOR::ARROW );
+-    m_controls->ForceCursorPosition( false );
++        discard();
++        return restart;
++    }
++    else if( m_item && ( evt->IsMotion() || evt->IsAction( &ACTIONS::refreshPreview ) ) )
++    {
++        sizeTo( cursorPos );
++        m_tool.view()->Update( m_item );
++    }
++    else
++    {
++        evt->SetPassEvent();
++    }
+ 
+-    return 0;
++    return true;
++}
++
++
++bool DRAWING_TOOL::SUBGRID_RUN::End( bool aShutdown )
++{
++    m_tool.setCursor( KICURSOR::ARROW );
++    m_tool.m_controls->ForceCursorPosition( false );
++    return false;
+ }
+ 
+ 
+diff --git a/pcbnew/tools/drawing_tool.h b/pcbnew/tools/drawing_tool.h
+index 0913707f26184af165e2cd035350d78d65305471..15a84730301881c0ea10031fad8f0b3705af434c 100644
+--- a/pcbnew/tools/drawing_tool.h
++++ b/pcbnew/tools/drawing_tool.h
+@@ -430,6 +430,7 @@ private:
+     class  IMAGE_RUN;
+     class  IMPORT_RUN;
+     class  ANCHOR_RUN;
++    class  SUBGRID_RUN;
+     class  VIA_PLACER;
+     class  PLACER_RUN;
+     class  VIA_RUN;
+diff --git a/pcbnew/tools/pcb_point_editor.cpp b/pcbnew/tools/pcb_point_editor.cpp
+index 99fc71c38215c16de6eacf5ab0bf51d57a8e7d58..9c498aa8448fe2e5438370f9a9356c57fe1378c8 100644
+--- a/pcbnew/tools/pcb_point_editor.cpp
++++ b/pcbnew/tools/pcb_point_editor.cpp
+@@ -5670,9 +5670,9 @@ bool PCB_POINT_EDITOR::HostBegin()
+     if( !m_selectionTool || m_inPointEditorTool || !editCanBegin() )
+         return false;
+ 
+-    // Graphic shapes, text boxes, dimensions, reference images, zones, generators (a tuning
+-    // pattern's ends, a via stitch area's outline) and, in the footprint editor, pads only: the
+-    // other items' edits run actions and dialogs that need a frame
++    // Graphic shapes, text boxes, dimensions, reference images, barcodes, zones, sub-grids, generators
++    // (a tuning pattern's ends, a via stitch area's outline) and, in the footprint editor, pads only:
++    // the other items' edits run actions and dialogs that need a frame
+     for( EDA_ITEM* selItem : m_selectionTool->GetSelection() )
+     {
+         if( selItem->Type() == PCB_PAD_T && m_isFootprintEditor )
+@@ -5680,7 +5680,8 @@ bool PCB_POINT_EDITOR::HostBegin()
+ 
+         if( selItem->Type() != PCB_SHAPE_T && selItem->Type() != PCB_TEXTBOX_T
+                 && selItem->Type() != PCB_GENERATOR_T && BaseType( selItem->Type() ) != PCB_DIMENSION_T
+-                && selItem->Type() != PCB_REFERENCE_IMAGE_T && selItem->Type() != PCB_ZONE_T )
++                && selItem->Type() != PCB_REFERENCE_IMAGE_T && selItem->Type() != PCB_BARCODE_T
++                && selItem->Type() != PCB_ZONE_T && selItem->Type() != PCB_GRID_ITEM_T )
+         {
+             return false;
+         }

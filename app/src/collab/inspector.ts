@@ -399,6 +399,8 @@ export class PropertiesInspector {
     this.itemYInput.readOnly = !isTop || info.locked;
 
     const [, , bw, bh] = info.bbox;
+    // (a sub-grid's is with its properties: this is the box around the turned grid)
+    this.itemSizeEl.parentElement!.hidden = info.class === "PCB_GRIDITEM";
     this.itemSizeEl.textContent = `${mmDim(bw)} × ${mmDim(bh)}`;
 
     const canEdit = info.class !== "PAD" && !info.locked;

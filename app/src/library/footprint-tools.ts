@@ -42,6 +42,7 @@ import type { BoardView } from "../view";
 import { RenumberPads } from "./renumber-pads";
 import { ToolBar, type BarTool, type ToolFlyout } from "../collab/tool-bar";
 import { tapText } from "../fingers";
+import { customGrids, gridKey, gridLabel, gridOf, type GridSize } from "../grids";
 
 const MM = 1e6;
 const MIL = 25_400;
@@ -53,7 +54,7 @@ export const GRIDS: { label: string; nm: number }[] = [
 ];
 
 /** The drawing tool's (collab/drawing.ts), and the ones that are tools of their own. */
-export type FootprintTool = Exclude<PcbDrawToolName, "via" | "viaStitch" | "viaStack" | PcbTuneToolName> | "ruleArea" | "renumber" | "measure" | "barcode";
+export type FootprintTool = Exclude<PcbDrawToolName, "via" | "viaStitch" | "viaStack" | "subGrid" | PcbTuneToolName> | "ruleArea" | "renumber" | "measure" | "barcode";
 /** The one in use: adding a barcode is one click and a dialog, not a tool that stays. */
 type ToolInUse = Exclude<FootprintTool, "barcode">;
 
@@ -138,7 +139,7 @@ export interface FootprintToolsDeps {
 
 export class FootprintTools {
   tool: ToolInUse = "";
-  grid = 0;
+  grid: GridSize = [0, 0];
   readonly select: SelectMoveTool;
   readonly drawing: PcbDrawingTool;
   readonly measure: MeasureTool;
@@ -350,7 +351,7 @@ export class FootprintTools {
     // (KiCad's footprint editor's own defaults)
     await this.d.client.request("sharedcopper.viewer.v1.Configure", { snap: { pads: true, tracks: false, graphics: true, allLayers: false, guides: false } });
     await this.angles.init();
-    await this.setGrid(grid);
+    await this.setGrid([grid, grid]);
     await this.setLayer(SILKSCREEN);
   }
 
@@ -503,16 +504,23 @@ export class FootprintTools {
     if (this.editedPad && this.d.editable()) await this.editPad();
   }
 
-  async setGrid(nm: number) {
-    this.grid = nm;
-    await this.d.client.request("sharedcopper.viewer.v1.SetGrid", { size: [nm, nm], origin: [0, 0], snap: true, visible: true });
-    this.d.onGrid(GRIDS.find((g) => g.nm === nm)?.label ?? "");
+  async setGrid(g: GridSize) {
+    this.grid = g;
+    await this.d.client.request("sharedcopper.viewer.v1.SetGrid", { size: g, origin: [0, 0], snap: true, visible: true });
+    this.d.onGrid(this.grids().find((o) => o.key === gridKey(g))?.label ?? gridLabel(g));
+  }
+
+  /** KiCad's sizes, and the user's own. */
+  grids() {
+    return [...GRIDS.map((g) => ({ key: String(g.nm), label: g.label })), ...customGrids().map((g) => ({ key: gridKey(g), label: gridLabel(g) }))];
   }
 
   private async nextGrid(by: 1 | -1) {
-    const i = GRIDS.findIndex((g) => g.nm === this.grid);
-    const next = GRIDS[(i + by + GRIDS.length) % GRIDS.length];
-    await this.setGrid(next.nm);
+    const all = this.grids();
+    const i = all.findIndex((g) => g.key === gridKey(this.grid));
+    // (one just taken out of the list is in no place there: from the start, or the end)
+    const next = all[i < 0 ? (by > 0 ? 0 : all.length - 1) : (i + by + all.length) % all.length];
+    await this.setGrid(gridOf(next.key)!);
   }
 
   // ---- What is selected

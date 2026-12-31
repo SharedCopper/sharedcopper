@@ -149,7 +149,6 @@ export const PCB_PAD_TOOLS: { tool: PcbPadToolName; label: string; icon: IconNam
   { tool: "padPaste", label: "Add Paste Aperture Pad", icon: "padPaste" },
 ];
 
-/** The tools whose sides are lines, and a microvia stack's steps: they are drawn at the angles of line-angles.ts. */
 /** The microvia stack presets as menu choices, "preset:<index>". */
 export function viaStackItems(stacks: { preset: number; presets: ViaStackChoice[] } | undefined): MenuItem[] {
   return (stacks?.presets ?? []).map((p, i) => ({
@@ -160,6 +159,7 @@ export function viaStackItems(stacks: { preset: number; presets: ViaStackChoice[
   }));
 }
 
+/** The tools whose sides are lines, and a microvia stack's steps: they are drawn at the angles of line-angles.ts. */
 export const LINE_ANGLE_TOOLS: ReadonlySet<PcbDrawToolName> = new Set(["line", "polygon", "viaStack"]);
 
 /** pcbnew's Trim Shape and Extend Line or Arc: they change the shape under the pointer, one click after another. */
@@ -172,6 +172,8 @@ export const isShapeEditTool = (tool: PcbDrawToolName) => PCB_SHAPE_EDIT_TOOLS.s
 
 /** KiCad's Place Point, and the footprint editor's Place the Footprint Anchor. */
 export const PCB_POINT_TOOL = { tool: "point" as const, label: "Place Point", icon: "point" as const };
+/** pcbnew's Place Sub-grid: a grid of its own on part of the board. */
+export const PCB_SUB_GRID_TOOL = { tool: "subGrid" as const, label: "Place Sub-Grid", icon: "subGrid" as const };
 export const PCB_ANCHOR_TOOL = {
   tool: "anchor" as const,
   label: "Place the Footprint Anchor",
@@ -188,6 +190,8 @@ export interface PcbDrawingEvents {
   onSelection?(kiids: string[]): void;
   /** Ctrl+L, or the context menu's Length Tuning Settings: the tuning tool's settings dialog. */
   onTuningSettings?(): void;
+  /** Place Sub-Grid placed one: its spacing is what comes next. */
+  onSubGrid?(kiid: string): void;
   /** Edit Presets…, from Place Microvia Stack: Board Setup's page. */
   onStackPresets?(): void;
   /** The microvia stack at a track's end is placed: the route goes on at its last via. */
@@ -383,7 +387,7 @@ export class PcbDrawingTool implements ToolHandler {
       });
       return;
     }
-    if (s.tool === "point" || s.tool === "anchor" || isShapeEditTool(s.tool)) {
+    if (s.tool === "point" || s.tool === "subGrid" || s.tool === "anchor" || isShapeEditTool(s.tool)) {
       this.menu.open({ at: css, label: "Tool", items: [items[0]], onChoose: () => void this.action("cancel") });
       return;
     }
@@ -535,6 +539,8 @@ export class PcbDrawingTool implements ToolHandler {
     if (r.selection && r.ops?.length) this.events.onSelection?.(r.selection);
     if (!r.ok && r.error && r.tool && !this.dialogOpen) this.events.onMessage?.(r.error);
     if (r.message) this.events.onMessage?.(r.message);
+    const placed = r.tool === "subGrid" && r.ops?.find((op) => op.kind === "add")?.kiid;
+    if (placed) this.events.onSubGrid?.(placed);
     if (r.resume) this.events.onResumeRoute?.(r.resume);
     // (outside this call's turn: the dialog's answer is a call of its own)
     if (r.dialog && !this.dialogOpen) void this.showDialog(r.dialog);

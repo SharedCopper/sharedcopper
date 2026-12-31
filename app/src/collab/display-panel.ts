@@ -12,7 +12,7 @@
 import type { CoreClient } from "../client";
 import type { CommandId } from "../keys/commands";
 import { commandTip, keyed } from "../keys/controls";
-import type { HighContrastMode, NetColorMode, ObjectOpacity, Outlines, RatsnestMode } from "../protocol";
+import type { GridStyle, HighContrastMode, NetColorMode, ObjectOpacity, Outlines, RatsnestMode } from "../protocol";
 import { attachTooltip } from "../tooltip";
 import { Segmented, Slider } from "./controls";
 
@@ -94,6 +94,8 @@ export class OutlineChips {
 }
 
 export interface DisplaySettings {
+  /** (the grid itself, and whether it shows, is the page's: SetGrid) */
+  gridStyle: GridStyle;
   outlines: Outlines;
   zoneFills: boolean;
   opacity: ObjectOpacity;
@@ -112,6 +114,7 @@ export class DisplayPanel {
   private readonly ratsnest: Segmented<RatsnestMode>;
   private readonly netColors: Segmented<NetColorMode>;
   private readonly outlines: OutlineChips;
+  private readonly grid: Segmented<GridStyle>;
   private readonly zones: Segmented<"fills" | "outlines">;
   private readonly sliders = new Map<keyof ObjectOpacity, Slider>();
   private readonly opaqueBtn: HTMLButtonElement;
@@ -127,6 +130,7 @@ export class DisplayPanel {
     private readonly netsOfClass: (netclass: string) => Promise<string[]>,
   ) {
     this.settings = {
+      gridStyle: initial.gridStyle ?? "off",
       outlines: { ...NO_OUTLINES, ...initial.outlines },
       zoneFills: initial.zoneFills ?? true,
       opacity: { ...DEFAULT_OPACITY, ...initial.opacity },
@@ -178,6 +182,17 @@ export class DisplayPanel {
       ],
       this.settings.netColorMode,
       (v) => void this.set({ netColorMode: v }),
+    );
+    this.grid = new Segmented<GridStyle>(
+      "Grid",
+      [
+        ["off", "Off"],
+        ["dots", "Dots"],
+        ["lines", "Lines"],
+        ["crosses", "Crosses"],
+      ],
+      this.settings.gridStyle,
+      (v) => void this.set({ gridStyle: v }),
     );
     this.outlines = new OutlineChips("board", this.settings.outlines, (outlines) => void this.set({ outlines }));
     this.zones = new Segmented<"fills" | "outlines">(
@@ -247,6 +262,7 @@ export class DisplayPanel {
       ...choice("Ratsnest", this.ratsnest.el, "board.ratsnest"),
       this.hidden,
       ...choice("Net colors", this.netColors.el, "board.netColors"),
+      ...choice("Grid", this.grid.el, "board.gridStyle"),
       sub("Draw as outlines"),
       this.outlines.el,
       ...choice("Zones", this.zones.el, "board.zoneDisplay"),
@@ -352,6 +368,7 @@ export class DisplayPanel {
     if (change.highContrast) this.contrast.set(change.highContrast);
     if (change.ratsnestMode) this.ratsnest.set(change.ratsnestMode);
     if (change.netColorMode) this.netColors.set(change.netColorMode);
+    if (change.gridStyle) this.grid.set(change.gridStyle);
     if (change.outlines) this.outlines.set(change.outlines);
     if (change.zoneFills !== undefined) this.zones.set(change.zoneFills ? "fills" : "outlines");
     if (change.opacity) {

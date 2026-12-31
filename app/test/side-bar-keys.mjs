@@ -174,8 +174,8 @@ try {
       await press(p, "k");
       const chip = await until(() => said(p), 3000);
       await press(p, "k");
-      await press(p, "y");
       await toggle.click();
+      await p.page.locator('[data-cmd="board.ratsnest"] [role="radio"]').first().click();
       step("B2 a control out of view: what changed is said over the canvas", { over: over === `Ratsnest: ${now}` && now !== was, closed, gone, chip: chip === "Draw as outlines: Tracks on" }, { over, was, now, chip });
     }
     if (runs("B3")) {

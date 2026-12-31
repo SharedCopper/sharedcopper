@@ -5,6 +5,7 @@
 // (core-harness/src/board_origins.h).
 
 import type { CoreClient } from "../client";
+import type { GridSize } from "../grids";
 import type { BoardOrigins, EditResult } from "../protocol";
 import type { MenuItem } from "./menu";
 import type { PointPicker } from "./point-picker";
@@ -39,9 +40,9 @@ export class OriginTool {
   }
 
   /** @a p on the grid of @a step nm, which starts at the grid origin. */
-  snap(p: Point, step: number): Point {
+  snap(p: Point, [w, h]: GridSize): Point {
     const [x, y] = this.now.grid;
-    return { x: x + Math.round((p.x - x) / step) * step, y: y + Math.round((p.y - y) / step) * step };
+    return { x: x + Math.round((p.x - x) / w) * w, y: y + Math.round((p.y - y) / h) * h };
   }
 
   menu(): MenuItem {

@@ -67,6 +67,19 @@ either horizontal and vertical (**Full**) or diagonal (**45°**). It's on every 
   helps when filled shapes cover each other. Press `K` to turn it on or off for tracks. **Zones** shows
   copper zones **Filled** or as **Outlines** only.
 
+### Grids
+
+**Grid** in the **Routing & Grid** card sets what you draw and move on. `N` and `Shift+N` go through the sizes. Choose
+**Custom…** for a size of your own, which can differ across and down. This browser keeps your sizes in the list, for
+boards and for the footprint editor. To take one out, choose **Custom…** again and click it under **Remove from the
+list**.
+
+The grid is hidden at first. To see it, set **Grid** in the **Display** panel to **Dots**, **Lines**, or **Crosses**. Zoomed
+far out, only every few grid lines are drawn.
+
+The grid starts at the grid origin (**Draw** > **Origins** > **Set Grid Origin**). For a turned or round grid on part of
+the board, place a [sub-grid](#sub-grids-and-points).
+
 ### Presets and viewports
 
 A layer preset is a set of shown layers and objects, together with the side you see the board from. Click **Presets** in
@@ -833,6 +846,29 @@ without a label are named after a part's pin (`Net-(D10-K)`), so their names cha
 reference that only the schematic uses, for a part that isn't on the board, is never given out. If you turn this off, run
 **Update Schematic from PCB** afterward.
 
+### Sub-grids and points
+
+A sub-grid is a second grid on part of the board, with its own spacing and angle: for parts on a turned connector, or
+LEDs around a circle. Choose **Place Sub-Grid** in the **Draw** menu, click its center, and then a corner. The corner's
+direction from the center turns the grid. It is selected then, with its settings under **Properties** in the
+**Inspector**:
+
+- **Grid Type**: **Cartesian** has rows and columns, set by **Spacing X** and **Spacing Y**. **Polar** has rings and
+  spokes around its center.
+- **Priority**: where two sub-grids overlap, the one with the higher number is used.
+- **Affects Cursor Snap**: what you draw, route, move, and place snaps to its points.
+- **Affects Placement**: a footprint turns to line up with the grid when you move or place it there, and turns back when
+  you take it off again.
+- **Affects Routing**: kept in the file, but it changes nothing yet, in KiCad either. Tracks follow **Affects Cursor
+  Snap**.
+
+While it is selected, drag its handles to change its size, or drag inside it to move it. Hold `Ctrl` to ignore it, as you
+would the board's grid. To hide sub-grids, turn off **Sub-grids** under **Objects** in the **Layers** panel: drawing then
+uses the board's own grid there. They are never fabricated. KiCad 10 doesn't have them, so an export for it leaves them
+out.
+
+**Place Point**, in the same menu, puts a point on the board for other items to snap to.
+
 ## Drawing graphic shapes and editing handles
 
 Click **Draw** in the toolbar to choose **Draw Lines** (`Ctrl+Shift+L`), **Draw Arcs** (`Ctrl+Shift+A`), **Draw
@@ -1455,7 +1491,7 @@ Your visual setup is private to you and never alters what teammates see:
   and net classes hidden in the ratsnest with right-click **Hide Net in Ratsnest** or the Net Inspector, shown again
   with their `✕` chips; **Net colors**: **All**, **Ratsnest**, or **None**; and **Opacity** sliders for **Tracks**, **Vias**, **Pads**, **Zones**,
   **Images**, and **Filled shapes**), active copper layer, [layer pair](#layer-pairs), **Selection Filter**,
-  **Renderer**, collapsed panels, **Grid**, **r·θ** polar display, viewport position and zoom, and the
+  **Renderer**, collapsed panels, [**Grid**](#grids), **r·θ** polar display, viewport position and zoom, and the
   [3D view](#3d-view)'s direction and settings. These are saved on the server per account and board (or in your browser
   when signed out).
 - **Presence**: the toolbar shows a connection indicator and collaborator avatars; opening the **Settings** popover

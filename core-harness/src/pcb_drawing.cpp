@@ -39,6 +39,7 @@
 #include <geometry/shape_segment.h>
 #include <geometry/shape_simple.h>
 #include <pcb_dimension.h>
+#include <pcb_grid_item.h>
 #include <pcb_reference_image.h>
 #include <pcb_shape.h>
 #include <netinfo.h>
@@ -118,6 +119,7 @@ const std::map<std::string, const TOOL_ACTION*>& toolActions()
         { "padNpth", &PCB_ACTIONS::placeNpthPad },
         { "padPaste", &PCB_ACTIONS::placePasteAperturePad },
         { "point", &PCB_ACTIONS::placePoint },
+        { "subGrid", &PCB_ACTIONS::placeSubGrid },
         { "anchor", &PCB_ACTIONS::setAnchor },
     };
     return actions;
@@ -367,6 +369,10 @@ json linesOf( const PCB_SHAPE& aShape )
 json linesOf( const BOARD_ITEM& aItem )
 {
     json lines = json::array();
+
+    // (the canvas draws the grid and its outline)
+    if( aItem.Type() == PCB_GRID_ITEM_T )
+        return lines;
 
     if( aItem.Type() == PCB_TABLE_T )
     {
@@ -1536,6 +1542,17 @@ std::string SHAREDCOPPER::PcbDrawState( int aBoard )
         return noViewer();
 
     return stateJson( aBoard, st ).dump();
+}
+
+
+const PCB_GRID_ITEM* SHAREDCOPPER::PcbDrawGrid( int aBoard )
+{
+    auto it = g_states.find( aBoard );
+
+    if( it == g_states.end() || !it->second.tool || !it->second.tool->HostRunning() )
+        return nullptr;
+
+    return dynamic_cast<const PCB_GRID_ITEM*>( it->second.tool->HostItem() );
 }
 
 

@@ -408,7 +408,8 @@ shape, size, layers, orientation, or type. To change those pads too, turn off th
 What you copy can go into another footprint, another library, or desktop KiCad. Pasted items follow the pointer until you
 click. A whole footprint, copied from the list, is pasted into the library as a new one.
 
-The button with the grid's size sets the grid, and `N` switches to the next one.
+The button with the grid's size sets the grid, and `N` switches to the next one. **Custom…** there adds a
+[size of your own](board-editor.md#grids).
 
 **Measure Tool** (`Ctrl+Shift+M`) measures between two points: click both, or drag. Hold `Shift` to measure in 45° steps.
 Press `Esc` to clear the ruler, and again to stop.

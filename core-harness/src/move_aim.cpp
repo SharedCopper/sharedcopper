@@ -13,6 +13,7 @@
 #include <gal/graphics_abstraction_layer.h>
 #include <geometry/geometry_utils.h>
 #include <pad.h>
+#include <pcb_grid_item.h>
 #include <pcb_painter.h>
 #include <pcbnew_settings.h>
 #include <preview_items/construction_geom.h>
@@ -24,6 +25,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <map>
 
 using json = nlohmann::json;
@@ -186,6 +188,37 @@ std::string SHAREDCOPPER::EditPickPoint( int aBoard, const std::string& aJson )
 
     pick->view->Update( &pick->line );
     return json{ { "ok", true }, { "x", at.x }, { "y", at.y } }.dump();
+}
+
+
+std::string SHAREDCOPPER::EditGridPoint( int aBoard, const std::string& aJson )
+{
+    TOOL_MANAGER* tools = GetToolManager( aBoard );
+    BOARD*        board = GetBoard( aBoard );
+    json          in = json::parse( aJson, nullptr, false );
+
+    if( !board || !tools || !tools->GetView() || !in.is_object() )
+        return R"({"ok":false,"error":"no board is shown"})";
+
+    KIGFX::GAL* gal = tools->GetView()->GetGAL();
+    VECTOR2I    at( KiROUND( in.value( "x", 0.0 ) ), KiROUND( in.value( "y", 0.0 ) ) );
+
+    if( gal->GetGridSnapping() && !( in.value( "mods", 0 ) & 2 ) )
+        at = KiROUND( gal->GetGridPoint( at ) );
+
+    const EDA_ANGLE from( in.value( "angle", 0.0 ), DEGREES_T );
+    const EDA_ANGLE angle = GridFrameAngleAt( *board, at, PCB_GRID_ROLE::PLACEMENT );
+
+    const bool      hasSubGrids = std::ranges::any_of( board->Drawings(),
+                                                       []( BOARD_ITEM* aItem ) { return aItem->Type() == PCB_GRID_ITEM_T; } );
+
+    return json{ { "ok", true },
+                 { "x", at.x },
+                 { "y", at.y },
+                 { "angle", angle.AsDegrees() },
+                 { "turn", GridFrameRotationDelta( from, angle, ANGLE_90 ).AsDegrees() },
+                 { "subGrids", hasSubGrids } }
+            .dump();
 }
 
 

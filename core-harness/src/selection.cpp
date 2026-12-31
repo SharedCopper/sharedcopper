@@ -710,15 +710,17 @@ json command( int aBoard, STATE& s, const std::string& aName )
 
 json itemJson( BOARD* aBoard, BOARD_ITEM* aItem )
 {
+    // (a grid item has no layer)
+    const PCB_LAYER_ID layer = aItem->Type() == PCB_GRID_ITEM_T ? UNDEFINED_LAYER : aItem->GetLayer();
+
     json j;
-    j["type"] = utf8( aItem->GetFriendlyName() );
+    j["type"] = SHAREDCOPPER::ItemTypeName( *aItem );
     j["uuid"] = kiidStr( aItem->m_Uuid );
     j["class"] = utf8( aItem->GetClass() );
-    j["layer"] = (int) aItem->GetLayer();
-    j["layerName"] = aItem->GetLayer() >= 0 && aItem->GetLayer() < PCB_LAYER_ID_COUNT
-                             ? utf8( aBoard->GetLayerName( aItem->GetLayer() ) )
-                             : std::string();
-    j["text"] = utf8( aItem->GetItemDescription( &unitsProvider(), false ) );
+    j["layer"] = (int) layer;
+    j["layerName"] = layer >= 0 && layer < PCB_LAYER_ID_COUNT ? utf8( aBoard->GetLayerName( layer ) ) : std::string();
+    j["text"] = aItem->Type() == PCB_GRID_ITEM_T ? SHAREDCOPPER::ItemTypeName( *aItem )
+                                                 : utf8( aItem->GetItemDescription( &unitsProvider(), false ) );
 
     if( BOARD_CONNECTED_ITEM* conn = dynamic_cast<BOARD_CONNECTED_ITEM*>( aItem ) )
     {
@@ -739,7 +741,7 @@ json itemJson( BOARD* aBoard, BOARD_ITEM* aItem )
     // footprint editor)
     BOARD_ITEM* top = SHAREDCOPPER::EditedItem( aItem );
     j["top"] = kiidStr( top->m_Uuid );
-    j["topType"] = utf8( top->GetFriendlyName() );
+    j["topType"] = SHAREDCOPPER::ItemTypeName( *top );
     j["topClass"] = utf8( top->GetClass() );
 
     BOX2I bb = aItem->GetBoundingBox();
@@ -811,6 +813,12 @@ std::string run( int aBoard, double aX, double aY, int aMods, std::optional<CHOI
 }
 
 } // namespace
+
+
+std::string SHAREDCOPPER::ItemTypeName( const EDA_ITEM& aItem )
+{
+    return aItem.Type() == PCB_GRID_ITEM_T ? "Sub-grid" : utf8( aItem.GetFriendlyName() );
+}
 
 
 std::string SHAREDCOPPER::SelectionConfigure( int aBoard, const std::string& aJson )

@@ -1002,6 +1002,21 @@ try {
     const g1 = await until(async () => (await grid()) !== g0 && grid(), 10000);
     await alice.page.keyboard.press("Shift+N");
     const g2 = await until(async () => (await grid()) === g0, 10000);
+    // A size of one's own, from the menu, and out of the list again
+    const gridMenu = async (item) => {
+      await alice.page.locator("#canvas-tools button[aria-haspopup=menu]").click();
+      await alice.page.locator('.popup-menu [role^="menuitem"]', { hasText: item }).click();
+    };
+    const custom = alice.page.locator("#custom-grid");
+    await gridMenu("Custom…");
+    await custom.getByLabel("Horizontal spacing").fill("0.8");
+    await custom.getByRole("button", { name: "Use Grid" }).click();
+    const g3 = await until(async () => (await grid()) === "Grid: 0.8 mm", 10000);
+    await gridMenu("Custom…");
+    await custom.locator('[data-grid="800000"]').click();
+    await custom.getByRole("button", { name: "Cancel" }).click();
+    await gridMenu(/^0\.5 mm/);
+    const g4 = await until(async () => (await grid()) === g0, 10000);
     // The corner of a 1.2 x 1.6 pad, out by the grid
     await pickPad(alice, "Size", "1");
     const handles = await until(async () => {
@@ -1024,8 +1039,9 @@ try {
     await alice.page.keyboard.press("Escape");
     await alice.page.keyboard.press("Escape");
     const off = await toolIs(alice, "");
-    step("P7 N switches the grid; a pad is resized by its corner; the Measure Tool measures and changes nothing", {
+    step("P7 N switches the grid, and Custom… adds a size; a pad is resized by its corner; the Measure Tool measures and changes nothing", {
       grid: g0 === "Grid: 0.5 mm" && g1 === "Grid: 0.25 mm" && g2,
+      ownGrid: g3 && g4,
       handles: handles === 4,
       resized,
       back,

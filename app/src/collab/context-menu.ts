@@ -720,7 +720,7 @@ export class BoardContextMenu {
         if (!placeTool.pending) return;
         if (id === "rot-ccw") placeTool.rotate(rotationAngle());
         else if (id === "rot-cw") placeTool.rotate(-rotationAngle());
-        else if (id === "flip") placeTool.pending.back = !placeTool.pending.back;
+        else if (id === "flip") placeTool.flip();
         else if (id === "cancel") placeTool.cancel();
       },
     });

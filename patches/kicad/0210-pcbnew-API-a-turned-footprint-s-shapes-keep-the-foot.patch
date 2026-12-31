@@ -1,0 +1,188 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Wed, 30 Dec 2026 22:21:32 -0800
+Subject: [PATCH] pcbnew: API: a turned footprint's shapes keep the footprint's
+ geometry
+
+A shape of a footprint is sent with its board coordinates. At an angle that isn't a multiple of 90 degrees these are
+rounded, and a rectangle is a polygon there, so reading the footprint back moved its shapes by a nanometer and made
+polygons of its rectangles. BoardGraphicShape.footprint_shape has the geometry in the footprint's coordinates as well. It is
+ignored if the shape on the board was changed without it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ api/proto/board/board_types.proto |   6 ++
+ pcbnew/pcb_shape.cpp              | 114 ++++++++++++++++++++++++++++++
+ pcbnew/pcb_shape.h                |   3 +
+ 3 files changed, 123 insertions(+)
+
+diff --git a/api/proto/board/board_types.proto b/api/proto/board/board_types.proto
+index bbf65983b861a786c61a19bb08bf7f6b6120e623..a8099b9a168863513912e8a71a10378185e5640d 100644
+--- a/api/proto/board/board_types.proto
++++ b/api/proto/board/board_types.proto
+@@ -587,6 +587,12 @@ message BoardGraphicShape
+   // This field must not be set for other board shapes.
+   // Since: 11.0
+   PadCustomShapeOptions pad_custom_shape_options = 9;
++
++  // For a shape of a footprint that is turned by other than a multiple of 90 degrees: the geometry in the
++  // footprint's own coordinates (relative to its position, before its rotation), without attributes.  On
++  // the board, that geometry is rounded, and a rectangle is a polygon.  Ignored if shape doesn't match it.
++  // Since: 11.0
++  kiapi.common.types.GraphicShape footprint_shape = 10;
+ }
+ 
+ // Options for shapes that have a special role in custom-shape pads
+diff --git a/pcbnew/pcb_shape.cpp b/pcbnew/pcb_shape.cpp
+index a822207da6db939e8c64cda350e1d32545189e9f..0ce134d296f0ab29ce1243ccb4bb60b68fbbc782 100644
+--- a/pcbnew/pcb_shape.cpp
++++ b/pcbnew/pcb_shape.cpp
+@@ -284,6 +284,79 @@ void PCB_SHAPE::CopyFrom( const BOARD_ITEM* aOther )
+ }
+ 
+ 
++/// Whether two shapes have the same geometry, but for rounding.
++static bool sameGeometry( const PCB_SHAPE& aFirst, const PCB_SHAPE& aSecond )
++{
++    auto same = []( const VECTOR2I& a, const VECTOR2I& b )
++                {
++                    return std::abs( a.x - b.x ) <= 2 && std::abs( a.y - b.y ) <= 2;
++                };
++
++    if( aFirst.GetShape() != aSecond.GetShape() )
++        return false;
++
++    switch( aFirst.GetShape() )
++    {
++    case SHAPE_T::POLY:
++    {
++        const SHAPE_POLY_SET& first = aFirst.GetPolyShape();
++        const SHAPE_POLY_SET& second = aSecond.GetPolyShape();
++
++        if( first.TotalVertices() != second.TotalVertices() )
++            return false;
++
++        for( int ii = 0; ii < first.TotalVertices(); ++ii )
++        {
++            if( !same( first.CVertex( ii ), second.CVertex( ii ) ) )
++                return false;
++        }
++
++        return true;
++    }
++
++    case SHAPE_T::ELLIPSE:
++    case SHAPE_T::ELLIPSE_ARC:
++        return same( aFirst.GetEllipseCenter(), aSecond.GetEllipseCenter() )
++               && std::abs( aFirst.GetEllipseMajorRadius() - aSecond.GetEllipseMajorRadius() ) <= 2
++               && std::abs( aFirst.GetEllipseMinorRadius() - aSecond.GetEllipseMinorRadius() ) <= 2
++               && std::abs( ( aFirst.GetEllipseRotation() - aSecond.GetEllipseRotation() ).Normalize180().AsDegrees() ) < 1e-6
++               && std::abs( ( aFirst.GetEllipseStartAngle() - aSecond.GetEllipseStartAngle() ).AsDegrees() ) < 1e-6
++               && std::abs( ( aFirst.GetEllipseEndAngle() - aSecond.GetEllipseEndAngle() ).AsDegrees() ) < 1e-6;
++
++    case SHAPE_T::BEZIER:
++        return same( aFirst.GetStart(), aSecond.GetStart() ) && same( aFirst.GetEnd(), aSecond.GetEnd() )
++               && same( aFirst.GetBezierC1(), aSecond.GetBezierC1() )
++               && same( aFirst.GetBezierC2(), aSecond.GetBezierC2() );
++
++    case SHAPE_T::ARC:
++        return same( aFirst.GetStart(), aSecond.GetStart() ) && same( aFirst.GetEnd(), aSecond.GetEnd() )
++               && same( aFirst.GetArcMid(), aSecond.GetArcMid() );
++
++    default:
++        return same( aFirst.GetStart(), aSecond.GetStart() ) && same( aFirst.GetEnd(), aSecond.GetEnd() );
++    }
++}
++
++
++void PCB_SHAPE::copyLibGeometry( const PCB_SHAPE& aOther )
++{
++    m_libShape = aOther.m_libShape;
++    m_libStart = aOther.m_libStart;
++    m_libEnd = aOther.m_libEnd;
++    m_libCornerRadius = aOther.m_libCornerRadius;
++    m_libArcMid = aOther.m_libArcMid;
++    m_libBezierC1 = aOther.m_libBezierC1;
++    m_libBezierC2 = aOther.m_libBezierC2;
++    m_libPoly = aOther.m_libPoly;
++    m_libEllipseCenter = aOther.m_libEllipseCenter;
++    m_libEllipseMajorRadius = aOther.m_libEllipseMajorRadius;
++    m_libEllipseMinorRadius = aOther.m_libEllipseMinorRadius;
++    m_libEllipseRotation = aOther.m_libEllipseRotation;
++    m_libEllipseStartAngle = aOther.m_libEllipseStartAngle;
++    m_libEllipseEndAngle = aOther.m_libEllipseEndAngle;
++}
++
++
+ void PCB_SHAPE::Serialize( google::protobuf::Any &aContainer ) const
+ {
+     using namespace kiapi::common;
+@@ -310,6 +383,30 @@ void PCB_SHAPE::Serialize( google::protobuf::Any &aContainer ) const
+         PackVector2( *rect->mutable_bottom_right(), xform.Apply( m_libEnd ), pcbIUScale );
+     }
+ 
++    // At other angles than quarter turns, board coordinates are rounded and a rectangle is a polygon: send
++    // what the footprint holds as well, unless the shape was edited on its own since.
++    if( const FOOTPRINT* fp = transformFp(); fp && !fp->GetTransform().GetRotate().IsCardinal() )
++    {
++        PCB_SHAPE turned( *this );
++        turned.RebakeFromLib();
++
++        if( sameGeometry( turned, *this ) )
++        {
++            turned.rebakeFromTransform( TRANSFORM_TRS() );
++            turned.EDA_SHAPE::Serialize( *msg.mutable_footprint_shape(), pcbIUScale );
++            msg.mutable_footprint_shape()->clear_attributes();
++
++            // (with the library's corners here too)
++            if( m_libShape == SHAPE_T::RECTANGLE )
++            {
++                types::GraphicRectangleAttributes* rect = msg.mutable_footprint_shape()->mutable_rectangle();
++
++                PackVector2( *rect->mutable_top_left(), m_libStart, pcbIUScale );
++                PackVector2( *rect->mutable_bottom_right(), m_libEnd, pcbIUScale );
++            }
++        }
++    }
++
+     if( IsProxyItem() )
+     {
+         PadCustomShapeOptions* options = msg.mutable_pad_custom_shape_options();
+@@ -378,6 +475,23 @@ bool PCB_SHAPE::Deserialize( const google::protobuf::Any &aContainer )
+     if( transformFp() && m_libShape == SHAPE_T::RECTANGLE )
+         RebakeFromLib();
+ 
++    // What the footprint holds, for the shape above and not an older one that a client left in place
++    if( transformFp() && msg.has_footprint_shape() )
++    {
++        PCB_SHAPE held;
++        held.EDA_SHAPE::Deserialize( msg.footprint_shape(), pcbIUScale );
++
++        PCB_SHAPE turned( *this );
++        turned.copyLibGeometry( held );
++        turned.RebakeFromLib();
++
++        if( sameGeometry( turned, *this ) )
++        {
++            copyLibGeometry( held );
++            RebakeFromLib();
++        }
++    }
++
+     if( msg.has_pad_custom_shape_options() )
+     {
+         switch( msg.pad_custom_shape_options().role_case() )
+diff --git a/pcbnew/pcb_shape.h b/pcbnew/pcb_shape.h
+index 276df2a2c67069b44552866d30f8db30e4c4a378..c2c74dcc7039fe263a1b5e7ee7b037fd480161bc 100644
+--- a/pcbnew/pcb_shape.h
++++ b/pcbnew/pcb_shape.h
+@@ -371,6 +371,9 @@ protected:
+ 
+     void rebakeFromTransform( const TRANSFORM_TRS& aXform );
+ 
++    /// Take over the geometry that another shape holds for its footprint, not what it is on the board.
++    void copyLibGeometry( const PCB_SHAPE& aOther );
++
+     int getMaxError() const override;
+ 
+     SHAPE_POLY_SET getHatchingKnockouts() const override;

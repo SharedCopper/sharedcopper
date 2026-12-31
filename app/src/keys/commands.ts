@@ -194,6 +194,7 @@ export const GROUPS = [
       "board.polar": ["", "Show the pointer's distance and angle from the local origin, or X and Y", "any"],
       "board.gridNext": ["N", "Switch to the next grid", "any"],
       "board.gridPrevious": ["Shift+N", "Switch to the previous grid", "any"],
+      "board.gridStyle": ["", "Show the grid as dots, lines, or crosses, or hide it", "any"],
       "board.find": ["Ctrl+F", "Find footprints, text, and nets", "any"],
       "board.findNext": ["F3", "Find next match", "any"],
       "board.findPrevious": ["Shift+F3", "Find previous match", "any"],

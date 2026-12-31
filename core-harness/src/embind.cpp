@@ -112,9 +112,11 @@
  *   collabRedo(h, opsJson) -> {"ok","ops","gone","filled"|"error"}   collabFingerprint(h, kiid)
  *   editDragBegin(h, kiidsJson), editDragMove(h, dxNm, dyNm) -> "" or where constraints hold the items
  *     ("[dx, dy]"), editDragEnd(h) -> ops, editDragCancel(h)
- *   editDragAim(h, json {x, y, origin?, pack?}), editDragTo(h, x, y, mods) -> [dx, dy]: the same, following a pointer
- *     (move_aim.h: the grid, other items' points),
+ *   editDragAim(h, json {x, y, origin?, pack?}), editDragTo(h, x, y, mods) -> [dx, dy], and the items' new box less that
+ *     (x, y, w, h) when they turned with a sub-grid: the same, following a pointer (move_aim.h: the grid, other items'
+ *     points),
  *   editPickPoint(h, json) -> {"ok","x","y"}, editPickEnd(h): a point picked on the board (move_aim.h),
+ *   editGridPoint(h, json) -> {"ok","x","y","angle","turn","subGrids"}: where a new footprint goes (move_aim.h),
  *   courtyardConflicts(h) -> the KIIDs shown as overlapping during a move or drag (courtyard_conflicts.h)
  *   editDragRotate(h, degrees, xNm, yNm), editDragFlip(h, xNm, yNm) -> {"ok","bbox"} (R / F mid-drag)
  *   editDelete(h, kiidsJson) -> ops; editSetProps(h, kiid, valuesJson) -> ops
@@ -865,6 +867,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "editDragAim", &SHAREDCOPPER::EditDragAim );
     emscripten::function( "editDragTo", &SHAREDCOPPER::EditDragTo );
     emscripten::function( "editPickPoint", &SHAREDCOPPER::EditPickPoint );
+    emscripten::function( "editGridPoint", &SHAREDCOPPER::EditGridPoint );
     emscripten::function( "editPickEnd", &SHAREDCOPPER::EditPickEnd );
     emscripten::function( "editDragRotate", &SHAREDCOPPER::EditDragRotate );
     emscripten::function( "editDragFlip", &SHAREDCOPPER::EditDragFlip );

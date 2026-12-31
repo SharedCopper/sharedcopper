@@ -2107,6 +2107,9 @@ export interface LocalRatsnestLine {
   b: [number, number];
 }
 
+/** How a grid shows: not at all, or as KiCad draws it. */
+export type GridStyle = "off" | "dots" | "lines" | "crosses";
+
 export interface GridSettings {
   size: [number, number];
   origin: [number, number];
@@ -2250,6 +2253,8 @@ export type PcbDrawToolName =
   /** KiCad's Place Point, and the footprint editor's Place the Footprint Anchor. */
   | "point"
   | "anchor"
+  /** pcbnew's Place Sub-grid: its center, then a corner. */
+  | "subGrid"
   /** pcbnew's Trim Shape and Extend Line or Arc. */
   | "trim"
   | "extend"
@@ -4733,6 +4738,13 @@ export interface Requests extends GerberRequests {
     { ok: boolean; error?: string; x: number; y: number },
   ];
   "sharedcopper.edit.v1.PickEnd": [Record<string, never>, Record<string, never>];
+  /** Where a new footprint goes for a pointer there (mods: 2 Ctrl, off the grid): the grid's point, a sub-grid's
+   *  included. @a angle: of the sub-grid it is turned for so far (degrees). The answer's is of the one there, and `turn`
+   *  is what turns the footprint with it. `subGrids`: whether the board has any. */
+  "sharedcopper.edit.v1.GridPoint": [
+    { x: number; y: number; mods: number; angle: number },
+    { ok: boolean; error?: string; x: number; y: number; angle: number; turn: number; subGrids: boolean },
+  ];
   "sharedcopper.edit.v1.Corners": [{ kiid: string }, ItemCorners];
   /** pcbnew's Copy as Text: what the items say, a line for each. */
   "sharedcopper.edit.v1.ItemsText": [{ kiids: string[] }, { ok: boolean; error?: string; text: string }];
@@ -5066,8 +5078,8 @@ export interface Events {
   "sharedcopper.core.v1.LoadProgress": DownloadProgress;
   "sharedcopper.core.v1.Log": { level: "info" | "warn" | "error"; text: string };
   /** Where a move's items are (nm from where they began) after a DragTo, or after a DragMove when geometric constraints
-   *  may hold them short of it. */
-  "sharedcopper.edit.v1.DragAt": { dx: number; dy: number };
+   *  may hold them short of it. `bbox`: the items' box less that offset, when they turned with a sub-grid. */
+  "sharedcopper.edit.v1.DragAt": { dx: number; dy: number; bbox?: [number, number, number, number] };
 }
 
 export type RequestType = keyof Requests;

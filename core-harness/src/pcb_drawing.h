@@ -52,6 +52,9 @@
  * pointer lights up with what bounds it, and shows what a click removes or adds. A click does it, or says why not as
  * "message". They stay on until a cancel.
  *
+ * "subGrid" (Place Sub-Grid): a click for the center, one for a corner. The canvas draws the grid while it is sized
+ * (PcbDrawGrid()): its "preview" has no lines.
+ *
  * The text tool's first click makes a text (with a hotkey's "at", or from the toolbar with pcbnew's
  * immediate actions, the tool's start does) and opens its dialog; after OK the text follows the
  * pointer and the next click places it (at once if the dialog moved it). A text box is drawn as a
@@ -63,6 +66,8 @@
 #define SHAREDCOPPER_PCB_DRAWING_H
 
 #include <string>
+
+class PCB_GRID_ITEM;
 
 namespace SHAREDCOPPER
 {
@@ -112,6 +117,9 @@ std::string PcbDrawLayer( int aBoard, int aLayer );
 std::string PcbDrawDialog( int aBoard, const std::string& aJson );
 
 std::string PcbDrawState( int aBoard );
+
+/// Place Sub-Grid: the grid whose size follows the pointer (it isn't on the board yet), or nullptr.
+const PCB_GRID_ITEM* PcbDrawGrid( int aBoard );
 
 /// The board's view is about to change or go: the tool ends.
 void PcbDrawViewChanged( int aBoard );

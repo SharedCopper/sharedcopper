@@ -140,6 +140,7 @@ interface KiCadCore extends CanvasCore {
   editDragAim(board: number, json: string): string;
   editDragTo(board: number, x: number, y: number, mods: number): string;
   editPickPoint(board: number, json: string): string;
+  editGridPoint(board: number, json: string): string;
   editPickEnd(board: number): void;
   editDragRotate(board: number, degrees: number, x: number, y: number): string;
   editDragFlip(board: number, x: number, y: number): string;
@@ -1765,6 +1766,9 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   "sharedcopper.edit.v1.PickPoint"(at) {
     return edit((c, b) => c.editPickPoint(b, JSON.stringify(at)));
   },
+  "sharedcopper.edit.v1.GridPoint"(at) {
+    return edit((c, b) => c.editGridPoint(b, JSON.stringify(at)));
+  },
   "sharedcopper.edit.v1.PickEnd"() {
     need().editPickEnd(needBoard());
     scheduleFrame(surfaces.board);
@@ -2778,8 +2782,8 @@ self.onmessage = async (event: MessageEvent<Envelope>) => {
       const to = payload as { dx: number; dy: number } | { x: number; y: number; mods: number };
       const at = "dx" in to ? c.editDragMove(b, to.dx, to.dy) : c.editDragTo(b, to.x, to.y, to.mods);
       if (at) {
-        const [x, y] = JSON.parse(at) as [number, number];
-        emit("sharedcopper.edit.v1.DragAt", { dx: x, dy: y });
+        const [dx, dy, ...box] = JSON.parse(at) as number[];
+        emit("sharedcopper.edit.v1.DragAt", { dx, dy, ...(box.length === 4 ? { bbox: box as [number, number, number, number] } : {}) });
       }
       scheduleFrame(surfaces.board);
     } catch (e) {

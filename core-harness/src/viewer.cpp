@@ -20,6 +20,7 @@
 #include "harness.h"
 #include "headless_app.h"
 #include "pcb_constraints.h"
+#include "pcb_drawing.h"
 #include "point_edit.h"
 #include "saved_views.h"
 #include "selection.h"
@@ -43,6 +44,7 @@
 #include <pcb_board_outline.h>
 #include <pcb_display_options.h>
 #include <pcb_draw_panel_gal.h>
+#include <pcb_grid_sources.h>
 #include <pcb_painter.h>
 #include <pcb_view.h>
 #include <footprint_editor_settings.h>
@@ -97,6 +99,7 @@ const std::vector<std::pair<GAL_LAYER_ID, const char*>> OBJECT_LAYERS = {
     { LAYER_FP_REFERENCES, "Reference designators" },
     { LAYER_FP_TEXT, "Footprint text" },
     { LAYER_RATSNEST, "Ratsnest" },
+    { LAYER_SUBGRIDS, "Sub-grids" },
     { static_cast<GAL_LAYER_ID>( SHAREDCOPPER::DECOUPLING_LAYER ), "Placement links" },
     { LAYER_DRAWINGSHEET, "Drawing sheet" },
 };
@@ -115,6 +118,7 @@ struct VIEWER
 
     std::unique_ptr<PCB_PAINTER>        painter;
     std::unique_ptr<PCB_VIEW>           view;
+    bool                                gridDrawn = false; ///< the last frame on the GPU had a grid
     std::unique_ptr<DS_PROXY_VIEW_ITEM> sheet;
     std::unique_ptr<RATSNEST_VIEW_ITEM> ratsnest;
 
@@ -784,9 +788,6 @@ int createViewer( int aBoardHandle, int aWidth, int aHeight, int aCanvasKey )
         v->options.m_axesEnabled = true;
         v->options.NotifyChanged();
         v->gal->SetGridVisibility( true );
-
-        if( v->gpu )
-            v->gpu->SetDrawGrid( true );
     }
 
     // Commits on this board (local edits, remote ops) update this view, as pcbnew's canvas
@@ -977,6 +978,20 @@ std::string SHAREDCOPPER::ViewerCamera( int aViewer )
 }
 
 
+/// The board's sub-grids and the one being placed for the canvas (PCB_DRAW_PANEL_GAL::prepareGridSources).
+/// Returns whether there is a grid to draw.
+static bool prepareGrid( VIEWER& aViewer )
+{
+    SetPcbGridSources( aViewer.gal, aViewer.isolated >= 0 ? nullptr : aViewer.board,
+                       aViewer.painter->GetSettings()->GetLayerColor( LAYER_SUBGRIDS ),
+                       SHAREDCOPPER::PcbDrawGrid( aViewer.boardHandle ) );
+
+    // (the footprint editor's axes are the grid's to draw)
+    return aViewer.gal->GetGridVisibility() || !aViewer.gal->GetGridSources().empty()
+           || aViewer.board->IsFootprintHolder();
+}
+
+
 bool SHAREDCOPPER::ViewerRender( int aViewer, bool aForce )
 {
     VIEWER* v = viewer( aViewer );
@@ -995,8 +1010,13 @@ bool SHAREDCOPPER::ViewerRender( int aViewer, bool aForce )
     if( syncSelectedRatsnest( *v ) || ( v->localRatsnest && v->ratsnest->BoardInputsChanged( v->view.get() ) ) )
         v->view->Update( v->ratsnest.get() );
 
+    const bool grid = prepareGrid( *v );
+
     if( v->gpu )
     {
+        // (one frame more after the last grid went: it takes the grid off the canvas)
+        v->gpu->SetDrawGrid( grid || v->gridDrawn );
+
         RENDER_SETTINGS* settings = v->painter->GetSettings();
         auto             start = CLOCK::now();
         bool             drew = v->gpu->Render( *v->view, v->customBackground ? v->background
@@ -1005,6 +1025,7 @@ bool SHAREDCOPPER::ViewerRender( int aViewer, bool aForce )
 
         if( drew )
         {
+            v->gridDrawn = grid;
             v->updateMs = v->gpu->UpdateMs();
             v->drawMs = v->gpu->DrawMs();
             v->totalMs = msSince( start );
@@ -1034,7 +1055,7 @@ bool SHAREDCOPPER::ViewerRender( int aViewer, bool aForce )
         GAL_DRAWING_CONTEXT ctx( v->gal );
         v->view->ClearTargets();
 
-        if( v->board->IsFootprintHolder() )
+        if( grid )
             v->gal->DrawGrid();
 
         v->view->Redraw();
@@ -1378,6 +1399,26 @@ void SHAREDCOPPER::ViewerConfigure( int aViewer, const std::string& aJson )
         d.m_ImageOpacity = clamp01( o.value( "images", d.m_ImageOpacity ) );
         d.m_FilledShapeOpacity = clamp01( o.value( "shapes", d.m_FilledShapeOpacity ) );
         recolour = true;
+    }
+
+    // (whether it shows: ViewerSetGrid())
+    if( j.contains( "gridStyle" ) && j["gridStyle"].is_string() )
+    {
+        const std::string style = j["gridStyle"].get<std::string>();
+        KIGFX::GRID_STYLE want = v->options.m_gridStyle;
+
+        if( style == "dots" )
+            want = KIGFX::GRID_STYLE::DOTS;
+        else if( style == "lines" )
+            want = KIGFX::GRID_STYLE::LINES;
+        else if( style == "crosses" )
+            want = KIGFX::GRID_STYLE::SMALL_CROSS;
+        else if( style == "off" )
+            want = KIGFX::GRID_STYLE::LINES; // what sub-grids look like then
+
+        // (told even when the options say so already: a GAL starts with lines, whatever they say)
+        v->options.m_gridStyle = want;
+        v->options.NotifyChanged();
     }
 
     if( j.contains( "highContrast" ) && j["highContrast"].is_string() )

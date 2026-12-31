@@ -21,7 +21,7 @@ import { LibraryList } from "../libraries";
 import type { EditResult, FootprintPreview, FpIndex, LibraryScope } from "../protocol";
 import type { BoardView, ToolHandler } from "../view";
 import type { CollabSession } from "./session";
-import { modsOf } from "./route";
+import { modsOf, MoveQueue } from "./route";
 import { rotationAngle } from "./rotation";
 
 type Point = { x: number; y: number };
@@ -146,10 +146,17 @@ export interface NewFootprint {
 
 /** Placing a new footprint: its outline follows the pointer until a click adds it. */
 export class PlaceTool implements ToolHandler {
-  pending: (NewFootprint & { rotation: number; back: boolean }) | null = null;
+  /** `rotation`: its orientation before it is flipped to the back. `frame`: the angle of the sub-grid it has turned with. */
+  pending: (NewFootprint & { rotation: number; back: boolean; frame: number }) | null = null;
   private at: Point | null = null;
+  /** The board has sub-grids, whose points only the core knows. */
+  private subGrids = false;
+  private readonly moves = new MoveQueue(async (p) => {
+    if (await this.settle(p, p.mods ?? 0)) this.show();
+  });
 
   constructor(
+    private readonly client: CoreClient,
     private readonly view: BoardView,
     private readonly session: CollabSession,
     private readonly snap: (p: Point) => Point,
@@ -159,7 +166,29 @@ export class PlaceTool implements ToolHandler {
   ) {}
 
   start(footprint: NewFootprint) {
-    this.pending = { ...footprint, rotation: 0, back: false };
+    this.pending = { ...footprint, rotation: 0, back: false, frame: 0 };
+    this.moves.clear();
+    void this.client.request("sharedcopper.edit.v1.GridPoint", { x: 0, y: 0, mods: 0, angle: 0 }).then((r) => {
+      this.subGrids = !!r.subGrids;
+    });
+  }
+
+  /** Put it on the grid's point at @a p, turned with a sub-grid there, as pcbnew does. False: it isn't being placed any
+   *  more. */
+  private async settle(p: Point, mods: number) {
+    const f = this.pending;
+    if (!f) return false;
+    const r = await this.client.request("sharedcopper.edit.v1.GridPoint", { x: p.x, y: p.y, mods, angle: f.frame });
+    if (this.pending !== f) return false;
+    if (!r.ok) {
+      this.at = this.snap(p);
+      return true;
+    }
+    this.at = { x: r.x, y: r.y };
+    this.subGrids = r.subGrids;
+    f.frame = r.angle;
+    this.turn(r.turn);
+    return true;
   }
 
   press() {
@@ -175,24 +204,38 @@ export class PlaceTool implements ToolHandler {
     return !!this.pending;
   }
 
-  hover(world: Point) {
-    this.at = this.snap(world);
+  hover(world: Point, e?: PointerEvent) {
+    if (!this.pending) return;
+    const mods = e ? modsOf(e) : 0;
+    if (this.subGrids) {
+      this.moves.push({ ...world, mods });
+      return;
+    }
+    this.at = mods & 2 ? { x: Math.round(world.x), y: Math.round(world.y) } : this.snap(world);
+    this.show();
+  }
+
+  private show() {
     this.redraw();
-    if (this.pending) {
+    if (this.pending && this.at) {
       const [bx, by, bw, bh] = this.pending.preview.bbox;
       this.session.presence({ drag: { kiids: [], bbox: [this.at.x + bx, this.at.y + by, bw, bh], dx: 0, dy: 0 } });
     }
   }
 
   click(world: Point, _css: Point, e: PointerEvent) {
-    void this.placeAt(this.snap(world), modsOf(e));
+    void this.drop(world, modsOf(e));
   }
 
   contextMenu(world: Point, css: Point, e: PointerEvent) {
     this.onContextMenu?.(world, css, e);
   }
 
-  async placeAt(p: Point, _mods = 0) {
+  private async drop(world: Point, mods: number) {
+    if ((await this.moves.step(() => this.settle(world, mods))) && this.at) await this.placeAt(this.at);
+  }
+
+  async placeAt(p: Point) {
     const f = this.pending;
     if (!f) return null;
     this.pending = null;
@@ -217,7 +260,7 @@ export class PlaceTool implements ToolHandler {
     if (e.key === "Escape") this.cancel();
     else if (keys.is(e, "board.rotateCcw")) this.rotate(rotationAngle());
     else if (keys.is(e, "board.rotateCw")) this.rotate(-rotationAngle());
-    else if (keys.is(e, "board.flip")) this.pending.back = !this.pending.back;
+    else if (keys.is(e, "board.flip")) this.flip();
     else return false;
     e.preventDefault();
     this.redraw();
@@ -226,7 +269,18 @@ export class PlaceTool implements ToolHandler {
 
   /** Turn it @a degrees counterclockwise, as seen. */
   rotate(degrees: number) {
-    if (this.pending) this.pending.rotation = (this.pending.rotation + this.view.asSeen(degrees) + 360) % 360;
+    this.turn(this.view.asSeen(degrees));
+  }
+
+  /** To the board's other side and back. */
+  flip() {
+    if (this.pending) this.pending.back = !this.pending.back;
+  }
+
+  /** Turn it @a degrees counterclockwise on the board: on the back, that is clockwise before the flip. */
+  private turn(degrees: number) {
+    const f = this.pending;
+    if (f) f.rotation = (((f.rotation + (f.back ? -degrees : degrees)) % 360) + 360) % 360;
   }
 
   /** The footprint's outline at the pointer (rotated / mirrored as it will be placed). */
@@ -235,14 +289,14 @@ export class PlaceTool implements ToolHandler {
     if (!f || !this.at) return;
     const a = (f.rotation * Math.PI) / 180;
     const map = (x: number, y: number) => {
-      const mx = f.back ? -x : x;
-      const rx = mx * Math.cos(a) + y * Math.sin(a), ry = -mx * Math.sin(a) + y * Math.cos(a);
-      return this.view.worldToCss(this.at!.x + rx, this.at!.y + ry);
+      const rx = x * Math.cos(a) + y * Math.sin(a), ry = -x * Math.sin(a) + y * Math.cos(a);
+      return this.view.worldToCss(this.at!.x + (f.back ? -rx : rx), this.at!.y + ry);
     };
     const colors = previewLight() ? PREVIEW_COLORS_LIGHT : PREVIEW_COLORS_DARK;
     ctx.save();
-    for (const cls of ["courtyard", f.back ? "back" : "copper"]) {
-      ctx.strokeStyle = colors[cls];
+    for (const cls of ["courtyard", "copper"]) {
+      // (its front is the board's back there)
+      ctx.strokeStyle = colors[cls === "copper" && f.back ? "back" : cls];
       ctx.lineWidth = 1.5;
       for (const pts of f.preview.layers[cls] ?? []) {
         ctx.beginPath();

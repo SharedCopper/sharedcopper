@@ -234,6 +234,8 @@ interface RouterDrag {
 
 /** The pcbnew message for an edit held back by locked items. */
 const TRACK_CLASSES = new Set(["PCB_TRACK", "PCB_ARC", "PCB_VIA"]);
+/** The items KiCad shows handles on, besides dimensions. */
+const WITH_HANDLES = new Set(["PCB_SHAPE", "PCB_TEXTBOX", "PAD", "ZONE", "PCB_GENERATOR", "PCB_REFERENCE_IMAGE", "BARCODE", "PCB_GRIDITEM"]);
 
 /** The edits with a key to press again once a clarification menu has said what they are for; the others are menu commands. */
 const KEY_ACTIONS = new Set<string>(["move", "drag", "rotate", "flip", "delete", "duplicate", "copy", "lock", "swap"]);
@@ -315,8 +317,9 @@ export class SelectMoveTool implements ToolHandler {
     };
     window.addEventListener("keydown", track, true);
     window.addEventListener("keyup", track, true);
-    core.on("sharedcopper.edit.v1.DragAt", ({ dx, dy }) => {
+    core.on("sharedcopper.edit.v1.DragAt", ({ dx, dy, bbox }) => {
       if (!this.drag) return;
+      if (bbox) this.drag.box = bbox;
       this.drag.moved = [dx, dy];
       this.showDrag(this.drag);
     });
@@ -1311,13 +1314,9 @@ export class SelectMoveTool implements ToolHandler {
     this.selectedItems = alive;
     this.session.presence({ selection: this.selection, boxes: alive.map((i) => i.bbox) });
     this.callbacks.onSelection?.(this.selection, alive.length === 1 ? alive[0] : null, alive);
-    // The selected shapes', zones', dimensions', reference images' and generators' handles (the core shows them for
-    // graphic shapes, zones, text boxes, dimensions, reference images, tuning patterns, via stitch areas, and a library
-    // footprint's pads only). Not
-    // awaited: the page's listeners (the schematic's cross-probe) take the selection as it is published
-    void this.pointEditor?.selectionChanged(
-      alive.some((i) => i.class === "PCB_SHAPE" || i.class === "PAD" || i.class === "ZONE" || i.class === "PCB_GENERATOR" || i.class === "PCB_REFERENCE_IMAGE" || i.class.startsWith("PCB_DIM_")),
-    );
+    // The selected items' handles (the core shows a pad's in the footprint editor only). Not awaited: the page's
+    // listeners (the schematic's cross-probe) take the selection as it is published
+    void this.pointEditor?.selectionChanged(alive.some((i) => WITH_HANDLES.has(i.class) || i.class.startsWith("PCB_DIM_")));
   }
 
   private cssOf(world: Point): Point {

@@ -1,0 +1,78 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Wed, 30 Dec 2026 22:21:31 -0800
+Subject: [PATCH] pcbnew: sub-grids and alignment targets: copy everything in
+ CopyFrom()
+
+PCB_GRID_ITEM and PCB_TARGET had none, so BOARD_ITEM::CopyFrom() copied the board item's part and left the grid's or the
+target's own data: a change taken over from another copy of the item was lost.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ pcbnew/pcb_grid_item.cpp | 7 +++++++
+ pcbnew/pcb_grid_item.h   | 1 +
+ pcbnew/pcb_target.cpp    | 7 +++++++
+ pcbnew/pcb_target.h      | 2 ++
+ 4 files changed, 17 insertions(+)
+
+diff --git a/pcbnew/pcb_grid_item.cpp b/pcbnew/pcb_grid_item.cpp
+index 093d2d2bbdadf93fcb7a964c44ce9e126e5e925d..ae9572447963b0e929f8b32685be2b9a8d34fee2 100644
+--- a/pcbnew/pcb_grid_item.cpp
++++ b/pcbnew/pcb_grid_item.cpp
+@@ -423,6 +423,13 @@ bool PCB_GRID_ITEM::operator==( const BOARD_ITEM& aOther ) const
+ }
+ 
+ 
++void PCB_GRID_ITEM::CopyFrom( const BOARD_ITEM* aOther )
++{
++    wxCHECK( aOther && aOther->Type() == PCB_GRID_ITEM_T, /* void */ );
++    *this = *static_cast<const PCB_GRID_ITEM*>( aOther );
++}
++
++
+ void PCB_GRID_ITEM::swapData( BOARD_ITEM* aImage )
+ {
+     assert( aImage->Type() == PCB_GRID_ITEM_T );
+diff --git a/pcbnew/pcb_grid_item.h b/pcbnew/pcb_grid_item.h
+index 6615699a8ac36c4bcf4da3b987222f37a04ccf14..208df57c4b378ddbdc0194b8b217ee76ab10d745 100644
+--- a/pcbnew/pcb_grid_item.h
++++ b/pcbnew/pcb_grid_item.h
+@@ -206,6 +206,7 @@ public:
+     wxString  GetItemDescription( UNITS_PROVIDER* aUnitsProvider, bool aFull ) const override;
+     BITMAPS   GetMenuImage() const override;
+     EDA_ITEM* Clone() const override;
++    void      CopyFrom( const BOARD_ITEM* aOther ) override;
+     void      GetMsgPanelInfo( EDA_DRAW_FRAME* aFrame, std::vector<MSG_PANEL_ITEM>& aList ) override;
+     double    Similarity( const BOARD_ITEM& aOther ) const override;
+ 
+diff --git a/pcbnew/pcb_target.cpp b/pcbnew/pcb_target.cpp
+index 97989d7c526179a8f874d6b58ba44072ca5d98dd..988b36b74dd71228851b15dd389ddf51d1f48fe0 100644
+--- a/pcbnew/pcb_target.cpp
++++ b/pcbnew/pcb_target.cpp
+@@ -138,6 +138,13 @@ EDA_ITEM* PCB_TARGET::Clone() const
+ }
+ 
+ 
++void PCB_TARGET::CopyFrom( const BOARD_ITEM* aOther )
++{
++    wxCHECK( aOther && aOther->Type() == PCB_TARGET_T, /* void */ );
++    *this = *static_cast<const PCB_TARGET*>( aOther );
++}
++
++
+ void PCB_TARGET::swapData( BOARD_ITEM* aImage )
+ {
+     wxASSERT( aImage->Type() == PCB_TARGET_T );
+diff --git a/pcbnew/pcb_target.h b/pcbnew/pcb_target.h
+index 88c9399856e9f9dd24d2fce60cf9427402d7ad3a..a6fa7af2e48f6f721b876e4ef9ff9e6034fbac37 100644
+--- a/pcbnew/pcb_target.h
++++ b/pcbnew/pcb_target.h
+@@ -89,6 +89,8 @@ public:
+ 
+     EDA_ITEM* Clone() const override;
+ 
++    void CopyFrom( const BOARD_ITEM* aOther ) override;
++
+     void GetMsgPanelInfo( EDA_DRAW_FRAME* aFrame, std::vector<MSG_PANEL_ITEM>& aList ) override;
+ 
+     /**

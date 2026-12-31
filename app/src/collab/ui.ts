@@ -14,6 +14,7 @@ import type {
   FieldChange,
   FootprintComparison,
   FootprintExchangeRequest,
+  GridStyle,
   ItemInfo,
   PcbDrawToolName,
   PcbFindShown,
@@ -25,6 +26,7 @@ import type {
   ZoneSettings,
 } from "../protocol";
 import type { CursorReadout } from "../coords";
+import { customGrids, gridKey, gridLabel, gridOf, rememberGrid, type GridSize } from "../grids";
 import type { BoardView, ViewCallbacks } from "../view";
 import { badgeClass } from "./auto-check";
 import { AutorouteControl } from "./autoroute";
@@ -44,6 +46,7 @@ import { EmbedModelsDialog } from "../models3d/embed-models";
 import { GlobalDeletionsDialog, SwapLayersDialog, UnusedPadsDialog } from "./bulk-edit-dialogs";
 import { CleanupDialog } from "./cleanup-dialog";
 import { CompareLibraryDialog } from "./compare-library";
+import { CustomGridDialog } from "./custom-grid-dialog";
 import { ReannotateDialog } from "./reannotate-dialog";
 import { AppendBoardDialog } from "./append-board-dialog";
 import { ImportSettingsDialog } from "./import-settings-dialog";
@@ -136,6 +139,8 @@ const GRIDS: [string, number][] = [
   ["1.0 mm", 1_000_000], ["0.5 mm", 500_000], ["0.25 mm", 250_000], ["0.2 mm", 200_000], ["0.1 mm", 100_000],
   ["0.05 mm", 50_000], ["0.025 mm", 25_000], ["0.01 mm", 10_000],
 ];
+/** What a board starts with. */
+const FIRST_GRID = 100_000;
 const mmText = (nm: number) => `${+(nm / 1e6).toFixed(4)} mm`;
 
 const fromB64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
@@ -250,9 +255,9 @@ const TOOL_HINTS: Record<"select" | "route" | "zone" | "draw" | "place" | "measu
   constrain: `Click shapes or points · Shift no item snap · ${shownChord("Ctrl")} off grid · Esc exit`,
 };
 
-/** The draw tools that change the shape under the pointer have none of the drawing keys. */
-/** Vias are placed, not drawn. */
+/** Vias and sub-grids are placed, not drawn. */
 const VIA_HINTS = `${shownChord("Ctrl")} off grid · Shift no snap to items · Esc cancel`;
+/** The draw tools that change the shape under the pointer have none of the drawing keys. */
 const SHAPE_EDIT_HINTS = "Click shapes to edit · Esc done";
 
 /** pcbnew's Ctrl+Shift keys of its drawing tools. */
@@ -517,30 +522,49 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     keyed(routeTypeSwitch.querySelector<HTMLElement>(`[data-type="${type}"]`)!, command, { run: false });
   dpSelect.addEventListener("change", () => void route.configure({ diffPairIndex: Number(dpSelect.value) }));
 
-  const setGrid = async (nmVal: number) => {
-    await page.client.request("sharedcopper.viewer.v1.SetGrid", { size: [nmVal, nmVal], origin: origins.now.grid, snap: true, visible: false });
+  let gridSize: GridSize = gridOf(String(saved.grid ?? FIRST_GRID)) ?? [FIRST_GRID, FIRST_GRID];
+  let gridStyle: GridStyle = saved.gridStyle ?? "off";
+  const sendGrid = () =>
+    page.client.request("sharedcopper.viewer.v1.SetGrid", { size: gridSize, origin: origins.now.grid, snap: true, visible: gridStyle !== "off" });
+  /** KiCad's sizes, the user's own, and the way to a new one. */
+  const listGrids = () => {
+    const option = (value: string, text: string) => Object.assign(document.createElement("option"), { value, textContent: text });
+    const more = option("custom", "Custom…");
+    more.dataset.opens = "dialog";
+    gridSelect.replaceChildren(...GRIDS.map(([label, nm]) => option(String(nm), label)), ...customGrids().map((g) => option(gridKey(g), gridLabel(g))), more);
+    // (one from another browser, or just taken out of the list, stays while it is in use)
+    if (![...gridSelect.options].some((o) => o.value === gridKey(gridSize))) more.before(option(gridKey(gridSize), gridLabel(gridSize)));
+    gridSelect.value = gridKey(gridSize);
   };
+  const setGrid = (g: GridSize) => {
+    gridSize = g;
+    viewState.patch({ grid: g[0] === g[1] ? g[0] : g });
+    void sendGrid();
+  };
+  const customGrid = new CustomGridDialog((g) => {
+    rememberGrid(g, GRIDS.map(([, nm]) => nm));
+    setGrid(g);
+    listGrids();
+  }, listGrids);
   const origins = new OriginTool({
     client: page.client,
     session,
     picker,
     status: page.status,
     onChange: () => {
-      void setGrid(Number(gridSelect.value) || 100_000);
+      void sendGrid();
       overlay.draw();
     },
   });
-  gridSelect.replaceChildren(
-    ...GRIDS.map(([label, nmVal]) => Object.assign(document.createElement("option"), { value: String(nmVal), textContent: label })),
-  );
-  const gridNm = GRIDS.some(([, g]) => g === saved.grid) ? saved.grid! : 100_000;
-  gridSelect.value = String(gridNm);
+  listGrids();
   await origins.refresh();
-  await setGrid(gridNm);
+  await sendGrid();
   session.onProjectFile(() => void origins.refresh());
   gridSelect.addEventListener("change", () => {
-    viewState.patch({ grid: Number(gridSelect.value) });
-    void setGrid(Number(gridSelect.value));
+    const g = gridOf(gridSelect.value);
+    if (g) return setGrid(g);
+    gridSelect.value = gridKey(gridSize);
+    customGrid.open(gridSize);
   });
   layerSelect.addEventListener("change", () => void route.switchLayer(Number(layerSelect.value)));
   widthSelect.addEventListener("change", () => {
@@ -772,7 +796,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   showZoneSettings(zoneDefaults);
   clearNewZone();
 
-  const snapToGrid = (p: { x: number; y: number }) => origins.snap(p, Number(gridSelect.value) || 100_000);
+  const snapToGrid = (p: { x: number; y: number }) => origins.snap(p, gridSize);
   // pcbnew's point editor on selected graphic shapes and zones: the core draws the handles
   const pointEditor = new PointEditor(page.client, session, () => pointer?.refresh());
   tool.pointEditor = pointEditor;
@@ -1024,6 +1048,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   // ---- Footprints: chooser (A), placement, update from library, Change Footprint dialog
   const fplib = new FootprintLibrary(page.client, new URL("/fplib/", location.href).href);
   const placeTool = new PlaceTool(
+    page.client,
     view,
     session,
     snapToGrid,
@@ -1219,7 +1244,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     onState(s) {
       drawHint.sync(s);
       pointer?.refresh();
-      if (s.tool && toolName === "draw") keyHints(hintsEl, isShapeEditTool(s.tool) ? SHAPE_EDIT_HINTS : s.tool === "via" || (s.tool === "viaStack" && !s.viaStack?.staggered) ? VIA_HINTS : TOOL_HINTS.draw);
+      if (s.tool && toolName === "draw") keyHints(hintsEl, isShapeEditTool(s.tool) ? SHAPE_EDIT_HINTS : s.tool === "via" || s.tool === "subGrid" || (s.tool === "viaStack" && !s.viaStack?.staggered) ? VIA_HINTS : TOOL_HINTS.draw);
       // Esc with nothing in progress ends pcbnew's tool: back to selecting
       if (!s.tool && toolName === "draw") setTool("select");
     },
@@ -1227,6 +1252,11 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     onSelection: () => void tool.refresh(),
     onTuningSettings: () => tuningDialog.open(drawing.state.tuning),
     onStackPresets: () => editStackPresets(),
+    onSubGrid: (kiid) => {
+      setTool("select");
+      void tool.select([kiid]);
+      itemProperties.open();
+    },
     onResumeRoute: (at) => {
       setTool("route");
       void route.resumeAt(at);
@@ -1344,6 +1374,9 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   const startDrawing = (name: PcbDrawToolName, at?: { x: number; y: number }) => {
     // (the shape it changes is the one under the pointer, not the one selected)
     if (isShapeEditTool(name)) void tool.select([]);
+    // (its object may be hidden)
+    const grids = name === "subGrid" && view.layers.find((l) => l.name === "Sub-grids");
+    if (grids) void page.showLayer(grids.id);
     setTool("draw");
     void drawing.setTool(name, { at });
     pointer?.refresh();
@@ -2489,6 +2522,10 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   // view state remembers (layers, active layer, renderer, polar display, the viewport)
   const display = new DisplayPanel(page.client, $("display-options"), saved, (s) => {
     viewState.patch(s);
+    if (s.gridStyle !== gridStyle) {
+      gridStyle = s.gridStyle;
+      void sendGrid();
+    }
     // (the Net Inspector's ratsnest toggles follow a change from anywhere)
     netInspector.render();
   }, async (netclass) => {

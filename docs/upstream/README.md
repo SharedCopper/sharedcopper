@@ -95,6 +95,13 @@ Bugs a desktop user can hit, fixable on their own with no web code.
 - **0208** Opening a board with net chains and saving it loses the pads at their ends (`terminal_pad`): loading keeps their
   UUIDs, but `buildListOfNets()` clears the pointers that saving goes by. The pointers also outlive the pads of a
   footprint that is deleted or updated. (With checks in `test_net_chain_terminal_pads.cpp`.)
+- **0209** `PCB_GRID_ITEM` and `PCB_TARGET` have no `CopyFrom()`, so the base's copies only the board item's part: a
+  sub-grid's or a target's change is lost wherever one item takes over another's state. (Found beside it, with no patch: a
+  sub-grid's **Affects Routing** property does nothing. `PCB_GRID_ROLE::ROUTING` is never asked for, and the router snaps
+  to every grid that affects the cursor.)
+- **0210** IPC API: reading and writing back a footprint at an angle that isn't a multiple of 90° makes polygons of its
+  rectangles, and moves its shapes by up to a nanometer: they are sent in board coordinates, which are rounded. The patch
+  adds a proto field with the footprint's own geometry. (The rest of what 0105 does for quarter turns.)
 - **0192** `VisibilityLayerFromRenderLayer()`, `VisibilityLayerToString()` and `RenderLayerFromVisbilityString()`, the names
   of a layer preset's objects, aren't exported from kicommon, so only code inside it can call them.
 - **0193** How near an item has to be to a click, 5 pixels, is a constant in four places, and counts the screen's own
@@ -304,7 +311,8 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
   pointer; without a frame and without presets it waits for the host's dialog, and what that dialog changes on a stack is a
   function on the caller's commit), 0206 (the microwave shapes' footprints from their sizes and a board, in
   `microwave/microwave_shapes.cpp`, which the tool and its dialogs call, and `NewDefaultFootprint()`, the frame's new
-  footprint with the default texts from the design settings).
+  footprint with the default texts from the design settings), 0211 (Place Sub-Grid as a run like the others, and
+  `SetPcbGridSources()`, which gives a canvas the board's sub-grids without the draw panel).
 - **Inspection reports without the frame:** 0123 (Clearance Resolution, Constraints Resolution and the DRC
   dialog's Inspect for a violation as functions in `tools/board_inspection_reports.cpp` taking the board, a units
   provider and the active layer, and adding the report's pages through a callback; `BOARD_INSPECTION_TOOL` keeps

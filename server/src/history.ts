@@ -48,6 +48,7 @@ const NOUNS: Record<string, [string, string]> = {
   PCB_FIELD: ["field", "fields"],
   BARCODE: ["barcode", "barcodes"],
   PCB_POINT: ["point", "points"],
+  PCB_GRIDITEM: ["sub-grid", "sub-grids"],
   SCH_SYMBOL: ["symbol", "symbols"],
   symbol: ["symbol", "symbols"],
   SchematicSymbol: ["symbol", "symbols"],

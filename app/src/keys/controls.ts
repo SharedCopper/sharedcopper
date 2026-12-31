@@ -133,7 +133,9 @@ function press(el: HTMLElement, step: 1 | -1, run?: (step: 1 | -1) => string | u
     next.click();
     show(el, next, next.textContent!);
   } else if (el instanceof HTMLSelectElement) {
-    el.selectedIndex = (el.selectedIndex + step + el.length) % el.length;
+    // (not what opens a dialog, such as the grids' Custom…)
+    const all = [...el.options].filter((o) => !o.disabled && !o.dataset.opens);
+    el.value = all[(all.indexOf(el.selectedOptions[0]) + step + all.length) % all.length].value;
     el.dispatchEvent(new Event("change", { bubbles: true }));
     show(el, el, el.selectedOptions[0].text);
   } else if ((el as HTMLButtonElement).disabled) {

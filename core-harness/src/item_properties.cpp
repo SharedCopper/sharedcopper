@@ -9,6 +9,7 @@
  */
 
 #include "item_properties.h"
+#include "selection.h"
 #include "capture.h"
 #include "constraint_solve.h"
 #include "harness.h"
@@ -791,7 +792,7 @@ std::string SHAREDCOPPER::BoardItemProperties( int aBoard, const std::string& aK
 
     add.push_back( "Custom Properties" );
 
-    std::string description = items.size() == 1 ? utf8( items.front()->GetFriendlyName() )
+    std::string description = items.size() == 1 ? SHAREDCOPPER::ItemTypeName( *items.front() )
                                                 : std::to_string( items.size() ) + " items";
     return json{ { "ok", true }, { "count", items.size() }, { "description", description }, { "properties", list },
                  { "add", add } }

@@ -28,8 +28,13 @@
 class EDA_GROUP;
 class PCB_SELECTION;
 
+class EDA_ITEM;
+
 namespace SHAREDCOPPER
 {
+/// What kind of item it is, for people: KiCad's name, and "Sub-grid" for the grid items its actions call that.
+std::string ItemTypeName( const EDA_ITEM& aItem );
+
 /// Settings, every key optional: {"platform": "windows"|"mac"|"linux" (Alt disambiguates except on
 /// Windows, as KiCad's MSW build), "dragAction": "select"|"dragSelected"|"dragAny" (pcbnew's left
 /// button drag preference), "filter": {"lockedItems", "footprints", "text", "tracks", "vias", "pads",

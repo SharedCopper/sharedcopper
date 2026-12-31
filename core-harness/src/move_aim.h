@@ -62,6 +62,11 @@ private:
 /// snap point shows until EditPickEnd(). {"ok", "x", "y"}.
 std::string EditPickPoint( int aBoard, const std::string& aJson );
 void        EditPickEnd( int aBoard );
+
+/// Where a new footprint goes for a pointer at {"x", "y", "mods", "angle"?}: the grid's point there, a sub-grid's
+/// included. {"ok", "x", "y", "angle": of that sub-grid's points, "turn": what turns a footprint placed for "angle" with
+/// them, "subGrids": whether the board has any}, angles in degrees.
+std::string EditGridPoint( int aBoard, const std::string& aJson );
 } // namespace SHAREDCOPPER
 
 #endif

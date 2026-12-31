@@ -76,6 +76,7 @@
 #include <pcb_generator.h>
 #include <generators/pcb_via_stack.h>
 #include <generators/pcb_via_stitch.h>
+#include <pcb_grid_item.h>
 #include <pcb_group.h>
 #include <pcb_point.h>
 #include <pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.h>
@@ -955,6 +956,11 @@ struct DRAG
     /// Where the pointer takes them (EditDragAim); without it, the offsets are the caller's
     std::unique_ptr<SHAREDCOPPER::MOVE_AIM> aim;
 
+    /// Footprints turn with the sub-grid the move takes them onto (EDIT_TOOL::doMoveSelection()): where it was picked up,
+    /// and the angle of the sub-grid's points where it is now
+    VECTOR2I  pickedUp;
+    EDA_ANGLE gridAngle = ANGLE_0;
+
     /// The courtyards that the moving footprints overlap (null without a view)
     std::unique_ptr<SHAREDCOPPER::COURTYARD_CONFLICTS> courtyards;
 
@@ -962,6 +968,39 @@ struct DRAG
     /// merges the move into them; a cancel takes the pasted items away again
     json pasted;
 };
+
+
+/// The one footprint among @a aItems (EDIT_TOOL's findSingleFp()): it turns about itself. Several turn about the pick-up
+/// point.
+FOOTPRINT* onlyFootprint( const std::vector<BOARD_ITEM*>& aItems )
+{
+    FOOTPRINT* only = nullptr;
+
+    for( BOARD_ITEM* item : aItems )
+    {
+        if( item->Type() != PCB_FOOTPRINT_T )
+            continue;
+
+        if( only )
+            return nullptr;
+
+        only = static_cast<FOOTPRINT*>( item );
+    }
+
+    return only;
+}
+
+
+/// The angle of the sub-grid under a drag's footprints; none for a drag without any.
+EDA_ANGLE dragGridAngle( const BOARD& aBoard, const DRAG& aDrag )
+{
+    if( !std::ranges::any_of( aDrag.items, []( BOARD_ITEM* aItem ) { return aItem->Type() == PCB_FOOTPRINT_T; } ) )
+        return ANGLE_0;
+
+    const FOOTPRINT* only = onlyFootprint( aDrag.items );
+
+    return GridFrameAngleAt( aBoard, only ? only->GetPosition() : aDrag.pickedUp + aDrag.applied, PCB_GRID_ROLE::PLACEMENT );
+}
 
 
 /// Take back ops only this copy has: a held paste (Esc before the drop, as pcbnew's paste reverts its commit), or an edit
@@ -2774,6 +2813,10 @@ std::string SHAREDCOPPER::EditDragAim( int aBoard, const std::string& aJson )
     }
 
     drag.aim = std::make_unique<MOVE_AIM>( tools, drag.items, from, origin );
+
+    // (one that is on a sub-grid already has its turn)
+    drag.pickedUp = origin.value_or( from ) - drag.applied;
+    drag.gridAngle = dragGridAngle( *GetBoard( aBoard ), drag );
     return result;
 }
 
@@ -2788,7 +2831,30 @@ std::string SHAREDCOPPER::EditDragTo( int aBoard, double aX, double aY, int aMod
     const VECTOR2I to = it->second.aim->OffsetTo( { KiROUND( aX ), KiROUND( aY ) }, aMods );
 
     EditDragMove( aBoard, to.x, to.y );
-    return json( { it->second.applied.x, it->second.applied.y } ).dump();
+
+    DRAG&           drag = it->second;
+    json            at = { drag.applied.x, drag.applied.y };
+    const EDA_ANGLE angle = dragGridAngle( *GetBoard( aBoard ), drag );
+    const EDA_ANGLE turn = GridFrameRotationDelta( drag.gridAngle, angle, ANGLE_90 );
+
+    drag.gridAngle = angle;
+
+    if( !turn.IsZero() )
+    {
+        const FOOTPRINT* only = onlyFootprint( drag.items );
+        const VECTOR2I   pivot = only ? only->GetPosition() : drag.pickedUp + drag.applied;
+        const json       turned = json::parse( dragTransform( aBoard,
+                                                              [&]( BOARD_ITEM& aItem )
+                                                              {
+                                                                  if( !only || &aItem == only )
+                                                                      aItem.Rotate( pivot, turn );
+                                                              } ) );
+
+        for( const json& side : turned["bbox"] )
+            at.push_back( side );
+    }
+
+    return at.dump();
 }
 
 
@@ -3210,7 +3276,7 @@ std::string SHAREDCOPPER::ItemInfo( int aBoard, const std::string& aKiid )
 
     json j;
     j["kiid"] = aKiid;
-    j["type"] = utf8( item->GetFriendlyName() );
+    j["type"] = SHAREDCOPPER::ItemTypeName( *item );
     j["class"] = utf8( item->GetClass() );
 
     // A footprint's pad, field or text (selected on its own, as pcbnew selects them)
@@ -3236,8 +3302,8 @@ std::string SHAREDCOPPER::ItemInfo( int aBoard, const std::string& aKiid )
         j["text"] = utf8( text->GetShownText( FOR_GUI ) );
     j["x"] = item->GetPosition().x;
     j["y"] = item->GetPosition().y;
-    // (a group has none of its own)
-    j["layer"] = item->Type() == PCB_GROUP_T ? "" : utf8( board->GetLayerName( item->GetLayer() ) );
+    // (a group has none of its own, a sub-grid none at all)
+    j["layer"] = item->Type() == PCB_GROUP_T || item->Type() == PCB_GRID_ITEM_T ? "" : utf8( board->GetLayerName( item->GetLayer() ) );
     j["locked"] = item->IsLocked();
 
     // A zone may be on several layers (pcbnew's zone dialog's layer list)

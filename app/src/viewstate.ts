@@ -14,7 +14,7 @@
 // remember. A board uploaded again gets a new id, and starts from the defaults.
 
 import { currentAccount } from "./account";
-import type { HighContrastMode, NetColorMode, ObjectOpacity, Outlines, RatsnestMode, Renderer, SelectionFilter } from "./protocol";
+import type { GridStyle, HighContrastMode, NetColorMode, ObjectOpacity, Outlines, RatsnestMode, Renderer, SelectionFilter } from "./protocol";
 import type { KeyChanges } from "./keys/keys";
 import type { PersonalKind } from "./thumbnail-kinds";
 import type { OwnTheme, ThemePrefs } from "./theme";
@@ -46,8 +46,10 @@ export interface ViewState {
   renderer?: Renderer;
   /** Collapsed panels by element id. */
   collapsed?: Record<string, boolean>;
-  /** Grid size, nm. */
-  grid?: number;
+  /** Grid size, nm: across and down where they differ. */
+  grid?: number | [number, number];
+  /** How the board's grid shows. */
+  gridStyle?: GridStyle;
   /** The view's centre (nm) and zoom (nm per CSS pixel). */
   viewport?: { cx: number; cy: number; nmPerCssPixel: number };
   polar?: boolean;

@@ -10,6 +10,8 @@ import { h } from "../pages/ui";
 import type { LibFootprintRow } from "../protocol";
 import { cleanupGraphics, FootprintChecker } from "./footprint-checks";
 import { footprintProperties } from "./footprint-properties";
+import { CustomGridDialog } from "../collab/custom-grid-dialog";
+import { gridKey, gridOf, rememberGrid } from "../grids";
 import { FootprintTools, GRIDS, SILKSCREEN } from "./footprint-tools";
 import { FootprintKind } from "./footprints";
 import { LayersPanel } from "./layers";
@@ -108,10 +110,21 @@ async function footprintTools(kind: FootprintKind, { client, editor, view, sessi
       at: { x: r.left, y: r.bottom + 4 },
       label: "Grid",
       returnFocus: gridBtn,
-      items: GRIDS.map((g) => ({ id: String(g.nm), label: g.label, checked: g.nm === tools.grid })),
-      onChoose: (id) => void tools.setGrid(Number(id)).catch(failed),
+      items: [...tools.grids().map((g) => ({ id: g.key, label: g.label, checked: g.key === gridKey(tools.grid) })), "separator", { id: "custom", label: "Custom…" }],
+      onChoose: (id) => {
+        const g = gridOf(id);
+        if (g) void tools.setGrid(g).catch(failed);
+        else customGrid.open(tools.grid);
+      },
     });
   };
+  const customGrid = new CustomGridDialog(
+    (g) => {
+      rememberGrid(g, GRIDS.map((k) => k.nm));
+      void tools.setGrid(g).catch(failed);
+    },
+    () => {},
+  );
 
   const layersBox = $<HTMLDetailsElement>("layers");
   const layers = new LayersPanel(layersBox, client, view, browsing ? null : (layer) => void tools.setLayer(layer).catch(failed), failed, $("status"));
