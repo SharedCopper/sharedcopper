@@ -630,7 +630,8 @@ Pin and gate swaps belong to the router's thread. Not started without a yes, bec
 
 ## Open questions for Cameron
 
-None yet. Collected here, and asked together:
+1. **WebAssembly's new exception handling** (the open issue): switch now, or wait? Tried on 2026-12-31: one option when a module is linked (`-sBINARYEN_EXTRA_PASSES=--translate-to-exnref`) converts it, with none of the dependencies built again. `kicad-web-core` then passes the jobs' tests on two projects at the same speed, 4% smaller as a file and 2% larger to download. But it needs Chrome 137, Firefox 131, or Safari 18.4 (spring 2025), and today's engine starts in browsers from 2022. The server needs Node 26, or a flag on Node 24. *Recommendation: wait until a browser names a date, since it's a day's work then, and nobody loses the site before that.*
+2. **The pin planner's later steps** ([pin-planner.md](pin-planner.md): a routed board's pins back into the plan, the router's part, more chips, modules from other people): should this work build them after the third landing? *Recommendation: yes, more chips first, since "for all chips" was the wish.*
 
 ## Things not to do
 
