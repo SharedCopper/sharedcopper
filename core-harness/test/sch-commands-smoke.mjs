@@ -596,6 +596,22 @@ function loadsAgain(name) {
   converge("nothing happened");
 }
 
+// A sheet deleted after ERC: the markers about it go with it (they hold pointers to it), the others stay
+{
+  const sheet = J(core.schSheets(A)).filter((s) => s.depth === 1).at(-1)?.path;
+  if (sheet) {
+    const C = core.schLoad(files, root);
+    const about = (r) => r.violations.filter((v) => v.sheet.startsWith(sheet) || v.items.some((i) => i.sheet?.startsWith(sheet))).length;
+    const run = J(core.schErcRun(C, "{}"));
+    const gone = apply(C, [{ kind: "remove", kiid: sheet.split("/").at(-1) }]);
+    const left = J(core.schErcReport(C));
+    check(`a sheet deleted after ERC: its ${about(run)} violations go, others stay`, run.ok && gone.ok && about(run) > 0 && !about(left) && left.violations.length > 0, { all: run.violations?.length, left: left.violations?.length });
+    for (let i = 0; i < 4; i++) core.schFree(core.schLoad(files, root));
+    check("a sheet deleted after ERC: the report is the same later, and ERC runs again", J(core.schErcReport(C)).violations.length === left.violations.length && J(core.schErcRun(C, "{}")).ok);
+    core.schFree(C);
+  }
+}
+
 loadsAgain("everything it made");
 check("everything it made: changed the sheet", save(A) !== original);
 

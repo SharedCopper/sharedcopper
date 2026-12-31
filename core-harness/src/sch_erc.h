@@ -22,9 +22,11 @@
 #ifndef SHAREDCOPPER_SCH_ERC_H
 #define SHAREDCOPPER_SCH_ERC_H
 
+#include <set>
 #include <string>
 
 class SCHEMATIC;
+class SCH_SHEET;
 
 namespace SHAREDCOPPER
 {
@@ -49,6 +51,10 @@ std::string SchErcShow( int aSch, const std::string& aReportJson );
 
 /// Remove the ERC markers (the dialog's Delete All Markers).
 void SchErcClear( int aSch );
+
+/// Remove the markers about @a aSheets, which are gone from the schematic, and about what is in them. Called before the
+/// sheets are freed: a marker's violation points at the sheets it names (in eeschema the undo list keeps them).
+void SchErcForgetSheets( int aSch, const std::set<const SCH_SHEET*>& aSheets );
 
 /// Exclude a violation (or include it again) with a comment: {"key", "exclude", "comment"?} ->
 /// {"ok", "ops"} (one op on the exclusion set) or {"ok": false, "error"}.

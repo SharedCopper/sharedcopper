@@ -51,6 +51,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <functional>
 #include <memory>
 #include <tuple>
 
@@ -214,6 +215,54 @@ void clearMarkers( int aSchHandle, SCHEMATIC& aSch )
 
     SCH_SCREENS screens( aSch.Root() );
     screens.DeleteAllMarkers( MARKER_BASE::MARKER_ERC, true );
+}
+
+
+/// Remove the markers that @a aWhich picks.
+void removeMarkers( int aSchHandle, SCHEMATIC& aSch, const std::function<bool( const SCH_MARKER& )>& aWhich )
+{
+    std::vector<std::pair<SCH_MARKER*, SCH_SCREEN*>> gone;
+
+    for( const auto& at : ercMarkers( aSch ) )
+    {
+        if( aWhich( *at.first ) )
+            gone.push_back( at );
+    }
+
+    SCH_SELECTION_TOOL* sel = SHAREDCOPPER::SchTools( aSchHandle ).sel;
+
+    // (The person's selection stays, unless it has one of them)
+    if( sel && std::ranges::any_of( gone, []( const auto& aAt ) { return aAt.first->IsSelected(); } ) )
+        sel->ClearSelection( true );
+
+    for( auto& [marker, screen] : gone )
+    {
+        SHAREDCOPPER::SchViewerForgetItem( aSchHandle, marker );
+        screen->DeleteItem( marker );
+    }
+}
+
+
+/// Whether @a aMarker says something about one of @a aSheets, or about what is in it.
+bool isAboutSheets( const SCH_MARKER& aMarker, const std::set<const SCH_SHEET*>& aSheets )
+{
+    const auto item = std::dynamic_pointer_cast<ERC_ITEM>( aMarker.GetRCItem() );
+
+    const auto goesThrough = [&]( const SCH_SHEET_PATH& aPath )
+    {
+        for( unsigned i = 0; i < aPath.size(); ++i )
+        {
+            if( aSheets.contains( aPath.at( i ) ) )
+                return true;
+        }
+
+        return false;
+    };
+
+    return item
+           && ( ( item->IsSheetSpecific() && goesThrough( item->GetSpecificSheetPath() ) )
+                || ( item->MainItemHasSheetPath() && goesThrough( item->GetMainItemSheetPath() ) )
+                || ( item->AuxItemHasSheetPath() && goesThrough( item->GetAuxItemSheetPath() ) ) );
 }
 
 
@@ -402,6 +451,15 @@ std::string SHAREDCOPPER::SchErcRun( int aSch, const std::string& aOptsJson )
     json r = report( *sch );
     r["ms"] = std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now() - start ).count();
     return r.dump();
+}
+
+
+void SHAREDCOPPER::SchErcForgetSheets( int aSch, const std::set<const SCH_SHEET*>& aSheets )
+{
+    SCHEMATIC* sch = GetSchematic( aSch );
+
+    if( sch && !aSheets.empty() )
+        removeMarkers( aSch, *sch, [&]( const SCH_MARKER& aMarker ) { return isAboutSheets( aMarker, aSheets ); } );
 }
 
 

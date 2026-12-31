@@ -1152,6 +1152,16 @@ json pushCaptured( int aSch, SCH_CAPTURE_COMMIT& aCommit, const wxString& aMessa
     aCommit.ReleaseGroups();
     SHAREDCOPPER::SchDrawCheck( aSch );
 
+    std::set<const SCH_SHEET*> sheets;
+
+    for( const SCH_ITEM* orphan : aCommit.m_orphans )
+    {
+        if( orphan->Type() == SCH_SHEET_T )
+            sheets.insert( static_cast<const SCH_SHEET*>( orphan ) );
+    }
+
+    SHAREDCOPPER::SchErcForgetSheets( aSch, sheets );
+
     for( SCH_ITEM* orphan : aCommit.m_orphans )
         delete orphan;
 
