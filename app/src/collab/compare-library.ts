@@ -107,13 +107,14 @@ export class CompareLibraryDialog<C extends Answer> {
   async open(kiid: string) {
     this.kiid = kiid;
     this.view.set("both");
+    const failed = `Couldn't compare this ${this.deps.kind} with its library`;
     try {
       const c = await this.read();
-      if (!c.ok) return this.deps.status(`Couldn't compare: ${c.error}`);
+      if (!c.ok) return this.deps.status(`${failed}: ${c.error}`);
       this.fill(c);
       this.shell.open();
     } catch (e) {
-      this.deps.status(`Couldn't compare: ${(e as Error).message}`);
+      this.deps.status(`${failed}: ${(e as Error).message}`);
     }
   }
 
@@ -132,7 +133,7 @@ export class CompareLibraryDialog<C extends Answer> {
     this.last = c;
     const id = c.lib ? `${c.lib}:${c.name}` : c.name;
     this.name.textContent = [c.reference, id].filter(Boolean).join(" · ");
-    const why = c.missing ?? (c.saved ? "" : (c.library?.error ?? "Its library isn't available here."));
+    const why = c.missing ?? (c.saved ? "" : (c.library?.error ?? `Its library isn't available here. Add it in Manage ${this.deps.kind === "symbol" ? "Symbol" : "Footprint"} Libraries.`));
     const n = c.differences.length;
     this.note.textContent =
       why || (c.same || !n ? "No differences." : c.fieldsOnly ? "The drawing and the pins match the library. Only fields differ:" : `${n === 1 ? "1 difference" : `${n} differences`} from the library:`);
@@ -162,7 +163,7 @@ export class CompareLibraryDialog<C extends Answer> {
   private async update() {
     const r = await this.deps.update(this.kiid);
     if (!r.ok) {
-      this.shell.error.textContent = `Couldn't update: ${r.error ?? "refused"}`;
+      this.shell.error.textContent = `Couldn't update this ${this.deps.kind} from its library${r.error ? `: ${r.error}` : ". Try again."}`;
       return false;
     }
     const c = await this.read();
@@ -170,7 +171,7 @@ export class CompareLibraryDialog<C extends Answer> {
     this.deps.status(`Updated ${last?.reference || last?.name} from the library.`);
     if (!c.ok || c.same || c.fieldsOnly || !c.differences.length) return true;
     this.fill(c);
-    this.note.textContent = `Updated. ${c.differences.length === 1 ? "1 difference is" : `${c.differences.length} differences are`} left, which an update keeps.`;
+    this.note.textContent = `Updated from the library. ${c.differences.length === 1 ? "1 difference remains" : `${c.differences.length} differences remain`} (kept from the placed ${this.deps.kind}):`;
     this.shell.ok.disabled = true;
     return false;
   }

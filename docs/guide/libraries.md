@@ -111,18 +111,20 @@ one of the project's, the organization's, or your own libraries, or [**Save a Co
 
 ### Pin a library
 
-Pin the libraries you use all the time, and they stay at the top of your lists:
+Pin the libraries you use all the time, and they stay at the top of your lists. Sign in first: pins are kept with your
+account.
 
-- In **Add Symbol** or **Add Footprint**, pick a symbol or footprint and click **Pin Library** under its preview.
+- Where you choose a symbol or a footprint, such as **Add Symbol**, **Add Footprint**, or **Change Footprint**, pick one and
+  click **Pin Library** under its preview.
 - In a library browser, click the pin at the end of a library's row, or select the row and press `P`.
 
-Pinned libraries, marked with a pin, come first in the choosers, the library browsers, and **Assign Footprints**. In a
-search, their parts come before the others that match, except for a part whose exact name you typed. To unpin a library, click the pin
-again.
+Pinned libraries, marked with a pin, come first in the choosers, the library browsers, and the library list in **Assign
+Footprints**. In a search, their parts come before similar matches from other libraries, but not before a part whose
+exact name you typed. To unpin a library, click **Unpin Library** or the pin again, or press `P` on its row.
 
-Your pins are kept with your account, for every project you open, and nobody else sees them. A project can pin libraries
-too: if they were pinned in KiCad, the project's file says so. Those come first for everyone, and can only be unpinned
-in KiCad.
+Your pins work in every project you open, and nobody else sees them. A project can pin libraries too, in desktop KiCad,
+which writes them to the project file (`.kicad_pro`). Those are pinned for everyone, beside your own, and can only be
+unpinned in desktop KiCad.
 
 ### Save a copy in another library
 

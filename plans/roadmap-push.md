@@ -436,8 +436,8 @@ Pin and gate swaps belong to the router's thread. Not started without a yes, bec
 ### Steps in 9d3
 
 - [x] a: Edit Library Links; b: Compare with Library: core, page, guide, a core test (`library-links-smoke`), a browser test (`library-links`), a unit test, gate steps
-- [ ] c: Pinned libraries
-- [ ] Gemini review
+- [x] c: Pinned libraries: the choosers, the library browsers, and Assign Footprints; browser tests (`library-loop` K1 to K3)
+- [x] Gemini review. 16 points, all taken, some in other words
 - [ ] The gate, merge
 
 ### Steps in 9d1

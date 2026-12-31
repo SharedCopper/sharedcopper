@@ -276,22 +276,30 @@ under **Action**:
 
 1. The panel lists every library symbol the schematic uses, with the references of the symbols that use it. The ones that
    can't be found come first.
-2. Click **Find Missing Symbols** to look for symbols with the same names in the other libraries. If several libraries
-   have one, the panel lists them, so you can pick another. Or enter a new link as `library:symbol`, or click
-   **Choose…**.
-3. Click **Apply**. The symbols take the new library symbol's drawing and pins, and keep their own references, values, and
-   other fields. Turn on **Also update fields from the new library symbols** to update those too. It's one undoable edit.
+2. If some can't be found, click **Find Missing Symbols** to look for symbols with the same names in the other libraries.
+   It fills in the first match: the project's libraries come first, then the organization's, your own, and KiCad's. Other
+   libraries that have one are listed under it, so you can pick another. Or enter a new link as `library:symbol`, or
+   click **Choose…**.
+3. Choose whether to turn on **Also reset fields (except Reference) from the new library symbols**. When it's off, the
+   symbols keep their own fields, but a value that was the old symbol's name becomes the new one's.
+4. Click **Apply**. The symbols take the new library symbol's drawing and pins, and always keep their references. It's
+   one undoable edit.
 
-A symbol whose new link can't be found, or doesn't have enough units, stays as it is, and the report says so.
+A symbol whose new link can't be found, or doesn't have enough units, stays as it is, and the messages in the panel say
+so.
 
 ### Comparing a symbol with its library
 
-A placed symbol keeps the drawing its library had when you placed it. To see what has changed since, select the symbol and
-click **Compare with Library…**. An ERC violation about a symbol that doesn't match its library has the same button.
+A placed symbol keeps the drawing its library had when you placed it. To see what has changed since, select the
+symbol and click **Compare with Library…** in the **Inspector**. An ERC violation about a symbol that doesn't match its
+library has the same button.
 
-The dialog shows both drawings at the same scale, and lists what differs. Press `/` to switch between the two in the same
-place, so that small changes stand out. Click **Update from Library** to take the library's version. Which differences
-count is set in **Schematic Setup** under **Compare Symbol with Library**.
+The dialog shows both drawings at the same scale, and lists what differs. **Side by side**, **In the schematic**, and **In
+the library** choose what to show, and `/` switches between the two in the same place, so that small changes stand out.
+Which differences count is set in **Schematic Setup** under **Compare Symbol with Library**.
+
+Click **Update from Library** to take the library's version, for all units of the symbol. The dialog stays open if
+something still differs, such as a field that the placed symbol keeps.
 
 ## Swaps, groups, pin functions, and symbol attributes
 

@@ -151,7 +151,7 @@ export class LibraryTree {
     const canPin = this.o.canPin() && pinned !== "project";
     const pin = (canPin || pinned) && h("span", { className: `lib-tree-pin${pinned ? " on" : ""}${canPin ? "" : " fixed"}`, "aria-hidden": "true" });
     if (pin) pin.innerHTML = iconSvg("pinned");
-    const label = [nickname, SCOPE[scope], pinned && (pinned === "project" ? "pinned by the project" : "pinned"), `${count.toLocaleString("en-US")} ${this.o.noun}`].filter(Boolean).join(", ");
+    const label = [nickname, SCOPE[scope], pinned && (pinned === "project" ? "pinned by the project" : "pinned"), `${count.toLocaleString("en-US")} ${count === 1 ? this.o.noun.replace(/s$/, "") : this.o.noun}`].filter(Boolean).join(", ");
     return h(
       "div",
       { className: "lib-part lib-tree-library", role: "treeitem", id: `lib-tree-${i}`, "aria-label": label, "aria-level": "1", "aria-expanded": String(open), "aria-keyshortcuts": canPin ? "P" : null, "data-library": nickname },

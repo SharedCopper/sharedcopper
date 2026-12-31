@@ -156,7 +156,7 @@ try {
     const report = await panel(alice).locator(".report-lines li").allTextContents();
     await input.fill("");
     step("L3 what can't be linked is refused with a reason", {
-      asked: asked.includes("other as library:symbol"),
+      asked: asked.includes("“other” isn't a library link"),
       reason: report.some((l) => l.includes("other:Nothing") && /not found/.test(l)),
       "nothing changed": (await seqOf(alice)) === s0,
     }, { asked, report });

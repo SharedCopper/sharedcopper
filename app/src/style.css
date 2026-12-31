@@ -3753,7 +3753,7 @@ dialog::backdrop {
   color: var(--text);
 }
 
-.fp-chooser button.pin-library[aria-pressed="true"] {
+.fp-chooser button.pin-library.on {
   border-color: transparent;
   background: var(--accent-soft);
   color: var(--text);

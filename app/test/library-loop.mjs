@@ -680,7 +680,7 @@ try {
   };
   const libOf = (id) => id.slice(0, id.indexOf(":"));
   const pin = `${ADD} .pin-library`;
-  const pressed = (p) => p.page.getAttribute(pin, "aria-pressed");
+  const pressed = (p) => ev(p, (s) => String(document.querySelector(s).textContent === "Unpin Library"), pin);
   const topLibraries = (p) => ev(p, () => [...document.querySelectorAll("#parts [data-library]")].slice(0, 3).map((e) => ({ name: e.dataset.library, label: e.getAttribute("aria-label"), pin: e.querySelector(".lib-tree-pin")?.className ?? null })));
 
   if (runs("K1") || runs("K2")) {
@@ -744,7 +744,7 @@ try {
         assign: libraries.libraries?.[0]?.nickname === PINNED && libraries.libraries[0].pinned && libraries.libraries.filter((l) => l.pinned).length === 1 && marked.join() === "true,false",
         bob: libOf(his.ids[0]) !== PINNED,
         top: top[0].name === PINNED && /pinned/.test(top[0].label) && / on\b/.test(top[0].pin),
-        unpinned: unpinned && at === PINNED && said.includes("no longer pinned"),
+        unpinned: unpinned && at === PINNED && said === `Unpinned ${PINNED}.`,
         byPointer: byPointer && shut === "false",
         none,
       }, { assign: libraries.libraries?.slice(0, 2), error: libraries.error, his: his.ids[0], top, at, said, shut });
@@ -773,7 +773,7 @@ try {
       top: top[0].name === "Device" && /pinned by the project/.test(top[0].label) && /fixed/.test(top[0].pin),
       after: after[0].name === "Device",
       his: libOf(his.ids[0]) === "Resistor_THT",
-      button: button.text === "Pinned by the Project" && button.disabled === "true",
+      button: button.text === "Pinned by Project" && button.disabled === "true",
     }, { top, after: after[0], his: his.ids[0], button });
   }
 

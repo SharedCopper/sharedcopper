@@ -107,9 +107,9 @@ export class LibraryBrowser<Row extends PartRow> {
       // (The files read stay: only the order is another)
       this.libraries = this.list.listed(this.d.project);
       this.tree.set(this.libraries);
-      this.d.status(on ? `${nickname} is pinned: it stays at the top of your lists` : `${nickname} is no longer pinned`);
+      this.d.status(on ? `Pinned ${nickname}. It stays at the top of your lists.` : `Unpinned ${nickname}.`);
     } catch (e) {
-      this.d.status((e as Error).message);
+      this.d.status(`Couldn't ${on ? "pin" : "unpin"} ${nickname}: ${(e as Error).message}`);
     }
   }
 

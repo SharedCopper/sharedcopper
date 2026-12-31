@@ -139,7 +139,7 @@ export class SymbolChooser {
     const options = Object.assign(document.createElement("div"), { className: "sym-options" });
     options.append(this.keep.el, this.allUnits.el);
     this.editor = Object.assign(document.createElement("a"), { className: "sym-open", target: "_blank", rel: "noopener", textContent: "Open in Symbol Editor", hidden: true });
-    this.pin = new PinButton(this.library, "symbols", d, () => this.relist(), (m) => (this.error.textContent = m));
+    this.pin = new PinButton(this.library, "symbol", d, () => this.relist(), (m) => (this.error.textContent = m));
     const links = Object.assign(document.createElement("div"), { className: "fp-links" });
     links.append(this.editor, this.pin.el);
     side.append(this.image, this.info, links, this.unitRow, options);

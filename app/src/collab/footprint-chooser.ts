@@ -132,7 +132,7 @@ export class FootprintChooser {
     this.ok = make("button", { type: "submit", id: `${prefix}-ok`, className: "primary-btn" });
     const cancel = make("button", { type: "button", textContent: "Cancel" });
     this.dialog = make("dialog", { id, className: "place-dialog fp-chooser" });
-    this.pin = new PinButton(library, "footprints", this.dialog, () => this.list.fill(true), (m) => (this.error.textContent = m));
+    this.pin = new PinButton(library, "footprint", this.dialog, () => this.list.fill(true), (m) => (this.error.textContent = m));
     const form = make(
       "form",
       { method: "dialog" },

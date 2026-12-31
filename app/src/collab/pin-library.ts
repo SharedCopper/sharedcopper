@@ -32,7 +32,7 @@ export class PinButton {
   private lib: string | null = null;
   private busy = false;
 
-  /** @a parts: what the libraries hold ("symbols"). @a onPinned: the lists are in another order now. */
+  /** @a parts: what the libraries hold ("symbol"). @a onPinned: the lists are in another order now. */
   constructor(
     private readonly pins: Pins,
     private readonly parts: string,
@@ -54,16 +54,16 @@ export class PinButton {
     const by = lib === null ? null : this.pins.pinnedBy(lib);
     this.el.hidden = lib === null || (!this.pins.canPin && by !== "project");
     if (lib === null) return;
-    this.text.textContent = by === "project" ? "Pinned by the Project" : "Pin Library";
-    this.el.setAttribute("aria-pressed", String(!!by));
-    this.el.setAttribute("aria-label", by === "project" ? `${lib}: pinned by the project` : `Pin the library ${lib}`);
+    this.text.textContent = by === "project" ? "Pinned by Project" : by ? "Unpin Library" : "Pin Library";
+    this.el.classList.toggle("on", !!by);
+    this.el.setAttribute("aria-label", by === "project" ? `${lib}: pinned by project` : `${by ? "Unpin" : "Pin"} library ${lib}`);
     this.el.setAttribute("aria-disabled", String(by === "project"));
     this.tip.textContent =
       by === "project"
-        ? `The project's file pins ${lib} for everyone. To change that, use KiCad.`
+        ? `The project file (.kicad_pro) pins ${lib} for everyone. Change it in desktop KiCad.`
         : by
-          ? `${lib} is at the top of your lists. Click to unpin it.`
-          : `Keep the ${this.parts} of ${lib} at the top of your lists, in every project`;
+          ? `${lib} is at the top of your ${this.parts} lists`
+          : `Keep ${lib} at the top of your ${this.parts} lists in every project`;
   }
 
   private async toggle() {

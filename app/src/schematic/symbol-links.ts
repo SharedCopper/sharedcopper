@@ -40,7 +40,7 @@ export class SymbolLinks {
   readonly find: HTMLButtonElement;
   private readonly list = h("div", { className: "link-rows" });
   private readonly summary = h("div", { className: "dlg-note" });
-  readonly updateFields = new Switch("Also update fields from the new library symbols", false);
+  readonly updateFields = new Switch("Also reset fields (except Reference) from the new library symbols", false);
   rows: Row[] = [];
 
   /** @a onChange: a new link was typed or taken away. */
@@ -80,7 +80,8 @@ export class SymbolLinks {
 
   private row(link: SymbolLink, typed: string): Row {
     const id = `symlink-${++ids}`;
-    const input = h("input", { id, type: "text", autocomplete: "off", spellcheck: "false", placeholder: "library:symbol", "aria-label": `New library symbol for ${link.libId}` });
+    const from = link.libId || "the symbols with no library";
+    const input = h("input", { id, type: "text", autocomplete: "off", spellcheck: "false", placeholder: "library:symbol", "aria-label": `New library symbol for ${from}` });
     input.value = typed;
     input.addEventListener("keydown", (e) => e.stopPropagation());
     input.addEventListener("input", () => this.onChange());
@@ -91,7 +92,7 @@ export class SymbolLinks {
       { className: "link-row", "data-lib-id": link.libId },
       h("div", { className: "link-from" }, h("span", { className: "link-id", text: link.libId || "(no library)" }), !link.found && h("span", { className: "link-lost", text: "Not found" })),
       h("div", { className: "link-refs", text: `${refs.slice(0, 12).join(", ")}${refs.length > 12 ? `, and ${refs.length - 12} more` : ""}` }),
-      h("div", { className: "entry-box" }, input, h("button", { type: "button", "aria-label": `Choose a new library symbol for ${link.libId}`, onclick: () => void this.choose(row) }, "Choose…")),
+      h("div", { className: "entry-box" }, input, h("button", { type: "button", "aria-label": `Choose a new library symbol for ${from}`, onclick: () => void this.choose(row) }, "Choose…")),
       others,
     );
     const row: Row = { link, el, input, others };
@@ -129,7 +130,7 @@ export class SymbolLinks {
         );
       }
       const none = missing.length - found;
-      say([found ? `Found ${found === 1 ? "a symbol" : `${found} symbols`} of the same name. Check the list, then click Apply.` : "", none ? `${count(none, "symbol")} ${none === 1 ? "isn't" : "aren't"} in any library.` : ""].filter(Boolean).join(" "));
+      say([found ? `Found ${found === 1 ? "a symbol" : `${found} symbols`} of the same name. Check the list, then click Apply.` : "", none ? `${count(none, "symbol")} ${none === 1 ? "isn't" : "aren't"} in any available library. Enter a replacement, click Choose…, or add the library in Manage Symbol Libraries.` : ""].filter(Boolean).join(" "));
     } catch (e) {
       say((e as Error).message);
     } finally {
@@ -148,7 +149,7 @@ export class SymbolLinks {
     const links = this.changes();
     const bad = this.rows.find(({ input }) => input.value.trim() && !/^[^:]+:[^:]+$/.test(input.value.trim()));
     if (bad) {
-      say(`Enter ${bad.input.value.trim()} as library:symbol, or choose a symbol.`);
+      say(`“${bad.input.value.trim()}” isn't a library link. Enter it as library:symbol, or click Choose….`);
       bad.input.focus();
       return null;
     }
@@ -165,7 +166,13 @@ export class SymbolLinks {
     });
     report(messages);
     if (r.ok) await this.refresh();
-    say(r.ok ? `${count(processed, "symbol")} linked to ${processed === 1 ? "its" : "their"} new library symbol${processed === 1 ? "" : "s"}.` : `Couldn't change the links: ${r.error ?? "refused"}`);
+    say(
+      !r.ok
+        ? `Couldn't change the library links${r.error ? `: ${r.error}` : ". Check the links, and try again."}`
+        : processed
+          ? `${count(processed, "symbol")} linked to ${processed === 1 ? "its" : "their"} new library symbol${processed === 1 ? "" : "s"}.`
+          : "No symbols were changed. Check the messages below.",
+    );
     return r;
   }
 }
