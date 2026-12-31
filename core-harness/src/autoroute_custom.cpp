@@ -788,6 +788,26 @@ void CUSTOM_LIMITS::addWidths( json& aOut )
 }
 
 
+int CUSTOM_LIMITS::NarrowestWidth( const NETINFO_ITEM* aNet, int aLeast )
+{
+    int least = std::max( aLeast, m_design.board->GetDesignSettings().m_TrackMinWidth );
+
+    if( !has( TRACK_WIDTH_CONSTRAINT ) )
+        return least;
+
+    for( PCB_LAYER_ID layer : m_design.layers )
+    {
+        const DRC_CONSTRAINT c =
+                m_design.engine->EvalRules( TRACK_WIDTH_CONSTRAINT, track( 0, aNet, m_outside, layer ), nullptr, layer );
+
+        if( isCustom( c ) && c.GetValue().HasMin() && c.GetMinRule() && !c.GetMinRule()->IsImplicit() )
+            least = std::max( least, c.GetValue().Min() );
+    }
+
+    return least;
+}
+
+
 void CUSTOM_LIMITS::addDisallowed( json& aOut )
 {
     auto off = [&]( BOARD_ITEM* aItem, PCB_LAYER_ID aLayer, const DRC_RULE** aRule = nullptr )

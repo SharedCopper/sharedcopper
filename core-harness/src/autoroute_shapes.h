@@ -12,7 +12,7 @@
 
 namespace SHAREDCOPPER
 {
-/// Adds "ruleAreas", "keepouts", "copper", "pads", and "padShapes" to @a aOut (autoroute_rules.h).
+/// Adds "ruleAreas", "keepouts", "copper", "pads", "padShapes", and more "noPour" to @a aOut (autoroute_rules.h).
 void AddRouterShapes( const ROUTER_DESIGN& aDesign, CUSTOM_LIMITS& aLimits, nlohmann::json& aOut );
 } // namespace SHAREDCOPPER
 

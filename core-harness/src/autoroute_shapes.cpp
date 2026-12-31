@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <optional>
 
 using json = nlohmann::json;
 
@@ -37,6 +38,18 @@ constexpr int MASK = 10000;
 /// An edge goes to the router in pieces no longer than this, so that a pad near it matters near it only, and this wide.
 constexpr int EDGE_PIECE = 2000000;
 constexpr int EDGE_WIDTH = 10000;
+
+/// How far the pieces of an arc may be from it: the board's own setting (5 um) is too coarse for a large one.
+constexpr int SAG = 4000;
+
+/// How narrow the router makes tracks by itself.
+constexpr int NARROWEST = 100000;
+
+/// What the router leaves for rounding, beside something that a track in a pad ends away from.
+constexpr int SPARE = 2000;
+
+/// The router looks for places in a pad to end a track at in this many steps each way.
+constexpr int STEPS = 40;
 
 /// An opening in the mask over more of the board than this, that bares no pad, is there for its looks.
 constexpr double LARGE = 0.1;
@@ -288,25 +301,35 @@ public:
         return left;
     }
 
-    /// How far a track that ends in the middle of @a aPad is from @a aWhat.
-    int Room( const SHAPE& aWhat, const PAD* aPad, PCB_LAYER_ID aLayer ) const
+    /// Where a track ends in @a aPad unless something is in the way, and how wide it is there.
+    std::pair<VECTOR2I, int> End( const PAD* aPad, PCB_LAYER_ID aLayer ) const
     {
         const bool     custom = aPad->GetShape( aLayer ) == PAD_SHAPE::CUSTOM;
         const BOX2I    box = aPad->GetBoundingBox();
         const VECTOR2I size = custom ? VECTOR2I( box.GetSize() ) : aPad->GetSize( aLayer );
         const int      track = std::min( { m_design.Width( aPad->GetNet() ), size.x, size.y } );
-        SHAPE_CIRCLE   end( custom ? aPad->ShapePos( aLayer ) : aPad->GetPosition(), track / 2 );
+
+        return { custom ? aPad->ShapePos( aLayer ) : aPad->GetPosition(), track };
+    }
+
+    /// How far a track that ends in the middle of @a aPad is from @a aWhat.
+    int Room( const SHAPE& aWhat, const PAD* aPad, PCB_LAYER_ID aLayer ) const
+    {
+        const auto [at, track] = End( aPad, aLayer );
+        SHAPE_CIRCLE end( at, track / 2 );
 
         return std::max( 0, aWhat.GetClearance( &end ) );
     }
 
-private:
     struct AT
     {
         PAD*  pad;
         BOX2I box;
     };
 
+    const std::vector<AT>& All() const { return m_pads; }
+
+private:
     const ROUTER_DESIGN& m_design;
     std::vector<AT>      m_pads;
     int                  m_widest = 0;
@@ -322,7 +345,7 @@ public:
             m_limits( aLimits ),
             m_out( aOut ),
             m_pads( aDesign ),
-            m_maxError( aDesign.board->GetDesignSettings().m_MaxError )
+            m_maxError( std::min( aDesign.board->GetDesignSettings().m_MaxError, SAG ) )
     {
         for( const char* key : { "ruleAreas", "keepouts", "copper", "pads", "padShapes" } )
         {
@@ -380,6 +403,7 @@ public:
             }
         }
 
+        settle();
         addOpenings();
     }
 
@@ -391,6 +415,21 @@ private:
         PIECE                  piece;
         std::unique_ptr<SHAPE> shape;
         BOX2I                  box;
+    };
+
+    /// A hole or a piece of the board's edge. It has no net, and keeps all others @a apart from it, or @a least where a
+    /// pad does not leave that much. An edge that leaves nothing is left out there.
+    struct BARE
+    {
+        PIECE piece; ///< a disc or a line
+        int   apart;
+        int   least;
+
+        /// How far a disc of @a aWidth at @a aAt is from it.
+        int Gap( const VECTOR2I& aAt, int aWidth ) const
+        {
+            return SEG( piece.points.front(), piece.points.back() ).Distance( aAt ) - ( piece.width + aWidth ) / 2;
+        }
     };
 
     void keepOut( const PIECE& aPiece, const LSET& aLayers, const NETINFO_ITEM* aNet, std::optional<int> aClearance,
@@ -425,6 +464,144 @@ private:
             if( gap > 0 )
                 keepOut( aPiece, layers, aNet, gap );
         }
+    }
+
+    /// The holes and edges, as far from others as they are to be, but no more than a track in each pad can be: it ends
+    /// where in the pad it is best for all of them together. Where one of the usual width is too close at all places,
+    /// it is as narrow as its net may be.
+    void settle()
+    {
+        std::vector<BOX2I>            around;
+        std::vector<std::vector<int>> left;
+
+        for( const BARE& bare : m_bare )
+        {
+            BOX2I box( bare.piece.points.front() );
+            box.Merge( bare.piece.points.back() );
+            around.push_back( box.Inflate( bare.piece.width / 2 + bare.apart ) );
+            left.emplace_back( m_design.layers.size(), bare.apart );
+        }
+
+        for( const PADS::AT& it : m_pads.All() )
+        {
+            const NETINFO_ITEM* net = m_design.Net( it.pad->GetNetCode() );
+
+            if( !net )
+                continue;
+
+            const auto [middle, usual] = m_pads.End( it.pad, it.pad->GetPrincipalLayer() );
+            BOX2I               reach = it.box;
+            std::vector<size_t> near;
+            reach.Inflate( usual );
+
+            for( size_t i = 0; i < m_bare.size(); ++i )
+            {
+                if( around[i].Intersects( reach ) )
+                    near.push_back( i );
+            }
+
+            if( near.empty() )
+                continue;
+
+            // How much the one that is worst off lacks
+            auto lacking = [&]( const VECTOR2I& aAt, int aWidth, int aSpare )
+            {
+                int most = 0;
+
+                for( size_t i : near )
+                    most = std::max( most, m_bare[i].apart - m_bare[i].Gap( aAt, aWidth ) + aSpare );
+
+                return most;
+            };
+
+            VECTOR2I at = middle;
+            int      width = usual;
+            int      spare = 0;
+            int      least = lacking( at, width, spare );
+
+            if( least > 0 )
+            {
+                const std::vector<VECTOR2I> places = placesIn( it.pad );
+
+                for( int track : { usual, std::min( usual, m_limits.NarrowestWidth( net, NARROWEST ) ) } )
+                {
+                    if( least <= 0 )
+                        break;
+
+                    for( const VECTOR2I& place : places )
+                    {
+                        const int lacks = lacking( place, track, SPARE );
+
+                        if( lacks < least )
+                        {
+                            at = place;
+                            width = track;
+                            spare = SPARE;
+                            least = lacks;
+                        }
+                    }
+                }
+            }
+
+            for( size_t i : near )
+            {
+                const int gap = m_bare[i].Gap( at, width ) - spare;
+
+                for( size_t l = 0; l < m_design.layers.size(); ++l )
+                {
+                    if( it.pad->IsOnLayer( m_design.layers[l] ) )
+                        left[i][l] = std::min( left[i][l], gap );
+                }
+            }
+        }
+
+        for( size_t i = 0; i < m_bare.size(); ++i )
+        {
+            std::map<int, LSET> byGap;
+
+            for( size_t l = 0; l < m_design.layers.size(); ++l )
+                byGap[std::max( m_bare[i].least, left[i][l] )].set( m_design.layers[l] );
+
+            for( const auto& [gap, layers] : byGap )
+            {
+                if( gap > 0 )
+                    keepOut( m_bare[i].piece, layers, nullptr, gap );
+            }
+        }
+    }
+
+    /// Where in @a aPad tracks may end other than in its middle: on its copper, where there is board. The router looks
+    /// at such places only if the copper is the same on all layers.
+    std::vector<VECTOR2I> placesIn( const PAD* aPad )
+    {
+        std::vector<VECTOR2I> places;
+
+        if( aPad->Padstack().Mode() != PADSTACK::MODE::NORMAL )
+            return places;
+
+        if( !m_boardIs )
+        {
+            m_boardIs.emplace();
+            m_design.board->GetBoardPolygonOutlines( *m_boardIs, true );
+        }
+
+        const std::shared_ptr<SHAPE_POLY_SET> copper =
+                aPad->GetEffectivePolygon( aPad->GetPrincipalLayer(), ERROR_INSIDE );
+        const BOX2I box = copper->BBox();
+
+        for( int i = 1; i < STEPS; ++i )
+        {
+            for( int j = 1; j < STEPS; ++j )
+            {
+                const VECTOR2I at( box.GetLeft() + (int) ( (int64_t) box.GetWidth() * i / STEPS ),
+                                   box.GetTop() + (int) ( (int64_t) box.GetHeight() * j / STEPS ) );
+
+                if( copper->Contains( at ) && m_boardIs->Contains( at ) )
+                    places.push_back( at );
+            }
+        }
+
+        return places;
     }
 
     void addRuleArea( const ZONE* aArea )
@@ -507,7 +684,7 @@ private:
             };
 
             for( int i = 0; i < n; ++i )
-                keepOutLeft( { { at( i ), at( i + 1 ) }, EDGE_WIDTH }, nullptr, apart, 0 );
+                m_bare.push_back( { { { at( i ), at( i + 1 ) }, EDGE_WIDTH }, apart, 0 } );
         }
     }
 
@@ -678,7 +855,17 @@ private:
             aBarcode->GetBoundingHull( hull, on, aApart, m_maxError, ERROR_OUTSIDE );
 
             for( int i = 0; i < hull.OutlineCount(); ++i )
+            {
                 addArea( hull.COutline( i ), LSET( { layer } ), aTracks, aVias );
+
+                // Pours go where only tracks and vias may not
+                if( copper && !aTracks )
+                {
+                    m_out["noPour"].push_back( { { "layers", m_design.LayerNames( LSET( { layer } ) ) },
+                                                 { "outline", DsnPoints( hull.COutline( i ).CPoints() ) },
+                                                 { "holes", json::array() } } );
+                }
+            }
         };
 
         if( copper && tracks == vias )
@@ -723,7 +910,10 @@ private:
         if( hole.A != hole.B )
             piece.points.push_back( hole.B );
 
-        keepOutLeft( piece, m_design.Net( aPad->GetNetCode() ), std::max( apart, APART ), APART );
+        if( const NETINFO_ITEM* net = m_design.Net( aPad->GetNetCode() ) )
+            keepOutLeft( piece, net, std::max( apart, APART ), APART );
+        else
+            m_bare.push_back( { piece, std::max( apart, APART ), APART } );
     }
 
     /// Pads without a name are no pins of the design: fiducials, which may ask for a clearance.
@@ -990,6 +1180,8 @@ private:
     std::map<int, std::vector<const ZONE*>>    m_zones; ///< of copper, by net code
     std::set<std::pair<std::string, std::string>> m_told;
     std::vector<OPENING>                       m_openings;
+    std::vector<BARE>                          m_bare;
+    std::optional<SHAPE_POLY_SET>              m_boardIs; ///< its outline without its cutouts, once it is asked for
 };
 
 } // namespace

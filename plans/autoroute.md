@@ -279,8 +279,13 @@ Tests: `scripts/project-sync/smoke.sh` with `STEPS=scripts/project-sync/swap` (t
 - [x] Pin swaps (2026-12-28; `scripts/pin-swap-test.sh`, both routers)
 - [x] A router release that knows both, and its pin in ops (Cameron, 2026-12-28: yes): `build-5e2a921`
 - [x] `build-6de937f` released and pinned in ops (Cameron, 2026-12-30: yes)
-- [ ] `build-6de937f` live, and then this version. The ops repo's deploys are paused until 2026-12-31 4:00 PM PST
+- [ ] `build-52b9ceb` released and pinned in place of `build-6de937f`: built and tested 2026-12-30, held until 10:00 PM PST that
+  day (2026-12-31 06:00Z), so that the router's thread can still stop it
+- [ ] The pinned router live, and this version. The ops repo's deploys are paused until 2026-12-31 4:00 PM PST
   (2027-01-01 00:00Z); starting them sooner needs Cameron's yes
+- [x] Holes and edges near pads as far as a track can end in the pad, arcs within 0.004 mm, and no pours over barcodes
+  of copper: from `build-52b9ceb` on, pours go where a rule area only forbids tracks and vias, so what they may not
+  fill has to be in `no_pour` (`server/test/router-rules-test.ts` C30 to C32)
 - [x] More constraints, broken rules as errors, and warnings (2026-12-30; `server/test/router-rules-test.ts` C1 to C29,
   `server/test/router-test.ts` S11 to S16, `scripts/autoroute-test.sh` step 7)
 

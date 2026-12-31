@@ -153,6 +153,19 @@ const shape = got.padShapes.find((p) => p.part === "C1");
 check("C20 a pad's own shape", got.padShapes.length === 1 && shape?.pieces.length === 2 && shape.pieces.some((p) => p.width === 0.4 && p.points.length === 2), got.padShapes);
 check("C21 a zone's settings", got.zones.length === 2 && got.zones.some((z) => z.priority === 3 && z.thermalGap === 0.4 && z.thermalWidth === 0.6 && z.pads === "thermal" && JSON.stringify(z.bounds) === "[1,1,59,44]"), got.zones);
 check("C22 how deep the layers lie", got.layerDepths.length === 2 && got.layerDepths[0] === 0 && got.layerDepths[1] > 1.4 && got.layerDepths[1] < 1.65, got.layerDepths);
+// A pad whose middle is too close to a slot's edge, though its other end is not; a barcode of copper; and an arc
+const more = small.replace(/\)$/, `
+  ${part("E1", 55, 15, pad("1", 0, 0, "SIG"))} ${box("Edge.Cuts", 54, 15.6, 56, 17)}
+  (barcode (at 10 40 0) (layer "F.Cu") (size 4 4) (text "x") (text_height 1) (type qr) (ecc_level L) (hide yes))
+  (gr_arc (start 26 38) (mid 30 34) (end 34 38) (stroke (width 0.3) (type solid)) (layer "B.Cu")))`);
+const extra = (await side.exportDsn({ ...smallBoard(SMALL_RULES), pcb: new TextEncoder().encode(more) }, { keepExisting: true, boardMinimums: true })).rules as BoardRules;
+const slot = around(extra, [53.9, 15.5, 56.1, 17.1]);
+check("C30 an edge near a pad keeps its distance where a track can end at the pad's other end", slot.length >= 4 && slot.every((k) => k.clearance === 0.7 && k.layers.length === 2), slot);
+const over = (areas: { outline: [number, number][] }[]) => areas.filter((a) => a.outline.every(([x, y]) => x > 5 && x < 15 && y > 35 && y < 45)).length;
+check("C31 no zone fills over a barcode of copper", over(extra.ruleAreas) > 0 && over(extra.noPour) > 0 && !over(got.noPour), { areas: extra.ruleAreas, noPour: extra.noPour });
+const arc = extra.copper.filter((c) => c.width === 0.3);
+const sag = Math.max(...arc.map(({ points: [a, b] }) => 4 - Math.hypot((a[0] + b[0]) / 2 - 30, (a[1] + b[1]) / 2 - 38)));
+check("C32 an arc's pieces are no more than 0.004 mm from it", arc.length > 10 && sag <= 0.0041, { sag, n: arc.length });
 const bad = '(version 1)\n(rule "good" (constraint clearance (min 1mm)))\n(rule "x"\n  (constraint lenght (max 1mm)))\n';
 const stopped = (await side.exportDsn(smallBoard(bad), { keepExisting: true })).rules as { error?: string };
 check("C23 rules that do not parse: which one, and where", /^rule "x", line 4: /.test(stopped.error ?? ""), stopped);

@@ -63,6 +63,10 @@ public:
     /// How far tracks and vias stay from a barcode: KiCad's 1 mm, unless a rule says otherwise.
     std::pair<int, int> BarcodeGaps( const PCB_BARCODE* aBarcode );
 
+    /// How narrow the tracks of @a aNet may get, no less than @a aLeast and the board's minimum: what a custom rule says
+    /// for the layer that asks for most.
+    int NarrowestWidth( const NETINFO_ITEM* aNet, int aLeast );
+
     /// The custom rules that are checked.
     size_t RuleCount() const { return m_rules.size(); }
 
