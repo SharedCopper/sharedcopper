@@ -3,6 +3,7 @@
 // are kicad-cli's: core-harness/src/pcb_exports_3d.cpp). The models its parts name are fetched first and put where the
 // exporter looks for them; the ones embedded in the board it reads itself.
 
+import { extension, isVrml, withExtension, type FetchedModel } from "../view3d/model-file";
 import { modelSource, type ModelPlace } from "../view3d/model-source";
 import { zipFiles } from "../zip";
 import { isMesh, isWhole, originText, type Command3D } from "./options";
@@ -41,9 +42,6 @@ export interface Exported3D {
   /** What else KiCad had to say. */
   notes: string[];
 }
-
-/** A model file as fetched: its own name (a library's STEP file stands for a VRML one), or why there is none. */
-export type FetchedModel = { name: string; data: Uint8Array } | { problem: string };
 
 export type Export3DProgress = { stage: "models"; done: number; total: number } | { stage: "making" };
 
@@ -91,9 +89,6 @@ export function componentFilter(text: string): (reference: string) => boolean {
 }
 
 const dirname = (path: string) => path.slice(0, path.lastIndexOf("/"));
-const extension = (path: string) => /\.[^./]*$/.exec(path)?.[0] ?? "";
-const withExtension = (path: string, ext: string) => path.slice(0, path.length - extension(path).length) + ext;
-const isVrml = (path: string) => /\.wr[lz]$/i.test(path);
 
 /** Makes the file. @a fetchModel gets the model file at one of modelSource()'s URLs. */
 export async function export3d(core: Core3D, job: Export3DJob, fetchModel: (url: string) => Promise<FetchedModel>, progress: (p: Export3DProgress) => void): Promise<Exported3D> {

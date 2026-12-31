@@ -114,6 +114,7 @@ step item-properties bash "$S/item-properties-test.sh" cairo webgpu
 step track-edit-smoke bash "$S/track-edit/smoke.sh"
 step track-via bash "$S/track-via-test.sh" cairo webgpu
 step cleanup-edit-smoke bash "$S/cleanup-edit/smoke.sh"
+step bulk-edit-smoke bash "$S/bulk-edit/smoke.sh"
 step cleanup-teardrops bash "$S/cleanup-teardrops-test.sh" cairo webgpu
 step board-commands-smoke bash "$S/board-commands/smoke.sh"
 step board-commands bash "$S/board-commands-test.sh" cairo webgpu

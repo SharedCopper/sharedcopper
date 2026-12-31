@@ -238,6 +238,7 @@
 #include "headless_app.h"
 #include "global_edit.h"
 #include "track_edit.h"
+#include "bulk_edit.h"
 #include "cleanup_edit.h"
 #include "pcb_drc.h"
 #include "drc_libraries.h"
@@ -759,6 +760,10 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "zonesFromItems", &SHAREDCOPPER::ZonesFromItems );
     emscripten::function( "routerBreakTrack", &SHAREDCOPPER::RouterBreakTrack );
     emscripten::function( "boardCleanupTracksAndVias", &SHAREDCOPPER::BoardCleanupTracksAndVias );
+    emscripten::function( "boardRemoveUnusedPads", &SHAREDCOPPER::BoardRemoveUnusedPads );
+    emscripten::function( "boardSwapLayers", &SHAREDCOPPER::BoardSwapLayers );
+    emscripten::function( "boardGlobalDeletions", &SHAREDCOPPER::BoardGlobalDeletions );
+    emscripten::function( "boardEmbedModels", &SHAREDCOPPER::BoardEmbedModels );
     emscripten::function( "boardTeardropsInfo", &SHAREDCOPPER::BoardTeardropsInfo );
     emscripten::function( "boardEditTeardrops", &SHAREDCOPPER::BoardEditTeardrops );
     emscripten::function( "drcLibraryNeeds", &SHAREDCOPPER::DrcLibraryNeeds );

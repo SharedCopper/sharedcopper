@@ -7,8 +7,9 @@ import { withSpokenErrors } from "../core-errors";
 import { fetchFontIndex, fontFetcher, installFontIndex } from "../fonts";
 import type { DownloadProgress } from "../protocol";
 import { CORE_MB, moduleMemory } from "../module-memory";
+import { fetchModelFile, type FetchedModel } from "../view3d/model-file";
 import { fetchWasm } from "../wasm-fetch";
-import { export3d, prepareCore, type Core3D, type Export3DJob, type Export3DProgress, type Exported3D, type FetchedModel } from "./make";
+import { export3d, prepareCore, type Core3D, type Export3DJob, type Export3DProgress, type Exported3D } from "./make";
 
 export interface Export3DRequest {
   /** The app's base URL (the core is under core/, the pinned fonts under fonts/). */
@@ -45,25 +46,13 @@ const models = new Map<string, Promise<FetchedModel>>();
 function fetchModel(url: string): Promise<FetchedModel> {
   let kept = models.get(url);
   if (!kept) {
-    kept = get(url).then((r) => {
+    kept = fetchModelFile(url).then((r) => {
       if ("problem" in r) models.delete(url);
       return r;
     });
     models.set(url, kept);
   }
   return kept;
-}
-
-async function get(url: string): Promise<FetchedModel> {
-  try {
-    const res = await fetch(`${url}${url.includes("?") ? "&" : "?"}file=1`);
-    if (res.status === 404) return { problem: url.startsWith("/api/projects/") ? "The file isn't in the project. Add it with Update Files… in the project's ⋯ menu" : "This model isn't in KiCad's 3D model library" };
-    if (!res.ok) return { problem: ((await res.json().catch(() => ({}))) as { error?: string }).error ?? `It couldn't be downloaded (HTTP ${res.status})` };
-    const name = /filename\*=UTF-8''([^;]+)/i.exec(res.headers.get("Content-Disposition") ?? "");
-    return { name: name ? decodeURIComponent(name[1]) : url, data: new Uint8Array(await res.arrayBuffer()) };
-  } catch {
-    return { problem: "The server couldn't be reached" };
-  }
 }
 
 self.onmessage = async (e: MessageEvent<Export3DRequest>) => {

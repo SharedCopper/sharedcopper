@@ -3158,6 +3158,31 @@ export interface TracksAndViasRequest {
   /** Each left out: left unchanged. */
   values: { trackWidthIndex?: number; viaSizeIndex?: number; annularRings?: number; protection?: number; layer?: number };
 }
+/** pcbnew's bulk edits (core-harness/src/bulk_edit.h); a dry run only counts. */
+export interface UnusedPadsRequest {
+  dryRun?: boolean;
+  pads: boolean;
+  vias: boolean;
+  /** Pads stay on the outer layers. */
+  keepOutside: boolean;
+  /** Pads on all layers again. */
+  restore?: boolean;
+  selected?: string[];
+}
+
+export type DeletableItems = "tracks" | "vias" | "zones" | "teardrops" | "footprints" | "graphics" | "outline" | "text";
+
+export interface GlobalDeletionsRequest {
+  dryRun?: boolean;
+  what: DeletableItems[];
+  /** All of the board's items. */
+  everything?: boolean;
+  /** Locked ones too. */
+  locked: boolean;
+  /** Only what is on it. */
+  layer?: number;
+}
+
 /** Cleanup Tracks & Vias (core-harness/src/cleanup_edit.h): the dialog's options, in its order. */
 export interface CleanupOptions {
   shortCircuits?: boolean;
@@ -4458,6 +4483,17 @@ export interface Requests extends GerberRequests {
   "sharedcopper.edit.v1.EditTracksAndVias": [TracksAndViasRequest, EditResult & { count?: number }];
   /** Cleanup Tracks & Vias: a dry run lists the changes; else one commit. */
   "sharedcopper.edit.v1.CleanupTracksAndVias": [CleanupRequest, EditResult & { items?: CleanupChange[] }];
+  /** Remove Unused Pads, or the pads on all layers again: one commit; count is the pads and vias that change. */
+  "sharedcopper.edit.v1.RemoveUnusedPads": [UnusedPadsRequest, EditResult & { count?: number }];
+  /** Swap Layers: what is on a copper layer goes to another ([from, to]); one commit. */
+  "sharedcopper.edit.v1.SwapLayers": [{ dryRun?: boolean; layers: [number, number][] }, EditResult & { count?: number }];
+  /** Global Deletions: one commit; left is the locked items that stay. */
+  "sharedcopper.edit.v1.GlobalDeletions": [GlobalDeletionsRequest, EditResult & { count?: number; left?: number }];
+  /** Embed 3D Models: a dry run lists the models that aren't embedded; else these files go into the board, and count is the footprints that use them. */
+  "sharedcopper.edit.v1.EmbedModels": [
+    { dryRun: true } | { models: { file: string; parts: { name: string; data: string }[] }[] },
+    EditResult & { count?: number; models?: { file: string; footprints: string[] }[] },
+  ];
   "sharedcopper.edit.v1.TeardropsInfo": [Record<string, never>, TeardropsInfo];
   /** Edit Teardrops: one commit (the targets' design settings with it); count is the pads and vias picked. */
   "sharedcopper.edit.v1.EditTeardrops": [TeardropsRequest, EditResult & { count?: number }];

@@ -12,7 +12,12 @@
 //   D3  Track to track: specified values and the filters off; applied, it is the board's setting (Bob's core, the
 //       dialog again); Edit default values in Board Setup opens Board Setup's Teardrops page
 //   D4  Remove all teardrops: none left for Bob, one group; Alice's undo puts them back
-//   P1  phone width (390 px): both dialogs fit
+//   B1  Remove Unused Pads: the dialog says how many change, one group; then Restore All Pads has that many
+//   M1  Embed 3D Models: the files of a (made up) library go into the board once each, the one it lacks is named
+//   B2  Swap Layers: choosing B.Cu for F.Cu sets the other one too; the tracks trade layers for Bob, one group
+//   B3  Global Deletions: nothing chosen, nothing to delete; Tracks: the button says how many, and Bob has none
+//       (Alice's undo gives the board back after each)
+//   P1  phone width (390 px): the dialogs fit
 //
 //   node cleanup-teardrops.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist>
 //                      --demos <kicad demos dir> --out <dir> [--renderer cairo|webgpu]
@@ -353,6 +358,139 @@ try {
       undone: undone.zones,
     });
   }
+
+  // B1-B3 pcbnew's bulk edits (app/src/collab/bulk-edit-dialogs.ts)
+  {
+    const start = await saved(bob);
+    const count = (t, re) => (t.match(re) ?? []).length;
+    const onLayer = (t, layer) => t.split("\n\t(segment").slice(1).filter((s) => s.slice(0, s.indexOf("\n\t)")).includes(`(layer "${layer}")`)).length;
+    const says = async (dialog) => {
+      await dialog.locator(".bulk-count").filter({ hasText: /./ }).waitFor({ timeout: 10000 });
+      return dialog.locator(".bulk-count").textContent();
+    };
+    const go = async (dialog, name) => {
+      const s0 = await seqOf(alice);
+      await dialog.getByRole("button", { name }).click();
+      await nextSeq(alice, s0);
+      await settled([alice, bob]);
+      return { one: (await editsSince(bob, s0)) === 1, closed: !(await dialog.evaluate((d) => d.open)), after: await saved(bob) };
+    };
+    const undone = async () => {
+      const s0 = await seqOf(alice);
+      await ev(alice, () => window.sharedcopper.collab.session.undo());
+      await nextSeq(alice, s0);
+      await settled([alice, bob]);
+      return (await saved(bob)) === start;
+    };
+
+    const pads = await openMenu(alice, "Remove Unused Pads…", "unused-pads");
+    const note = await says(pads);
+    const n = Number(/^([\d,]+) pads and vias will change/.exec(note)?.[1].replace(",", ""));
+    const restore = pads.getByRole("button", { name: "Restore All Pads" });
+    const nothingToRestore = await restore.isDisabled();
+    await pads.screenshot({ path: join(out, "unused-pads.png") });
+    const removed = await go(pads, "Remove Unused Pads");
+    await openMenu(alice, "Remove Unused Pads…", "unused-pads");
+    await alice.page.waitForFunction(() => /Nothing to remove/.test(document.querySelector("#unused-pads .bulk-count").textContent), null, { timeout: 10000 });
+    const canRestore = !(await restore.isDisabled());
+    await pads.getByRole("button", { name: "Cancel" }).click();
+    step({
+      name: "B1 Remove Unused Pads: says how many change, one group for Bob; then nothing to remove, and Restore All Pads is there; undone",
+      ...checked({ n: n > 10, nothingToRestore, one: removed.one, closed: removed.closed, removed: count(removed.after, /\(remove_unused_layers yes\)/g) >= n, canRestore, undone: await undone() }),
+      note,
+    });
+
+    const swap = await openMenu(alice, "Swap Layers…", "swap-layers");
+    const still = await swap.getByRole("button", { name: "Swap Layers" }).isDisabled();
+    await swap.locator(".props-menu-btn").first().click();
+    await alice.page.getByRole("menuitem", { name: "bottom_copper" }).click();
+    const other = await swap.locator(".props-menu-btn").last().textContent();
+    await alice.page.waitForFunction(() => /will move/.test(document.querySelector("#swap-layers .bulk-count").textContent), null, { timeout: 10000 });
+    await swap.screenshot({ path: join(out, "swap-layers.png") });
+    const was = [onLayer(start, "F.Cu"), onLayer(start, "B.Cu")];
+    const swapped = await go(swap, "Swap Layers");
+    const now = [onLayer(swapped.after, "F.Cu"), onLayer(swapped.after, "B.Cu")];
+    step({
+      name: "B2 Swap Layers: B.Cu for F.Cu is a swap; the tracks trade layers for Bob, one group; undone",
+      ...checked({ still, other: other === "top_copper", one: swapped.one, closed: swapped.closed, traded: was[0] !== was[1] && now[0] === was[1] && now[1] === was[0], undone: await undone() }),
+      was,
+      now,
+    });
+
+    const del = await openMenu(alice, "Global Deletions…", "global-deletions");
+    const nothing = await says(del);
+    const main = del.locator('button[type="submit"]');
+    const off = await main.isDisabled();
+    await del.locator('[data-option="tracks"]').click();
+    await alice.page.waitForFunction(() => /^Delete [\d,]+ Items$/.test(document.querySelector('#global-deletions button[type="submit"]').textContent), null, { timeout: 10000 });
+    await del.screenshot({ path: join(out, "global-deletions.png") });
+    const label = await main.textContent();
+    const deleted = await go(del, label);
+    step({
+      name: "B3 Global Deletions: nothing chosen at first; Tracks says how many, and Bob has none left, one group; undone",
+      ...checked({
+        nothing: nothing === "Choose what to delete." && off,
+        label: Number(/[\d,]+/.exec(label)[0].replace(",", "")) === count(start, /\n\t\((segment|arc)/g),
+        one: deleted.one,
+        closed: deleted.closed,
+        gone: !count(deleted.after, /\n\t\((segment|arc)/g) && count(deleted.after, /\n\t\(footprint/g) === count(start, /\n\t\(footprint/g),
+        undone: await undone(),
+      }),
+      label,
+    });
+  }
+
+  // M1 Embed 3D Models (app/src/models3d/embed-models.ts), with a library that has all of the models but one
+  {
+    const start = await saved(bob);
+    const count = (t, re) => (t.match(re) ?? []).length;
+    await alice.page.route(/\/api\/models3d\/.*file=1/, (route) => {
+      const name = decodeURIComponent(new URL(route.request().url()).pathname.split("/").pop()).replace(/\.wrl$/, ".step");
+      if (name.startsWith("TO-92")) return route.fulfill({ status: 404, json: { error: "not found" } });
+      return route.fulfill({ body: `ISO-10303-21; /* ${name} */`, headers: { "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(name)}` } });
+    });
+    const dialog = await openMenu(alice, "Embed 3D Models…", "embed-models");
+    const note = () => alice.page.waitForFunction(() => /will be embedded|already/.test(document.querySelector("#embed-models .bulk-count").textContent), null, { timeout: 60000 }).then(() => dialog.locator(".bulk-count").textContent());
+    const says = await note();
+    const missing = await dialog.locator(".bulk-missing li").allTextContents();
+    await dialog.screenshot({ path: join(out, "embed-models.png") });
+    const links = (t) => count(t, /\(model "kicad-embed:\/\//g);
+    const names = (t) => new Set([...t.matchAll(/\(model "([^"]+)"/g)].map((m) => m[1]));
+    const s0 = await seqOf(alice);
+    await dialog.getByRole("button", { name: "Embed 3D Models" }).click();
+    await nextSeq(alice, s0);
+    await settled([alice, bob]);
+    const one = (await editsSince(bob, s0)) === 1;
+    const after = await saved(bob);
+    const left = [...names(after)].filter((n) => !n.startsWith("kicad-embed://"));
+    await openMenu(alice, "Embed 3D Models…", "embed-models");
+    await dialog.locator(".bulk-missing li").first().waitFor({ timeout: 60000 });
+    const again = { none: await dialog.getByRole("button", { name: "Embed 3D Models" }).isDisabled(), says: await dialog.locator(".bulk-count").textContent() };
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    const s1 = await seqOf(alice);
+    await ev(alice, () => window.sharedcopper.collab.session.undo());
+    await nextSeq(alice, s1);
+    await settled([alice, bob]);
+    const files = names(start).size - 1;
+    step({
+      name: "M1 Embed 3D Models: says how many files and which one is missing; one group, Bob's board has them once each and its footprints use them; undone",
+      ...checked({
+        says: says.startsWith(`${files} model files (`) && / footprints\.$/.test(says),
+        missing: missing.length === 1 && /^TO-92\.wrl/.test(missing[0]),
+        one,
+        files: count(after, /^\t\t\(file$/gm) - count(start, /^\t\t\(file$/gm) === files,
+        used: links(after) === count(start, /\(model "/g) - count(start, /TO-92\.wrl"/g),
+        left: left.length === 1 && /TO-92\.wrl$/.test(left[0]),
+        again: again.none && again.says === "",
+        undone: (await saved(bob)) === start,
+      }),
+      note: says,
+      list: missing,
+      again,
+      left,
+      counts: { files, embedded: count(after, /^\t\t\(file$/gm), links: links(after) },
+    });
+  }
   await bob.ctx.close();
 
   // P1 phone width
@@ -378,8 +516,19 @@ try {
       await phone.page.screenshot({ path: join(out, `${id}-phone.png`) });
       await ev(phone, (a) => window.sharedcopper.collab[a].close(), api);
     }
+    for (const [api, id] of [["unusedPads", "unused-pads"], ["swapLayers", "swap-layers"], ["globalDeletions", "global-deletions"], ["embedModels", "embed-models"]]) {
+      await ev(phone, (a) => window.sharedcopper.collab.bulkEdits[a].open(), api);
+      await phone.page.waitForTimeout(400);
+      fits[id] = await ev(phone, (i) => {
+        const d = document.documentElement;
+        const r = document.getElementById(i).getBoundingClientRect();
+        return { client: d.clientWidth, scroll: d.scrollWidth, left: r.left, right: r.right };
+      }, id);
+      await phone.page.screenshot({ path: join(out, `${id}-phone.png`) });
+      await phone.page.locator(`#${id}`).getByRole("button", { name: "Cancel" }).click();
+    }
     const ok = (f) => f.scroll <= f.client && f.left >= 0 && f.right <= f.client + 1;
-    step({ name: "P1 phone width (390 px): both dialogs fit", ...checked({ cleanup: ok(fits.cleanup), teardrops: ok(fits.teardrops) }), fits });
+    step({ name: "P1 phone width (390 px): the dialogs fit", ...checked(Object.fromEntries(Object.entries(fits).map(([id, f]) => [id, ok(f)]))), fits });
     await phone.ctx.close();
   }
 } catch (e) {

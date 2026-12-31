@@ -154,6 +154,10 @@ interface KiCadCore extends CanvasCore {
   boardEditTracksAndVias(board: number, json: string): string;
   boardStepTrackViaSize(board: number, json: string): string;
   boardCleanupTracksAndVias(board: number, json: string): string;
+  boardRemoveUnusedPads(board: number, json: string): string;
+  boardSwapLayers(board: number, json: string): string;
+  boardGlobalDeletions(board: number, json: string): string;
+  boardEmbedModels(board: number, json: string): string;
   boardTeardropsInfo(board: number): string;
   boardEditTeardrops(board: number, json: string): string;
   drcLibraryNeeds(board: number, sch: number, libRoot: string): string;
@@ -1946,6 +1950,18 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   },
   "sharedcopper.edit.v1.CleanupTracksAndVias"(request) {
     return edit((c, b) => c.boardCleanupTracksAndVias(b, JSON.stringify(request)));
+  },
+  "sharedcopper.edit.v1.RemoveUnusedPads"(request) {
+    return edit((c, b) => c.boardRemoveUnusedPads(b, JSON.stringify(request)));
+  },
+  "sharedcopper.edit.v1.SwapLayers"(request) {
+    return edit((c, b) => c.boardSwapLayers(b, JSON.stringify(request)));
+  },
+  "sharedcopper.edit.v1.GlobalDeletions"(request) {
+    return edit((c, b) => c.boardGlobalDeletions(b, JSON.stringify(request)));
+  },
+  "sharedcopper.edit.v1.EmbedModels"(request) {
+    return edit((c, b) => c.boardEmbedModels(b, JSON.stringify(request)));
   },
   "sharedcopper.edit.v1.TeardropsInfo"() {
     if (!board)

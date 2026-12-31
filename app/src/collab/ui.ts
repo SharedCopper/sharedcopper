@@ -39,6 +39,8 @@ import { FabOutputsDialog } from "./fab-outputs";
 import { TextGraphicsDialog } from "./text-graphics-dialog";
 import { TrackSizeDialog } from "./track-size-dialog";
 import { TrackViaDialog } from "./track-via-dialog";
+import { EmbedModelsDialog } from "../models3d/embed-models";
+import { GlobalDeletionsDialog, SwapLayersDialog, UnusedPadsDialog } from "./bulk-edit-dialogs";
 import { CleanupDialog } from "./cleanup-dialog";
 import { CompareLibraryDialog } from "./compare-library";
 import { ReannotateDialog } from "./reannotate-dialog";
@@ -1760,6 +1762,14 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     select: (kiids) => void tool.select(kiids),
     fillAll: () => fillAll(),
   });
+  // pcbnew's Remove Unused Pads, Swap Layers, Global Deletions, and Embed 3D Models (Tools and Edit menus; here the ⋯ menu)
+  const bulkDeps = { client: page.client, session, status: page.status, selection: () => itemProperties.kiids, layers: () => view.layers };
+  const bulkEdits = {
+    unusedPads: new UnusedPadsDialog(bulkDeps),
+    swapLayers: new SwapLayersDialog(bulkDeps),
+    globalDeletions: new GlobalDeletionsDialog(bulkDeps),
+    embedModels: new EmbedModelsDialog(bulkDeps, () => ({ project: page.projectId() ?? null, board: session.doc })),
+  };
   // pcbnew's Geographical Reannotate (Tools menu; here the ⋯ menu): one step, with the schematic's half
   const reannotate = new ReannotateDialog({
     client: page.client,
@@ -2544,6 +2554,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     textGraphics,
     trackVia,
     cleanup,
+    bulkEdits,
     reannotate,
     appendBoard,
     importNetlist,

@@ -128,6 +128,16 @@ If a file can't be shown, the reason is below its path. **OK** saves everything 
 in its library instead, use the **3D Models** page of [Footprint Properties](libraries.md#footprint-properties) in the
 footprint editor.
 
+### Embed every 3D model
+
+A board file only names its 3D models, so on a computer without the same libraries its parts are missing in 3D. To send a
+board that shows all of them, open the `⋯` (**More actions**) menu and click **Embed 3D Models…**. The dialog gets the
+files and says how many there are, how large they are, and which ones it can't find. **Embed 3D Models** then keeps a copy
+of each in the board file, as one undo step. **Embedded Files** in [Board Setup](#board-setup) lists them.
+
+A model that several parts use is kept once. The board doesn't follow later changes to a library's models, and it takes
+longer to open with many large ones.
+
 ### Images of the board
 
 The image button under the view cube makes a picture of the board as you see it, or a [3D file](#export-3d):
@@ -1028,6 +1038,20 @@ fully inside pads, and merge co-linear tracks. Filter by net, net class, layer, 
 Click **Build Changes** to preview the cleanup, and click any entry to select its items on the board. Click **Update
 PCB** to apply the changes as one undo step (with **Refill zones after cleanup** on, all zones refill afterward).
 Changing any cleanup action or filter clears the list.
+
+### Unused pads, swapped layers, and global deletions
+
+These are in the `⋯` (**More actions**) menu too. Each dialog says how many items it will change, and is one undo step.
+
+- **Remove Unused Pads…** removes the copper rings of plated holes and vias on layers where nothing connects to them,
+  which leaves more room for tracks and zones. **Keep pads on the outer layers** leaves the rings that you solder to.
+  **Restore All Pads** brings the rings back on every layer.
+- **Swap Layers…** moves what is on one copper layer to another: tracks, zones, graphics, text, and blind, buried, and
+  micro vias. Choose where each layer's items go; the other layer's items come back in return. To put both on one layer,
+  set the second layer back to itself. Footprints and through vias stay as they are.
+- **Global Deletions…** deletes every item of the kinds you choose (tracks, vias, zones, teardrops, footprints,
+  graphics, the board outline, or text), or everything on the board. Choose a layer to delete only what is on it. Locked
+  items stay unless you turn on **Locked items too**, and graphics on copper layers stay unless you delete everything.
 
 ## Board Setup
 

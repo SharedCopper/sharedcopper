@@ -32,6 +32,8 @@ import type { FabOutputsDialog } from "./collab/fab-outputs";
 import type { ImportNetlistDialog, ImportSession } from "./collab/board-imports";
 import type { TextGraphicsDialog } from "./collab/text-graphics-dialog";
 import type { TrackViaDialog } from "./collab/track-via-dialog";
+import type { GlobalDeletionsDialog, SwapLayersDialog, UnusedPadsDialog } from "./collab/bulk-edit-dialogs";
+import type { EmbedModelsDialog } from "./models3d/embed-models";
 import type { CleanupDialog } from "./collab/cleanup-dialog";
 import type { ReannotateDialog } from "./collab/reannotate-dialog";
 import type { BoardFindPanel } from "./collab/find-panel";
@@ -1368,6 +1370,7 @@ async function startBoard(projectInfo: ProjectInfo | null) {
   textGraphics = api.textGraphics;
   trackVia = api.trackVia;
   cleanup = api.cleanup;
+  bulkEdits = api.bulkEdits;
   reannotate = api.reannotate;
   teardrops = api.teardrops;
   boardSetup = api.boardSetup;
@@ -1444,6 +1447,7 @@ let textGraphics: TextGraphicsDialog | null = null;
 let boardImports: { netlist: ImportNetlistDialog; session: ImportSession } | null = null;
 let trackVia: TrackViaDialog | null = null;
 let cleanup: CleanupDialog | null = null;
+let bulkEdits: { unusedPads: UnusedPadsDialog; swapLayers: SwapLayersDialog; globalDeletions: GlobalDeletionsDialog; embedModels: EmbedModelsDialog } | null = null;
 let reannotate: ReannotateDialog | null = null;
 let teardrops: TeardropsDialog | null = null;
 let boardSetup: BoardSetupPanel | null = null;
@@ -1505,6 +1509,14 @@ function openDocMenu() {
         ...(trackVia ? [{ id: "track-via", label: "Edit Track & Via Properties…" }] : []),
         ...(teardrops ? [{ id: "teardrops", label: "Edit Teardrops…" }] : []),
         ...(cleanup ? [{ id: "cleanup", label: "Cleanup Tracks & Vias…" }] : []),
+        ...(bulkEdits
+          ? [
+              { id: "unused-pads", label: "Remove Unused Pads…" },
+              { id: "swap-layers", label: "Swap Layers…" },
+              { id: "global-deletions", label: "Global Deletions…" },
+              { id: "embed-models", label: "Embed 3D Models…" },
+            ]
+          : []),
         ...(textGraphics ? [{ id: "text-graphics", label: "Edit Text and Graphics Properties…" }] : []),
         ...(reannotate ? [{ id: "reannotate", label: "Reannotate by Position…" }] : []),
         ...(placementAreas ? [{ id: "placement-areas", label: "Generate Placement Rule Areas…" }] : []),
@@ -1578,6 +1590,10 @@ function openDocMenu() {
       else if (id === "track-via") void trackVia?.open();
       else if (id === "teardrops") void teardrops?.open();
       else if (id === "cleanup") void cleanup?.open();
+      else if (id === "unused-pads") bulkEdits?.unusedPads.open();
+      else if (id === "swap-layers") bulkEdits?.swapLayers.open();
+      else if (id === "global-deletions") bulkEdits?.globalDeletions.open();
+      else if (id === "embed-models") bulkEdits?.embedModels.open();
       else if (id === "reannotate") void reannotate?.open();
       else if (id === "fab-outputs") fabOutputs?.open();
       else if (id === "export-3d") void openExport3d();

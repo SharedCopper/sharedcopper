@@ -24,6 +24,8 @@ export const HELP = {
   "net-colors": "board-editor#net-colors-and-the-ratsnest",
   teardrops: "board-editor#edit-teardrops",
   cleanup: "board-editor#cleanup-tracks-and-vias",
+  bulkEdits: "board-editor#unused-pads-swapped-layers-and-global-deletions",
+  embedModels: "board-editor#embed-every-3d-model",
   reannotate: "board-editor#numbering-parts-by-position",
   "append-board": "board-editor#adding-another-board",
   "import-settings": "board-editor#settings-from-another-board",
