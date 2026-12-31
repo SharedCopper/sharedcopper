@@ -97,6 +97,15 @@ export class SymbolKind implements PartKind<LibSymbolRow> {
     return rows.filter((r) => r.kiid !== row.kiid && gone.has(r.kiid));
   }
 
+  async picture(row: LibSymbolRow) {
+    const { unit, bodyStyle } = this.shown;
+    const { picture } = await this.client.request("sharedcopper.libdoc.v1.Picture", { name: row.name, unit, bodyStyle });
+    if (typeof picture !== "string" || !picture) throw new Error("This symbol is empty.");
+    // (Which of its drawings it is)
+    const which = [...(row.units > 1 ? [row.unitNames[unit - 1]] : []), ...(row.bodyStyles > 1 ? [row.bodyStyleNames[bodyStyle - 1]] : [])];
+    return { svg: picture, name: [row.name, ...which].join(" ") };
+  }
+
   /** What the page's dialogs do with a symbol (main.ts). */
   dialogs: { properties(row: LibSymbolRow): unknown; check(row: LibSymbolRow): unknown; derive(row: LibSymbolRow): unknown; updateFields(row: LibSymbolRow): unknown; flatten(row: LibSymbolRow): unknown } | null = null;
 

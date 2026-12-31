@@ -188,6 +188,7 @@ step library-fields-smoke bash "$S/library-fields/smoke.sh"
 step library-fields bash "$S/library-fields-test.sh" cairo webgpu
 step lib-compare-smoke bash "$S/lib-compare/smoke.sh"
 step library-compare bash "$S/library-compare-test.sh" cairo webgpu
+step part-image bash "$S/part-image-test.sh" cairo webgpu
 step symbol-uses-smoke bash "$S/symbol-uses/smoke.sh"
 step find-symbols bash "$S/find-symbols-test.sh" cairo webgpu
 step git-start bash "$S/git-start-test.sh"

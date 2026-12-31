@@ -237,6 +237,8 @@ and work with whole symbols:
   library that's open. It works between projects and with desktop KiCad. A derived symbol's copy has its parent's pins
   and graphics, and isn't derived anymore.
 - **Save a Copy…** puts a copy [in another library](#save-a-copy-in-another-library).
+- **Export Image…** saves the symbol as an SVG or PNG file, or copies it as an image to paste into a document. For a symbol
+  with several units or body styles, you get the one that's shown.
 - **Rename…** changes a symbol's name in the library. Symbols derived from it stay linked to it. Symbols already placed
   on schematics keep the old name.
 - **Delete…** removes a symbol and any symbols derived from it.
@@ -375,6 +377,8 @@ With whole footprints, you can do this:
   open, with `_copy` added to its name if the library already has one with that name. It works between projects. In
   desktop KiCad you can paste it on a board, and a footprint you copy from a board there can be pasted here.
 - **Save a Copy…** puts a copy [in another library](#save-a-copy-in-another-library).
+- **Export Image…** saves the footprint as an SVG or PNG file, or copies it as an image to paste into a document. The SVG
+  is at 1:1 scale.
 - **Rename…** changes a footprint's name in the library. Footprints already placed on boards, and footprints assigned
   to symbols in schematics, keep the old name.
 - **Delete…** removes a footprint. A library needs at least one, so you can't delete the last one.

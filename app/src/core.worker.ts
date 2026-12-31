@@ -1181,6 +1181,12 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
     closeCompared();
     return {};
   },
+  "sharedcopper.libdoc.v1.Picture"({ name, unit, bodyStyle }) {
+    // (Beside itself: the same drawing as Compare with File's)
+    const c = need(), lib = symLib || needFpLib();
+    const sides = JSON.parse(lib === symLib ? c.symLibComparePart(lib, lib, name, unit, bodyStyle) : c.fpLibComparePart(lib, lib, name)) as LibraryPartPictures;
+    return { picture: sides.here };
+  },
   "sharedcopper.symlibdoc.v1.Close"() {
     closeSymLib();
     return {};

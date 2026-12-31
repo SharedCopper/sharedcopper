@@ -4457,6 +4457,8 @@ export interface Requests extends GerberRequests {
   "sharedcopper.libcompare.v1.Again": [Record<string, never>, LibraryComparison];
   "sharedcopper.libcompare.v1.Part": [{ name: string; unit: number; bodyStyle: number }, LibraryPartPictures];
   "sharedcopper.libcompare.v1.Close": [Record<string, never>, Record<string, never>];
+  /** A part of the open library as a picture: a symbol's SVG (KiCad's own), or a footprint's shapes. */
+  "sharedcopper.libdoc.v1.Picture": [{ name: string; unit: number; bodyStyle: number }, { picture?: string | FootprintPreview }];
   /** A drawing sheet as a document (core-harness/src/wks_document.h), as symlibdoc's. */
   "sharedcopper.sheetdoc.v1.Open": [{ save: string } | { files: Record<string, string> }, Record<string, never>];
   "sharedcopper.sheetdoc.v1.Apply": [{ ops: ApplyOp[]; capture: boolean }, EditResult];

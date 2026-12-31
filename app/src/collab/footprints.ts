@@ -98,6 +98,9 @@ const PREVIEW_COLORS_LIGHT: Record<string, string> = {
   silk: "#84680c",
 };
 
+/** From the bottom up. */
+const PREVIEW_ORDER = ["back", "inner", "copper", "hole", "fab", "silk", "courtyard", "edge"];
+
 const previewLight = () => document.getElementById("stage")?.dataset.theme === "light";
 
 /**
@@ -117,7 +120,7 @@ export function drawPreview(canvas: HTMLCanvasElement, p: Pick<FootprintPreview,
   const [bx, by, bw, bh] = p.bbox;
   const k = Math.min((canvas.width * 0.85) / Math.max(bw, 1), (canvas.height * 0.85) / Math.max(bh, 1));
   const ox = canvas.width / 2 - (bx + bw / 2) * k, oy = canvas.height / 2 - (by + bh / 2) * k;
-  for (const cls of ["back", "inner", "copper", "hole", "fab", "silk", "courtyard", "edge"]) {
+  for (const cls of PREVIEW_ORDER) {
     const polys = p.layers[cls] ?? [];
     ctx.fillStyle = cls === "hole" ? background : colors[cls] + (cls === "fab" ? "b0" : "d0");
     // (an outline within another is a hole in it)
@@ -133,6 +136,23 @@ export function drawPreview(canvas: HTMLCanvasElement, p: Pick<FootprintPreview,
     ctx.fill("evenodd");
   }
   return { k, ox, oy };
+}
+
+/** The same drawing as an SVG file at its real size, in mm, in solid colors with nothing behind them. */
+export function previewSvg(p: Pick<FootprintPreview, "bbox" | "layers">): string {
+  const mm = (nm: number) => String(+(nm / 1e6).toFixed(4));
+  const [x, y, w, h] = p.bbox;
+  const margin = Math.max(w, h) * 0.05;
+  const [width, height] = [mm(w + 2 * margin), mm(h + 2 * margin)];
+  const paths = PREVIEW_ORDER.filter((cls) => p.layers[cls]?.length).map((cls) => {
+    const d = p.layers[cls].map((pts) => `M${pts.map(mm).join(" ")}Z`).join("");
+    return `<path fill-rule="evenodd" fill="${cls === "hole" ? "#ffffff" : PREVIEW_COLORS_LIGHT[cls]}" d="${d}"/>`;
+  });
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="${width}mm" height="${height}mm" viewBox="${mm(x - margin)} ${mm(y - margin)} ${width} ${height}">
+${paths.join("\n")}
+</svg>
+`;
 }
 
 export type PlacedPreview = Pick<FootprintPreview, "bbox" | "layers">;

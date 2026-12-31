@@ -4,6 +4,7 @@
 // footprint on the canvas, drawn as KiCad's footprint editor draws it.
 
 import type { CoreClient } from "../client";
+import { previewSvg } from "../collab/footprints";
 import type { LibFootprintRow } from "../protocol";
 import type { PartEdit, PartKind } from "./editor";
 
@@ -58,6 +59,12 @@ export class FootprintKind implements PartKind<LibFootprintRow> {
 
   goWith() {
     return [];
+  }
+
+  async picture(row: LibFootprintRow) {
+    const { picture } = await this.client.request("sharedcopper.libdoc.v1.Picture", { name: row.name, unit: 1, bodyStyle: 1 });
+    if (typeof picture !== "object" || !picture.ok) throw new Error("This footprint is empty.");
+    return { svg: previewSvg(picture), name: row.name };
   }
 
   /** What the page's dialogs do with a footprint (footprint-page.ts). */

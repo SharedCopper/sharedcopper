@@ -8,8 +8,9 @@
 // there is no Save. A library to look at (one of KiCad's) has no session, and nothing in it can be changed.
 
 import type { CoreClient } from "../client";
-import { TextClipboard } from "../clipboard";
+import { copyPng, TextClipboard } from "../clipboard";
 import { DialogShell } from "../collab/dialog-shell";
+import { PopupMenu } from "../collab/menu";
 import { breakable } from "../collab/part-list";
 import type { PresenceState } from "../collab/protocol";
 import type { CollabSession } from "../collab/session";
@@ -17,8 +18,10 @@ import { pressControl } from "../keys/controls";
 import { keys } from "../keys/keys";
 import { h } from "../pages/ui";
 import type { EditResult, Surface } from "../protocol";
+import { saveBlob } from "../save-blob";
 import { typing } from "../shortcuts-overlay";
 import type { BoardView } from "../view";
+import { svgToPng } from "./part-image";
 
 /** A part as the list shows it. */
 export interface PartRow {
@@ -38,6 +41,8 @@ export interface PartKind<Row extends PartRow> {
   edit(e: PartEdit): Promise<EditResult & { kiid?: string }>;
   /** A part as KiCad's clipboard text. */
   copy(row: Row): Promise<string>;
+  /** A picture of the part as the canvas shows it (of a symbol, that unit and body style), and a name for its file. */
+  picture(row: Row): Promise<{ svg: string; name: string }>;
   /** Draw a part on the canvas ("": none). */
   show(row: Row | null): Promise<void>;
   /** The canvas's own controls for the part shown (its unit, say). */
@@ -100,6 +105,7 @@ export class LibraryEditor<Row extends PartRow> {
   private shownKey = "";
   private wasReadOnly: boolean;
   private readonly clipboard: TextClipboard;
+  private readonly menu = new PopupMenu(document.body);
 
   constructor(private readonly d: EditorDeps<Row>) {
     const { els, session, kind } = d;
@@ -345,6 +351,7 @@ export class LibraryEditor<Row extends PartRow> {
     const copies = [
       h("button", { type: "button", text: "Copy", onclick: () => void this.copyPart(row) }),
       h("button", { type: "button", text: "Save a Copy…", onclick: () => void this.d.saveCopy({ name: row.name, text: () => this.d.kind.copy(row) }).catch((e) => this.d.status(String(e))) }),
+      this.imageButton(row),
     ];
     const own = this.d.kind
       .actions(row)
@@ -372,6 +379,44 @@ export class LibraryEditor<Row extends PartRow> {
       no.focus();
     });
     return box;
+  }
+
+  /** The part as a picture, for a document or a datasheet: a file, or on the clipboard. */
+  private imageButton(row: Row) {
+    const button = h("button", { type: "button", "aria-haspopup": "menu", text: "Export Image…" });
+    button.addEventListener("click", () => {
+      const at = button.getBoundingClientRect();
+      this.menu.open({
+        at: { x: at.left, y: at.bottom + 4 },
+        label: `Image of ${row.name}`,
+        items: [
+          { id: "svg", label: "Save as SVG", icon: "download" },
+          { id: "png", label: "Save as PNG", icon: "download" },
+          { id: "copy", label: "Copy Image", icon: "copy" },
+        ],
+        returnFocus: button,
+        onChoose: (id) => void this.exportImage(row, id as "svg" | "png" | "copy"),
+      });
+    });
+    return button;
+  }
+
+  private async exportImage(row: Row, as: "svg" | "png" | "copy") {
+    const picture = this.d.kind.picture(row);
+    const png = as === "svg" ? null : picture.then((p) => svgToPng(p.svg));
+    try {
+      if (as === "copy") await copyPng(png!);
+      else {
+        const { svg, name } = await picture;
+        const file = `${name.replace(/[\\/:*?"<>|]/g, "_")}.${as}`;
+        saveBlob(png ? await png : new Blob([svg], { type: "image/svg+xml" }), file);
+      }
+      this.d.status(as === "copy" ? `Copied an image of ${row.name}.` : `Saved ${row.name} as ${as.toUpperCase()}.`);
+    } catch (e) {
+      // (Made, but the browser didn't take it: the page wasn't in front, or may not use the clipboard)
+      const why = await (png ?? picture).then(() => (as === "copy" ? "The browser blocked it. Try again, or choose Save as PNG." : (e as Error).message), (failed) => (failed as Error).message);
+      this.d.status(`Couldn't ${as === "copy" ? "copy" : "save"} the image: ${why}`);
+    }
   }
 
   private focusDelete() {
