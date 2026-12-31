@@ -279,9 +279,8 @@ Tests: `scripts/project-sync/smoke.sh` with `STEPS=scripts/project-sync/swap` (t
 - [x] Pin swaps (2026-12-28; `scripts/pin-swap-test.sh`, both routers)
 - [x] A router release that knows both, and its pin in ops (Cameron, 2026-12-28: yes): `build-5e2a921`
 - [x] `build-6de937f` released and pinned in ops (Cameron, 2026-12-30: yes)
-- [ ] `build-c66d4a6` released and pinned in place of `build-6de937f`: built and tested 2026-12-30, held until 10:00 PM PST that
-  day (2026-12-31 06:00Z), so that the router's thread can still stop it. It replaces `52b9ceb`, which was never released:
-  that one refused designs whose thermal spokes are 2147 mm wide, which means as wide as the pad
+- [x] `build-c66d4a6` released and pinned in ops in place of `build-6de937f`, 2026-12-30 10:06 PM PST (2026-12-31 06:06Z).
+  `52b9ceb` was never released: it refused designs whose thermal spokes are 2147 mm wide, which means as wide as the pad
 - [ ] The pinned router live, and this version. The ops repo's deploys are paused until 2026-12-31 4:00 PM PST
   (2027-01-01 00:00Z); starting them sooner needs Cameron's yes
 - [x] Holes and edges near pads as far as a track can end in the pad, arcs within 0.004 mm, and no pours over barcodes
