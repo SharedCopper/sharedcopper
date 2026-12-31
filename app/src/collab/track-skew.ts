@@ -60,8 +60,8 @@ export class TrackSkew {
   private late: ReturnType<typeof setTimeout> | undefined;
   private picking = false;
   private readonly body = h("div", { className: "skew-body" });
-  private readonly turn = h("button", { type: "button", onclick: () => this.turnAround() }, icon("swap"), "Turn Around");
-  private readonly again = h("button", { type: "button", onclick: () => this.pick() }, "Other Tracks…");
+  private readonly turn = h("button", { type: "button", onclick: () => this.turnAround() }, icon("swap"), "Swap Ends");
+  private readonly again = h("button", { type: "button", onclick: () => this.pick() }, "Pick Tracks…");
 
   constructor(private readonly d: TrackSkewHost) {
     this.card.append(panelFrame(this.card, "track-skew", "Track Skew", () => this.close(), "trackSkew"), this.body, h("div", { className: "skew-actions" }, this.turn, this.again));
@@ -165,6 +165,11 @@ export class TrackSkew {
     const { view } = this.d;
     const k = view.cssPerNm();
     ctx.save();
+    // (The rest a little darker, or lighter: red and blue are the colors of the copper layers too)
+    ctx.globalAlpha = 0.45;
+    ctx.fillStyle = getComputedStyle(this.d.stage).backgroundColor;
+    ctx.fillRect(0, 0, this.d.stage.clientWidth, this.d.stage.clientHeight);
+    ctx.globalAlpha = 1;
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
     for (const edge of [true, false]) {
@@ -237,8 +242,8 @@ export class TrackSkew {
     this.turn.hidden = !r.ok;
     if (!r.ok) {
       this.body.replaceChildren(
-        h("p", { className: "skew-nets", text: this.b ? `${short(this.a!.net)} and ${short(this.b.net)}` : short(this.a!.net) }),
-        h("p", { className: "skew-error", role: "status", text: r.error ?? "The skew of these tracks couldn't be worked out." }),
+        ...(this.b ? [h("p", { className: "skew-nets", text: `${short(this.a!.net)} and ${short(this.b.net)}` })] : []),
+        h("p", { className: "skew-error", role: "status", text: r.error ?? "Couldn't calculate the skew of these tracks." }),
       );
       return;
     }
@@ -266,7 +271,7 @@ export class TrackSkew {
         // (as the figures say it: less than a micrometer is even)
         text: by < 1000 ? `Even at ${end(one.to)}` : `At ${end(one.to)}, ${short(longer.net)} is ${this.figure(by)} ${r.delay ? "behind" : "longer"}`,
       }),
-      ...(r.tracks.some((t) => t.segments.some((v, i) => i % 6 === 5 && v === null)) ? [h("p", { className: "skew-unknown" }, h("i"), "Not side by side: unknown")] : []),
+      ...(r.tracks.some((t) => t.segments.some((v, i) => i % 6 === 5 && v === null)) ? [h("p", { className: "skew-unknown" }, h("i"), "Not side by side: skew unknown")] : []),
     );
   }
 

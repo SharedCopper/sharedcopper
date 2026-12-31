@@ -61,7 +61,7 @@ export const GROUPS = [
       "board.via": ["Ctrl+Shift+X", "Place vias", "any"],
       "board.importGraphics": ["Ctrl+Shift+F", "Import Graphics", "any"],
       "board.measure": ["Ctrl+Shift+M Alt+Shift+M", "Measure Tool", "any"],
-      "board.trackSkew": ["", "Track Skew: show how far one track of a pair is ahead of the other", "any"],
+      "board.trackSkew": ["", "Track Skew: show the skew between two tracks, all along them", "any"],
       "board.tuneSingle": ["7", "Tune the length of a single track", "any"],
       "board.tuneDiffPair": ["8", "Tune the length of a differential pair", "any"],
       "board.tuneSkew": ["9", "Tune the skew of a differential pair", "any"],

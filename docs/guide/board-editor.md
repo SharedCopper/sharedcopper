@@ -558,23 +558,23 @@ A placed pattern is one item: select it to see its properties in the Inspector, 
 spacing, or amplitude lays it out again. Deleting it deletes its meanders. Everyone connected sees the pattern as you
 place it, and each pattern is one undoable change.
 
-### Track Skew
+### Track skew
 
-See where the two tracks of a differential pair drift apart in length, and where they catch up again. Pick **Track
-Skew** in the **⋯** menu and click either track of the pair, or right-click a track and pick **Routing → Show Skew**. For
-two tracks that aren't a pair, click one and then the other.
+See where two tracks drift apart in length, and where they catch up again. Choose **Track Skew** in the **⋯** menu and
+click either track of a differential pair, or any two tracks, one after the other. For a pair, you can also right-click a
+track and choose **Routing > Show Skew**.
 
 - Both tracks are tinted by how much longer or shorter each is than the other, up to that point: blue is longer, red is
   shorter, white is even. Where the two don't run side by side, they are gray: there is nothing to compare.
 - Point at a track to read the value there.
-- The card says which end the signal starts from, and how much longer one track is at the other end. **Turn Around**
-  measures from the other end. A pad whose **Simulation electrical type** is Source (in its Pad Properties) is where
-  the signal starts.
-- It stays on, and follows edits: keep it open while you tune the pair. **Other Tracks…** picks another pair. Close the
+- The card says which end the signal starts from, and how much longer one track is at the other end. **Swap Ends**
+  measures from the other end. If a pad's **Simulation electrical type** (in Pad Properties) is **Source**, the signal
+  starts there.
+- It stays on, and follows edits: keep it open while you tune the tracks. **Pick Tracks…** chooses others. Close the
   card to end it.
 
-When both nets have a tuning profile that works with delays, the values are times (ps) instead of lengths. Only you see
-it, and nothing on the board changes, so it works with view-only access too. It has no key at first; give it one under
+When both nets have a tuning profile based on delay, the values are in ps instead of mm. Only you see it, and nothing on
+the board changes, so it works with view-only access too. It has no key at first; you can give it one under
 [Keyboard shortcuts](shortcuts.md).
 
 ### Placing vias

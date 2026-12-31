@@ -378,7 +378,7 @@ dialog > .area-question {
 /* Track Skew (collab/track-skew.ts): the scale of the tinted tracks, over the canvas */
 .skew-card {
   position: absolute;
-  top: 8px;
+  bottom: 8px;
   left: 8px;
   z-index: 5;
   box-sizing: border-box;

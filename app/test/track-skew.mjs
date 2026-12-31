@@ -5,8 +5,8 @@
 //   K1  the ⋯ menu's Track Skew: the hint, a click beside any track, then on the pair's: the card with the scale, and the tracks
 //       tinted from the detour on, for this person alone
 //   K2  the value at the pointer, and none away from the tracks
-//   K3  Turn Around: the signal from the other end, and back
-//   K4  Other Tracks…: one track and then another; Esc before the second leaves what was shown
+//   K3  Swap Ends: the signal from the other end, and back
+//   K4  Pick Tracks…: one track and then another; Esc before the second leaves what was shown
 //   K5  it follows edits: a colleague cuts the track, which the card says, and undoes it
 //   K6  Show Skew in a track's menu; closing the card ends it; nothing of this was an edit
 //   K7  someone who can only watch has it too, and Esc; on a phone (390 px) the card and the hint fit, and taps pick
@@ -199,7 +199,7 @@ try {
 
   if (wanted("K3")) {
     if (!(await card(alice).isVisible())) await pair(alice);
-    const turn = card(alice).getByRole("button", { name: "Turn Around" });
+    const turn = card(alice).getByRole("button", { name: "Swap Ends" });
     await turn.click();
     const other = await until(async () => /From U1 to J1/.test(await text(alice)));
     const colors = await tints(alice);
@@ -207,12 +207,12 @@ try {
     await turn.click();
     const back = await until(async () => /From J1 to U1/.test(await text(alice)));
     const again = await tints(alice);
-    step("K3 Turn Around: the signal from the other end, and back", { other, colors: colors === "blue red white white", end: words.includes("At J1, D_N is 0.828 mm longer"), back, again: again === "white white blue red" }, { colors, again, words });
+    step("K3 Swap Ends: the signal from the other end, and back", { other, colors: colors === "blue red white white", end: words.includes("At J1, D_N is 0.828 mm longer"), back, again: again === "white white blue red" }, { colors, again, words });
   }
 
   if (wanted("K4")) {
     if (!(await card(alice).isVisible())) await pair(alice);
-    const others = card(alice).getByRole("button", { name: "Other Tracks…" });
+    const others = card(alice).getByRole("button", { name: "Pick Tracks…" });
     await others.click();
     const aside = !(await card(alice).isVisible());
     await click(alice, 15, 15);
@@ -235,7 +235,7 @@ try {
     await pair(alice);
     const [track] = await ev(bob, () => window.sharedcopper.collab.candidates(30e6, 10.3e6));
     await ev(bob, (k) => window.sharedcopper.collab.remove([k]), track.uuid);
-    const cut = await until(async () => /D_N has no track all the way from one pad to another\./.test(await text(alice)));
+    const cut = await until(async () => /D_N has no complete track between two pads\./.test(await text(alice)));
     const plain = await tints(alice);
     await shot(alice, "cut");
     await bob.page.keyboard.press("Control+z");

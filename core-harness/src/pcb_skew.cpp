@@ -57,6 +57,14 @@ VECTOR2I pointOf( const json& aIn )
 }
 
 
+/// What is after a net's last slash, as NETINFO_ITEM::GetShortNetname() has it
+std::string shortName( const std::string& aNet )
+{
+    const std::string name = aNet.substr( aNet.rfind( '/' ) + 1 );
+    return name.empty() ? aNet : name;
+}
+
+
 /// How far a point is from the middle of a track
 double distanceTo( const PCB_TRACK* aTrack, const VECTOR2I& aAt )
 {
@@ -174,11 +182,11 @@ public:
                 if( !selected || !padOf( m_coupledStartPad ) || !padOf( m_coupledEndPad ) )
                 {
                     const NETINFO_ITEM* net = selected ? m_coupledNetinfo : m_selectedNetinfo;
-                    return err( utf8( net->GetShortNetname() ) + " has no track all the way from one pad to another." );
+                    return err( utf8( net->GetShortNetname() ) + " has no complete track between two pads." );
                 }
             }
 
-            return err( "The skew of these tracks couldn't be worked out." );
+            return err( "Couldn't calculate the skew of these tracks." );
         }
 
         // On a long track, longer pieces: as many as a picture of it can use
@@ -433,11 +441,11 @@ std::string SHAREDCOPPER::PcbSkew( int aBoard, const std::string& aJson )
         NETINFO_ITEM*     net = board->FindNet( wxString::FromUTF8( name ) );
 
         if( !net || net->GetNetCode() <= 0 || !skew.Pick( first, net, pointOf( in[key] ) ) )
-            return err( name + " has no tracks." ).dump();
+            return err( shortName( name ) + " has no tracks." ).dump();
     }
 
     if( !two && !skew.PickPair() )
-        return err( in["a"].value( "net", std::string() ) + " isn't one of a differential pair." ).dump();
+        return err( shortName( in["a"].value( "net", std::string() ) ) + " isn't part of a differential pair." ).dump();
 
     return skew.Calculate( in.value( "turned", false ) ).dump();
 }

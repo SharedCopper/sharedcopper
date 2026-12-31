@@ -78,9 +78,9 @@ const h = load();
 // Why not
 {
   const alone = skew(h, { a: at("/A", 15, 15) }), loose = skew(h, { a: at("/A", 15, 15), b: at("/LOOSE", 15, 19) }), gone = skew(h, { a: at("/NONE", 0, 0) });
-  check("a track of no pair needs a second", !alone.ok && /isn't one of a differential pair/.test(alone.error), alone);
-  check("a track that ends nowhere says so", !loose.ok && loose.error.startsWith("LOOSE has no track all the way"), loose);
-  check("a net without tracks says so", !gone.ok && /has no tracks/.test(gone.error), gone);
+  check("a track of no pair needs a second", !alone.ok && /^A isn't part of a differential pair/.test(alone.error), alone);
+  check("a track that ends nowhere says so", !loose.ok && loose.error.startsWith("LOOSE has no complete track"), loose);
+  check("a net without tracks says so", !gone.ok && /^NONE has no tracks/.test(gone.error), gone);
 }
 core.freeBoard(h);
 
