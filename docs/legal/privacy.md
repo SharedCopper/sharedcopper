@@ -59,7 +59,7 @@ or analytics trackers.
 ## Where it's kept
 
 The Service runs on servers in the United States. If you use it from elsewhere, your information is transferred to and
-processed in the United States.
+processed in the United States. We also keep encrypted backups, which may be stored anywhere in the world.
 
 ## How long we keep it
 
