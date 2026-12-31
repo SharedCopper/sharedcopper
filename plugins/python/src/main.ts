@@ -24,6 +24,8 @@ const READS = 8;
 const PRINTED = 200_000;
 /** So many of the files that it made can be saved. */
 const SAVES = 50;
+/** Under this it keeps its settings (_kept.py). */
+const SETTINGS = "settings";
 /** How often its window follows what it prints, ms. */
 const FOLLOW_MS = 100;
 /** It has a window after this long, also when it says nothing, ms. */
@@ -118,6 +120,7 @@ async function interpreter(): Promise<Pyodide> {
     save: (path: string) => give(path),
   });
   py.runPython(start);
+  py.runPython("_kept.came()");
   ({ actions } = JSON.parse(new TextDecoder().decode(await read("package.read", "plugin.json"))) as { actions: Action[] });
   return py;
 }
@@ -201,12 +204,18 @@ async function run(a: Action, app: App) {
     if (performance.now() - shown > FOLLOW_MS) show();
     else timer ??= setTimeout(show, FOLLOW_MS);
   };
+  /** Its settings as they are kept: another tab may have changed them since the last program. */
+  const kept = (await app.recall<Record<string, string>>(SETTINGS)) ?? {};
+  const its = py.globals.get("_kept") as { put_back(text: string): void; settings(): string };
+  its.put_back(JSON.stringify(kept));
   try {
     const path = a.entrypoint.replace(/^\.\//, "");
     const main = py.globals.get("run_plugin") as (path: string, args: string) => Promise<string>;
     outcome = JSON.parse(await main(`${HOME}/${path}`, JSON.stringify(a.args ?? []))) as Outcome;
   } finally {
     hear = opens = () => {};
+    const settings = JSON.parse(its.settings()) as Record<string, string>;
+    if (JSON.stringify(settings) !== JSON.stringify(kept)) await app.keep(SETTINGS, settings).catch((e: Error) => (said = `Couldn't save the plugin's settings: ${e.message}`));
     clearTimeout(timer);
     if ((printed && !own) || outcome?.error || files().length) show();
     else if (own && panel) (panel as Panel).update();

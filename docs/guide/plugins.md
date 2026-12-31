@@ -22,6 +22,8 @@ Many of these plugins open windows made with wxPython. Here they open as SharedC
 
 A plugin that reads the project's files gets a current copy, so you don't need to save first. Files that it changes or creates in that copy don't affect your project. They appear under **Created files**, where you can save them to your computer.
 
+A plugin's own settings, such as the values you last used, stay in this browser for the next time you run it. Removing the plugin also removes them.
+
 A plugin can't run here if it:
 
 - opens desktop windows with Qt or Tk,

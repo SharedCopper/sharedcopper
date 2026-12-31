@@ -167,6 +167,12 @@ Tests: `app/test/plugin-python.mjs` (in the step `plugins`), with programs in `p
 - **What it prints** has no window while it has windows of its own; an error does.
 - **KiCad's `InteractiveMoveItems`** passes now: the items follow the pointer, as with `M`, and it is the person's own edit.
 
+### Its settings, 2026-12-31
+
+- **What a program writes for its next start is kept** (`plugins/python/src/_kept.py`), under the key `settings` of what the app keeps for a plugin in the browser: hidden folders of the home folder, files named as settings (`*settings*.json`, `config.ini`, …) there or in the plugin's folder, and `wx.Config`. That is where the catalog's plugins write them.
+- **They are put back before each program**, and read when it ends; a program that is stopped loses what it wrote since it began.
+- They aren't offered as created files. `~/.cache` and Matplotlib's folder are left out: they can be made again.
+
 ### The project's files (step f2), 2026-12-31
 
 - **They are fetched when the program first looks** into the folder that KiCad's API names (`/work/<n>`), and asked for again after the program changed the design or the person used its window. What comes is the project's download, so it is in KiCad 10's format, and others' edits are in it.

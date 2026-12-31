@@ -10,6 +10,7 @@ import sys
 import types
 
 import _box as box
+import _kept
 import _processes  # noqa: F401
 import _project
 import _sharedcopper
@@ -111,6 +112,8 @@ def _files():
                 folders[:] = [f for f in folders if f != "__pycache__" and not f.startswith(".")]
                 for name in names:
                     path = os.path.join(folder, name)
+                    if _kept.is_setting(path):
+                        continue
                     s = os.stat(path)
                     found[path] = (s.st_mtime_ns, s.st_size)
     return found

@@ -15,6 +15,9 @@
 //   Y12 a dialog over it that everything waits for, with fields in a table
 //   Y13 a thread with a progress window, a file to save, and a button that fails while the window stays
 //   Y14 a question, Enter and Esc, and what the program made of it
+//   Y15 what a plugin paints itself: pictures, presses, and drags
+//   Y16 the project's files: there, in KiCad 10's format, as they are after its edits, and what it writes to save
+//   Y17 its settings are there again after a reload, wherever it wrote them
 // Usage: as library-editor.mjs
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -38,12 +41,14 @@ const PROGRAMS = {
   "windows.py": "import PyQt6\n",
   "dialog.py": program("windows.py"),
   "files.py": program("files.py"),
+  "settings.py": program("settings.py"),
+  "config.json": "{}",
   "old.py": "import pcbnew\n",
   "leaves.py": "import sys\nsys.exit('Select a track first')\n",
   "ever.py": "print('on it', flush=True)\nwhile True:\n    pass\n",
   "sheet.py": "from kipy import KiCad\nk = KiCad()\nfrom kipy.proto.common.types import DocumentType\nds = k.get_open_documents(DocumentType.DOCTYPE_SCHEMATIC)\nprint('documents', len(ds))\nfrom kipy.project import Project\nprint('variables', type(Project(k._client, ds[0]).get_text_variables()).__name__)\n",
 };
-const TITLES = { reads: "Read All", edits: "Widen a Net", report: "Report", escapes: "Escape", fails: "Fail", needs: "Need", windows: "Open a Window", old: "Old Kind", leaves: "Leave", ever: "Never End", dialog: "Track Tool", files: "Read Files" };
+const TITLES = { settings: "Remember", reads: "Read All", edits: "Widen a Net", report: "Report", escapes: "Escape", fails: "Fail", needs: "Need", windows: "Open a Window", old: "Old Kind", leaves: "Leave", ever: "Never End", dialog: "Track Tool", files: "Read Files" };
 const manifest = (o = {}) =>
   JSON.stringify({
     $schema: "https://go.kicad.org/api/schemas/v1",
@@ -283,6 +288,23 @@ try {
       "only its own can be saved": others === 2,
       "an item for the pointer to move": /moving 1/.test(said) && !!follows && !!back,
     }, { said, others });
+  }
+
+  if (runs("Y17")) {
+    const saves = () => alice.page.locator(`${PANEL} button`, { hasText: /^Save / }).allInnerTexts();
+    const first = await output(alice, TITLES.settings, /written/);
+    const made = await until(async () => (await saves()).length && saves(), 5000);
+    await close(alice);
+    await alice.page.reload();
+    await ready(alice);
+    const next = await output(alice, TITLES.settings, /written/);
+    await close(alice);
+    step("Y17 its settings", {
+      "none at first": /config folder nothing/.test(first) && /home nothing/.test(first) && /its own folder \{\}/.test(first) && /wx 0 nothing/.test(first),
+      "there after a reload": ["config folder", "home", "its own folder"].every((k) => next.includes(`${k} {"µm": 250}`)) && /wx 640 Ω/.test(next),
+      "not what can be made again": /cache False/.test(next),
+      "only its result is offered": made?.length === 1 && /result\.csv/.test(made[0]),
+    }, { first, next, made });
   }
 
   if (runs("Y11") || runs("Y12") || runs("Y13") || runs("Y14") || runs("Y15")) {

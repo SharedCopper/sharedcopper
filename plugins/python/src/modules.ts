@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// This folder's own Python modules, where a program finds them: how it waits and has threads (_box.py), other
-// programs (_processes.py), the project's files (_project.py), and what stands in for wxPython (wx).
+// This folder's own Python modules, where a program finds them: how it waits and has threads (_box.py), its settings
+// (_kept.py), other programs (_processes.py), the project's files (_project.py), and what stands in for wxPython (wx).
 
 import box from "./_box.py";
+import kept from "./_kept.py";
 import processes from "./_processes.py";
 import project from "./_project.py";
 import wx from "./wx/__init__.py";
@@ -27,6 +28,7 @@ import xrc from "./wx/xrc.py";
 
 export const MODULES: Record<string, string> = {
   "_box.py": box,
+  "_kept.py": kept,
   "_processes.py": processes,
   "_project.py": project,
   "wx/__init__.py": wx,

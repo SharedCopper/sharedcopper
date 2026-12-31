@@ -4,6 +4,7 @@
 # and the app shows them as its own panels, with its own controls (_view.py). It has what the plugins in KiCad's catalog
 # use. A name that isn't here is an error that says so, rather than something that quietly does nothing.
 
+import json as _json
 import os as _os
 import sys as _sys
 
@@ -322,12 +323,22 @@ def _made(path):
 
 
 class ConfigBase:
-    """A program's settings, for as long as it runs."""
+    """A program's settings, in a file of their own (_kept.py)."""
 
     _one = None
 
-    def __init__(self, *_, **__):
-        self.k, self.at = {}, "/"
+    def __init__(self, appName="", vendorName="", localFilename="", *_, **__):
+        name = "".join(c if c.isalnum() or c in "-_." else "_" for c in localFilename or appName or "settings")
+        self.file, self.at = f"{_made('/home/python/.config/wx')}/{name}.json", "/"
+        self.k = {}
+        if _os.path.isfile(self.file):
+            with open(self.file, encoding="utf-8") as f:
+                self.k = _json.load(f)
+
+    def _keep(self):
+        with open(self.file, "w", encoding="utf-8") as f:
+            _json.dump(self.k, f, default=str)
+        return True
 
     def _name(self, key):
         return key if key.startswith("/") else f"{self.at.rstrip('/')}/{key}"
@@ -346,7 +357,7 @@ class ConfigBase:
 
     def Write(self, key, value):
         self.k[self._name(key)] = value
-        return True
+        return self._keep()
 
     WriteInt = WriteFloat = WriteBool = Write
 
@@ -359,16 +370,17 @@ class ConfigBase:
     HasGroup = Exists
 
     def DeleteEntry(self, key, *_):
-        return self.k.pop(self._name(key), None) is not None
+        was = self.k.pop(self._name(key), None)
+        return self._keep() and was is not None
 
     def DeleteGroup(self, key):
         at = self._name(key)
         self.k = {k: x for k, x in self.k.items() if not k.startswith(at)}
-        return True
+        return self._keep()
 
     def DeleteAll(self):
         self.k = {}
-        return True
+        return self._keep()
 
     def SetPath(self, p):
         self.at = p if p.startswith("/") else self._name(p)
