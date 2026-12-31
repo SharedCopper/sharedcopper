@@ -1,0 +1,44 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Thu, 31 Dec 2026 14:52:26 -0800
+Subject: [PATCH] eeschema: load a file of the current format as it is
+
+The headless loader merges overlapping and collinear wires in every
+schematic it reads.  A program that keeps a document open in several
+places saves it and loads it again elsewhere: when two people drew wires
+at the same moment, the copy that loaded the save lost one of them, and
+had nothing to change when somebody edited it.
+
+As with the implied junctions above, only files written by an older
+version are tidied up now.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ eeschema/eeschema_helpers.cpp | 14 +++++++++++++-
+ 1 file changed, 13 insertions(+), 1 deletion(-)
+
+diff --git a/eeschema/eeschema_helpers.cpp b/eeschema/eeschema_helpers.cpp
+index 6fd9f12929b798eea6f93dc58db12ac78151b76c..607e7abe0b5a0cd0c394f2af13cc79ddccadae39 100644
+--- a/eeschema/eeschema_helpers.cpp
++++ b/eeschema/eeschema_helpers.cpp
+@@ -374,7 +374,19 @@ SCHEMATIC* EESCHEMA_HELPERS::LoadSchematic( const wxString& aFileName,
+     TOOL_MANAGER toolManager;
+     toolManager.SetEnvironment( schematic.get(), nullptr, nullptr, Kiface().KifaceSettings(), nullptr );
+ 
+-    if( aCalculateConnectivity )
++    // Merging overlapping wires is for files this version didn't write.  A program that keeps a document
++    // open elsewhere saves it and loads it again: wires left by two people's edits have to stay the items
++    // they are there, or later edits of them have nothing to change.
++    bool olderFile = false;
++
++    for( SCH_SCREEN* screen = screens.GetFirst(); screen; screen = screens.GetNext() )
++    {
++        // (The screen above the top-level sheets comes from no file)
++        if( !screen->GetFileName().IsEmpty() )
++            olderFile |= screen->GetFileFormatVersionAtLoad() < SEXPR_SCHEMATIC_FILE_VERSION;
++    }
++
++    if( aCalculateConnectivity && olderFile )
+     {
+         SCH_COMMIT dummyCommit( &toolManager );
+         schematic->CleanUpConnections( &dummyCommit, GLOBAL_CLEANUP );

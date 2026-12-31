@@ -400,6 +400,8 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
 - **0201** Over the IPC API, `kicad-python`'s `Board.get_project().get_text_variables()` fails with "the requested project
   is not open at path …": a board's `DocumentSpecifier` has the project's path without the last separator, and the check
   wants one. Boards and footprints name it with `PackProject()` now, as schematics do.
+- **0224** The headless loader merges overlapping wires in every schematic it reads, so a copy that loads the save of a
+  document other people have open loses wires that they still have. Files of the current format are loaded as they are.
 
 ## 4. Applies only to SharedCopper
 

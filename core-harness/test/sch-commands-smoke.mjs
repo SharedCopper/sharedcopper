@@ -666,6 +666,37 @@ function loadsAgain(name) {
   if (ok) core.schFree(C);
 }
 
+// Two people draw at the same moment, so nobody's clean-up saw both wires: whoever opens the save has them both too
+{
+  const id = (n) => `00000000-0000-4000-8000-00000000000${n}`;
+  const enc = new TextEncoder();
+  const sheet = (...wires) => ({
+    "a.kicad_pro": enc.encode("{}"),
+    "a.kicad_sch": enc.encode(`(kicad_sch (version 20250114) (generator "eeschema") (generator_version "9.0") (uuid "11111111-0000-4000-8000-000000000000") (paper "A4") (lib_symbols)
+      ${wires.map(([n, from, to]) => `(wire (pts (xy ${from} 50.8) (xy ${to} 50.8)) (stroke (width 0) (type default)) (uuid "${id(n)}"))`).join(" ")} (sheet_instances (path "/" (page "1"))))`),
+  });
+  const load = (texts) => core.schLoad(texts, "a.kicad_sch");
+  const text = (h) => J(save(h))["a.kicad_sch"];
+  const wires = (h) => [1, 2].filter((n) => has(h, id(n))).join();
+  for (const [name, one, other] of [["the same wire", [1, 25.4, 50.8], [2, 25.4, 50.8]], ["overlapping wires", [1, 25.4, 50.8], [2, 38.1, 63.5]], ["wires end to end", [1, 25.4, 50.8], [2, 50.8, 76.2]]]) {
+    const drawn = [one, other].map((w) => {
+      const h = load(sheet(w)), s = J(core.schCollabStateOf(h, id(w[0])));
+      core.schFree(h);
+      return { kind: "add", kiid: id(w[0]), parent: s.parent, state: s.state };
+    });
+    const live = load(sheet());
+    for (const op of drawn) apply(live, [op]);
+    const later = load(Object.fromEntries(Object.entries(J(save(live))).map(([path, text]) => [path, enc.encode(text)])));
+    check(`${name}, drawn by two at once: opened later as it is`, wires(live) === "1,2" && wires(later) === "1,2" && text(later) === text(live), [wires(live), wires(later)]);
+    const removed = apply(later, [{ kind: "remove", kiid: id(2) }]);
+    check(`${name}: an edit of the second still works there`, removed.ok && wires(later) === "1", removed);
+    // (A file from another KiCad is tidied up, as KiCad does)
+    const older = load(sheet(one, other));
+    check(`${name} in an older file: joined`, wires(older).length === 1, wires(older));
+    for (const h of [live, later, older]) core.schFree(h);
+  }
+}
+
 loadsAgain("everything it made");
 check("everything it made: changed the sheet", save(A) !== original);
 
