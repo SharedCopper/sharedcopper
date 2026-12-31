@@ -521,7 +521,7 @@ try {
     await key(alice, "Delete");
     checks["Delete: a corner less"] = (await points(alice))?.at.length === n && (await items(alice, "SCH_SHAPE")).some((i) => i.kiid === poly.kiid);
     info.empty = await menu(70, 60);
-    checks["on nothing: what empty paper has"] = info.empty.join() === "Select All,Paste,Paste Special,View";
+    checks["on nothing: what empty paper has"] = info.empty.join() === "Select All,Paste,Paste Special,View,Copy as Image,Download This Sheet";
     await key(alice, "Escape");
     step("D6 a polygon's corners from the menu, and Delete on one", checks, info);
   }
@@ -1164,6 +1164,21 @@ try {
       await alice.page.waitForTimeout(400);
     };
     const pressed = () => alice.page.locator('#sch-draw [data-action="view"]').getAttribute("aria-pressed");
+    /** How many pixels of two pictures differ. */
+    const differing = (a, b) =>
+      ev(alice, async (pictures) => {
+        const [p, q] = await Promise.all(
+          pictures.map(async (data) => {
+            const bmp = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
+            const ctx = new OffscreenCanvas(bmp.width, bmp.height).getContext("2d");
+            ctx.drawImage(bmp, 0, 0);
+            return new Uint32Array(ctx.getImageData(0, 0, bmp.width, bmp.height).data.buffer);
+          }),
+        );
+        return p.reduce((n, v, i) => n + (v !== q[i]), 0);
+      }, [a, b]);
+    // Where two see-through markers overlap, either may be drawn first: a few pixels
+    const FEW = 12;
     /** The picture without @a id, or with it, and as it was afterward. */
     const toggles = async (name, id) => {
       await alice.page.mouse.move(5, 5);
@@ -1173,8 +1188,12 @@ try {
       const on = await pressed();
       await choice(id);
       const [off, after] = [await pressed(), await picture()];
-      checks[name] = other !== before && on === "true" && off !== "true" && after === before;
-      if (!checks[name]) info[name] = { drawn: other !== before, on, off, back: after === before };
+      const [drawn, back] = [await differing(before, other), await differing(before, after)];
+      checks[name] = drawn > FEW && on === "true" && off !== "true" && back <= FEW;
+      if (!checks[name]) {
+        info[name] = { drawn, on, off, back };
+        for (const [n, p] of Object.entries({ before, other, after })) await writeFile(join(out, `toggle-${id}-${n}.png`), Buffer.from(p, "base64"));
+      }
     };
     await tool(alice, "");
     await key(alice, "Escape");
