@@ -86,7 +86,7 @@ KiCad's hides it); a library change reaching open pages without reloading them.
   import fails there (`ERR_MODULE_NOT_FOUND`) while the app builds. `scripts/import-test.sh flow text annotation` catches it;
   the gate doesn't run it.
 - `scripts/testboards/esp-xb2-import.sh` makes a `new/` without the project file and Castellated_1x1, so import-test's
-  store, flow and browser steps fail on it; a complete fixture is needed.
+  store, flow and browser steps fail on it (fixed 2026-12-31: the script adds both).
 - Full gate on `c1742caf` (2026-12-18 8:05 PM PST): `project-sync-oracle` and `sch-collab` S2 went red with this change, both
   in the tests. KiCad's `video` demo names the official footprint libraries through `${KICAD6_FOOTPRINT_DIR}`; KiCad expands
   that to the installed version's folder (`common.cpp`, `KICAD*_FOOTPRINT_DIR`) and so do we now (before, those rows

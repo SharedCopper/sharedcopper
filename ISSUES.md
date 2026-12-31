@@ -3,14 +3,6 @@
 Known problems that aren't being worked on right now. Claim an entry (`in progress — <thread/branch>`)
 before starting on it; remove it or mark it fixed with the commit hash when done.
 
-## The import test's store and flow steps fail on the fixture its script makes
-
-- **What:** `scripts/testboards/esp-xb2-import.sh` with its default commit (`9e93807`) puts only the schematic and the
-  symbol library in `new/`. `import-test.sh store` and `flow` also expect `esp-xb2-head.kicad_pro` and `Castellated_1x1`
-  there: "import: one schematic version and one board version {"schematic":1}", and what follows from it (2026-12-21).
-- **Repro:** make the fixture with that script in a tree without one, then `bash scripts/import-test.sh store flow`.
-- **Why it matters:** a fresh tree on sentinel can't run these two steps; they passed only with the older, hand-made fixture.
-
 ## The image build still fetches from hosts that aren't ours
 
 - **What:** after the issues sweep (2026-12-12) the image builds without the apt snapshots or the pinned downloads'
