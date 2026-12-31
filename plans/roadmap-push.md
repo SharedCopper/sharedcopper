@@ -1,6 +1,6 @@
 # Roadmap push: build everything that's approved and not built
 
-Status (2026-12-30): **The first landing is on `master`**: M12, M13, M14, M17, M16's dialogs, items 9a to 9c4, P6, P2, P5, and B8. **The second is next**: B6, B1's and B3's leftovers, B9, B10, the catalog's themes and libraries, 9d1, and 9d2, all written and reviewed, without M18 and M15 (branch `land2`). M18's steps a to h (all but f2) and the simulator are built on the thread's branch, `t3/sharedcopper-build-out-the-rest-of-the`, and stay there until Cameron says yes to the sandbox (so far "Probably").
+Status (2026-12-31): **Two landings are on `master`.** The first: M12, M13, M14, M17, M16's dialogs, items 9a to 9c4, P6, P2, P5, and B8. The second: B6, B1's and B3's leftovers, B9, B10, the catalog's themes and libraries, 9d1, and 9d2. **The third is written and waits for the build host** (branch `t3/sharedcopper-build-out-the-rest-of-the`): M18 with Python plugins, windows made with wxPython, and the project's files; M15, the simulator; the PCB Calculator; items 9d3 to 9e13; keys that can be changed; the pin planner ([pin-planner.md](pin-planner.md), from its own thread). Cameron said yes to the sandbox on `master` once its tests pass on the build host (2026-12-30).
 
 ## Goal
 
@@ -27,12 +27,12 @@ Checked against the code on 2026-12-28.
 6. **M14: the Gerber viewer.** Merged. Steps below.
 7. **M17: imports.** Merged. Steps below.
 8. **M16: utilities.** Merged. The PCB Calculator goes on M18.
-9. **KiCad's own tools that no milestone names.** 9a to 9c4 are merged; 9d1 and 9d2 are written, and 9d3 is being built. For example: shapes, text boxes, tables, images, align and lock on sheets; barcodes, unroute, swap, fillet, and shape editing on boards. They come with "parity" and are cheap, since the code is KiCad's. The list is in the private checklist (`Tier: core`, `SC: gap`); read the code first, since some of its lines are stale (Zone Manager, courtyards, and board Cleanup Graphics exist).
+9. **KiCad's own tools that no milestone names.** 9a to 9d2 are merged; 9d3 to 9e13 are written. For example: shapes, text boxes, tables, images, align and lock on sheets; barcodes, unroute, swap, fillet, and shape editing on boards. They come with "parity" and are cheap, since the code is KiCad's. The list is in the private checklist (`Tier: core`, `SC: gap`); read the code first, since some of its lines are stale (Zone Manager, courtyards, and board Cleanup Graphics exist).
 10. **P6: project lifecycle.** Merged.
 11. **P2: sharing.** Merged. The comment role goes with B2.
 12. **P5: browsers and devices.** Merged; a measured first load is left. Steps below.
-13. **M18: plugins.** The design is written, and its sandbox was tried in three browsers: [m18-plugins.md](m18-plugins.md). The questions are answered: it merges once its tests pass on the build host (Cameron, 2026-12-30). Steps a to e are written: the box, panels with the PCB Calculator, the design API, layers over the canvas and checks, and installing one. So is g, the simulator ([m15-simulator.md](m15-simulator.md)). f (Python) and h (KiCad's catalog: themes, libraries, and plugins) are written too. Left: f2, and the stand-in for wxPython (Cameron, 2026-12-30: "sure").
-14. **B track without "needs yes":** B6 continuous checks ([b6-continuous-checks.md](b6-continuous-checks.md), built), B8 follow mode, soft locks, and offline editing (built), B9 remote compute ([b9-remote-compute.md](b9-remote-compute.md), built), B10 placement links ([b10-placement-links.md](b10-placement-links.md), built), and what was left of B1 ([history-everywhere.md](history-everywhere.md), built) and B3 ([merge-files.md](merge-files.md), built).
+13. **M18: plugins.** The design is written, and its sandbox was tried in three browsers: [m18-plugins.md](m18-plugins.md). The questions are answered: it merges once its tests pass on the build host (Cameron, 2026-12-30). Steps a to e are written: the box, panels with the PCB Calculator, the design API, layers over the canvas and checks, and installing one. So is g, the simulator ([m15-simulator.md](m15-simulator.md)). f (Python) and h (KiCad's catalog: themes, libraries, and plugins) are written too, and so are f2 (the project's files) and i, the stand-in for wxPython (Cameron, 2026-12-30: "sure"). 13 of the catalog's 35 plugins do their work here.
+14. **B track without "needs yes":** B6 continuous checks ([b6-continuous-checks.md](b6-continuous-checks.md)), B8 follow mode, soft locks, and offline editing, B9 remote compute ([b9-remote-compute.md](b9-remote-compute.md)), B10 placement links ([b10-placement-links.md](b10-placement-links.md)), and what was left of B1 ([history-everywhere.md](history-everywhere.md)) and B3 ([merge-files.md](merge-files.md)). All merged.
 
 Why M12 e and f come before M13: they build on the library documents while those are fresh.
 
@@ -446,7 +446,7 @@ Pin and gate swaps belong to the router's thread. Not started without a yes, bec
 - [x] Footprint report (`.rpt`)
 - [x] Core test (`board-files-smoke`), browser tests (`board-files`, `cvpcb` C8), guide, gate steps
 - [x] Gemini review. 16 points, nearly all taken. Not: listing the `.txt` and `.asc` netlist extensions in the guide
-- [ ] The gate, merge
+- [x] The gate, merge: passed 2026-12-31
 
 ### Decisions in 9d3
 
@@ -468,7 +468,7 @@ Pin and gate swaps belong to the router's thread. Not started without a yes, bec
 - [x] Core (`properties_tools`), page, guide, a core test (`find-properties-smoke`: every property of every kind of item, and the expression each search makes, on whole boards), a browser test (`find-properties`), gate steps
 - [x] The Properties panel lists the choices again (see Findings); `item-properties` I15
 - [x] Gemini review. Nearly all of its 18 points taken. Not: "Couldn't reach …" (the rest of the app says "can't be reached")
-- [ ] The gate, merge
+- [x] The gate, merge: passed 2026-12-31
 
 ## P6: project lifecycle
 
@@ -628,7 +628,7 @@ None yet. Collected here, and asked together:
 
 ## Things not to do
 
-- Nothing on the build host from 2026-12-30 2:15 AM to 7:00 AM PST (10:15-15:00Z).
+- Nothing on the build host from 2026-12-31 12:15 AM to 7:00 AM PST (08:15-15:00Z).
 - Don't switch the ops repo's Renovate workflow back on. If something should be live before that, ask.
 - No strategy, and nothing from the private checklist's comparisons, in this repo.
 - No comments or review tools (B2) without a yes: a new surface.

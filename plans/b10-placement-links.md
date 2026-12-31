@@ -1,6 +1,6 @@
 # B10: placement links
 
-Status (2026-12-30): **built and reviewed; its gate on the build host is to come.** From [parity.md](parity.md), "B track": "Design intent beyond decoupling links: more suggesters filled from the schematic, shown on the board ([decoupling-links.md](decoupling-links.md) is the pattern)".
+Status (2026-12-31): **merged.** From [parity.md](parity.md), "B track": "Design intent beyond decoupling links: more suggesters filled from the schematic, shown on the board ([decoupling-links.md](decoupling-links.md) is the pattern)".
 
 ## Goal
 
@@ -35,7 +35,7 @@ A schematic says more about placement than which chip a bypass capacitor belongs
 - [x] The dialog, the Inspector, the schematic's panel and pick tool
 - [x] Browser tests on both canvases
 - [x] The guide, copy review
-- [ ] The gate: `decoupling`, `sch-decoupling`, `sch-decoupling-smoke`, `viewstate`, `project-sync`
+- [x] The gate, merged 2026-12-31: `decoupling`, `sch-decoupling`, `sch-decoupling-smoke`, `viewstate`, `project-sync`
 
 ## Not to do
 

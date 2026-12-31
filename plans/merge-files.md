@@ -20,7 +20,7 @@ Approved with B3 ([parity.md](parity.md), "merging instead of refusing"). It use
 - [x] 2. Git: a push made before live edits, and a diverged mirror whose commits change the project (`git.ts`, `git-source.ts`); `git-overlay-test.ts` 80/80 locally; still to run on the build host: the rest of `git-test.ts`, `git-overlay-test.ts`, `mirror-test.ts`.
 - [x] 3. Update Files…: "Based on", what newer edits are kept, and a choice per conflict; browser test C7 in `merge-copy.mjs`. What a browser downloaded is kept in a cookie the server sets with the download (exact, unlike a time the page could note); `GET /api/projects/<id>/bases` lists the choices.
 - [x] 4. Guide (projects.md, git.md), `docs/deploy.md` (the API), copy review.
-- [ ] 5. Gate: `merge-copy`, `project`, and the git, mirror, and import tests on the build host.
+- [x] 5. Gate: `merge-copy` and `project` passed, and merged 2026-12-31 (landing 2). The git, mirror, and import tests passed on this machine after their last fixes; they run on the build host again with landing 3.
 
 ## Findings
 

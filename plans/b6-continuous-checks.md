@@ -1,6 +1,6 @@
 # B6: continuous checks
 
-Status (2026-12-30): **being built.** From [parity.md](parity.md), "B track": "server-side DRC/ERC after every op group, results live for everyone; named versions produce fab outputs automatically".
+Status (2026-12-31): **merged.** From [parity.md](parity.md), "B track": "server-side DRC/ERC after every op group, results live for everyone; named versions produce fab outputs automatically".
 
 ## Goal
 
