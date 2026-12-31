@@ -6,6 +6,7 @@
 import type { CoreClient } from "../client";
 import type { ChooseFootprint } from "../collab/footprint-chooser";
 import type { CollabSession } from "../collab/session";
+import type { LibraryAt, LibraryPages } from "../libraries";
 import type { LibraryPageKind } from "../repo-urls";
 import type { Editor } from "../shortcuts-overlay";
 import type { CanvasKind, ThemeController } from "../theme";
@@ -26,6 +27,10 @@ export interface PageParts<Row extends PartRow> extends PageDeps {
   browsing: boolean;
   /** The project the library is in, or whose libraries are browsed. */
   project: string | null;
+  /** Where the library of the part shown is. */
+  at(): LibraryAt | null;
+  /** The symbol editor's pages, for the libraries used here. */
+  symbolPages: LibraryPages;
   stage: HTMLElement;
   themes: ThemeController;
   /** Picks a symbol's footprint, from the libraries the library's project and user have. */

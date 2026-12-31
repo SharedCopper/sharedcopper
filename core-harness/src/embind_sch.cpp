@@ -104,8 +104,8 @@
  *   cvpcbAssign(sch, requestJson) -> ops on the schematic
  *
  * Symbol libraries (sch_symbols.h; the tables and footprint libraries are in embind.cpp):
- *   libSymbolCatalog(sch, libRoot), libFilesChanged() (their files changed), schProjectDir(sch) (the
- *   project's folder, for the files of its libraries)
+ *   libSymbolCatalog(sch, libRoot), libSymbolUses(sch, libRoot), libFilesChanged() (their files changed),
+ *   schProjectDir(sch) (the project's folder, for the files of its libraries)
  *
  * Symbol Fields Table and BOM (sch_fields_table.h; the dialog's model, kicad-cli's BOM jobs):
  *   schFieldsTableOpen(sch, requestJson), schFieldsTableView(sch), schFieldsTableDo(sch, actionsJson)
@@ -510,6 +510,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_sch )
     emscripten::function( "cvpcbAssign", &SHAREDCOPPER::CvpcbAssign );
     // Library tables, the symbol half (lib_tables.h, sch_symbols.h)
     emscripten::function( "libSymbolCatalog", &SHAREDCOPPER::LibSymbolCatalog );
+    emscripten::function( "libSymbolUses", &SHAREDCOPPER::LibSymbolUses );
     emscripten::function( "libFilesChanged", &SHAREDCOPPER::LibFilesChanged );
     emscripten::function( "schProjectDir", &schProjectDir );
     // A footprint library as a document (fp_library.h): here rather than in embind.cpp: a board alone never has one

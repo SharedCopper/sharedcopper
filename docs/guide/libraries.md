@@ -575,6 +575,21 @@ else edits the library while your changes wait, the table shows their updates an
 
 You can open the table in a library you can't change, such as one of KiCad's, to look through it and export it.
 
+## Find the symbols that can use a footprint
+
+**Find Symbols…**, beside a footprint in the footprint editor and the footprint browser, lists the symbols of your
+libraries and KiCad's that can use it. A symbol is listed if:
+
+- one of its footprint filters takes the footprint,
+- its Footprint field names the footprint, or
+- one of its pin maps is for the footprint.
+
+Turn each of these on or off above the list. Filters are often broad, so the symbols with as many pins as the footprint
+has numbered pads come first. **Same number of pins** leaves out the rest.
+
+Pick a symbol to see it. **Open in Symbol Editor** opens it in a new tab, and **Copy Name** copies its library and name.
+Desktop KiCad calls this Footprint Users.
+
 ## Share a project that uses your own or an organization's libraries
 
 A symbol or footprint placed from your own library, or an organization's, is stored in the schematic or board, so others see it, edit it, and

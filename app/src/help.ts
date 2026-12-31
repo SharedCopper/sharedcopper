@@ -67,6 +67,7 @@ export const HELP = {
   libraries: "libraries#manage-libraries",
   "footprint-wizard": "libraries#make-a-footprint-with-the-wizard",
   "compare-library": "libraries#compare-a-library-with-a-file",
+  "find-symbols": "libraries#find-the-symbols-that-can-use-a-footprint",
   "library-fields": "libraries#edit-every-parts-fields-in-a-table",
   "save-to-library": "libraries#save-a-designs-parts",
   "symbol-pins": "libraries#edit-pins",

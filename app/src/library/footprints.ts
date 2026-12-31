@@ -61,7 +61,7 @@ export class FootprintKind implements PartKind<LibFootprintRow> {
   }
 
   /** What the page's dialogs do with a footprint (footprint-page.ts). */
-  dialogs: { properties(row: LibFootprintRow): unknown; check(row: LibFootprintRow): unknown; cleanup(row: LibFootprintRow): unknown } | null = null;
+  dialogs: Record<"properties" | "check" | "cleanup" | "symbols", (row: LibFootprintRow) => unknown> | null = null;
 
   actions(row: LibFootprintRow) {
     const d = this.dialogs;
@@ -70,6 +70,7 @@ export class FootprintKind implements PartKind<LibFootprintRow> {
       { label: "Footprint Properties…", run: () => d.properties(row) },
       { label: "Footprint Checker", run: () => d.check(row) },
       { label: "Cleanup Graphics…", run: () => d.cleanup(row), edits: true },
+      { label: "Find Symbols…", run: () => d.symbols(row) },
     ];
   }
 

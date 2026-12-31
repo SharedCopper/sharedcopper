@@ -34,6 +34,11 @@ void LibFilesChanged();
 /// description, keywords, units, power]]}].
 std::string LibSymbolCatalog( int aSch, const std::string& aLibRoot );
 
+/// What the symbols of those libraries say about footprints, for the footprint editor's Find Symbols (KiCad's Footprint
+/// Users): {"ok", "libs": [{"nickname", "hidden", "symbols": [[name, pins, [footprint filters], footprint field,
+/// derived, [[pin map, the footprint it is for]]]]}]}. What a derived symbol leaves out is its parent's.
+std::string LibSymbolUses( int aSch, const std::string& aLibRoot );
+
 /// What the chooser shows of a symbol: {"ok", "lib", "name", "description", "keywords", "value",
 /// "footprint", "datasheet", "units", "unitNames": [...], "bodyStyles", "bodyStyleNames": [...] (De
 /// Morgan's "Standard" / "Alternate" or the symbol's own names), "power", "pins", "svg"} (the

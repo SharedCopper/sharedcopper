@@ -5204,6 +5204,8 @@ export interface Requests extends GerberRequests {
   "sharedcopper.blocks.v1.SheetPreview": [DesignBlockRef, SheetPreview];
   "sharedcopper.libs.v1.Footprints": [Record<string, never>, FootprintCatalog];
   "sharedcopper.libs.v1.Symbols": [Record<string, never>, SymbolCatalog];
+  /** What the own libraries' symbols say about footprints: [name, pins, footprint filters, Footprint field, derived, [pin map, its footprint]s] */
+  "sharedcopper.libs.v1.SymbolUses": [Record<string, never>, { ok: boolean; libs: { nickname: string; hidden: boolean; symbols: [string, number, string[], string, boolean, [string, string][]][] }[] }];
   /** A footprint's preview, from the library its nickname means (an official one must be ensured). */
   "sharedcopper.fplib.v1.Preview": [{ lib: string; name: string }, { preview: FootprintPreview }];
   "sharedcopper.edit.v1.AddFootprint": [

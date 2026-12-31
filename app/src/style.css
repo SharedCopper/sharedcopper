@@ -696,6 +696,7 @@ button:disabled {
 .rules-messages .link-btn,
 .link-others .link-btn,
 .dlg-note .link-btn,
+.fp-links .link-btn,
 .report-body .link-btn {
   background: none;
   border: 0;
@@ -4114,6 +4115,10 @@ dialog::backdrop {
 }
 
 /* Under a part's preview: its editor, and its library's pin */
+.fp-links .link-btn {
+  color: var(--accent);
+}
+
 .fp-links {
   display: flex;
   flex-wrap: wrap;

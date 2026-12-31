@@ -8,6 +8,7 @@ import { PopupMenu } from "../collab/menu";
 import { keyed } from "../keys/controls";
 import { h } from "../pages/ui";
 import type { LibFootprintRow } from "../protocol";
+import { FindSymbols } from "./find-symbols";
 import { cleanupGraphics, FootprintChecker } from "./footprint-checks";
 import { footprintProperties } from "./footprint-properties";
 import { CustomGridDialog } from "../collab/custom-grid-dialog";
@@ -46,7 +47,7 @@ export function footprintPage({ client }: PageDeps): LibraryPage<LibFootprintRow
   };
 }
 
-async function footprintTools(kind: FootprintKind, { client, editor, view, session, stage, themes, status, redraw, painters, browsing, project }: PageParts<LibFootprintRow>): Promise<PageTools> {
+async function footprintTools(kind: FootprintKind, { client, editor, view, session, stage, themes, status, redraw, painters, browsing, project, at, symbolPages }: PageParts<LibFootprintRow>): Promise<PageTools> {
   const editable = () => editor.editable && !!editor.current;
   const failed = (e: unknown) => status(String(e));
 
@@ -71,10 +72,12 @@ async function footprintTools(kind: FootprintKind, { client, editor, view, sessi
     ctx.stroke();
     ctx.restore();
   });
+  let symbols: FindSymbols | null = null;
   kind.dialogs = {
     properties: (row) => footprintProperties({ client, editor, row, activeLayer: tools.drawing.state.layer ?? SILKSCREEN, place: { project, board: null }, status }).catch(failed),
     check: (row) => checker.open(row).catch(failed),
     cleanup: (row) => cleanupGraphics(client, editor, row, status).catch(failed),
+    symbols: (row) => (symbols ??= new FindSymbols({ client, at, pages: symbolPages })).open(row).catch(failed),
   };
 
   const wizardBtn = $<HTMLButtonElement>("part-wizard");

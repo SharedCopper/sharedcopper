@@ -57,8 +57,9 @@ export class SymbolLibrary extends LibraryList<SymRow, SymIndex> {
     return this.core.request("sharedcopper.symlib.v1.Ensure", { url, lib });
   }
 
-  search(query: string, power: boolean, limit = LISTED): SymbolHit[] {
-    return this.match(query, limit, (r) => !power || r[5]).map(({ row: [lib, name, descr, keywords, units, isPower], scope, pinned, score }) => ({ lib, name, descr, keywords, units, power: isPower, scope, pinned, score }));
+  /** @a keep: only the symbols it says yes to. */
+  search(query: string, power: boolean, limit = LISTED, keep: (s: { lib: string; name: string }) => boolean = () => true): SymbolHit[] {
+    return this.match(query, limit, (r) => (!power || r[5]) && keep({ lib: r[0], name: r[1] })).map(({ row: [lib, name, descr, keywords, units, isPower], scope, pinned, score }) => ({ lib, name, descr, keywords, units, power: isPower, scope, pinned, score }));
   }
 
   async preview(lib: string, name: string, unit = 1, bodyStyle = 1): Promise<SymbolPreview> {

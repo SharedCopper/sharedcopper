@@ -154,6 +154,57 @@ std::string SHAREDCOPPER::LibSymbolCatalog( int aSch, const std::string& aLibRoo
 }
 
 
+std::string SHAREDCOPPER::LibSymbolUses( int aSch, const std::string& aLibRoot )
+{
+    LIBRARIES tables( LIB_KIND::SYMBOL, LibProject( aSch ), aLibRoot );
+    json      libs = json::array();
+
+    for( const LIBRARY_ENTRY& entry : tables.Own() )
+    {
+        json rows = json::array();
+
+        try
+        {
+            SCH_IO_KICAD_SEXPR       io;
+            std::vector<LIB_SYMBOL*> symbols;
+
+            if( entry.error.IsEmpty() )
+                io.EnumerateSymbolLib( symbols, wxString::FromUTF8( entry.path ) );
+
+            for( const LIB_SYMBOL* sym : symbols )
+            {
+                json filters = json::array(), maps = json::array();
+
+                for( const wxString& filter : sym->GetFPFilters() )
+                    filters.push_back( utf8( filter ) );
+
+                for( const ASSOCIATED_FOOTPRINT& to : sym->GetEffectiveAssociatedFootprints() )
+                    maps.push_back( { utf8( to.m_MapName ), to.m_FootprintLibId.Format().c_str() } );
+
+                wxString footprint = sym->GetFootprintField().GetText();
+
+                for( std::shared_ptr<LIB_SYMBOL> up = sym->GetParent().lock(); footprint.IsEmpty() && up;
+                     up = up->GetParent().lock() )
+                {
+                    footprint = up->GetFootprintField().GetText();
+                }
+
+                rows.push_back( { utf8( sym->GetName() ), sym->GetPinCount(), filters, utf8( footprint ),
+                                  sym->IsDerived(), maps } );
+            }
+        }
+        catch( const IO_ERROR& )
+        {
+            // (The library lists say what's wrong with it)
+        }
+
+        libs.push_back( { { "nickname", utf8( entry.nickname ) }, { "hidden", entry.hidden }, { "symbols", rows } } );
+    }
+
+    return json( { { "ok", true }, { "libs", libs } } ).dump();
+}
+
+
 const LIB_SYMBOL* SHAREDCOPPER::SchLibSymbol( const std::string& aLibPath, const std::string& aLib,
                                               const std::string& aName, std::string* aError )
 {

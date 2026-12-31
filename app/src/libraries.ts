@@ -236,7 +236,7 @@ export class PageLibraries {
   orgSlug: string | null = null;
   private loading: Promise<void> | null = null;
   /** A project without its schematic in the core, whose libraries of a kind are used here (the library editor's page). */
-  private project: { id: string; kind: LibraryKind } | null = null;
+  private project: { id: string; kinds: Set<LibraryKind> } | null = null;
   private readonly listeners = new Set<() => void>();
   /** The imports taken in (a project's schematic and board both tell the page of each). */
   private readonly imports = new Map<string, Promise<void>>();
@@ -287,18 +287,26 @@ export class PageLibraries {
 
   /** Use the libraries of @a kind of the project @a id, whose schematic isn't open here (call it before any library is used). */
   useProject(id: string, kind: LibraryKind) {
-    this.project = { id, kind };
+    this.project = { id, kinds: new Set([kind]) };
   }
 
-  private async loadProject() {
+  /** That project's libraries of @a kind as they are now, in the core: used here from now on too. */
+  async readProject(kind: LibraryKind) {
+    await this.ready();
     if (!this.project) return;
-    const { id, kind } = this.project;
+    this.project.kinds.add(kind);
+    await this.loadProject([kind]);
+  }
+
+  private async loadProject(kinds: Iterable<LibraryKind> = this.project?.kinds ?? []) {
+    if (!this.project) return;
+    const { id } = this.project;
     const res = await fetch(`/api/projects/${encodeURIComponent(id)}`);
     if (!res.ok) throw new Error(`the project's libraries: HTTP ${res.status}`);
     const { files } = (await res.json()) as { files: { path: string }[] };
     // (The project's file says which libraries it pins)
-    const wanted = kind === "footprint" ? /^fp-lib-table$|\.kicad_mod$|^[^/]+\.kicad_pro$/i : /^sym-lib-table$|\.kicad_sym$|^[^/]+\.kicad_pro$/i;
-    await this.takeProject(id, files.map((f) => f.path).filter((p) => wanted.test(p)));
+    const wanted = [...kinds].map((kind) => (kind === "footprint" ? /^fp-lib-table$|\.kicad_mod$|^[^/]+\.kicad_pro$/i : /^sym-lib-table$|\.kicad_sym$|^[^/]+\.kicad_pro$/i));
+    await this.takeProject(id, files.map((f) => f.path).filter((p) => wanted.some((w) => w.test(p))));
   }
 
   private async refreshOwned() {

@@ -2,11 +2,12 @@
 // Bundle KiCad's official symbol libraries (a kicad-symbols release archive) for the SharedCopper
 // server: one JSON file per library (all its .kicad_sym files: KiCad 10 keeps a library as a
 // .kicad_symdir, one file per symbol), so a browser fetches a library at a time into the core's
-// virtual filesystem, plus a search index of every symbol and KiCad's global symbol library table.
+// virtual filesystem, plus a search index of every symbol, what each says about footprints (uses.json: only "Find
+// Symbols" in the footprint editor reads it), and KiCad's global symbol library table.
 // The archive is read in place (gzip + tar), nothing is unpacked to disk.
 //
 //   node bundle.mjs <kicad-symbols-<version>.tar.gz> <out dir> <version>
-// Output: <out>/<version>/{index.json, sym-lib-table, LICENSE.md, libs/<Library>.json}
+// Output: <out>/<version>/{index.json, uses.json, sym-lib-table, LICENSE.md, libs/<Library>.json}
 //
 // The libraries are CC-BY-SA 4.0 with an exception for designs that use them (LICENSE.md in the
 // release); the index carries the licence's name and source so the UI can attribute them.
@@ -69,11 +70,36 @@ for (const [path, data] of files) {
   const m = /^([^/]+)\.kicad_symdir\/([^/]+)\.kicad_sym$/.exec(path);
   if (!m) continue;
   if (!byLib.has(m[1])) byLib.set(m[1], new Map());
-  byLib.get(m[1]).set(m[2], data.toString("utf8"));
+  // (By the symbol's own name: the file of one, TUSB564 of Interface_USB, is named otherwise)
+  const text = data.toString("utf8");
+  const name = /\(symbol "((?:[^"\\]|\\.)*)"/.exec(text);
+  if (!name) throw new Error(`${path}: no symbol in it`);
+  byLib.get(m[1]).set(unquote(name[1]), text);
+}
+
+/** How many pins a symbol has, as LIB_SYMBOL::GetPinCount(): every unit's, in the first body style. */
+function pinsOf(name, body) {
+  // ("<name>_<unit>_<body style>"; 0: in all of them)
+  const parts = [...body.matchAll(/\(symbol "(?:[^"\\]|\\.)*_\d+_(\d+)"/g)];
+  let n = 0;
+  for (const [i, part] of parts.entries()) {
+    if (Number(part[1]) > 1) continue;
+    const text = body.slice(part.index, parts[i + 1]?.index);
+    n += text.match(/\(pin [a-z_]+ [a-z_]+\s/g)?.length ?? 0;
+    // Pins stacked in one: "[1,2,5]"
+    for (const [, stack] of text.matchAll(/\(number "\[([^"]*)\]"/g)) {
+      if (/[-\\]/.test(stack)) throw new Error(`${name}: ranges in stacked pins ([${stack}]) aren't counted yet`);
+      n += stack.split(",").filter((s) => s.trim()).length - 1;
+    }
+  }
+  return n;
 }
 
 const libs = [];
 const symbols = [];
+/** Footprint filters as symbols have them ("SOIC*3.9x4.9mm*P1.27mm* DIP*W7.62mm*"), each once: symbols share them. */
+const filters = new Map([["", 0]]);
+const uses = {};
 let bytes = 0;
 for (const lib of [...byLib.keys()].sort()) {
   const entries = byLib.get(lib);
@@ -90,6 +116,9 @@ for (const lib of [...byLib.keys()].sort()) {
       extends: /\(extends "((?:[^"\\]|\\.)*)"\)/.exec(body)?.[1] ?? "",
       power: /\(power(\s+(global|local))?\)/.test(body),
       units: units.size || 1,
+      pins: pinsOf(n, body),
+      filters: property(body, "ki_fp_filters"),
+      footprint: property(body, "Footprint"),
     });
   }
   for (const n of names) {
@@ -107,6 +136,14 @@ for (const lib of [...byLib.keys()].sort()) {
       property(text, "Footprint"),
     ]);
   }
+  // (A derived symbol has its parent's pins; and its filters and footprint, where it says none itself)
+  const own = (n, key) => info.get(n)[key] || (info.get(n).extends ? own(unquote(info.get(n).extends), key) : "");
+  const root = (n) => (info.get(n).extends ? root(unquote(info.get(n).extends)) : n);
+  uses[lib] = names.map((n) => {
+    const text = own(n, "filters");
+    if (!filters.has(text)) filters.set(text, filters.size);
+    return [n, info.get(root(n)).pins, filters.get(text), own(n, "footprint"), info.get(n).extends ? 1 : 0];
+  });
   const json = JSON.stringify(bundle);
   bytes += json.length;
   writeFileSync(join(out, "libs", `${lib}.json`), json);
@@ -122,6 +159,8 @@ const index = {
   symbols,
 };
 writeFileSync(join(out, "index.json"), JSON.stringify(index));
+/** Of each library: [symbol, pins, which of `filters`, footprint, derived] */
+writeFileSync(join(out, "uses.json"), JSON.stringify({ version, filters: [...filters.keys()], libs: uses }));
 for (const f of ["sym-lib-table", "LICENSE.md"]) if (files.has(f)) writeFileSync(join(out, f), files.get(f));
 // What the simulation symbols' models are in
 for (const [path, data] of files) if (/^[^/]+\.sp$/.test(path)) writeFileSync(join(out, path), data);

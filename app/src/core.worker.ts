@@ -347,6 +347,7 @@ interface KiCadCore extends CanvasCore {
   editAppendDrag(board: number, text: string, json: string, x: number, y: number): string;
   editApplyBlockLayout(board: number, sch: number, kiidsJson: string): string;
   libSymbolCatalog(sch: number, libRoot: string): string;
+  libSymbolUses(sch: number, libRoot: string): string;
   /** Not in kicad-web-board, which has no schematic half: only that keeps what it read of a library. */
   libFilesChanged?(): void;
   schProjectDir(sch: number): string;
@@ -2481,6 +2482,9 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   },
   "sharedcopper.libs.v1.Symbols"() {
     return JSON.parse(need().libSymbolCatalog(sch, LIB_ROOT.symbol));
+  },
+  "sharedcopper.libs.v1.SymbolUses"() {
+    return JSON.parse(need().libSymbolUses(sch, LIB_ROOT.symbol));
   },
   "sharedcopper.libs.v1.DesignBlocks"() {
     return JSON.parse(need().libDesignBlockCatalog(sch));
