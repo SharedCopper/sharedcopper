@@ -233,7 +233,9 @@ function kind({ name, copies, run, take, save, apply, stateOf, documentType, hea
   ])
     check(`${name}: ${what} needs the permission`, r.status === BAD && /may not/.test(r.error) && r.ops.length === 0, r);
   r = a(projectCommands.SaveDocumentSchema, { document: header.document });
-  check(`${name}: saving isn't for plugins`, r.status === UNHANDLED && r.error, r);
+  check(`${name}: it is saved already`, r.status === OK && !r.ops.length && saves()[0] === start, r);
+  r = a(editor.RevertDocumentSchema, { document: header.document });
+  check(`${name}: reverting isn't for plugins`, r.status === UNHANDLED && r.error, r);
   r = a(editor.RunActionSchema, { action: "common.Control.zoomFitScreen" });
   check(`${name}: nor are KiCad's actions`, r.status === UNHANDLED, r);
   const { identifier } = header.document;

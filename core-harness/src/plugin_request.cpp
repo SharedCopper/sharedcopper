@@ -733,6 +733,20 @@ API_RESULT handle( PLUGIN_DOCUMENT& aDocument, const std::string& aKey, const st
     if( type == nameOf<GetTextVariables>() )
         return textVariables( aDocument.Project(), request );
 
+    // (All that was done is saved already: a plugin that saves at its end, as many do, is told so)
+    if( type == nameOf<SaveDocument>() )
+    {
+        SaveDocument ask;
+
+        if( !request.message().UnpackTo( &ask ) )
+            return refuse( ApiStatusCode::AS_BAD_REQUEST, "could not unpack the message" );
+
+        if( auto valid = aDocument.Validate( ask.document() ); !valid )
+            return tl::unexpected( valid.error() );
+
+        return answer( google::protobuf::Empty() );
+    }
+
     const auto hold = [&]()
     {
         if( !aAsk.value( "hold", false ) || g_commits.contains( key ) )
@@ -781,7 +795,7 @@ API_RESULT handle( PLUGIN_DOCUMENT& aDocument, const std::string& aKey, const st
 
         // (In KiCad the move ends the plugin's commit; here it's an edit of the person's own)
         if( g_commits.contains( key ) )
-            return refuse( ApiStatusCode::AS_BAD_REQUEST, "end the commit before its items are moved with the pointer" );
+            return refuse( ApiStatusCode::AS_BAD_REQUEST, "end the commit before you move its items interactively" );
 
         return moveWithPointer( aDocument, request, aResult );
     }
