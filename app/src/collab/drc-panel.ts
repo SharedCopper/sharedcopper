@@ -37,8 +37,46 @@ export interface DrcPanelHost {
   inspect(v: DrcViolation): void;
   /** Run the plugins that check boards. */
   checks(): Promise<unknown>;
+  /** Whether a fix can be made here (a board alone has no schematic to update it from). */
+  canFix(kind: DrcFix): boolean;
+  /** Open what puts a violation right. */
+  fix(kind: DrcFix, v: DrcViolation): void;
   onMessage(text: string): void;
 }
+
+export type DrcFix = "libraries" | "updateFootprint" | "changeFootprint" | "updatePcb" | "properties" | "cleanup";
+
+/** What puts a violation right, by its settings key (DRC_TOOL::FixDRCErrorMenuText). */
+const FIXES: Record<string, DrcFix> = {
+  lib_footprint_issues: "libraries",
+  lib_footprint_mismatch: "updateFootprint",
+  footprint_filters_mismatch: "changeFootprint",
+  footprint_symbol_mismatch: "updatePcb",
+  footprint_symbol_field_mismatch: "updatePcb",
+  missing_footprint: "updatePcb",
+  duplicate_footprints: "updatePcb",
+  extra_footprint: "updatePcb",
+  net_conflict: "updatePcb",
+  footprint: "properties",
+  footprint_type_mismatch: "properties",
+  padstack: "properties",
+  padstack_invalid: "properties",
+  text_height: "properties",
+  line_width: "properties",
+  mirrored_text_on_front_layer: "properties",
+  nonmirrored_text_on_back_layer: "properties",
+  track_dangling: "cleanup",
+  via_dangling: "cleanup",
+};
+
+const FIX_LABELS: Record<DrcFix, string> = {
+  libraries: "Manage Footprint Libraries…",
+  updateFootprint: "Update Footprint from Library",
+  changeFootprint: "Change Footprint…",
+  updatePcb: "Update PCB from Schematic…",
+  properties: "Edit Properties…",
+  cleanup: "Cleanup Tracks & Vias…",
+};
 
 /** Which violations have the Inspect entry, and its label (BOARD_INSPECTION_TOOL::InspectDRCErrorMenuText). */
 const INSPECT_LABELS = { clearance: "Clearance Resolution", constraints: "Constraints Resolution" } as const;
@@ -578,6 +616,8 @@ export class DrcPanel {
     const inspect = this.inspectCodes[v.code];
     if (inspect) items.push("separator", { id: "inspect", label: INSPECT_LABELS[inspect] });
     if (v.code === "lib_footprint_mismatch" && v.items.length) items.push("separator", { id: "compare", label: "Compare with Library…" });
+    const fix = this.fixOf(v);
+    if (fix) items.unshift({ id: "fix", label: FIX_LABELS[fix] }, "separator");
     // (A plugin's have no severity in the project's settings)
     if (v.code && !v.by) {
       items.push("separator");
@@ -590,6 +630,11 @@ export class DrcPanel {
     }
     items.push("separator", { id: "severities", label: "Edit violation severities…" });
     return items;
+  }
+
+  private fixOf(v: DrcViolation): DrcFix | null {
+    const fix = v.by ? undefined : FIXES[v.code];
+    return fix && this.ui.canFix(fix) && (v.items.some((i) => i.description !== undefined) || fix === "updatePcb") ? fix : null;
   }
 
   private choose(v: DrcViolation, id: string) {
@@ -621,6 +666,9 @@ export class DrcPanel {
         return void this.setSeverity(v.code, "ignore");
       case "severities":
         return this.ui.boardSetup("board-severities");
+      case "fix":
+        this.walk.mark(v.key);
+        return this.ui.fix(this.fixOf(v)!, v);
       case "inspect":
         return this.ui.inspect(v);
       case "compare":

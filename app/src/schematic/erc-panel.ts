@@ -31,8 +31,27 @@ export interface ErcPanelHost {
   simulationModels(): Promise<Record<string, ArrayBuffer>>;
   /** Compare a symbol with its library's (a violation about that). */
   compare(kiid: string): void;
+  /** Whether the sheets can't be changed here. */
+  readOnly(): boolean;
+  /** Open what puts a violation right, or do it. */
+  fix(kind: ErcFix, v: ErcViolation): void;
   onMessage(text: string): void;
 }
+
+export type ErcFix = "libraries" | "updateSymbol" | "annotate" | "netClasses" | "footprint" | "properties" | "remove";
+
+/** What puts a violation right, by its settings key, and its label (SCH_EDIT_TOOL::FixERCErrorMenuText). */
+const FIXES: Record<string, [ErcFix, string]> = {
+  simulation_model_issue: ["properties", "Edit Properties…"],
+  footprint_link_issues: ["footprint", "Edit Footprint…"],
+  footprint_filter: ["footprint", "Edit Footprint…"],
+  lib_symbol_issues: ["libraries", "Manage Symbol Libraries…"],
+  lib_symbol_mismatch: ["updateSymbol", "Update Symbol…"],
+  unannotated: ["annotate", "Annotate…"],
+  duplicate_reference: ["annotate", "Annotate…"],
+  undefined_netclass: ["netClasses", "Edit Net Classes…"],
+  empty_label_name: ["remove", "Remove Label"],
+};
 
 type Group = "error" | "warning" | "excluded";
 
@@ -363,6 +382,17 @@ export class ErcPanel {
       b.type = "button";
       b.textContent = "Compare with Library…";
       b.addEventListener("click", () => this.ui.compare(v.items[0].kiid));
+      actions.append(b);
+    }
+    const fix = v.by || this.ui.readOnly() ? undefined : FIXES[v.code];
+    if (fix && v.items.length) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = fix[1];
+      b.addEventListener("click", () => {
+        this.walk.mark(v.key);
+        this.ui.fix(fix[0], v);
+      });
       actions.append(b);
     }
     if (v.excluded) {

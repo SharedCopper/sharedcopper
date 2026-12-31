@@ -1346,6 +1346,9 @@ Click **DRC** in the top toolbar to open the **Design Rules Checker** panel. It 
   markers on the board. Filter them with the **Errors**, **Warnings**, and **Exclusions** chips. Click a violation to
   center on its marker and select its items.
 - Press `F4` to go to the next violation in the list, and `Shift+F4` for the previous one.
+- The first item in a violation's `⋯` menu opens what can fix it, if there is something: **Update PCB from Schematic…**
+  for a part that isn't as on its sheet, **Cleanup Tracks & Vias…** for a loose track end, or **Edit Properties…** for text
+  that is too small.
 - Open a violation's `⋯` menu to exclude it (with an optional comment), edit its comment, or remove its exclusion,
   or to exclude (or include again) every violation of a custom rule. Exclusions are saved in the `.kicad_pro`, as in
   desktop KiCad.

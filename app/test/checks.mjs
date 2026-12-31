@@ -13,6 +13,7 @@
 //   K8  a viewer alone doesn't make the server work, but sees what editors' checks find
 //   K9  Repository settings turn it off, and on
 //   K10 F4 and Shift+F4 go through the violations of the check looked at last, in Split too
+//   K11 what puts a violation right is on its row: Update PCB, a text's dialog, a symbol's footprint, Update Symbol
 // And what the server makes by itself for a version that gets a name (server/src/fabrication.ts):
 //   F1  the version's fabrication files are there: Gerbers, drill files, placement, and BOM, from History's menu too
 //   F2  the board changes, and they stay that version's; the Gerber viewer opens them
@@ -209,6 +210,90 @@ try {
     }
     await shot(alice, "k10");
     step("K10 F4 and Shift+F4 go through the violations", { there: rows > 1, order: at.join() === [0, 1, 0, rows - 1].join(), says: said[1].startsWith(`2 of ${rows}: `) }, { rows, at, said });
+  }
+
+  if (runs("K11")) {
+    // The board: a text under the smallest height allowed, and a part that isn't as on its sheet
+    const minHeight = (to) =>
+      ev(
+        alice,
+        async (to) => {
+          const { collab, client } = window.sharedcopper;
+          const { pages } = await client.request("sharedcopper.boardsetup.v1.Get", {});
+          const kiid = Object.keys(pages).find((k) => pages[k].rules?.min_text_height !== undefined);
+          const was = pages[kiid].rules.min_text_height;
+          return { was, set: (await collab.session.edit(() => client.request("sharedcopper.boardsetup.v1.Set", { kiid, changes: { "/rules/min_text_height": to } }))).ok };
+        },
+        to,
+      );
+    const choose = async (code, label) => {
+      const row = alice.page.locator(`#drc-panel .erc-row[data-code="${code}"]`).first();
+      await row.locator(".drc-row-top button").last().click();
+      const first = await alice.page.locator('[role="menuitem"]').first().textContent();
+      await alice.page.locator('[role="menuitem"]', { hasText: label }).click();
+      return first;
+    };
+    await alice.page.click('#drc-panel [role="tab"]:has-text("Schematic Parity")');
+    const parity = await choose("footprint_symbol_mismatch", "Update PCB from Schematic…");
+    const update = await until(() => alice.page.locator("#sch-update-pcb").isVisible(), 10000);
+    await ev(alice, () => window.sharedcopper.project.updatePcb.toggle());
+    await alice.page.click('#drc-panel [role="tab"]:has-text("Violations")');
+    const height = await minHeight(5);
+    await alice.page.click('#drc-panel button:text-is("Run DRC")');
+    await until(async () => (await alice.page.locator('#drc-panel .erc-row[data-code="text_height"]').count()) > 0, 30000);
+    const small = await choose("text_height", "Edit Properties…");
+    const dialog = await until(() => alice.page.locator("dialog[open], [role=dialog]:visible").first().textContent(), 10000);
+    await shot(alice, "k11-board");
+    await alice.page.keyboard.press("Escape");
+    await minHeight(height.was);
+
+    // The sheet: a symbol's footprint that no library has
+    await alice.page.click('#view-switch [data-mode="sch"]');
+    const part = await ev(alice, async () => {
+      const { project, client } = window.sharedcopper;
+      let part = null;
+      const fields = async (kiid) => (await client.request("sharedcopper.schprops.v1.Get", { kiid })).fields ?? [];
+      const text = (list, name) => list.find((f) => f.name === name)?.text ?? "";
+      for (const i of await project.items(project.current()?.file)) {
+        const list = i.class === "SCH_SYMBOL" ? await fields(i.kiid) : [];
+        if (!/^[CRU]\d/.test(text(list, "Reference"))) continue;
+        part = i;
+        window.had = text(list, "Footprint");
+        break;
+      }
+      const set = (text) => project.session.edit(() => client.request("sharedcopper.schedit.v1.SetField", { kiid: part.kiid, field: { name: "Footprint", text } }));
+      window.putBack = () => set(window.had);
+      return part && { kiid: part.kiid, ok: (await set("Resistor_SMD:Nope")).ok };
+    });
+    if (!(await alice.page.locator("#sch-erc").isVisible())) await ev(alice, () => window.sharedcopper.project.ercPanel.toggle());
+    await alice.page.locator("#sch-erc button.primary-btn", { hasText: "Run ERC" }).click();
+    const fix = alice.page.locator("#sch-erc .erc-row button", { hasText: "Edit Footprint…" }).first();
+    await fix.waitFor({ timeout: 60000 }).catch(() => {});
+    await shot(alice, "k11-sheet");
+    await fix.click({ timeout: 2000 }).catch(() => {});
+    const field = await until(() => ev(alice, () => document.activeElement?.closest(".props-field") && document.activeElement.value), 5000);
+    const update2 = await ev(alice, async (kiid) => {
+      const { project } = window.sharedcopper;
+      await project.ercPanel.ui.fix("updateSymbol", { x: 0, y: 0, items: [{ kiid }] });
+      return { mode: project.changeSymbols.mode, of: project.changeSymbols.symbol };
+    }, part?.kiid);
+    step(
+      "K11 a violation's fix is on its row, and opens what puts it right",
+      {
+        "the board isn't its sheet: first in the menu": parity === "Update PCB from Schematic…" && !!update,
+        "a small text: its dialog": small === "Edit Properties…" && !!dialog,
+        "a footprint nobody has: its field, ready to type": field === "Resistor_SMD:Nope",
+        "Update Symbol is on that symbol": update2.mode === "update" && update2.of === part?.kiid,
+      },
+      { parity, height, small, dialog, part, field, update2 },
+    );
+    await ev(alice, async () => {
+      await window.putBack();
+      window.sharedcopper.project.changeSymbols.toggle();
+      window.sharedcopper.project.ercPanel.toggle();
+    });
+    await alice.page.click('#view-switch [data-mode="board"]');
+    await upToDate(alice);
   }
 
   if (runs("K5")) {

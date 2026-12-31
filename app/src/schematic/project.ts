@@ -530,6 +530,20 @@ export async function openProject(opts: {
     goTo: (v) => pane.goToPoint(v),
     checks: opts.checks,
     compare: (kiid) => void compareSymbol.open(kiid),
+    readOnly: () => session.locked,
+    fix: async (kind, v) => {
+      if (kind === "annotate") return annotatePanel.show();
+      if (kind === "libraries") return void manageLibraries("symbol");
+      if (kind === "netClasses") return setup.show("net-settings");
+      // (The symbol or label itself, on its own sheet)
+      await pane.goToPoint(v);
+      const { kiid } = v.items[0];
+      await tools.select([kiid]);
+      if (kind === "remove") return void (await tools.remove());
+      if (kind !== "updateSymbol") return inspector?.editField(kind === "footprint" ? "Footprint" : "Value", [kiid]);
+      await inspector?.select([kiid]);
+      await changeSymbols?.show("update");
+    },
     libraries: async () => {
       await libraries.ready();
       const { symbols: parts = [], footprints = [] } = await client.request("sharedcopper.scherc.v1.Libraries", {});

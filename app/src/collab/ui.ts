@@ -11,6 +11,7 @@ import type { CoreClient } from "../client";
 import { shownChord } from "../keys/chord";
 import type {
   BoardTableKind,
+  TableKind,
   DesignBlockRef,
   EditResult,
   FieldChange,
@@ -192,8 +193,10 @@ export interface CollabPage {
   projectSheets(): ProjectSheets | null;
   /** Is there a schematic in the board's project? */
   hasSchematic(): boolean;
-  /** Manage Design Block Libraries (nothing on a board alone). */
-  manageBlockLibraries(): void;
+  /** Manage Footprint Libraries, or Design Block Libraries (nothing on a board alone). */
+  manageLibraries(kind: TableKind): void;
+  /** Update PCB from Schematic (nothing on a board alone). */
+  updatePcb(): void;
   /** Layer and object visibility by key (canonical layer name, or "object:<name>"). */
   layerVisibility(): Record<string, boolean>;
   applyLayerVisibility(saved: Record<string, boolean>): Promise<void>;
@@ -1282,7 +1285,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams, inP
         { label: "Whole Board", read: () => read([]) },
       ];
     },
-    manage: page.manageBlockLibraries,
+    manage: () => page.manageLibraries("block"),
     locked: () => (session.readOnly ? "You can view this board but not change it." : ""),
     status: page.status,
   };
@@ -2044,6 +2047,24 @@ export async function startCollab(page: CollabPage, params: URLSearchParams, inP
   drcHost.id = "drc-panel";
   drcHost.className = "panel-card sch-panel drc-panel";
   setupHost.after(drcHost);
+  /** pcbnew's Properties: a pad's opens its Pad Properties dialog, a text's, field's, text box's, or table's its text
+   *  dialog, and so on. (Right after a click, once what it selected is known) */
+  const openProperties = async () => {
+    const items = await tool.targets();
+    const only = items.length === 1 ? items[0] : null;
+    if (only?.class === "PAD") void padDialog.open(only.kiid);
+    else if (only && TEXT_CLASSES.has(only.class)) void textDialog.open(only.kiid);
+    else if (only && DIMENSION_CLASSES.has(only.class)) void dimensionDialog.open(only.kiid);
+    else if (only?.class === REFERENCE_IMAGE_CLASS) void imageDialog.open(only.kiid);
+    else if (only?.class === BARCODE_CLASS) void barcodeDialog.open(only.kiid);
+    else if (only && BOARD_TABLE_CLASSES.has(only.class)) void boardTableDialog.open(only.kiid);
+    // a via stitch's, or one of its vias': Via Stitching Properties
+    else if (only?.stitch) void viaStitchDialog.open(only.stitch.kiid);
+    else if (only?.viaStack) void viaStackDialog.open(only.viaStack.kiid);
+    else if (only?.class === "ZONE") void openZoneProperties(only.kiid);
+    else inspector.focusPrimary();
+  };
+
   const drcPanel = new DrcPanel(page.client, session, drcHost, {
     goTo: async (v) => {
       const r = page.stage.getBoundingClientRect();
@@ -2061,6 +2082,19 @@ export async function startCollab(page: CollabPage, params: URLSearchParams, inP
     },
     boardSetup: (p) => void boardSetup.show(p),
     inspect: (v) => void inspectReport?.violation(v.key),
+    canFix: (kind) => !session.locked && (kind === "updatePcb" ? page.hasSchematic() : kind !== "libraries" || !!page.projectId()),
+    fix: (kind, v) => {
+      if (kind === "libraries") return page.manageLibraries("footprint");
+      if (kind === "updatePcb") return page.updatePcb();
+      if (kind === "cleanup") return void cleanup.open();
+      const { kiid } = v.items[0];
+      if (kind === "updateFootprint") return void updateFootprintById(kiid);
+      void tool.select([kiid]).then(async () => {
+        if (kind === "properties") return openProperties();
+        const item = (await tool.targets()).find((i) => i.kiid === kiid);
+        if (item) await exchangeDialog.open(item);
+      });
+    },
     checks: page.checks,
     onMessage: page.status,
   });
@@ -2586,23 +2620,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams, inP
       void constraints.editValue(tool.constraint).then(() => tool.refresh());
     } else if (keys.is(e, "board.properties") && toolName === "select") {
       e.preventDefault();
-      // pcbnew: Properties on a pad opens its Pad Properties dialog, on a text, field, text box or table its
-      // text dialog
-      // (Right after a click, once what it selected is known)
-      void tool.targets().then((items) => {
-        const only = items.length === 1 ? items[0] : null;
-        if (only?.class === "PAD") void padDialog.open(only.kiid);
-        else if (only && TEXT_CLASSES.has(only.class)) void textDialog.open(only.kiid);
-        else if (only && DIMENSION_CLASSES.has(only.class)) void dimensionDialog.open(only.kiid);
-        else if (only?.class === REFERENCE_IMAGE_CLASS) void imageDialog.open(only.kiid);
-        else if (only?.class === BARCODE_CLASS) void barcodeDialog.open(only.kiid);
-        else if (only && BOARD_TABLE_CLASSES.has(only.class)) void boardTableDialog.open(only.kiid);
-        // a via stitch's, or one of its vias': Via Stitching Properties
-        else if (only?.stitch) void viaStitchDialog.open(only.stitch.kiid);
-        else if (only?.viaStack) void viaStackDialog.open(only.viaStack.kiid);
-        else if (only?.class === "ZONE") void openZoneProperties(only.kiid);
-        else inspector.focusPrimary();
-      });
+      void openProperties();
     } else if (keys.is(e, "board.lock") && toolName === "select") {
       e.preventDefault();
       void tool.toggleLock();

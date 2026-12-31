@@ -1309,7 +1309,8 @@ const collabPage: CollabPage = {
   projectId: () => feedbackProject?.id,
   projectSheets,
   hasSchematic: () => !!feedbackProject?.sheets.length,
-  manageBlockLibraries: () => manageLibraries?.("block"),
+  manageLibraries: (kind) => manageLibraries?.(kind),
+  updatePcb: () => void project?.updatePcb.show(),
   layerVisibility,
   applyLayerVisibility,
   showLayer: async (id) => {

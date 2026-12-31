@@ -151,3 +151,11 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 - **Repro:** export the ESP-XB2 head test copy as a Specctra DSN: the "+" beside J2 is copper text on both sides of the
   board, and the design has nothing there.
 - **Why it matters:** the routes have to be fixed by hand, and copper text can short two nets.
+
+## The engine uses WebAssembly's old exception handling, which browsers mean to drop
+
+- **What:** Firefox logs `The WebAssembly exception handling 'try' instruction is deprecated and should no longer be used.
+  Please recompile to use the 'try_table' instruction instead.` for each of the engine's modules (2026-12-31). They are
+  built with `-sWASM_LEGACY_EXCEPTIONS=1` (`scripts/wasm/flags.sh`, `calc.sh`, `spice.sh`).
+- **Repro:** open any board in Firefox and look at the console.
+- **Why it matters:** once a browser drops the old instructions, nothing opens in it.
