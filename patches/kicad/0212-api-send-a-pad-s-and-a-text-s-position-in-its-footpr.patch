@@ -1,0 +1,107 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Wed, 30 Dec 2026 23:46:29 -0800
+Subject: [PATCH] api: send a pad's and a text's position in its footprint, too
+
+A footprint that isn't at a multiple of 90 degrees has its pads' and texts' board positions rounded, so an item made from
+its message was up to 2 nm off where the footprint holds it, and was written to the file there. The position in the
+footprint goes along, and is taken when it is the board position's.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ api/proto/board/board_types.proto | 10 ++++++++++
+ pcbnew/pad.cpp                    | 14 ++++++++++++++
+ pcbnew/pcb_text.cpp               | 13 +++++++++++++
+ 3 files changed, 37 insertions(+)
+
+diff --git a/api/proto/board/board_types.proto b/api/proto/board/board_types.proto
+index a8099b9a168863513912e8a71a10378185e5640d..416cc3df89078c1e3f772a839b66be635d474f36 100644
+--- a/api/proto/board/board_types.proto
++++ b/api/proto/board/board_types.proto
+@@ -677,6 +677,10 @@ message BoardText
+ 
+   // Since: 11.0
+   repeated kiapi.common.types.CustomProperty custom_properties = 7;
++
++  // As for pads: the position in the coordinates of a footprint at an odd angle
++  // Since: 11.0
++  kiapi.common.types.Vector2 footprint_position = 8;
+ }
+ 
+ // A board-specific textbox, existing on a board layer
+@@ -814,6 +818,12 @@ message Pad
+ 
+   // Since: 11.0
+   repeated kiapi.common.types.CustomProperty custom_properties = 17;
++
++  // For a pad of a footprint that is turned by other than a multiple of 90 degrees: the position in the
++  // footprint's own coordinates (relative to its position, before its rotation), which is rounded on the
++  // board.  Ignored if position doesn't match it.
++  // Since: 11.0
++  kiapi.common.types.Vector2 footprint_position = 18;
+ }
+ 
+ enum ZoneType
+diff --git a/pcbnew/pad.cpp b/pcbnew/pad.cpp
+index a2cc122551eca456e3ce08ec533b6f46facfe876..f3843744ff16890938ec7b91c1eaf09c19c95ac8 100644
+--- a/pcbnew/pad.cpp
++++ b/pcbnew/pad.cpp
+@@ -413,6 +413,11 @@ void PAD::Serialize( google::protobuf::Any &aContainer ) const
+ 
+     pad.mutable_id()->set_value( m_Uuid.AsStdString() );
+     kiapi::common::PackVector2( *pad.mutable_position(), GetPosition() );
++
++    // (the board position is rounded then)
++    if( const FOOTPRINT* parent = GetParentFootprint(); parent && !parent->GetTransform().GetRotate().IsCardinal() )
++        kiapi::common::PackVector2( *pad.mutable_footprint_position(), m_libPos );
++
+     pad.set_locked( IsLocked() ? LockedState::LS_LOCKED
+                                : LockedState::LS_UNLOCKED );
+     PackNet( pad.mutable_net() );
+@@ -463,6 +468,15 @@ bool PAD::Deserialize( const google::protobuf::Any &aContainer )
+ 
+     SetUuidDirect( KIID( pad.id().value() ) );
+     SetPosition( kiapi::common::UnpackVector2( pad.position() ) );
++
++    if( const FOOTPRINT* parent = GetParentFootprint(); parent && pad.has_footprint_position() )
++    {
++        const VECTOR2I libPos = kiapi::common::UnpackVector2( pad.footprint_position() );
++
++        if( parent->GetTransform().Apply( libPos ) == kiapi::common::UnpackVector2( pad.position() ) )
++            m_libPos = libPos;
++    }
++
+     UnpackNet( pad.net() );
+     SetLocked( pad.locked() == kiapi::common::types::LockedState::LS_LOCKED );
+     SetAttribute( FromProtoEnum<PAD_ATTRIB>( pad.type() ) );
+diff --git a/pcbnew/pcb_text.cpp b/pcbnew/pcb_text.cpp
+index 289a76221bcebb6d857a9aac618a78991f61cb18..90c1f0e4c8201e7812dc202c3aed3d3a3a41ee25 100644
+--- a/pcbnew/pcb_text.cpp
++++ b/pcbnew/pcb_text.cpp
+@@ -127,6 +127,10 @@ void PCB_TEXT::Serialize( kiapi::board::types::BoardText& boardText ) const
+ 
+     PackVector2( *text->mutable_position(), GetPosition() );
+ 
++    // (the board position is rounded then)
++    if( const FOOTPRINT* parent = GetParentFootprint(); parent && !parent->GetTransform().GetRotate().IsCardinal() )
++        PackVector2( *boardText.mutable_footprint_position(), EDA_TEXT::GetTextPos() );
++
+     if( FOOTPRINT* parent = GetParentFootprint() )
+         boardText.mutable_parent()->set_value( parent->m_Uuid.AsStdString() );
+     else if( const BOARD* board = GetBoard() )
+@@ -166,6 +170,15 @@ bool PCB_TEXT::Deserialize( const kiapi::board::types::BoardText& boardText )
+         SetTextAngle( EDA_ANGLE( text.attributes().angle().value_degrees(), DEGREES_T ) );
+ 
+     SetPosition( UnpackVector2( text.position() ) );
++
++    if( const FOOTPRINT* parent = GetParentFootprint(); parent && boardText.has_footprint_position() )
++    {
++        const VECTOR2I libPos = UnpackVector2( boardText.footprint_position() );
++
++        if( parent->GetTransform().Apply( libPos ) == UnpackVector2( text.position() ) )
++            SetLibTextPos( libPos );
++    }
++
+     kiapi::common::UnpackCustomProperties( boardText.custom_properties(), *this );
+ 
+     return true;

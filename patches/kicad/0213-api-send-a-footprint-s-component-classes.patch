@@ -1,0 +1,91 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Wed, 30 Dec 2026 23:46:29 -0800
+Subject: [PATCH] api: send a footprint's component classes
+
+The classes a footprint has from its symbol were lost when a client sent the footprint back, or made it again.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ api/proto/board/board_types.proto | 12 ++++++++++++
+ pcbnew/footprint.cpp              | 30 ++++++++++++++++++++++++++++++
+ 2 files changed, 42 insertions(+)
+
+diff --git a/api/proto/board/board_types.proto b/api/proto/board/board_types.proto
+index 416cc3df89078c1e3f772a839b66be635d474f36..55864fb34fe84d6c8126a6a26a9bfa01583f7896 100644
+--- a/api/proto/board/board_types.proto
++++ b/api/proto/board/board_types.proto
+@@ -1501,6 +1501,13 @@ message FootprintUnitInfo
+   repeated string pin_numbers = 2;
+ }
+ 
++// The component classes a footprint has from its symbol (not those the project's assignments give it)
++// Since: 11.0
++message FootprintComponentClasses
++{
++  repeated string names = 1;
++}
++
+ message NetTieDefinition
+ {
+   repeated string pad_number = 1;
+@@ -1690,6 +1697,11 @@ message FootprintInstance
+   // Unit metadata copied from the associated symbol
+   // Since: 10.0.8
+   repeated FootprintUnitInfo symbol_units = 21;
++
++  // Component classes copied from the associated symbol.  Without this message, the footprint's are not
++  // changed.
++  // Since: 11.0
++  FootprintComponentClasses component_classes = 22;
+ }
+ 
+ // Since: 10.0.7
+diff --git a/pcbnew/footprint.cpp b/pcbnew/footprint.cpp
+index 222cbcd3e09b1bd163c644cf72436c3cf5d976f8..e784a29cc8447879389e4b93838f13fd147b5906 100644
+--- a/pcbnew/footprint.cpp
++++ b/pcbnew/footprint.cpp
+@@ -598,6 +598,17 @@ void FOOTPRINT::Serialize( google::protobuf::Any &aContainer ) const
+             unitMsg->add_pin_numbers( pinNumber.ToUTF8() );
+     }
+ 
++    if( const COMPONENT_CLASS* componentClass = GetStaticComponentClass() )
++    {
++        types::FootprintComponentClasses* classesMsg = footprint.mutable_component_classes();
++
++        if( !componentClass->IsEmpty() )
++        {
++            for( const COMPONENT_CLASS* constituent : componentClass->GetConstituentClasses() )
++                classesMsg->add_names( constituent->GetName().ToUTF8() );
++        }
++    }
++
+     if( !aContainer.PackFrom( footprint ) )
+         wxFAIL_MSG( wxT( "Failed to pack FOOTPRINT" ) );
+ }
+@@ -1053,6 +1064,25 @@ bool FOOTPRINT::Deserialize( const google::protobuf::Any &aContainer )
+         m_unitInfo.push_back( std::move( unit ) );
+     }
+ 
++    if( footprint.has_component_classes() )
++    {
++        std::unordered_set<wxString> classNames;
++
++        for( const std::string& name : footprint.component_classes().names() )
++            classNames.insert( wxString::FromUTF8( name ) );
++
++        // (without a board they are resolved when the footprint is added to one)
++        if( BOARD* board = GetBoard() )
++        {
++            ResolveComponentClassNames( board, classNames );
++            InvalidateComponentClassCache();
++        }
++        else
++        {
++            SetTransientComponentClassNames( classNames );
++        }
++    }
++
+     return true;
+ }
+ 

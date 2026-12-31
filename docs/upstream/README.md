@@ -102,6 +102,15 @@ Bugs a desktop user can hit, fixable on their own with no web code.
 - **0210** IPC API: reading and writing back a footprint at an angle that isn't a multiple of 90° makes polygons of its
   rectangles, and moves its shapes by up to a nanometer: they are sent in board coordinates, which are rounded. The patch
   adds a proto field with the footprint's own geometry. (The rest of what 0105 does for quarter turns.)
+- **0212** IPC API: the same for the footprint's pads and texts, which come back up to 2 nm from where they were.
+- **0213** IPC API: a footprint that is read and written back loses the component classes it has from its symbol, so
+  rules that ask for them don't match it any more.
+- **0214** A polygon whose file repeats its first point at the end loses that point over the API, and in a turned
+  footprint: the chain is closed after its points are in.
+- **0215** The text of a dimension in a footprint moves by the footprint's position each time the board is saved and
+  opened: the file has it in board coordinates, and the parser takes it as a position in the footprint. (Seen in the
+  RoyalBlue54L-NFC-Antenna demo.)
+- **0216** Spread Tracks: finishing where a track finds no way deletes that track. The patch leaves everything as it was.
 - **0192** `VisibilityLayerFromRenderLayer()`, `VisibilityLayerToString()` and `RenderLayerFromVisbilityString()`, the names
   of a layer preset's objects, aren't exported from kicommon, so only code inside it can call them.
 - **0193** How near an item has to be to a click, 5 pixels, is a constant in four places, and counts the screen's own

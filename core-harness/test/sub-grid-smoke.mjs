@@ -44,8 +44,26 @@ const sha = (h) => createHash("sha256").update(core.collabSave(h)).digest("hex")
 
 const pro = boardPath.replace(/\.kicad_pcb$/, ".kicad_pro");
 const project = existsSync(pro) ? readFileSync(pro) : new Uint8Array();
-const load = () => core.loadBoard(readFileSync(boardPath), project);
-const [A, B] = [load(), load()];
+// The board, with a dimension and a component class in one of its footprints
+const bytes = new TextEncoder();
+const file = (() => {
+  const raw = core.loadBoard(readFileSync(boardPath), project);
+  const lines = text(raw).split("\n");
+  core.freeBoard(raw);
+  const path = lines.findIndex((l) => l.startsWith('\t\t(path "'));
+  if (path < 0) return lines.join("\n");
+  const end = lines.findIndex((l, i) => i > path && l === "\t)");
+  const [x, y] = lines.slice(0, path).findLast((l) => l.startsWith("\t\t\t(translate ")).match(/-?[\d.]+/g).map(Number);
+  const pt = (dx, dy) => `${(x + dx).toFixed(3)} ${(y + dy).toFixed(3)}`;
+  lines.splice(end, 0, `\t\t(dimension (type leader) (layer "Cmts.User") (uuid "0a5b1f3e-6f0e-4a57-9d6e-3b1f5d0c7a11") (pts (xy ${pt(1, 1)}) (xy ${pt(3, 3)}))
+(format (prefix "") (suffix "") (units 0) (units_format 0) (precision 4) (override_value "Note")) (style (thickness 0.1) (arrow_length 1.27) (text_position_mode 0) (text_frame 0) (extension_offset 0.5))
+(gr_text "Note" (at ${pt(5, 3)} 0) (layer "Cmts.User") (uuid "0a5b1f3e-6f0e-4a57-9d6e-3b1f5d0c7a11") (effects (font (size 1 1) (thickness 0.15)))))`);
+  if (!lines.slice(0, path).some((l) => l === "\t\t(component_classes")) lines.splice(path, 0, '\t\t(component_classes (class "Test class"))');
+  return lines.join("\n");
+})();
+const A = core.loadBoard(bytes.encode(file), project);
+// (a file whose items have no IDs gives each load its own, so the copy is of what A holds)
+const B = core.loadBoard(core.collabSave(A), project);
 const W = 900, H = 600;
 const V = core.viewerCreate(A, W, H);
 core.viewerZoomFit(V);
@@ -56,6 +74,8 @@ core.viewerSetViewport(V, O[0] - 30 * MM, O[1] - 20 * MM, (60 * MM) / W);
 core.viewerSetGrid(V, MM, MM, 0, 0, true, false);
 core.viewerConfigure(V, JSON.stringify({ lineAngles: "off" }));
 const start = sha(A);
+check("load: the copy made from the saved file is the same", sha(B) === start);
+check("load: the footprint's dimension and component class are there", !file.includes("Test class") || (text(A).includes('(class "Test class")') && text(A).includes('(gr_text "Note"')));
 const undoOf = (ops) => ops.toReversed().map((o) => ({ kind: { add: "remove", remove: "add" }[o.kind] ?? "modify", kiid: o.kiid, state: o.before }));
 const share = (ops) => J(core.collabApply(B, JSON.stringify(ops.map((o) => ({ kind: o.kind, kiid: o.kiid, state: o.after })))));
 const undo = (ops) => {
@@ -171,7 +191,7 @@ if (/^\t\(footprint /m.test(text(A))) {
     return { x, y, a };
   };
   const turned = (from, to, by) => Math.abs((((to - from - by) % 90) + 135) % 90 - 45) < 0.01;
-  const parts = [...text(A).matchAll(/^\t\(footprint [\s\S]*?\n\t\t\(uuid "([^"]+)"\)/gm)].map((m) => m[1]).slice(0, 2);
+  const parts = text(A).split(/^\t(?=\(footprint )/m).slice(1).filter((f) => !/^\t\t\(locked yes\)/m.test(f)).map((f) => /\n\t\t\(uuid "([^"]+)"\)/.exec(f)[1]).slice(0, 2);
   const before = parts.map(placeOf);
   const from = { x: before[0].x * MM, y: before[0].y * MM };
   const to = { x: O[0] + 0.3 * MM, y: O[1] + 0.2 * MM };
@@ -206,7 +226,7 @@ if (/^\t\(footprint /m.test(text(A))) {
   check("turn: a new footprint goes on its points, turned the same", off.turn === 0 && off.subGrids && turned(0, over.turn, angle) && over.x === O[0] && over.y === O[1], { off, over });
   check("turn: once, and with Ctrl off the points", point(to, over.angle).turn === 0 && point(to, 0, 2).x === to.x, point(to, 0, 2));
   // Every footprint of the board at an odd angle: its shapes are the footprint's own in the other copy too, not rounded
-  // on the board, nor a polygon for a rectangle (KiCad patch 0210)
+  // on the board, nor a polygon for a rectangle, and it keeps its component classes (KiCad patches 0210, 0212 to 0215)
   const every = [...text(A).matchAll(/^\t\(footprint [\s\S]*?\n\t\t\(uuid "([^"]+)"\)/gm)].map((m) => m[1]);
   ops = J(core.editMoveExact(A, JSON.stringify(every), JSON.stringify({ dx: 0, dy: 0, rotation: 33.3, anchor: "item" }))).ops;
   s = share(ops);

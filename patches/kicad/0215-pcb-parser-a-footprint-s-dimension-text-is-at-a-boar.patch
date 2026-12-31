@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Wed, 30 Dec 2026 23:46:30 -0800
+Subject: [PATCH] pcb parser: a footprint's dimension text is at a board
+ position
+
+The file has it in board coordinates, like the dimension's points, but since footprints have a transform it was read as a
+position in the footprint: each time a board was saved and opened, the text moved by the footprint's position.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ pcbnew/pcb_io/kicad_sexpr/pcb_io_kicad_sexpr_parser.cpp | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/pcbnew/pcb_io/kicad_sexpr/pcb_io_kicad_sexpr_parser.cpp b/pcbnew/pcb_io/kicad_sexpr/pcb_io_kicad_sexpr_parser.cpp
+index e620205f34ac27bf187d167a927b54bceb8591ab..f3f18bbfef864b3537ca2588788f0d7faa19c10a 100644
+--- a/pcbnew/pcb_io/kicad_sexpr/pcb_io_kicad_sexpr_parser.cpp
++++ b/pcbnew/pcb_io/kicad_sexpr/pcb_io_kicad_sexpr_parser.cpp
+@@ -4682,10 +4682,17 @@ bool PCB_IO_KICAD_SEXPR_PARSER::parsePCB_TEXT_effects( PCB_TEXT* aText, PCB_TEXT
+             pt.x = parseBoardUnits( "X coordinate" );
+             pt.y = parseBoardUnits( "Y coordinate" );
+ 
+-            if( parentFP && m_requiredVersion >= FIRST_FP_AFFINE_TRANSFORM )
++            // (a dimension's text is written in board coordinates, like its points)
++            if( parentFP && !dynamic_cast<PCB_DIMENSION_BASE*>( aBaseText )
++                && m_requiredVersion >= FIRST_FP_AFFINE_TRANSFORM )
++            {
+                 aText->SetLibTextPos( pt );
++            }
+             else
++            {
+                 aText->SetTextPos( pt );
++            }
++
+             token = NextTok();
+ 
+             if( CurTok() == T_NUMBER )

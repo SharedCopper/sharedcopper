@@ -1,0 +1,55 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Wed, 30 Dec 2026 23:46:30 -0800
+Subject: [PATCH] router: spreading tracks with no room for them changes
+ nothing
+
+Tracks that found no way were left out of the result, so finishing there deleted them.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ pcbnew/router/pns_tracks_spreader.cpp | 17 ++++++++++++++---
+ 1 file changed, 14 insertions(+), 3 deletions(-)
+
+diff --git a/pcbnew/router/pns_tracks_spreader.cpp b/pcbnew/router/pns_tracks_spreader.cpp
+index 01ca8d4b835d1074654383d029e7296da575d3a8..45bb06950b2a3cbb43722df43c1bbffee1c04915 100644
+--- a/pcbnew/router/pns_tracks_spreader.cpp
++++ b/pcbnew/router/pns_tracks_spreader.cpp
+@@ -130,7 +130,18 @@ bool TRACKS_SPREADER::Move( const VECTOR2I& aP, ITEM* aEndItem )
+     auto clippedHead = breakAndReassemble( spreadNode, &m_rootLine, m_startAnchor, rnearest );
+     m_spreadableItems.clear();
+ 
+-    if( clippedHead )
++    // Tracks that found no way are missing from the node: it must not become the board
++    auto fail =
++            [&]() -> bool
++            {
++                delete spreadNode;
++                m_currentNode = nullptr;
++                return false;
++            };
++
++    if( !clippedHead )
++        return fail();
++
+     {
+ #ifdef SPREAD_TRACKS_EXTRA_VERBOSE
+         PNS_DBG( Dbg(), AddItem, &( *clippedHead ), GREEN, 10000,
+@@ -268,7 +279,7 @@ bool TRACKS_SPREADER::Move( const VECTOR2I& aP, ITEM* aEndItem )
+         if( !success )
+         {
+             PNS_DBG( Dbg(), AddItem, &entry.originLine, WHITE, 100000, wxString::Format( "failing-line" ) );
+-            break;
++            return fail();
+         }
+     }
+ 
+@@ -320,7 +331,7 @@ bool TRACKS_SPREADER::Move( const VECTOR2I& aP, ITEM* aEndItem )
+         if( !success )
+         {
+             PNS_DBG( Dbg(), AddItem, &entry.originLine, WHITE, 100000, wxString::Format( "failing-line-back" ) );
+-            break;
++            return fail();
+         }
+     }
+ 

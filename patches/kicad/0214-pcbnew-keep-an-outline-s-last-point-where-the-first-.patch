@@ -1,0 +1,59 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Wed, 30 Dec 2026 23:46:29 -0800
+Subject: [PATCH] pcbnew: keep an outline's last point where the first is
+
+A polygon from a file keeps a repeated first point at its end. Over the API, and when a turned footprint's shape is mapped
+to the board, the chain was closed after its points were in, which drops it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ common/api/api_utils.cpp | 5 +++--
+ pcbnew/pcb_shape.cpp     | 3 ++-
+ 2 files changed, 5 insertions(+), 3 deletions(-)
+
+diff --git a/common/api/api_utils.cpp b/common/api/api_utils.cpp
+index b5542ddf334cc4135a5a76a5f1d73e0ff77681e9..4a44bf179b41adf0923977447b72e47c39e79a35 100644
+--- a/common/api/api_utils.cpp
++++ b/common/api/api_utils.cpp
+@@ -241,6 +241,9 @@ KICOMMON_API SHAPE_LINE_CHAIN UnpackPolyLine( const types::PolyLine& aInput, con
+ {
+     SHAPE_LINE_CHAIN slc;
+ 
++    // (first, as the file parsers do: closing a chain that has its points drops a last one that is where the first is)
++    slc.SetClosed( aInput.closed() );
++
+     for( const types::PolyLineNode& node : aInput.nodes() )
+     {
+         if( node.has_point() )
+@@ -256,8 +259,6 @@ KICOMMON_API SHAPE_LINE_CHAIN UnpackPolyLine( const types::PolyLine& aInput, con
+         }
+     }
+ 
+-    slc.SetClosed( aInput.closed() );
+-
+     return slc;
+ }
+ 
+diff --git a/pcbnew/pcb_shape.cpp b/pcbnew/pcb_shape.cpp
+index 0ce134d296f0ab29ce1243ccb4bb60b68fbbc782..3b4692d784e9568d0dcace3aa3f73b19cbb9619b 100644
+--- a/pcbnew/pcb_shape.cpp
++++ b/pcbnew/pcb_shape.cpp
+@@ -74,7 +74,9 @@ static void transformPolyVertices( SHAPE_POLY_SET& aPoly, const TRANSFORM_TRS& a
+ 
+     auto transformChain = [&]( SHAPE_LINE_CHAIN& aChain )
+     {
++        // (closed first: closing it at the end would drop a last point that is where the first is)
+         SHAPE_LINE_CHAIN mapped;
++        mapped.SetClosed( aChain.IsClosed() );
+ 
+         for( int i = 0; i < aChain.PointCount(); i++ )
+         {
+@@ -99,7 +101,6 @@ static void transformPolyVertices( SHAPE_POLY_SET& aPoly, const TRANSFORM_TRS& a
+                 i++;
+         }
+ 
+-        mapped.SetClosed( aChain.IsClosed() );
+         aChain = mapped;
+     };
+ 

@@ -2037,6 +2037,17 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture,
             // As the API: a footprint is replaced, the commit and view can't follow new children
             // (and so is an item whose type changes)
             EDA_GROUP* parentGroup = p.target->GetParentGroup();
+
+            // (a state from before they were part of it doesn't change the component classes)
+            if( p.target->Type() == PCB_FOOTPRINT_T && p.item->Type() == PCB_FOOTPRINT_T )
+            {
+                const FOOTPRINT* was = static_cast<const FOOTPRINT*>( p.target );
+                FOOTPRINT*       now = static_cast<FOOTPRINT*>( p.item.get() );
+
+                if( !now->GetStaticComponentClass() )
+                    now->SetStaticComponentClass( was->GetStaticComponentClass() );
+            }
+
             commit.Remove( p.target );
             gone.insert( p.target );
             BOARD_ITEM* added = p.item.release();
