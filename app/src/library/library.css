@@ -284,6 +284,40 @@
   gap: 6px;
 }
 
+/* ---- Find Symbols (find-symbols.ts) */
+#find-symbols .dialog-head .fp-count {
+  margin: 0 auto 0 10px;
+}
+
+#find-symbols .dlg-note {
+  margin: 0;
+}
+
+#find-symbols .same-pins {
+  padding-left: 14px;
+  border-left: 1px solid var(--border);
+}
+
+#find-symbols .link-btn.done {
+  color: var(--muted);
+  text-decoration: none;
+}
+
+@media (max-width: 720px) {
+  #find-symbols .same-pins {
+    padding-left: 0;
+    border-left: 0;
+  }
+
+  /* (What there is to read is longer than the screen: the way out stays) */
+  :is(#find-symbols, #library-compare) .dlg-actions {
+    position: sticky;
+    bottom: 0;
+    padding: 10px 0;
+    background: var(--panel);
+  }
+}
+
 /* ---- Compare with File (compare-file.ts) */
 .place-dialog.lib-compare {
   width: min(1040px, 94vw);

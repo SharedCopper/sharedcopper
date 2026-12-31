@@ -111,6 +111,7 @@ export class LibraryCompareFile {
     this.shell.dialog.classList.add("lib-compare");
     // (One way out: nothing here is done or undone)
     this.shell.cancel.hidden = true;
+    this.shell.ok.classList.remove("primary-btn");
     this.view = new Segmented<View>("Show", [["both", "Side by side"], ["here", "This library"], ["file", "File"]], "both", () => this.show());
     this.view.el.classList.add("wrap");
     const hint = h("span", { className: "lib-compare-hint" }, "Press ", h("kbd", { text: "/" }), " to switch");

@@ -62,6 +62,10 @@ export class SymbolLibrary extends LibraryList<SymRow, SymIndex> {
     return this.match(query, limit, (r) => (!power || r[5]) && keep({ lib: r[0], name: r[1] })).map(({ row: [lib, name, descr, keywords, units, isPower], scope, pinned, score }) => ({ lib, name, descr, keywords, units, power: isPower, scope, pinned, score }));
   }
 
+  count(keep: (s: { lib: string; name: string }) => boolean) {
+    return this.total(([lib, name]) => keep({ lib, name }));
+  }
+
   async preview(lib: string, name: string, unit = 1, bodyStyle = 1): Promise<SymbolPreview> {
     await this.ensure(lib);
     return (await this.core.request("sharedcopper.symlib.v1.Preview", { lib, name, unit, bodyStyle })).preview;

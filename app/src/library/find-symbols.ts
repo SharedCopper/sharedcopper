@@ -9,7 +9,7 @@ import type { CoreClient } from "../client";
 import { Switch } from "../collab/controls";
 import { DialogShell } from "../collab/dialog-shell";
 import { FootprintLibrary } from "../collab/footprints";
-import { LISTED, PartList, partId } from "../collab/part-list";
+import { breakable, LISTED, PartList, partId } from "../collab/part-list";
 import { PageLibraries, type LibraryAt, type LibraryPages } from "../libraries";
 import { h } from "../pages/ui";
 import type { LibFootprintRow, SymbolPreview } from "../protocol";
@@ -85,6 +85,9 @@ export interface FindSymbolsDeps {
 
 const pinsText = (n: number) => `${n.toLocaleString("en-US")} pin${n === 1 ? "" : "s"}`;
 
+/** A picture of nothing: without one, browsers show a broken picture's icon. */
+const NOTHING = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E";
+
 export class FindSymbols {
   private readonly shell: DialogShell;
   private readonly symbols: SymbolLibrary;
@@ -113,32 +116,46 @@ export class FindSymbols {
     this.shell = new DialogShell("find-symbols", "Find Symbols", "Close", async () => true, "find-symbols");
     this.shell.dialog.classList.add("fp-chooser", "sym-chooser");
     this.shell.cancel.hidden = true;
+    this.shell.ok.classList.remove("primary-btn");
     this.parts = new PartList<SymbolHit>({
       searchId: "find-symbols-search",
       listId: "find-symbols-list",
       label: "Symbols",
       find: (query) => this.find(query),
-      total: () => this.uses.size,
+      total: () => this.symbols.count((s) => this.kept(s)),
       onPick: (s) => void this.show(s),
       onChoose: () => this.edit.hidden || this.edit.click(),
     });
-    this.parts.search.placeholder = "Search these symbols: name, description, or keywords";
+    this.parts.search.placeholder = "Search name, description, or keywords";
+    // (In a form Enter would press its button, Close)
+    this.parts.search.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter") return;
+      e.preventDefault();
+      this.parts.settle();
+    });
     this.parts.empty = () => [document.createTextNode(this.nothing())];
     const refill = () => this.parts.fill(true);
-    this.byFilter = new Switch("By footprint filter", true, refill);
-    this.byField = new Switch("By Footprint field", true, refill);
-    this.byMap = new Switch("By pin map", true, refill);
-    this.samePins = new Switch("Same number of pins", false, refill);
+    this.byFilter = new Switch("Footprint filter", true, refill);
+    this.byField = new Switch("Footprint field", true, refill);
+    this.byMap = new Switch("Pin map", true, refill);
+    this.samePins = new Switch("", false, refill);
+    this.samePins.el.classList.add("same-pins");
+    this.shell.form.querySelector("h3")!.after(this.parts.count);
     this.shell.body.append(
       this.note,
-      h("div", { className: "fp-head" }, this.parts.search, this.parts.count),
+      h("div", { className: "fp-head" }, this.parts.search),
       h("div", { className: "fp-filters" }, this.byFilter.el, this.byField.el, this.byMap.el, this.samePins.el),
       h("div", { className: "fp-body" }, this.parts.list, this.side),
     );
     this.copy.addEventListener("click", () => {
       const s = this.parts.picked;
-      if (s) void navigator.clipboard.writeText(partId(s)).then(() => (this.copy.textContent = "Copied"), (e) => (this.shell.error.textContent = `Couldn't copy: ${(e as Error).message}`));
+      if (s) void navigator.clipboard.writeText(partId(s)).then(() => this.copied(true), (e) => (this.shell.error.textContent = `Couldn't copy: ${(e as Error).message}`));
     });
+  }
+
+  private copied(yes: boolean) {
+    this.copy.textContent = yes ? "Copied" : "Copy Name";
+    this.copy.classList.toggle("done", yes);
   }
 
   private kept(s: { lib: string; name: string }) {
@@ -155,14 +172,14 @@ export class FindSymbols {
   }
 
   private why(u: FootprintUse) {
-    return [pinsText(u.pins), u.filter && `filter ${u.filter}`, u.field && "Footprint field", u.maps.length && `pin map ${u.maps.join(", ")}`].filter(Boolean).join(" · ");
+    return [pinsText(u.pins), u.filter && `filter: ${u.filter}`, u.field && "Footprint field", u.maps.length && `pin map: ${u.maps.join(", ")}`].filter(Boolean).join(" · ");
   }
 
   private nothing() {
-    if (this.busy) return "Looking through the symbol libraries…";
-    if (!this.uses.size) return "No symbol in your libraries or KiCad's can use this footprint.";
+    if (this.busy) return "Searching symbol libraries…";
+    if (!this.uses.size) return "No symbols in the enabled libraries can use this footprint.";
     const query = this.parts.search.value.trim();
-    return query ? `No symbol here matches “${query}”.` : "No symbol fits what is turned on above.";
+    return query ? `No symbol matches “${query}”.` : [this.byFilter, this.byField, this.byMap].some((s) => s.get() && !s.el.hidden) ? "No symbols match the selected filters." : "Turn on at least one kind of match above.";
   }
 
   async open(row: LibFootprintRow) {
@@ -171,8 +188,11 @@ export class FindSymbols {
     this.uses = new Map();
     this.pads = row.pads;
     this.parts.search.value = "";
+    for (const s of [this.byFilter, this.byField, this.byMap]) s.set(true);
     this.samePins.set(false);
-    this.note.textContent = `Symbols that can use ${row.name}, which has ${row.pads.toLocaleString("en-US")} numbered pad${row.pads === 1 ? "" : "s"}.`;
+    this.samePins.el.lastChild!.textContent = `${pinsText(row.pads)} only`;
+    this.samePins.el.hidden = !row.pads;
+    this.note.replaceChildren("Symbols for ", ...breakable(row.name), ` (${row.pads.toLocaleString("en-US")} numbered pad${row.pads === 1 ? "" : "s"})`);
     this.parts.fill();
     this.shell.open();
     this.parts.search.focus();
@@ -181,7 +201,7 @@ export class FindSymbols {
       if (n !== this.opened) return;
       this.uses = found;
     } catch (e) {
-      if (n === this.opened) this.shell.error.textContent = `Couldn't look through the symbol libraries: ${(e as Error).message}`;
+      if (n === this.opened) this.shell.error.textContent = `Couldn't search symbol libraries: ${(e as Error).message}`;
     } finally {
       if (n === this.opened) this.busy = false;
     }
@@ -224,11 +244,28 @@ export class FindSymbols {
 
   private async show(s: SymbolHit | null) {
     const n = ++this.asked;
-    this.copy.textContent = "Copy Name";
+    this.copied(false);
     this.side.style.visibility = s ? "" : "hidden";
     this.edit.hidden = true;
     if (!s) return;
     const use = this.uses.get(partId(s))!;
+    const say = (...first: (string | undefined)[]) =>
+      this.info.replaceChildren(
+        ...[
+          ...first,
+          `${pinsText(use.pins)}${use.pins === this.pads ? " (matches the pad count)" : ""}`,
+          use.filter && `Matches footprint filter: ${use.filter}`,
+          use.field && "Assigned in its Footprint field",
+          use.maps.length && `Pin map${use.maps.length === 1 ? "" : "s"}: ${use.maps.join(", ")}`,
+          use.derived && "Derived from another symbol",
+        ]
+          .filter(Boolean)
+          .map((text) => h("div", { text: String(text) })),
+      );
+    // (Its library may take a moment: not the drawing of the one before meanwhile)
+    this.image.src = NOTHING;
+    this.image.alt = "";
+    say();
     let p: SymbolPreview | null = null;
     let error = "";
     const [, page] = await Promise.all([
@@ -237,18 +274,9 @@ export class FindSymbols {
     ]);
     if (n !== this.asked) return;
     const shown = p as SymbolPreview | null;
-    this.image.src = shown?.ok && shown.svg ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(shown.svg)}` : "data:,";
+    if (shown?.ok && shown.svg) this.image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(shown.svg)}`;
     this.image.alt = partId(s);
-    const lines = [
-      error || shown?.error,
-      shown?.description,
-      `${pinsText(use.pins)}${use.pins === this.pads ? ", as many as the footprint has pads" : ""}`,
-      use.filter && `Its footprint filter ${use.filter} takes this footprint`,
-      use.field && "Its Footprint field is this footprint",
-      use.maps.length && `Pin map${use.maps.length === 1 ? "" : "s"} for this footprint: ${use.maps.join(", ")}`,
-      use.derived && "Derived from another symbol",
-    ];
-    this.info.replaceChildren(...lines.filter(Boolean).map((text) => h("div", { text: String(text) })));
+    say(error || shown?.error, shown?.description);
     if (page) {
       this.edit.href = page;
       this.edit.hidden = false;

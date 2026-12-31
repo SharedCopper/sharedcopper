@@ -45,7 +45,7 @@ const total = async (p) => Number((await count(p)).split(" of ")[1].replace(/,/g
 const flip = (p, name) => dialog(p).getByRole("switch", { name, exact: true }).click();
 const own = (list) => list.map(([id]) => id).filter((id) => id.startsWith("Parts:")).map((id) => id.slice(6)).sort().join();
 const info = (p) => dialog(p).locator(".fp-info > div").allTextContents();
-const busy = async (p) => /^Looking through/.test((await dialog(p).locator(".sym-none").textContent({ timeout: 200 }).catch(() => "")) ?? "");
+const busy = async (p) => /^Searching/.test((await dialog(p).locator(".sym-none").textContent({ timeout: 200 }).catch(() => "")) ?? "");
 async function find(p) {
   await p.page.locator("#part-info").getByRole("button", { name: "Find Symbols…" }).click();
   await dialog(p).waitFor();
@@ -84,48 +84,52 @@ try {
     await search(alice, "");
     await picture(alice, "u1");
     step("U1 the symbols of the project's library and KiCad's that can use the footprint, as many pins first", {
-      mine: own(mine) === "ByField,ByFilter,ByMap,Few", filter: by["Parts:ByFilter"] === "8 pins · filter soic-8*", map: by["Parts:ByMap"] === "8 pins · pin map Small",
-      field: Object.fromEntries(mine)["Parts:ByField"] === "3 pins · Footprint field", "KiCad's": lm358.some(([id, why]) => id === "Amplifier_Operational:LM358" && /^8 pins · filter SOIC\*3\.9x4\.9mm\*P1\.27mm\*$/.test(why)),
+      mine: own(mine) === "ByField,ByFilter,ByMap,Few", filter: by["Parts:ByFilter"] === "8 pins · filter: soic-8*", map: by["Parts:ByMap"] === "8 pins · pin map: Small",
+      field: Object.fromEntries(mine)["Parts:ByField"] === "3 pins · Footprint field", "KiCad's": lm358.some(([id, why]) => id === "Amplifier_Operational:LM358" && /^8 pins · filter: SOIC\*3\.9x4\.9mm\*P1\.27mm\*$/.test(why)),
       "as many pins first": mine.at(-1)[1].startsWith("3 pins") || mine.at(-1)[1].startsWith("5 pins"), many: all > 1000, first: own(list) !== "" && list.every(([, why]) => why.startsWith("8 pins")),
     }, { all, count: await count(alice), mine, lm358, first: list.slice(0, 5) });
   }
 
   if (runs("U2")) {
     const all = await total(alice);
-    await flip(alice, "By footprint filter");
+    await flip(alice, "Footprint filter");
     const some = own(await listed(alice));
     const n = (await listed(alice)).length;
-    await flip(alice, "By Footprint field");
+    const two = await total(alice);
+    await flip(alice, "Footprint field");
     const map = own(await listed(alice));
-    await flip(alice, "By pin map");
+    await flip(alice, "Pin map");
     const none = await dialog(alice).locator(".sym-none").textContent();
-    for (const s of ["By pin map", "By footprint filter", "By Footprint field"]) await flip(alice, s);
+    for (const s of ["Pin map", "Footprint filter", "Footprint field"]) await flip(alice, s);
     await search(alice, "Parts:");
-    await flip(alice, "Same number of pins");
+    await flip(alice, "8 pins only");
     const same = own(await listed(alice));
-    await flip(alice, "Same number of pins");
+    await flip(alice, "8 pins only");
     const back = own(await listed(alice));
     await search(alice, "");
-    step("U2 each way on its own, and only as many pins", { some: some === "ByField,ByMap" && n === 2, map: map === "ByMap", none: none === "No symbol fits what is turned on above.", same: same === "ByFilter,ByMap", back: back === "ByField,ByFilter,ByMap,Few", all: (await total(alice)) === all }, { some, n, map, none, same, back });
+    step("U2 each way on its own, and only as many pins", { some: some === "ByField,ByMap" && n === 2, map: map === "ByMap", counted: two === 2, none: none === "Turn on at least one kind of match above.", same: same === "ByFilter,ByMap", back: back === "ByField,ByFilter,ByMap,Few", all: (await total(alice)) === all }, { some, n, two, map, none, same, back });
   }
 
   if (runs("U3")) {
     await search(alice, "Parts:ByFilter");
     const drawn = await until(() => dialog(alice).locator("img.sym-preview").evaluate((i) => i.naturalWidth > 1), 20000);
-    const mine = await until(async () => (await info(alice)).join("|"), 5000);
+    const mine = (await info(alice)).join("|");
     const page = await dialog(alice).getByRole("link", { name: "Open in Symbol Editor" }).getAttribute("href");
     await dialog(alice).getByRole("button", { name: "Copy Name" }).click();
     const copied = await until(async () => (await dialog(alice).getByRole("button", { name: "Copied" }).count()) === 1, 5000);
-    const text = await clipboardText(alice);
     await picture(alice, "u3");
     await search(alice, "LM358");
     await dialog(alice).locator('[role=option][data-id="Amplifier_Operational:LM358"]').click();
     const kicad = await until(async () => (await info(alice)).includes("Derived from another symbol") && (await dialog(alice).getByRole("link", { name: "Open in Symbol Editor" }).getAttribute("href")), 30000);
     await search(alice, "no such thing");
+    await alice.page.keyboard.press("Enter");
     const none = await dialog(alice).locator(".sym-none").textContent();
+    // (Outside Chromium it's pasted into a box of the page's, which an open dialog keeps from the keyboard)
+    await close(alice);
+    const text = await clipboardText(alice);
     step("U3 one picked: its drawing, why, its page, its name", {
-      drawn: !!drawn, why: mine === "the ByFilter|8 pins, as many as the footprint has pads|Its footprint filter soic-8* takes this footprint", page: page === `${site.projectUrl}/-/symbols/${SYMBOLS}?symbol=ByFilter`, copied: !!copied && text === "Parts:ByFilter",
-      "KiCad's page": /\/-\/symbols\?kicad=Amplifier_Operational&symbol=LM358$/.test(kicad), none: none === "No symbol here matches “no such thing”.",
+      drawn: !!drawn, why: mine === "the ByFilter|8 pins (matches the pad count)|Matches footprint filter: soic-8*", page: page === `${site.projectUrl}/-/symbols/${SYMBOLS}?symbol=ByFilter`, copied: !!copied && text === "Parts:ByFilter",
+      "KiCad's page": /\/-\/symbols\?kicad=Amplifier_Operational&symbol=LM358$/.test(kicad), none: none === "No symbol matches “no such thing”.",
     }, { mine, page, text, kicad, none });
   }
   if (await dialog(alice).isVisible()) await close(alice);
@@ -137,13 +141,13 @@ try {
     const said = await dialog(alice).locator(".dlg-note").textContent();
     await alice.page.keyboard.press("Escape");
     await dialog(alice).waitFor({ state: "hidden" });
-    step("U4 no symbol for a footprint", { none: none === "No symbol in your libraries or KiCad's can use this footprint.", said: said === "Symbols that can use Odd_One, which has 2 numbered pads." }, { none, said });
+    step("U4 no symbol for a footprint", { none: none === "No symbols in the enabled libraries can use this footprint.", said: said === "Symbols for Odd_One (2 numbered pads)" }, { none, said });
   }
 
   if (runs("U5")) {
     const p = await openLibrary("Alice", { ctx: alice.page.context(), url: `${site.projectUrl}/-/footprints?library=Package_SO&footprint=${NAME}` });
     await find(p);
-    await flip(p, "By footprint filter");
+    await flip(p, "Footprint filter");
     const byField = await listed(p);
     await picture(p, "u5");
     step("U5 a footprint of KiCad's: the symbols whose Footprint field is it", { some: byField.length > 50, right: byField.every(([, why]) => / · Footprint field$/.test(why)), "not another library's": !byField.some(([id]) => id === "Parts:Elsewhere" || id === "Parts:ByField") }, { n: byField.length, first: byField.slice(0, 4) });
@@ -159,8 +163,9 @@ try {
     await phone.page.waitForTimeout(800);
     const box = await dialog(phone).boundingBox();
     const wide = await dialog(phone).evaluate((d) => d.scrollWidth - d.clientWidth);
+    const way = await dialog(phone).getByRole("button", { name: "Close", exact: true }).boundingBox();
     await picture(phone, "u6");
-    step("U6 on a phone the dialog fits", { fits: box.x >= 0 && box.x + box.width <= 390 && box.y >= 0 && box.y + box.height <= 844, "nothing beside it": wide <= 0, some: (await listed(phone)).length > 0 }, { box, wide });
+    step("U6 on a phone the dialog fits", { fits: box.x >= 0 && box.x + box.width <= 390 && box.y >= 0 && box.y + box.height <= 844, "nothing beside it": wide <= 0, "Close is there": way.y + way.height <= box.y + box.height, some: (await listed(phone)).length > 0 }, { box, wide, way });
     await phone.page.context().close();
   }
   step("no page errors", { none: !pageErrors.length }, { pageErrors });
