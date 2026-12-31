@@ -26,7 +26,7 @@ export class Kept {
       const id: KeptRow["id"] = [this.user, this.plugin, key];
       if (text === null) return void store.delete(id);
       const others = (await done<KeptRow[]>(store.getAll(within(this.user, this.plugin)))).filter((r) => r.id[2] !== key);
-      if (others.reduce((n, r) => n + size(r.id[2], r.text), size(key, text)) > LIMITS.keptBytes) throw new Error(`A plugin can keep ${LIMITS.keptBytes / 1024 / 1024} MB at most`);
+      if (others.reduce((n, r) => n + size(r.id[2], r.text), size(key, text)) > LIMITS.keptBytes) throw new Error(`A plugin can store up to ${LIMITS.keptBytes / 1024 / 1024} MB.`);
       store.put({ id, text } satisfies KeptRow);
     });
   }
