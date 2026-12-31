@@ -232,6 +232,16 @@ In increments, each its own commit. What is in them comes from reading the code 
 - **9d3, libraries:** bulk edit symbol library links, compare a placed symbol or footprint with its library, and pinned libraries.
 - **9d4, small ones:** the ratsnest of the selected parts, Duplicate and Increment on boards, crosshair styles, keys for the side bars' controls (`plans/keyboard-shortcuts.md`; it replaces the "customizable shortcuts" that were here), bus syntax help, and a symbol per variant.
 
+- **9d4, state (2026-12-30):** built: the ratsnest of the selection (a third choice of **Ratsnest** in the Display panel), the crosshair (full-window or 45°, beside Tool pointers), the side bars' keys, help on bus names and markup, and a symbol per variant. Duplicate and Increment needs nothing: on a board KiCad's action only numbers pads, which the footprint editor has.
+- **9e, KiCad actions that are still missing** (found by comparing KiCad's action list with the guide and the app, `pcb_actions.cpp` and `sch_actions.cpp`):
+  - e1, board: Remove Unused Pads, Swap Layers, Global Deletions, Collect and Embed 3D Models
+  - e2, board: microvia stacks (Place Microvia Stack, Create Stack from Selection), the Interactive Offset Tool
+  - e3, board: microwave shapes (gap, stub, arc stub, polygon, inductor line)
+  - e4, schematic: Autoplace All Sheet Pins, Cleanup Sheet Pins, Increment Annotations From, Save Current Sheet Copy As, Next and Previous Net Item
+  - e5, schematic: what is shown (hidden pins and fields, directive labels, ERC markers by severity, pin alternate icons), and the drawing as an image on the clipboard
+  - e6, schematic: Rescue Symbols and Remap Legacy Library Symbols
+  - Spread Tracks, Optimize Selected Tracks, and the interactive router's settings: after a look at what the router's thread plans
+
 Pin and gate swaps belong to the router's thread. Not started without a yes, because they are larger or new surfaces: translations, customizable toolbars, example projects, and a graphical rule editor.
 
 ### Decisions in 9a
