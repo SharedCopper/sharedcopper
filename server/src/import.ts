@@ -168,9 +168,10 @@ function opFor(kiid: string, now: State, then: State): ApplyOp | null {
 
 /**
  * Items only the document @a live has and items only @a target has, of a kind whose place says which item it is, at the
- * same place: the same item under a new id. The target takes the document's. Returns how many.
+ * same place: the same item under a new id. The target takes the document's, but for the items of @a target in @a keep.
+ * Returns how many.
  */
-export function matchByPlace(model: DocModel, live: number, target: number): number {
+export function matchByPlace(model: DocModel, live: number, target: number, keep = new Set<string>()): number {
   const liveRows = new Map(model.items(live).map((r) => [r.kiid, r]));
   let matched = 0;
   const targetRows = model.items(target);
@@ -181,7 +182,7 @@ export function matchByPlace(model: DocModel, live: number, target: number): num
     if (PLACED.has(r.class) && !targetIds.has(r.kiid)) liveOnly.set(key(r), [...(liveOnly.get(key(r)) ?? []), r]);
   const renames: ApplyOp[][] = [];
   for (const r of targetRows) {
-    if (!PLACED.has(r.class) || liveRows.has(r.kiid)) continue;
+    if (!PLACED.has(r.class) || liveRows.has(r.kiid) || keep.has(r.kiid)) continue;
     const l = liveOnly.get(key(r))?.shift();
     const st = l && model.stateOf(live, l.kiid);
     if (!l || !st) continue;

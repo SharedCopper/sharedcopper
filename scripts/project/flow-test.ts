@@ -120,7 +120,9 @@ try {
   writeFileSync(join(out, "import.json"), JSON.stringify(done, null, 1));
   check("HTTP import: 200, one version of each document", res.ok && done.versions.schematic === 1 && done.versions.board === 1 && done.import === 1, done.versions);
   const again = await fetch(`${base}/api/projects/${id}/files`, { method: "POST", body: form(false) });
-  check("HTTP import again on the old base: 409", again.status === 409, (await again.json() as { error: string }).error);
+  const twice = (await again.json()) as { versions?: Record<string, number>; error?: string };
+  writeFileSync(join(out, "again.json"), JSON.stringify(twice, null, 1));
+  check("HTTP import again on the old base: merged, with nothing left to change", again.ok && !Object.keys(twice.versions ?? { none: 0 }).length, twice.versions ?? twice.error);
 
   // ---- 3. Update PCB from Schematic, Update Footprints, DRC: the CLI, as a collaborator
   // (Asynchronously: the server's output must keep draining meanwhile)
@@ -182,7 +184,10 @@ try {
     return m;
   };
   const placeOf = (b: string) => {
-    const at = /\n\t\t\(at ([^)]+)\)/.exec(b)?.[1];
+    // (older files have one (at x y angle), newer ones (translate x y) and (rotate angle))
+    const turn = /\n\t\t\t\(rotate ([^)]+)\)/.exec(b)?.[1];
+    const to = /\n\t\t\t\(translate ([^)]+)\)/.exec(b)?.[1];
+    const at = /\n\t\t\(at ([^)]+)\)/.exec(b)?.[1] ?? (to && (turn && turn !== "0" ? `${to} ${turn}` : to));
     const layer = /\n\t\t\(layer "([^"]+)"\)/.exec(b)?.[1];
     const ref = /\(property "Reference" "([^"]+)"/.exec(b)?.[1];
     return { at, layer, ref };

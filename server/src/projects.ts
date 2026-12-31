@@ -53,6 +53,7 @@ import {
   describePlan,
   diffDocument,
   ImportError,
+  matchByPlace,
   type DocPlan,
   type FileChange,
   type FileConflict,
@@ -1033,8 +1034,22 @@ export class ProjectStore {
       const target = sch.model.load(first, `${meta.name}-import`);
       const copy = (name: string) => (schAt === sch.seq ? sch.copyNow(name) : sch.model.load(was, name));
       const liveCopy = copy(`${meta.name}-live`);
+      let matched = 0;
       try {
+        if (schAt !== sch.seq) {
+          // An item drawn since that version that the files have too, under another id (KiCad gives new ones to those a
+          // file has none for): the same item, not one more
+          matched = matchByPlace(sch.model, liveCopy, target);
+          const before = new Set(sch.model.items(liveCopy).map((r) => r.kiid));
+          const now = sch.copyNow(`${meta.name}-now`);
+          try {
+            matched += matchByPlace(sch.model, now, target, before);
+          } finally {
+            sch.model.free(now);
+          }
+        }
         plans.schematic = diffDocument(sch.model, liveCopy, target, () => copy(`${meta.name}-check`));
+        plans.schematic.matched += matched;
         if (schAt !== sch.seq) merged("schematic", sch, schAt, { data: was, pro: null }, { data: sch.model.save(target), pro: null });
       } finally {
         sch.model.free(target);
