@@ -239,7 +239,13 @@ In increments, each its own commit. What is in them comes from reading the code 
   - [x] e3, board: microwave shapes (gap, stub, arc stub, polygon, inductor; 2026-12-30). KiCad patches 0206 (the shapes without the frame) and 0207 (the polygon was empty once placed, its Size fields did nothing, an arc stub stopped short of its angle, net ties). Found on the way: in Split, a board tool chosen in the toolbar left the keys with the schematic, so `R` didn't turn a part being placed (`views.ts`). Not run: Firefox, WebKit, WebGPU, native build, KiCad's own tests.
   - [x] e4 (2026-12-30): **Increment References** in the Annotate Schematic panel (`SchIncrementAnnotations()`; it says first what changes and which new references are taken), **Download This Sheet** in the empty sheet's menu, and `Tab` / `Shift+Tab` through the highlighted net's items (also **Next Item** and **Previous Item** in the item card). Going to an item no longer zooms in until a pin fills the screen. Was: (Autoplace All Sheet Pins and Cleanup Sheet Pins are there already): Increment Annotations From, Save Current Sheet Copy As, Next and Previous Net Item
   - [x] e5, schematic: what is shown (directive labels, alternate pin icons, simulation marks, ERC errors, warnings, and exclusions beside the hidden pins and fields), and Copy as Image (KiCad's PNG plot of the sheet on the clipboard). `sheet-drawing` D22 and D23, `sch-exports` 8/8 on Chromium; not yet: Firefox, WebKit, WebGPU. ERC exclusions are now hidden at first, as in KiCad
-  - e6, schematic: Rescue Symbols and Remap Legacy Library Symbols
+  - [x] e6, Rescue Symbols and Remap Legacy Library Symbols: nothing to build. They are for schematics from KiCad 5 and earlier; the import already takes the cache's symbols and gives those without a library one of the project's own
+  - Second look at KiCad's action list (2026-12-30), checked against the guide and the app. Still missing, in this order:
+    - e7: a design's parts as a library (Export Symbols, Export Footprints)
+    - e8: net chains in the schematic (highlight, create between two pins, take a net out, terminal pins and pads); today they can only be renamed and deleted
+    - e9: design blocks: update one from the sheet, board, or selection, and linked blocks
+    - e10, small: next and previous violation, reset the grid and drill origins, the ratsnest of one part, highlight the last net again, a symbol or footprint as SVG, Migrate 3D Models
+    - e11: sub-grids, and rebuilding generators (tuning patterns)
   - Found on the way: an ERC run and then a deleted sheet (by anyone) broke the engine in every page that had the markers ("null function", "memory access out of bounds"): the markers pointed at the freed sheet. Fixed in `sch_erc.cpp` `SchErcForgetSheets()`; `sch-commands-smoke` checks it
   - Spread Tracks, Optimize Selected Tracks, and the interactive router's settings: after a look at what the router's thread plans
 
