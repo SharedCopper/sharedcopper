@@ -450,7 +450,7 @@ try {
       name: "T11 plots in KiCad's themes, SharedCopper's, and one's own; a jobset takes KiCad's only",
       ok: names.join() === "KiCad Default,KiCad Classic,SharedCopper Light,Dusk" && schNames.join() === "KiCad Default,KiCad Classic,SharedCopper Dark,Dusk,Paper" &&
         names.every((n) => colors[n] === copper[n]) && Object.values(has).every(Boolean) &&
-        /only KiCad's color themes/.test(jobset) && whenBlack === 0 && gone.status === 404 && /isn't in your account/.test(gone.error) && !errors.length,
+        /can only use the KiCad Default or KiCad Classic color theme/.test(jobset) && whenBlack === 0 && gone.status === 404 && /isn't in your account/.test(gone.error) && !errors.length,
       names, schNames, colors, has, jobset, whenBlack, gone, errors,
     });
   }
