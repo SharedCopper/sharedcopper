@@ -36,6 +36,7 @@
 #include <router/pns_kicad_iface.h>
 #include <router/pns_line.h>
 #include <router/pns_node.h>
+#include <router/pns_optimizer.h>
 #include <router/pns_placement_algo.h>
 #include <router/pns_router.h>
 #include <router/pns_routing_settings.h>
@@ -144,6 +145,32 @@ int kicadMods( int aMods )
 }
 
 
+/// The switches of pcbnew's Interactive Router Settings, as the page names them.
+struct ROUTER_SWITCH
+{
+    const char* name;
+    bool ( PNS::ROUTING_SETTINGS::*get )() const;
+    void ( PNS::ROUTING_SETTINGS::*set )( bool );
+};
+
+using RS = PNS::ROUTING_SETTINGS;
+
+const ROUTER_SWITCH ROUTER_SWITCHES[] = {
+    { "freeAngle", &RS::GetFreeAngleMode, &RS::SetFreeAngleMode },
+    { "allowViolations", &RS::GetAllowDRCViolationsSetting, &RS::SetAllowDRCViolations },
+    { "shoveVias", &RS::ShoveVias, &RS::SetShoveVias },
+    { "jumpOverObstacles", &RS::JumpOverObstacles, &RS::SetJumpOverObstacles },
+    { "removeLoops", &RS::RemoveLoops, &RS::SetRemoveLoops },
+    { "smartPads", &RS::SmartPads, &RS::SetSmartPads },
+    { "autoPosture", &RS::GetAutoPosture, &RS::SetAutoPosture },
+    { "fixAllSegments", &RS::GetFixAllSegments, &RS::SetFixAllSegments },
+    { "smoothDragged", &RS::SmoothDraggedSegments, &RS::SetSmoothDraggedSegments },
+    { "optimizeDragged", &RS::GetOptimizeEntireDraggedTrack, &RS::SetOptimizeEntireDraggedTrack },
+    { "restrictAngles", &RS::GetRestrictAngles, &RS::SetRestrictAngles },
+    { "keepPairs", &RS::GetKeepDPCouplingWhenDragging, &RS::SetKeepDPCouplingWhenDragging },
+};
+
+
 class WEB_ROUTER_TOOL : public PNS::TOOL_BASE
 {
 public:
@@ -164,6 +191,7 @@ public:
     void Reset( RESET_REASON aReason ) override
     {
         m_routeSelected.reset();
+        m_spread.reset();
 
         if( m_router && m_router->RoutingInProgress() )
             m_router->StopRouting();
@@ -238,6 +266,10 @@ public:
         m_router->ClearViewDecorations();
 
         TOOL_EVENT evt = Motion( aX, aY, aMods );
+
+        if( m_spread )
+            return beginSpread( evt );
+
         updateStartItem( evt );
         return beginRoute( VECTOR2D( aX, aY ) );
     }
@@ -293,7 +325,12 @@ public:
     {
         TOOL_EVENT evt = Motion( aX, aY, aMods );
 
-        if( m_router->RoutingInProgress() )
+        if( m_spread )
+        {
+            if( m_router->RoutingInProgress() )
+                spreadTo( VECTOR2I( evt.Position() ) );
+        }
+        else if( m_router->RoutingInProgress() )
         {
             updateEndItem( evt );
             m_router->Move( m_endSnapPoint, m_endItem );
@@ -312,6 +349,18 @@ public:
             return error( "not routing" );
 
         TOOL_EVENT evt = Motion( aX, aY, aMods );
+
+        if( m_spread )
+        {
+            spreadTo( VECTOR2I( evt.Position() ) );
+
+            // (a second click where the first was, or where there is no room, isn't the end yet)
+            if( m_spreadBlocked || m_spreadRoot.NearestPoint( m_endSnapPoint ) == m_startSnapPoint )
+                return result();
+
+            return finishSpread( true );
+        }
+
         updateEndItem( evt );
         bool needLayerSwitch = m_router->IsPlacingVia();
         recordStackVia();
@@ -339,6 +388,9 @@ public:
         if( !m_router->RoutingInProgress() )
             return error( "not routing" );
 
+        if( m_spread )
+            return finishSpread( true );
+
         m_router->FixRoute( m_endSnapPoint, m_endItem, true, false );
         return finishRoute( true );
     }
@@ -346,6 +398,9 @@ public:
     json Cancel()
     {
         m_routeSelected.reset();
+
+        if( m_spread )
+            return finishSpread( false );
 
         if( m_router->RoutingInProgress() )
         {
@@ -556,6 +611,100 @@ public:
         return finishRoute( true );
     }
 
+    // -----------------------------------------------------------------------------------------
+    // The selected tracks, changed by the router
+
+    /// Optimize Selected Track(s) (ROUTER_TOOL::OptimizeSelected): each track's whole line is made simpler, where that
+    /// breaks no rule. One change. The answer has how many lines changed, and how many tracks were left out and why.
+    json OptimizeSelected( const json& aKiids )
+    {
+        if( m_router->RoutingInProgress() )
+            return error( "already routing" );
+
+        m_router->SyncWorld();
+
+        int lines = 0, pairs = 0, arcs = 0, locked = 0;
+
+        for( const KIID& id : tracksOf( aKiids, locked ) )
+        {
+            // (a segment of a line that was simplified already may be gone)
+            auto*                track = dynamic_cast<BOARD_CONNECTED_ITEM*>( board()->ResolveItem( id, true ) );
+            PNS::NODE*           world = m_router->GetWorld();
+            PNS::RULE_RESOLVER*  rules = world->GetRuleResolver();
+            PNS::ITEM*           item = track ? world->FindItemByParent( track ) : nullptr;
+
+            if( !item || !item->OfKind( PNS::ITEM::SEGMENT_T | PNS::ITEM::ARC_T ) )
+                continue;
+
+            // (as pcbnew: one line of a pair can't be simplified without the other)
+            if( rules && rules->DpCoupledNet( track->GetNet() ) )
+            {
+                pairs++;
+                continue;
+            }
+
+            PNS::LINE original = world->AssembleLine( static_cast<PNS::LINKED_ITEM*>( item ) );
+
+            if( original.ArcCount() > 0 )
+            {
+                arcs++;
+                continue;
+            }
+
+            if( lineLocked( original ) )
+            {
+                locked++;
+                continue;
+            }
+
+            PNS::NODE* branch = world->Branch();
+            branch->Remove( original );
+
+            PNS::LINE optimized( original );
+            optimized.ClearLinks();
+
+            int effort = PNS::OPTIMIZER::MERGE_SEGMENTS | PNS::OPTIMIZER::MERGE_OBTUSE | PNS::OPTIMIZER::MERGE_COLINEAR
+                         | PNS::OPTIMIZER::SMART_PADS | PNS::OPTIMIZER::FANOUT_CLEANUP;
+
+            if( m_router->Settings().GetRestrictAngles() )
+                effort |= PNS::OPTIMIZER::REQUIRE_OBTUSE_ANGLES;
+
+            if( !PNS::OPTIMIZER::Optimize( &optimized, effort, branch ) || optimized.CompareGeometry( original )
+                || branch->CheckColliding( &optimized ) )
+            {
+                delete branch;
+                continue;
+            }
+
+            branch->Add( optimized );
+            m_router->CommitRouting( branch );
+            lines++;
+        }
+
+        m_iface->SetCommitFlags( 0 );
+
+        json r = endInteraction();
+        r["optimized"] = { { "lines", lines }, { "pairs", pairs }, { "arcs", arcs }, { "locked", locked } };
+        return r;
+    }
+
+    /// Spread Tracks (ROUTER_TOOL::SpreadTracks): the next Start() is on the track the given ones are pushed away from,
+    /// Move() goes along it, and Click() ends it.
+    json SpreadTracks( const json& aKiids )
+    {
+        if( m_router->RoutingInProgress() )
+            return error( "already routing" );
+
+        int               locked = 0;
+        std::vector<KIID> tracks = tracksOf( aKiids, locked );
+
+        if( tracks.empty() )
+            return error( locked ? "These tracks are locked." : "Select the tracks to spread." );
+
+        m_spread = std::move( tracks );
+        return result();
+    }
+
     json FlipPosture()
     {
         if( m_router->RoutingInProgress() )
@@ -763,6 +912,27 @@ public:
 
         if( aCfg.contains( "freeAngle" ) && aCfg["freeAngle"].is_boolean() )
             rs.SetFreeAngleMode( aCfg["freeAngle"].get<bool>() );
+
+        // pcbnew's Interactive Router Settings (DIALOG_PNS_SETTINGS)
+        if( aCfg.contains( "settings" ) && aCfg["settings"].is_object() )
+        {
+            for( const ROUTER_SWITCH& s : ROUTER_SWITCHES )
+            {
+                const json on = aCfg["settings"].value( s.name, json() );
+
+                if( on.is_boolean() )
+                    ( rs.*s.set )( on.get<bool>() );
+            }
+        }
+
+        // Spread Tracks' distance; while spreading, the tracks follow
+        if( aCfg.contains( "spreadDistance" ) && aCfg["spreadDistance"].is_number() )
+        {
+            rs.SetSpreadTracksDistance( std::clamp( aCfg["spreadDistance"].get<int>(), 0, 10000000 ) );
+
+            if( m_spread && m_router->RoutingInProgress() )
+                spreadTo( m_endSnapPoint );
+        }
 
         // pcbnew's Route Single Track (X) / Route Differential Pair (6): what the next route is
         if( aCfg.contains( "routeType" ) && aCfg["routeType"].is_string() )
@@ -972,6 +1142,14 @@ public:
     {
         BOARD_DESIGN_SETTINGS& bds = board()->GetDesignSettings();
         json                   j = result();
+
+        json settings = json::object();
+
+        for( const ROUTER_SWITCH& s : ROUTER_SWITCHES )
+            settings[s.name] = ( m_router->Settings().*s.get )();
+
+        j["settings"] = settings;
+        j["spreadDistance"] = m_router->Settings().GetSpreadTracksDistance();
 
         json widths = json::array();
 
@@ -1759,6 +1937,125 @@ private:
         }
     }
 
+    /// The tracks and arcs of @a aKiids that aren't locked (@a aLocked: how many are).
+    std::vector<KIID> tracksOf( const json& aKiids, int& aLocked )
+    {
+        std::vector<KIID> tracks;
+
+        if( !aKiids.is_array() )
+            return tracks;
+
+        for( const json& k : aKiids )
+        {
+            BOARD_ITEM* item = k.is_string() ? board()->ResolveItem( KIID( k.get<std::string>() ), true ) : nullptr;
+
+            if( !item || ( item->Type() != PCB_TRACE_T && item->Type() != PCB_ARC_T ) )
+                continue;
+
+            if( item->IsLocked() )
+                aLocked++;
+            else
+                tracks.push_back( item->m_Uuid );
+        }
+
+        return tracks;
+    }
+
+    static bool lineLocked( const PNS::LINE& aLine )
+    {
+        for( const PNS::LINKED_ITEM* link : aLine.Links() )
+        {
+            if( link->Parent() && link->Parent()->IsLocked() )
+                return true;
+        }
+
+        return false;
+    }
+
+    json beginSpread( const TOOL_EVENT& aEvent )
+    {
+        m_router->SyncWorld();
+
+        PNS::NODE*     world = m_router->GetWorld();
+        PNS::ITEM_SET  spreadable;
+        const VECTOR2I at( aEvent.Position() );
+
+        for( const KIID& id : *m_spread )
+        {
+            BOARD_ITEM* item = board()->ResolveItem( id, true );
+            PNS::ITEM*  track = item ? world->FindItemByParent( item ) : nullptr;
+
+            if( !track || !track->OfKind( PNS::ITEM::SEGMENT_T | PNS::ITEM::ARC_T ) )
+                continue;
+
+            if( !lineLocked( world->AssembleLine( static_cast<PNS::LINKED_ITEM*>( track ) ) ) )
+                spreadable.Add( track );
+        }
+
+        if( spreadable.Empty() )
+        {
+            m_spread.reset();
+            return error( "These tracks can't be spread: they are locked, or not there any more." );
+        }
+
+        // The track under the pointer, on the layer the others are on
+        m_startItem = nullptr;
+        const PNS::ITEM_SET under = world->HitTest( at );
+
+        for( const PNS::ITEM* item : under.CItems() )
+        {
+            if( item->OfKind( PNS::ITEM::SEGMENT_T | PNS::ITEM::ARC_T ) && item->Layer() == spreadable[0]->Layer() )
+                m_startItem = const_cast<PNS::ITEM*>( item );
+        }
+
+        if( !m_startItem )
+            return error( "Click the track to spread the others away from, on the same layer." );
+
+        // (on the track itself: nothing here is on the grid)
+        const PNS::LINE root = world->AssembleLine( static_cast<PNS::LINKED_ITEM*>( m_startItem ) );
+        m_startSnapPoint = root.CLine().NearestPoint( at );
+        m_endSnapPoint = m_startSnapPoint;
+        m_endItem = nullptr;
+        m_router->SetMode( PNS::PNS_MODE_SPREAD_TRACKS );
+
+        if( !m_router->StartRouting( m_startSnapPoint, m_startItem, m_startItem->Layer(), spreadable ) )
+        {
+            m_router->SetMode( m_routeMode );
+            m_startItem = nullptr;
+            return error( "These tracks can't be spread away from this one." );
+        }
+
+        m_spreadRoot = root.CLine();
+        spreadTo( m_startSnapPoint );
+        return result();
+    }
+
+    void spreadTo( const VECTOR2I& aPoint )
+    {
+        m_endSnapPoint = aPoint;
+        m_endItem = nullptr;
+
+        // (at the start there is nothing to spread yet)
+        const bool moved = m_spreadRoot.NearestPoint( aPoint ) != m_startSnapPoint;
+        m_spreadBlocked = !m_router->Move( m_endSnapPoint, nullptr ) && moved;
+    }
+
+    json finishSpread( bool aCommit )
+    {
+        if( m_router->RoutingInProgress() )
+        {
+            if( aCommit )
+                m_router->CommitRouting();
+            else
+                m_router->StopRouting();
+        }
+
+        m_spread.reset();
+        m_router->SetMode( m_routeMode );
+        m_iface->SetCommitFlags( 0 );
+        return endInteraction();
+    }
+
     /// After the loop of performRouting: commit what was fixed, tear down.
     json finishRoute( bool aCommit )
     {
@@ -1959,6 +2256,13 @@ private:
             s["failure"] = utf8( m_router->FailureReason() );
 
         s["routeSelected"] = m_routeSelected.has_value();
+        s["spread"] = m_spread.has_value();
+
+        if( m_spread )
+        {
+            s["spreadCount"] = m_spread->size();
+            s["spreadBlocked"] = busy && m_spreadBlocked;
+        }
 
         if( busy )
         {
@@ -2023,6 +2327,9 @@ private:
         std::optional<VECTOR2I> at;
     };
 
+    std::optional<std::vector<KIID>> m_spread;      ///< Spread Tracks: the tracks that are pushed away
+    SHAPE_LINE_CHAIN                 m_spreadRoot;  ///< the track they are pushed away from
+    bool                             m_spreadBlocked = false; ///< there is no room for them
     std::vector<PENDING_STACK> m_stacks;
     std::set<KIID>             m_viasBefore; ///< microvias through more than one layer that were there before the route
     bool                       m_stackAwaitsVia = false;
@@ -2162,6 +2469,20 @@ std::string SHAREDCOPPER::RouterRouteSelectedNext( int aBoard )
 std::string SHAREDCOPPER::RouterRouteSelectedSkip( int aBoard )
 {
     return call( aBoard, 0, 0, [&]( WEB_ROUTER_TOOL& t ) { return t.RouteSelectedSkip(); } );
+}
+
+
+std::string SHAREDCOPPER::RouterOptimizeSelected( int aBoard, const std::string& aKiidsJson )
+{
+    json kiids = json::parse( aKiidsJson, nullptr, false );
+    return call( aBoard, 0, 0, [&]( WEB_ROUTER_TOOL& t ) { return t.OptimizeSelected( kiids ); } );
+}
+
+
+std::string SHAREDCOPPER::RouterSpreadTracks( int aBoard, const std::string& aKiidsJson )
+{
+    json kiids = json::parse( aKiidsJson, nullptr, false );
+    return call( aBoard, 0, 0, [&]( WEB_ROUTER_TOOL& t ) { return t.SpreadTracks( kiids ); } );
 }
 
 

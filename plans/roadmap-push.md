@@ -23,15 +23,15 @@ Checked against the code on 2026-12-28.
 2. **M12 e: design blocks.** Merged, with the groups they sit on. Steps below.
 3. **M12 f: organizations' libraries.** Merged. Steps below.
 4. **Issues that people using the site meet** ([ISSUES.md](../ISSUES.md)): the phone-width header, contrast, the focus outline, and the wall of library warnings in a first DRC are written. Left: the page crash in the history test, which happens only in the Linux test container (four runs on Windows were fine). The test now prints the crash's code.
-5. **M13: the 3D viewer.** The view, Render Image, and Export 3D are written. So are a footprint's models, and presence. Steps below.
-6. **M14: the Gerber viewer.** Written; the gate is left. Steps below.
-7. **M17: imports.** Written; the gate is left. Steps below.
-8. **M16: utilities.** Written; the gate is left. The PCB Calculator goes on M18.
-9. **KiCad's own tools that no milestone names.** Written; the gate is left. For example: shapes, text boxes, tables, images, align and lock on sheets; barcodes, unroute, swap, fillet, and shape editing on boards. They come with "parity" and are cheap, since the code is KiCad's. The list is in the private checklist (`Tier: core`, `SC: gap`); read the code first, since some of its lines are stale (Zone Manager, courtyards, and board Cleanup Graphics exist).
-10. **P6: project lifecycle.** Written; the gate is left.
-11. **P2: sharing.** Written; the gate is left. The comment role goes with B2.
-12. **P5: browsers and devices.** Written; the gate and a measured first load are left. Steps below.
-13. **M18: plugins.** The design is written, and its sandbox was tried in three browsers: [m18-plugins.md](m18-plugins.md). The questions are answered ("Probably" on the sandbox: it merges only after Cameron has seen it tested). Steps a to e are written: the box, panels with the PCB Calculator, the design API, layers over the canvas and checks, and installing one. So is g, the simulator ([m15-simulator.md](m15-simulator.md)). f (Python) and h (KiCad's catalog: themes, libraries, and plugins) are written too. Left: f2, and the wxPython question.
+5. **M13: the 3D viewer.** The view, Render Image, and Export 3D are merged. So are a footprint's models, and presence. Steps below.
+6. **M14: the Gerber viewer.** Merged. Steps below.
+7. **M17: imports.** Merged. Steps below.
+8. **M16: utilities.** Merged. The PCB Calculator goes on M18.
+9. **KiCad's own tools that no milestone names.** 9a to 9c4 are merged; 9d1 and 9d2 are written, and 9d3 is being built. For example: shapes, text boxes, tables, images, align and lock on sheets; barcodes, unroute, swap, fillet, and shape editing on boards. They come with "parity" and are cheap, since the code is KiCad's. The list is in the private checklist (`Tier: core`, `SC: gap`); read the code first, since some of its lines are stale (Zone Manager, courtyards, and board Cleanup Graphics exist).
+10. **P6: project lifecycle.** Merged.
+11. **P2: sharing.** Merged. The comment role goes with B2.
+12. **P5: browsers and devices.** Merged; a measured first load is left. Steps below.
+13. **M18: plugins.** The design is written, and its sandbox was tried in three browsers: [m18-plugins.md](m18-plugins.md). The questions are answered: it merges once its tests pass on the build host (Cameron, 2026-12-30). Steps a to e are written: the box, panels with the PCB Calculator, the design API, layers over the canvas and checks, and installing one. So is g, the simulator ([m15-simulator.md](m15-simulator.md)). f (Python) and h (KiCad's catalog: themes, libraries, and plugins) are written too. Left: f2, and the stand-in for wxPython (Cameron, 2026-12-30: "sure").
 14. **B track without "needs yes":** B6 continuous checks ([b6-continuous-checks.md](b6-continuous-checks.md), built), B8 follow mode, soft locks, and offline editing (built), B9 remote compute ([b9-remote-compute.md](b9-remote-compute.md), built), B10 placement links ([b10-placement-links.md](b10-placement-links.md), built), and what was left of B1 ([history-everywhere.md](history-everywhere.md), built) and B3 ([merge-files.md](merge-files.md), built).
 
 Why M12 e and f come before M13: they build on the library documents while those are fresh.
@@ -251,7 +251,7 @@ In increments, each its own commit. What is in them comes from reading the code 
     - ✅ e11b (2026-12-30): sub-grids (KiCad's grid items): Place Sub-Grid on the Draw menu, their properties, handles, and layer switch; what is drawn, routed, moved, and placed snaps to them, and footprints turn with them. KiCad patches 0209 (copying them), 0210 (a footprint's shapes at odd angles came out as polygons, 1 nm off, over the API; this was so for every 45° part), and 0211 (the tool without a frame). `sub-grid-smoke` 26/26, `sub-grid` on Chromium
     - ✅ e12 (2026-12-30): the board's grid can be seen (Off, Dots, Lines, or Crosses in the Display panel; off at first), and custom grid sizes, across and down, for boards and footprints. `sub-grid` V1 and V2, `footprint-editor` P7
     - Not run yet for e11b and e12: Firefox, WebKit, WebGPU, the native build, KiCad's own tests for 0209 to 0211
-    - e13: the interactive router's settings, Optimize Selected Tracks, and Spread Tracks
+    - ✅ e13 (2026-12-31): Router Settings (KiCad's twelve switches, kept in the browser), Optimize Tracks, and Spread Tracks with its gap and a card that says what to click. KiCad patch 0216 (a spread with no room changes nothing). `router-tracks-smoke` 28/28, `router-tracks` 9/9 on Chromium; not yet: Firefox, WebKit, WebGPU
   - Found on the way: `layout`'s R5s and R6 failed now and then because the routes come out a little different each time and none of the long ones could be clicked; the test now takes shorter tracks too. A right-click on a selected pad under a track picked the track; it keeps the pad now, as KiCad does. In Split, a schematic panel had room for two lines; it gets half of the side bar's height now
   - Found on the way: an ERC run and then a deleted sheet (by anyone) broke the engine in every page that had the markers ("null function", "memory access out of bounds"): the markers pointed at the freed sheet. Fixed in `sch_erc.cpp` `SchErcForgetSheets()`; `sch-commands-smoke` checks it
 

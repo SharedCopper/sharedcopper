@@ -128,6 +128,8 @@ step via-stack-smoke bash "$S/via-stack/smoke.sh"
 step via-stack bash "$S/via-stack-test.sh" cairo webgpu
 step sub-grid-smoke bash "$S/sub-grid/smoke.sh"
 step sub-grid bash "$S/sub-grid-test.sh" cairo webgpu
+step router-tracks-smoke bash "$S/router-tracks/smoke.sh"
+step router-tracks bash "$S/router-tracks-test.sh" cairo webgpu
 step microwave-smoke bash "$S/microwave/smoke.sh"
 step microwave bash "$S/microwave-test.sh" cairo webgpu
 step generator-edit-smoke bash "$S/generator-edit/smoke.sh"

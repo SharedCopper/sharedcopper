@@ -228,7 +228,7 @@ json commandsFor( BOARD* aBoard, const SELECTION& aSelection )
     add( has( trackTypes ) || generated, { "unrouteSegment", "deleteFull" } );
     add( generated, { "rebuild" } );
     add( tuned, { "rebuildTuning" } );
-    add( tracks > 0, { "trackLayer" } );
+    add( tracks > 0, { "trackLayer", "optimizeTracks", "spreadTracks" } );
     add( count == 1 && tracks == 1, { "breakTrack" } );
     add( straight > 1 && only( trackTypes ), { "filletTracks" } );
     add( net, { "selectNet" } );

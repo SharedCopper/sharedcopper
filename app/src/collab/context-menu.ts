@@ -51,6 +51,7 @@ export interface ContextMenuDeps {
   focusProperties(): void;
   /** pcbnew's Set Layer Pair... (layer-pairs.ts). */
   setLayerPair(): void;
+  routerSettings(): void;
   /** pcbnew's Properties of a text, footprint field, text box or table: its dialog (text-dialog.ts). */
   openTextProperties(kiid: string): void;
   /** pcbnew's Properties of a dimension: its Dimension Properties dialog (dimension-dialog.ts). */
@@ -602,8 +603,27 @@ export class BoardContextMenu {
     return true;
   }
 
+  /** The Route tool's menu while tracks are spread. */
+  private openSpread(css: Point) {
+    const { route } = this.deps;
+    this.menu.open({
+      at: css,
+      label: "Spread Tracks actions",
+      header: "Spread Tracks",
+      items: [
+        ...(route.routing ? [{ id: "finish", label: "Finish Here", cmd: "board.finishRoute" as const, icon: "check" as const }] : []),
+        { id: "more", label: "Widen the Gap", cmd: "board.spreadMore", icon: "plus" },
+        { id: "less", label: "Narrow the Gap", cmd: "board.spreadLess", icon: "minus" },
+        "separator",
+        { id: "cancel", label: "Cancel Spreading", cmd: "fixed.esc", danger: true, icon: "close" },
+      ],
+      onChoose: (id) => void (id === "finish" ? route.finish() : id === "cancel" ? route.cancel() : route.stepSpread(id === "more")),
+    });
+  }
+
   openRoute(world: Point, css: Point) {
     const { route, view } = this.deps;
+    if (route.state?.spread) return this.openSpread(css);
     const active = route.routing;
     const sizes = this.sizesSubmenu();
     const stacks = viaStackItems(route.info?.viaStacks) as MenuEntry[];
@@ -625,6 +645,7 @@ export class BoardContextMenu {
           { id: "next-layer", label: "Switch Layer", cmd: "board.layerNext", icon: "layers" },
           { id: "layer-pair", label: "Set Layer Pair…", icon: "layers" },
           ...(sizes ? [sizes] : []),
+          { id: "settings", label: "Router Settings…", cmd: "board.routerSettings", icon: "settings" },
           "separator",
           { id: "cancel", label: "Cancel Route", cmd: "fixed.esc", danger: true, icon: "close" },
         ]
@@ -633,6 +654,7 @@ export class BoardContextMenu {
           { id: "next-layer", label: "Switch Active Layer", cmd: "board.layerNext", icon: "layers" },
           { id: "layer-pair", label: "Set Layer Pair…", icon: "layers" },
           ...(sizes ? [sizes] : []),
+          { id: "settings", label: "Router Settings…", cmd: "board.routerSettings", icon: "settings" },
           "separator",
           { id: "select-tool", label: "Return to Select Tool", cmd: "fixed.esc", icon: "close" },
           { id: "fit", label: "Zoom to Fit", cmd: "view.fit", icon: "fit" },
@@ -655,6 +677,7 @@ export class BoardContextMenu {
         else if (id === "posture") void route.flipPosture();
         else if (id === "next-layer") void route.switchLayer(-2);
         else if (id === "layer-pair") this.deps.setLayerPair();
+        else if (id === "settings") this.deps.routerSettings();
         else if (id === "cancel") void route.cancel();
         else if (id === "start") void route.clickAt({ x: world.x, y: world.y, mods: 0 });
         else if (id === "select-tool") this.deps.setTool("select");

@@ -413,6 +413,10 @@ your route preview as you draw, and finishing commits the route as one undoable 
 - **Break Track** cuts it in two where you clicked.
 - **Fillet Tracks…** rounds the corners between the selected tracks.
 - **Move to Layer** puts the selected tracks on another copper layer. It adds no vias.
+- **Optimize Tracks** (pcbnew's Optimize Selected Track(s)) redraws the lines the selected tracks belong to with fewer
+  corners, wherever that breaks no rule. Locked tracks, differential pairs, and lines with arcs stay as they are.
+- **Spread Tracks** moves the selected tracks away from the track next to them. See
+  [Spread tracks apart](#spread-tracks-apart).
 - **Unroute Segment** (`Backspace`) deletes the track and selects the next one, so you can press it again to remove a
   route piece by piece.
 - **Unroute Selected** deletes the selected items' tracks as far as the next pads.
@@ -423,6 +427,43 @@ Press `D` (pcbnew's Drag) on a selected track, via, or footprint, or with the po
 without holding the button: tracks and vias drag 45°, and a footprint moves with the tracks on its pads following
 (pushing others aside in shove mode). Click to drop it, or press `Esc` to put it back. `D` on anything else moves it as
 `M` does. Hold `Ctrl` while clicking to commit a drag that breaks the rules.
+
+### Spread tracks apart
+
+To give tracks that run close together more room:
+
+1. Select the tracks to move, right-click one, and choose **Routing > Spread Tracks**.
+2. Click the track they should move away from. That one stays where it is.
+3. Move the pointer along it: the selected tracks move away as far as you go. Set **Gap** in the card over the canvas, or
+   press `]` and `[` to change it by a grid step.
+4. Click, or press `End`, where the spreading ends. It is one undoable change. `Esc` cancels it.
+
+Where there isn't room for the whole gap, the tracks move as far as they can. Other tracks don't move out of the way, so
+select those too, or start with the outer ones.
+
+### Router settings
+
+**Router Settings…** in the **Routing & Grid** card, or `Ctrl+<`, sets how the router behaves. KiCad's Interactive Router
+Settings has the same ones. They apply to every board you open in this browser, and to nobody else.
+
+- **Routing**:
+  - **Remove redundant tracks**: a new route replaces the old one between the same places.
+  - **Optimize pad connections**: tracks leave pads without sharp corners.
+  - **Follow the pointer's path for the track posture**: a track sets off straight or at an angle, as you move the pointer.
+    Off, only `/` changes it.
+  - **Fix all segments on click**: a click fixes the track up to the pointer. Off, its last segment still follows the
+    pointer.
+- **Dragging tracks**:
+  - **Smooth dragged segments**: joins short segments into longer ones as you drag.
+  - **Optimize the whole track**: also redraws the parts of the track you can see but didn't drag.
+  - **Avoid sharp angles**: keeps a drag from making corners of 90° or sharper, in most places.
+  - **Keep differential pairs coupled**: dragging one track of a pair takes the other along.
+- **Shove mode**:
+  - **Shove vias**: pushes vias aside too, not only tracks.
+  - **Jump over obstacles**: a pushed track may go to the other side of something that can't move.
+- **Highlight collisions mode**:
+  - **Free angle**: tracks at any angle.
+  - **Allow DRC violations**: places a track even where it breaks a rule.
 
 ### Track and via sizes
 

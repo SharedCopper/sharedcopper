@@ -105,9 +105,12 @@ import { Overlay } from "./overlay";
 import { CollapsiblePanels } from "./panels";
 import { alignMenuItems, PlacementActions, positionMenuItems } from "./placement";
 import { CreateArrayDialog, MoveExactDialog, PositionRelativeDialog, SetOffsetDialog } from "./placement-dialogs";
+import { Entry } from "./controls";
+import { plural } from "./history-report";
 import { OriginTool } from "./origins";
 import { PointPicker, StepHint } from "./point-picker";
 import { RouteTool } from "./route";
+import { keepRouterSettings, keptRouterSettings, RouterSettingsDialog } from "./router-settings";
 import { mountRotationAngle, rotationAngle } from "./rotation";
 import { SelectionPanel } from "./selection-panel";
 import { colorFor, resolveName } from "./identity";
@@ -254,6 +257,8 @@ const TOOL_HINTS: Record<"select" | "route" | "zone" | "draw" | "place" | "measu
   measure: `Click or drag · Shift 45°, no item snap · ${shownChord("Ctrl")} off grid · [{board.measureCopy} copy · ]Esc clear / exit`,
   constrain: `Click shapes or points · Shift no item snap · ${shownChord("Ctrl")} off grid · Esc exit`,
 };
+
+const SPREAD_HINTS = "[{board.spreadMore} / {board.spreadLess} gap · ][{board.finishRoute} finish · ]Esc cancel";
 
 /** Vias and sub-grids are placed, not drawn. */
 const VIA_HINTS = `${shownChord("Ctrl")} off grid · Shift no snap to items · Esc cancel`;
@@ -408,6 +413,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
 
   const describeRoute = (s: RouterState | null, message?: string) => {
     if (!s) return "";
+    if (s.spread) return message ?? "";
     const pair = s.routeType === "diffPair" && s.diffPair;
     const sizes = pair ? `${mmText(s.diffPair!.width)}, gap ${mmText(s.diffPair!.gap)}` : mmText(s.width);
     if (s.routing) {
@@ -422,12 +428,35 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     $("route-dp-row").hidden = type !== "diffPair";
   };
 
+  // Spread Tracks: what to click, and the gap between the tracks
+  const spreadGap = new Entry("Gap", "length", 0);
+  const spreadHint = new StepHint(page.stage, () => {}, spreadGap.el);
+  spreadGap.input.addEventListener("change", () => {
+    const gap = spreadGap.value();
+    if (gap !== null && gap >= 0) void route.configure({ spreadDistance: Math.round(gap) });
+  });
+  const syncSpread = (s: RouterState | null, message?: string) => {
+    if (!s?.spread) return spreadHint.hide();
+    const them = s.spreadCount === 1 ? "this track" : `these ${s.spreadCount} tracks`;
+    spreadHint.show(
+      message ??
+        (!s.routing
+          ? `Click the track to move ${them} away from`
+          : s.spreadBlocked
+            ? "There is no room this far. Go back a little, or make the gap smaller."
+            : "Move along the track, and click where the spreading ends"),
+      { ...(s.routing ? { Finish: { key: keys.shown("board.finishRoute"), run: () => route.finish() } } : {}), Cancel: { key: "Esc", run: () => route.cancel() } },
+    );
+  };
+
   const route = new RouteTool(page.client, session, {
     onState(s, message) {
       routeStatus.textContent = describeRoute(s, message);
+      syncSpread(s, message);
       if (s) syncRouteType(s.routeType);
       pointer?.refresh();
-      if (s) {
+      // (no layer: a drag, or tracks being spread)
+      if (s && s.layer >= 0) {
         page.markActiveLayer(s.layer);
         if (document.activeElement !== layerSelect) layerSelect.value = String(s.layer);
         const canonical = view.layers.find((l) => l.id === s.layer && l.kind === "copper")?.canonical;
@@ -439,6 +468,10 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     onRouteSelectedEnd: () => {
       if (toolName === "route") setTool("select");
     },
+    onSpreadEnd: () => {
+      if (toolName === "route") setTool("select");
+    },
+    grid: () => gridSize[0],
     onCustomSizes: () => void trackSize.open(),
     onMessage: (text) => page.status(text),
     onStack: (at) => {
@@ -449,6 +482,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   });
   // pcbnew's Custom Track/Via Size (Q while routing, the card's Custom…, the route menu's Use Custom Values…)
   const trackSize = new TrackSizeDialog(route, page.status);
+  const routerSettings = new RouterSettingsDialog(route);
 
   const updateUnrouted = async () => {
     const { edges } = await page.client.request("sharedcopper.board.v1.Ratsnest", {});
@@ -489,6 +523,8 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     );
     dpSelect.value = String(Math.max(0, info.diffPairIndex));
     modeSelect.value = info.state?.mode ?? "walkaround";
+    if (document.activeElement !== spreadGap.input) spreadGap.setValue(info.spreadDistance);
+    keepRouterSettings(info);
     syncRouteType(info.state?.routeType ?? "single");
   };
   /** pcbnew's Route Single Track (X) and Route Differential Pair (6): what the next route is. */
@@ -518,6 +554,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   keyed(modeSelect, "board.routerMode", { at: beside(modeSelect) });
   keyed(autoWidthButton, "board.autoWidth");
   keyed(customSizesButton, "board.customSizes", { run: false });
+  keyed($("route-settings"), "board.routerSettings");
   for (const [type, command] of [["single", "board.route"], ["diffPair", "board.routePair"]] as const)
     keyed(routeTypeSwitch.querySelector<HTMLElement>(`[data-type="${type}"]`)!, command, { run: false });
   dpSelect.addEventListener("change", () => void route.configure({ diffPairIndex: Number(dpSelect.value) }));
@@ -576,7 +613,9 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   // pcbnew's toolbar toggle Automatically Select Track Width: a route started on a track takes its width
   autoWidthButton.addEventListener("click", () => void route.configure({ autoWidth: autoWidthButton.getAttribute("aria-pressed") !== "true" }));
   customSizesButton.addEventListener("click", () => void trackSize.open());
+  $("route-settings").addEventListener("click", () => void routerSettings.open());
   modeSelect.addEventListener("change", () => void route.configure({ mode: modeSelect.value as RouterState["mode"] }));
+  await page.client.request("sharedcopper.router.v1.Configure", keptRouterSettings());
   await fillRouterChoices();
   await updateUnrouted();
 
@@ -1627,6 +1666,8 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     copperLayers: () => route.info?.copperLayers ?? [],
     activeLayer: () => drawing.state.layer ?? route.activeLayer,
     routeSelected: (otherEnd) => routeSelection(otherEnd ? "otherEnd" : "route"),
+    optimizeTracks: () => optimizeTracks(),
+    spreadTracks: () => spreadTracks(),
     startTool: (name) => startDrawing(name),
     findSimilar: () => findPanel.open("properties"),
     highlightNetChain: async () => {
@@ -1665,6 +1706,33 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     });
   };
 
+  /** pcbnew's Optimize Selected Track(s): the lines made simpler, and what was left out. */
+  const optimizeTracks = async () => {
+    const r = await route.optimizeSelected([...tool.selection]);
+    if (!r) return;
+    if (!r.ok || !r.optimized) return page.status(r.error ?? "The tracks could not be optimized.");
+    const { lines, pairs, arcs, locked } = r.optimized;
+    const out = [
+      ...(pairs ? [`${pairs} in differential pairs`] : []),
+      ...(arcs ? [`${arcs} with arcs`] : []),
+      ...(locked ? [`${locked} locked`] : []),
+    ];
+    page.status(`${lines ? `Made ${plural(lines, "track")} simpler` : "Nothing to make simpler"}${out.length ? `. Left out: ${out.join(", ")}` : ""}`);
+  };
+  /** pcbnew's Spread Tracks: the selected tracks move away from the one that is clicked next. */
+  const spreadTracks = () => {
+    const kiids = [...tool.selection];
+    void tool.select([]);
+    setTool("route");
+    page.status("Spread Tracks");
+    keyHints(hintsEl, SPREAD_HINTS);
+    void route.spreadTracks(kiids).then((r) => {
+      if (!r || r.ok) return;
+      setTool("select");
+      page.status(r.error ?? "The tracks could not be spread.");
+    });
+  };
+
   // Instantiate Right-Click Context Menu
   contextMenu = new BoardContextMenu({
     client: page.client,
@@ -1680,6 +1748,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     setTool,
     focusProperties: () => inspector.focusPrimary(),
     setLayerPair: () => void layerPairs.dialog.open(),
+    routerSettings: () => void routerSettings.open(),
     openTextProperties: (kiid) => void textDialog.open(kiid),
     openDimensionProperties: (kiid) => void dimensionDialog.open(kiid),
     openImageProperties: (kiid) => void imageDialog.open(kiid),
@@ -2403,6 +2472,14 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     if (routeKey) {
       e.preventDefault();
       routeSelection(routeKey === "board.routeSelected" ? "route" : routeKey === "board.routeSelectedOtherEnd" ? "otherEnd" : "autoroute");
+      return;
+    }
+    const trackKey = toolName === "select" && keys.which(e, ["board.optimizeTracks", "board.spreadTracks"]);
+    if (trackKey) {
+      e.preventDefault();
+      if (!tool.selectedItems.some((i) => i.class === "PCB_TRACK" || i.class === "PCB_ARC")) page.status("Select tracks first");
+      else if (trackKey === "board.optimizeTracks") void optimizeTracks();
+      else spreadTracks();
       return;
     }
     // pcbnew's Select Connection and Select All Unconnected Footprints

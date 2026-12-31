@@ -31,6 +31,9 @@ export interface BoardCommandDeps extends MoveCommandDeps {
   activeLayer(): number;
   /** The router's Route Selected, or from the other end (not in the footprint editor). */
   routeSelected?(otherEnd: boolean): void;
+  /** pcbnew's Optimize Selected Track(s) and Spread Tracks. */
+  optimizeTracks?(): Promise<void>;
+  spreadTracks?(): void;
   /** The corners table of the selected polygon or zone. */
   editCorners(): void;
   /** Repeat Layout and the linked layouts (not in the footprint editor). */
@@ -223,6 +226,7 @@ export class BoardCommands {
               entry("filletTracks", "Fillet Tracks…"),
               ...(layers.length > 1 ? [entry("trackLayer", "Move to Layer", { submenu: layers })] : []),
             ],
+            [entry("optimizeTracks", "Optimize Tracks", { cmd: "board.optimizeTracks" }), entry("spreadTracks", "Spread Tracks", { cmd: "board.spreadTracks" })],
             [entry("rebuildTuning", "Update All Tuning Patterns", { icon: "refresh" })],
             [entry("unrouteSegment", "Unroute Segment", { cmd: "board.unrouteSegment" }), entry("unrouteSelected", "Unroute Selected")],
           ),
@@ -255,6 +259,8 @@ export class BoardCommands {
     else if (name.startsWith(LAYER)) await this.apply({ command: "trackLayer", layer: Number(name.slice(LAYER.length)) });
     else if (name === "mirror:h" || name === "mirror:v") await this.mirror(name === "mirror:v");
     else if (name === "routeSelected" || name === "routeOtherEnd") this.d.routeSelected?.(name === "routeOtherEnd");
+    else if (name === "optimizeTracks") await this.d.optimizeTracks?.();
+    else if (name === "spreadTracks") this.d.spreadTracks?.();
     else if (name === "deleteFull") await tool.deleteFullTrack();
     else if (name === "breakTrack") await this.breakTrack();
     else if (name === "editCorners") this.d.editCorners();

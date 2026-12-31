@@ -119,6 +119,9 @@ Your keys are saved with your account, or in this browser when you're signed out
 | `Shift+X` | Route Selected: route the selection's unrouted connections one after another (Select tool) |
 | `Shift+E` | Route Selected From Other End (Select tool) |
 | `Shift+F` | Attempt Finish Selected: the router finishes the selection's unrouted connections (Select tool) |
+| `]` | Widen the gap while spreading tracks |
+| `[` | Narrow the gap while spreading tracks |
+| `Ctrl+<` | Open Router Settings |
 | `S` | Go to the next routing mode: walk around, shove, or highlight collisions |
 | `Shift+A` | Turn Auto width on or off: a route takes the width of the track it starts on |
 

@@ -1923,7 +1923,26 @@ export interface RouterState {
   footprint?: { kiid: string; dx: number; dy: number };
   /** A Route Selected sequence is on (Shift+X / Shift+E / Shift+F): more of the selection to route. */
   routeSelected?: boolean;
+  /** Spread Tracks is on: how many tracks move away from the one that is clicked, and whether there is no room for them. */
+  spread?: boolean;
+  spreadCount?: number;
+  spreadBlocked?: boolean;
 }
+
+/** The switches of pcbnew's Interactive Router Settings. */
+export type RouterSwitch =
+  | "freeAngle"
+  | "allowViolations"
+  | "shoveVias"
+  | "jumpOverObstacles"
+  | "removeLoops"
+  | "smartPads"
+  | "autoPosture"
+  | "fixAllSegments"
+  | "smoothDragged"
+  | "optimizeDragged"
+  | "restrictAngles"
+  | "keepPairs";
 
 export interface RouterResult {
   ok: boolean;
@@ -1934,6 +1953,8 @@ export interface RouterResult {
   commits?: number;
   /** A staggered microvia stack was asked for: the route ended here, for the drawing tool's "viaStack" to go on. */
   stack?: ViaStackHandover;
+  /** Optimize Tracks: how many lines changed, and how many tracks were left out (of a pair, with arcs, locked). */
+  optimized?: { lines: number; pairs: number; arcs: number; locked: number };
 }
 
 /** Where a staggered microvia stack starts at a track's end (nm), and its layers (board layer ids). */
@@ -1962,6 +1983,9 @@ export interface RouterInfo extends RouterResult {
   useCustom: boolean;
   /** Custom Track/Via Size (Q), nm. */
   custom: { track: number; via: number; drill: number };
+  settings: Record<RouterSwitch, boolean>;
+  /** Spread Tracks: the gap between the tracks, nm (0: as close as the rules allow). */
+  spreadDistance: number;
 }
 
 export interface RouterConfig {
@@ -1981,6 +2005,8 @@ export interface RouterConfig {
   custom?: { track: number; via: number; drill: number };
   /** W / Shift+W and ' / \ with nothing selected: the next or previous size (a pair's in diff pair mode). */
   step?: { what: "trackWidth" | "viaSize"; increase: boolean };
+  settings?: Partial<Record<RouterSwitch, boolean>>;
+  spreadDistance?: number;
 }
 
 /** Where a board's drill, position, and Gerber files can have 0, 0, and where its grid starts, nm. */
@@ -4890,6 +4916,13 @@ export interface Requests extends GerberRequests {
   "sharedcopper.router.v1.RouteSelectedNext": [Record<string, never>, RouterResult];
   /** Cancel Current Item: this route ends as Esc would end it, the sequence goes on. */
   "sharedcopper.router.v1.RouteSelectedSkip": [Record<string, never>, RouterResult];
+  /** pcbnew's Optimize Selected Track(s): each track's whole line made simpler, as one change. */
+  "sharedcopper.router.v1.OptimizeSelected": [{ kiids: string[] }, RouterResult & EditResult];
+  /**
+   * pcbnew's Spread Tracks: from now on (state.spread) Start is on the track that these move away from, Move goes along
+   * it, and Click makes the change. Cancel ends it before or after the start.
+   */
+  "sharedcopper.router.v1.SpreadTracks": [{ kiids: string[] }, RouterResult];
   /** layer: a board layer id, -2 next or -3 previous copper layer. */
   "sharedcopper.router.v1.SwitchLayer": [{ layer: number }, RouterResult];
   /** type: 0 through, 1 blind/buried, 2 micro. */

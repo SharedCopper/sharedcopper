@@ -29,6 +29,7 @@ type RouterCall =
   | "sharedcopper.router.v1.RouteSelected"
   | "sharedcopper.router.v1.RouteSelectedNext"
   | "sharedcopper.router.v1.RouteSelectedSkip"
+  | "sharedcopper.router.v1.SpreadTracks"
   | "sharedcopper.router.v1.SwitchLayer"
   | "sharedcopper.router.v1.PlaceViaStack"
   | "sharedcopper.router.v1.PlaceVia"
@@ -115,6 +116,10 @@ export interface RouteCallbacks {
   onContextMenu?(world: Point, css: Point, e: PointerEvent): void;
   /** A Route Selected sequence is over (done, or Esc). */
   onRouteSelectedEnd?(): void;
+  /** Spread Tracks is over: done, or Esc. */
+  onSpreadEnd?(): void;
+  /** The canvas grid's spacing, nm: what the keys change Spread Tracks' gap by. */
+  grid?(): number;
   /** Custom Track/Via Size (Q): the page's dialog. */
   onCustomSizes?(): void;
   onMessage?(text: string): void;
@@ -184,7 +189,8 @@ export class RouteTool implements ToolHandler {
   }
 
   doubleClick() {
-    void this.finish();
+    // (spreading: its first click is only the start)
+    if (!this.state?.spread) void this.finish();
   }
 
   contextMenu(world: Point, css: Point, e: PointerEvent) {
@@ -206,6 +212,8 @@ export class RouteTool implements ToolHandler {
         });
         this.routing = result.ok && !!result.state?.routing;
         this.update(result);
+        // (the tracks to spread may be gone by now: then it is over)
+        if (!result.ok && this.state?.spread) await this.refreshInfo();
         return result;
       }
       const r = await this.call("sharedcopper.router.v1.Click", p);
@@ -228,7 +236,7 @@ export class RouteTool implements ToolHandler {
 
   cancel() {
     return this.serial(async () => {
-      if (!this.routing) return null;
+      if (!this.routing && !this.state?.spread) return null;
       this.moves.clear();
       await this.moves.flush();
       return this.afterStep(await this.call("sharedcopper.router.v1.Cancel", {}));
@@ -270,6 +278,32 @@ export class RouteTool implements ToolHandler {
       await this.moves.flush();
       return this.afterStep(await this.call("sharedcopper.router.v1.RouteSelectedSkip", {}));
     });
+  }
+
+  /** pcbnew's Optimize Selected Track(s): the tracks' lines made simpler, where that breaks no rule. One change. */
+  optimizeSelected(kiids: string[]) {
+    return this.serial(async () => (this.routing ? null : this.session.edit(() => this.core.request("sharedcopper.router.v1.OptimizeSelected", { kiids }))));
+  }
+
+  /**
+   * pcbnew's Spread Tracks: the next click is on the track these move away from, the pointer goes along it, and a second
+   * click ends it, as one change.
+   */
+  spreadTracks(kiids: string[]) {
+    return this.serial(async () => {
+      if (this.routing) return null;
+      const r = await this.call("sharedcopper.router.v1.SpreadTracks", { kiids });
+      this.update(r);
+      return r;
+    });
+  }
+
+  /** ] and [ while spreading: the gap between the tracks, a step of the grid up or down. */
+  stepSpread(increase: boolean) {
+    const grid = this.callbacks.grid?.() ?? 100_000;
+    const now = this.info?.spreadDistance ?? 0;
+    const next = increase ? (Math.floor(now / grid) + 1) * grid : (Math.ceil(now / grid) - 1) * grid;
+    return this.configure({ spreadDistance: Math.max(0, next) });
   }
 
   /** A Route Selected sequence is on (this page's). */
@@ -381,8 +415,14 @@ export class RouteTool implements ToolHandler {
   /** Keys while this tool is active; true if handled. */
   key(e: KeyboardEvent): boolean {
     if (e.key === "Escape") {
-      if (!this.routing && !this.inFlight) return false;
+      if (!this.routing && !this.inFlight && !this.state?.spread) return false;
       void this.cancel();
+    } else if (this.state?.spread) {
+      // (nothing else of the router's applies while tracks are spread)
+      if (keys.is(e, "board.spreadMore")) void this.stepSpread(true);
+      else if (keys.is(e, "board.spreadLess")) void this.stepSpread(false);
+      else if (this.routing && keys.is(e, "board.finishRoute")) void this.finish();
+      else return false;
     } else if (this.routing && keys.is(e, "board.undoSegment")) {
       void this.undoSegment();
     } else if (this.routing && keys.is(e, "board.finishRoute")) {
@@ -473,7 +513,9 @@ export class RouteTool implements ToolHandler {
   }
 
   private update(r: RouterResult) {
+    const spread = this.state?.spread;
     if (r.state) this.state = r.state;
+    if (spread && !this.state?.spread) this.callbacks.onSpreadEnd?.();
     if (r.state && this.info) this.info.activeLayer = r.state.layer;
     this.callbacks.onState?.(this.state, r.ok ? r.state?.failure : r.error);
     if (this.routing) this.session.presence({ route: routePresence(r.state) });

@@ -249,6 +249,8 @@ interface KiCadCore extends CanvasCore {
   routerRouteSelected(board: number, kiidsJson: string, kind: number): string;
   routerRouteSelectedNext(board: number): string;
   routerRouteSelectedSkip(board: number): string;
+  routerOptimizeSelected(board: number, kiidsJson: string): string;
+  routerSpreadTracks(board: number, kiidsJson: string): string;
   routerSwitchLayer(board: number, layer: number): string;
   routerPlaceVia(board: number, type: number): string;
   routerPlaceViaStack(board: number, preset: number): string;
@@ -2200,6 +2202,12 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   },
   "sharedcopper.router.v1.RouteSelectedSkip"() {
     return edit((c, b) => c.routerRouteSelectedSkip(b));
+  },
+  "sharedcopper.router.v1.OptimizeSelected"({ kiids }) {
+    return edit((c, b) => c.routerOptimizeSelected(b, JSON.stringify(kiids)));
+  },
+  "sharedcopper.router.v1.SpreadTracks"({ kiids }) {
+    return edit((c, b) => c.routerSpreadTracks(b, JSON.stringify(kiids)));
   },
   "sharedcopper.router.v1.SwitchLayer"({ layer }) {
     return edit((c, b) => c.routerSwitchLayer(b, layer));

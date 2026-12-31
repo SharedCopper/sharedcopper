@@ -66,6 +66,14 @@ std::string RouterRouteSelectedNext( int aBoard );
 /// Cancel Current Item: end this route as Esc would, the sequence goes on.
 std::string RouterRouteSelectedSkip( int aBoard );
 
+/// pcbnew's Optimize Selected Track(s): the whole line of each selected track made simpler. Its ops as one change, and
+/// "optimized": {"lines", "pairs", "arcs", "locked"}: lines that changed, and tracks left out by reason.
+std::string RouterOptimizeSelected( int aBoard, const std::string& aKiidsJson );
+
+/// pcbnew's Spread Tracks, for the tracks given: from now (state.spread) RouterStart() is on the track they move away
+/// from, RouterMove() goes along it, and RouterClick() makes the change. RouterCancel() ends it before or after the start.
+std::string RouterSpreadTracks( int aBoard, const std::string& aKiidsJson );
+
 /// Switch the route to another copper layer (a via goes in when routing has started), or, idle,
 /// make it the active layer. @a aLayer: a board layer id, or -2 next / -3 previous copper layer.
 std::string RouterSwitchLayer( int aBoard, int aLayer );
@@ -87,13 +95,14 @@ std::string RouterFlipPosture( int aBoard );
 /// "autoWidth": bool (Automatically Select Track Width), "sizes": "connected|netclass" (Use Starting Track Width,
 /// Use Net Class Values), "custom": {"track","via","drill"} nm (Custom Track/Via Size, checked as its dialog does),
 /// "step": {"what": "trackWidth|viaSize", "increase": bool} (W / Shift+W, ' / \; a pair's size in diff pair
-/// mode)}. Takes effect on a route in progress.
+/// mode)}, "settings": {name: bool} (Interactive Router Settings; the names are RouterInfo()'s), and "spreadDistance"
+/// (nm; 0: as close as the rules allow). Takes effect on a route in progress.
 std::string RouterConfigure( int aBoard, const std::string& aJson );
 
 /// The current state plus the choices: {"state", "trackWidths": [nm] (index 0: from the net class),
 /// "trackWidthIndex", "viaSizes": [{"diameter","drill"}], "viaSizeIndex", "layerPair",
 /// "copperLayers": [{"id","name"}], "activeLayer", "useConnectedWidth", "useCustom", "custom": {"track","via",
-/// "drill"}}.
+/// "drill"}, "settings", "spreadDistance"}.
 std::string RouterInfo( int aBoard );
 
 /// pcbnew's Break Track: the track or arc @a aKiid in two, at the point of it nearest to (aX, aY). Its ops.
