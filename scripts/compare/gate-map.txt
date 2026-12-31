@@ -49,6 +49,7 @@ scripts/lib/** -> all
 scripts/wasm/calc.sh -> plugins image
 scripts/wasm/spice.sh -> simulator-smoke plugins image
 scripts/fetch-ngspice.sh -> simulator-smoke plugins image
+scripts/spice-engine.sh -> simulator-smoke plugins app
 patches/ngspice/** -> simulator-smoke plugins image
 ngspice.lock -> simulator-smoke plugins image
 python.lock -> plugins image

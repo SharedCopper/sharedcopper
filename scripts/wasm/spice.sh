@@ -91,8 +91,15 @@ export WORK SRC
 export -f compile
 xargs -d '\n' -r -n 2 -P "$JOBS" bash -c 'compile "$1" "$2"' _ <"$WORK/stale"
 
+# (Nothing to link again: the same parts, all older, as this script is)
+export OUT
+if [ -f "${OUT%.mjs}.wasm" ] && [ "$OUT" -nt "$0" ] && cmp -s "$WORK/objects" "$WORK/objects.linked" &&
+  [ -z "$(xargs -d '\n' sh -c 'find "$@" -newer "$OUT"' _ <"$WORK/objects")" ]; then
+  exit 0
+fi
 em++ -O2 -fwasm-exceptions -sWASM_LEGACY_EXCEPTIONS=1 -sSUPPORT_LONGJMP=wasm -Wl,--wrap=OUTstopnow \
   -sMODULARIZE -sEXPORT_ES6 -sENVIRONMENT=web,worker,node -sDYNAMIC_EXECUTION=0 -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=4GB -sSTACK_SIZE=5MB \
   -sFORCE_FILESYSTEM=1 -sEXPORTED_FUNCTIONS=_malloc,_free \
   -sEXPORTED_RUNTIME_METHODS=FS,UTF8ToString,stringToNewUTF8,HEAPU32,HEAP32,HEAPF64 "@$WORK/objects" -o "$OUT"
+cp "$WORK/objects" "$WORK/objects.linked"
 log "$(basename "${OUT%.mjs}.wasm"): $(wc -c <"${OUT%.mjs}.wasm") bytes"

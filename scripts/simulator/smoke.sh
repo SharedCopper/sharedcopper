@@ -7,7 +7,7 @@ set -euo pipefail
 . "$(dirname "$0")/../lib/common.sh"
 symlib=$(bash "$ROOT/scripts/symlib/fetch.sh" | tail -1)
 engine=$BUILD/wasm/spice/ngspice.mjs
-[ -f "$engine" ] || { bash "$ROOT/scripts/fetch-ngspice.sh" && in_image emsdk bash "$ROOT/scripts/wasm/spice.sh"; } >&2
+bash "$ROOT/scripts/spice-engine.sh" >&2
 status=0
 in_image emsdk node "$ROOT/core-harness/test/spice-smoke.mjs" --engine "$engine" --out "$BUILD/spice-smoke" || status=1
 mkdir -p "$BUILD/simulation-smoke"
