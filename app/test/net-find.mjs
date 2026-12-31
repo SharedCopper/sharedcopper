@@ -161,10 +161,12 @@ try {
     await A.locator('#board-find button:text-is("Find Next")').click();
     await A.waitForTimeout(200);
     const second = await status(alice, "board-find");
+    // (Each step's count says that it is done)
+    const says = (count) => A.waitForFunction((t) => document.querySelector('#board-find [role="status"]')?.textContent === t, count, { timeout: 10000 }).catch(() => {});
     await A.locator('#board-find button:text-is("Find Previous")').click();
-    await A.waitForTimeout(200);
+    await says(`Hit(s): 1 / ${n}`);
     await A.locator('#board-find button:text-is("Find Previous")').click();
-    await A.waitForTimeout(200);
+    await says(`Hit(s): ${n} / ${n}`);
     const wrapped = await status(alice, "board-find");
     step({ name: "F2 Find Next and Find Previous step through the hits, wrapping at the ends", ...checked({ some: n > 2, first: first === `Hit(s): 1 / ${n}`, second: second === `Hit(s): 2 / ${n}`, wrapped: wrapped === `Hit(s): ${n} / ${n}` }), n, first, second, wrapped });
   }
