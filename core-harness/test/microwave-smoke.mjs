@@ -93,7 +93,7 @@ for (const [what, q, why] of [
   ["a track of nothing", { shape: "gap", size: MM, width: 0 }, /track width/],
   ["a file of something else", { shape: "polygon", file: "Unit\nhello\n\n$COORD\n1\n" }, /no points/],
   ["no file", { shape: "polygon" }, /no points/],
-  ["a polygon of no size", { shape: "polygon", file: FILE, scale: [0, MM] }, /size must be more than 0/],
+  ["a polygon of no size", { shape: "polygon", file: FILE, scale: [0, MM] }, /must both be more than 0/],
   ["a coil shorter than its ends are apart", { ...coil, length: 12 * MM }, /< minimum length/],
   ["a coil too long for its place", { ...coil, length: 1900 * MM }, /too large/],
   ["a coil between one point", { ...coil, end: coil.start, length: MM }, /same place/],
