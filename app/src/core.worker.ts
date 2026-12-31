@@ -509,6 +509,13 @@ interface KiCadCore extends CanvasCore {
   schLinkParts(sch: number, json: string): string;
   schCompareSymbol(sch: number, kiid: string, libRoot: string): string;
   boardVariants(board: number): string;
+  boardFieldsTableOpen(board: number, requestJson: string): string;
+  boardFieldsTableView(board: number): string;
+  boardFieldsTableDo(board: number, actionsJson: string): string;
+  boardFieldsTableApply(board: number): string;
+  boardFieldsTableExport(board: number, formatJson: string): string;
+  boardFieldsTableClose(board: number): void;
+  boardBomPresets(board: number): string;
   boardVariantEdit(board: number, json: string): string;
   boardSetCurrentVariant(board: number, name: string): string;
   schVariants(sch: number): string;
@@ -1383,6 +1390,28 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   },
   "sharedcopper.schchange.v1.Compare"({ kiid }) {
     return JSON.parse(need().schCompareSymbol(needSch(), kiid, LIB_ROOT.symbol));
+  },
+  "sharedcopper.boardfields.v1.Open"(request) {
+    return JSON.parse(need().boardFieldsTableOpen(needBoard(), JSON.stringify(request))) as FieldsTable;
+  },
+  "sharedcopper.boardfields.v1.View"() {
+    return JSON.parse(need().boardFieldsTableView(needBoard())) as FieldsTable;
+  },
+  "sharedcopper.boardfields.v1.Do"(request) {
+    return JSON.parse(need().boardFieldsTableDo(needBoard(), JSON.stringify(request))) as FieldsTable;
+  },
+  "sharedcopper.boardfields.v1.Apply"() {
+    return edit<EditResult & { changed?: boolean }>((c, b) => c.boardFieldsTableApply(b));
+  },
+  "sharedcopper.boardfields.v1.Export"({ format }) {
+    return JSON.parse(need().boardFieldsTableExport(needBoard(), JSON.stringify(format))) as { ok: boolean; error?: string; text: string };
+  },
+  "sharedcopper.boardfields.v1.Close"() {
+    need().boardFieldsTableClose(needBoard());
+    return {};
+  },
+  "sharedcopper.boardfields.v1.Presets"() {
+    return JSON.parse(need().boardBomPresets(needBoard())) as BomPresets;
   },
   "sharedcopper.boardvariant.v1.List"() {
     return JSON.parse(need().boardVariants(needBoard()));

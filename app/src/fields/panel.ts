@@ -1,25 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// eeschema's Symbol Fields Table as a panel in the project page's dock, on KiCad's own model in the core
-// (core-harness/src/sch_fields_table.h): the Edit tab is the table (KiCad's view presets, the fields
-// with Show and Group By, the filter, the scope, grouping, sorting, cell edits, group rows that expand),
-// and its edits stay in the table until Apply, which is one edit of the schematic (one undo step for
-// everyone). The table follows collaborators' edits while it is open, as KiCad's dialog follows the
-// schematic. The Export tab is the dialog's: KiCad's format presets, the delimiters, the preview, and the
-// BOM as a download (the server's export endpoint runs kicad-cli's `sch export bom` for scripts).
+// KiCad's Symbol Fields Table and Footprint Fields Table as a panel beside the drawing, on KiCad's own models in the core
+// (core-harness/src/fields_table.h). What is a schematic's or a board's alone is in a FieldsSource (schematic/fields-source.ts,
+// collab/fields-source.ts). The Edit tab is the table (KiCad's view presets, the fields with Show and Group By, the filter,
+// the scope, grouping, sorting, cell edits, group rows that expand), and its edits stay in the table until Apply, which is one
+// edit of the document (one undo step for everyone). The table follows collaborators' edits while it is open, as KiCad's
+// dialogs follow the document. The Export tab is the dialog's: KiCad's format presets, the delimiters, the preview, and the BOM
+// as a download (the server's export endpoint runs kicad-cli's BOM export for scripts).
 //
-// The project's own presets are part of the project file, so saving or deleting one is an edit everyone
-// gets; the view this page shows (the last preset applied, its changes) is this browser's.
+// The document's own presets are part of the project file, so saving or deleting one is an edit everyone gets; the view this
+// page shows (the last preset applied, its changes) is this browser's.
 
 import { addToJobsetButton } from "../jobsets/add";
 import type { ExportRequest } from "../jobsets/dialog";
-import type { CoreClient } from "../client";
 import { Segmented, Switch } from "../collab/controls";
+import { plural } from "../collab/history-report";
 import type { CollabSession } from "../collab/session";
 import { iconSvg } from "../icons";
 import type { BomFormat, BomPreset, BomPresets, EditResult, FieldsAction, FieldsColumn, FieldsRow, FieldsScope, FieldsTable } from "../protocol";
-import { helpLink } from "../help";
+import { helpLink, type HelpTopic } from "../help";
 import { reveal } from "../phone-panes";
+import { variantNote } from "../collab/variant-picker";
 
 const VIEW_KEY = "sharedcopper.fields.view";
 
@@ -50,37 +51,65 @@ function textInput(label: string, value = "") {
 
 /** A preset without its name (and KiCad's read-only flag): what makes two views the same. */
 const viewOf = (p: BomPreset) => JSON.stringify({ ...p, name: "", builtIn: undefined });
-const formatOf = (f: BomFormat) => JSON.stringify({ ...f, name: "", builtIn: undefined, include_byte_order_mark: !!f.include_byte_order_mark });
+const formatOf = (f: BomFormat) =>
+  JSON.stringify([f.field_delimiter, f.string_delimiter, f.ref_delimiter, f.ref_range_delimiter, f.keep_tabs, f.keep_line_breaks, !!f.include_byte_order_mark]);
 
-function readView(project: string): BomPreset | null {
+function readView(design: string): BomPreset | null {
   try {
     const all = JSON.parse(localStorage.getItem(VIEW_KEY) ?? "{}") as Record<string, BomPreset>;
-    return all[project] ?? null;
+    return all[design] ?? null;
   } catch {
     return null;
   }
 }
 
-function saveView(project: string, view: BomPreset) {
+function saveView(design: string, view: BomPreset) {
   try {
     const all = JSON.parse(localStorage.getItem(VIEW_KEY) ?? "{}") as Record<string, BomPreset>;
-    all[project] = view;
+    all[design] = view;
     localStorage.setItem(VIEW_KEY, JSON.stringify(all));
   } catch {
     // no storage: this page only
   }
 }
 
-export interface FieldsPanelDeps {
-  core: CoreClient;
-  /** The project's schematic session. */
-  schematic: CollabSession;
-  /** The project's name (KiCad's ${PROJECTNAME}). */
-  project: string;
-  /** The project's API base (/api/projects/<id>): the server's exports. */
-  api: string;
-  /** The sheet shown (its KIID path), for the sheet scopes. */
-  currentSheet(): string | undefined;
+/** Save or delete one of the document's presets. */
+export type PresetChange = { bom: BomPreset } | { format: BomFormat } | { deleteBom: string } | { deleteFormat: string };
+
+/** The document a table is of. */
+export interface FieldsSource {
+  /** What the ids of the panel's elements start with. */
+  id: string;
+  title: string;
+  help: HelpTopic;
+  /** What a row is of. */
+  item: "symbol" | "footprint";
+  /** What keeps the presets, for a person to read. */
+  keeper: "project" | "board";
+  /** Which design this browser's last view is kept for. */
+  design: string;
+  /** The design's name (KiCad's ${PROJECTNAME}). */
+  name(): string;
+  session: CollabSession;
+  scopes(): [FieldsScope, string][];
+  /** The design variant whose values these are ("" the default). */
+  variant(): string;
+  /** What a scope is of now: the sheet shown, or what is selected. */
+  scope(of: FieldsScope): { path?: string; items?: string[] };
+  open(request: { preset: BomPreset | null; scope: FieldsScope; path?: string; items?: string[] }): Promise<FieldsTable>;
+  view(): Promise<FieldsTable>;
+  do(actions: FieldsAction[]): Promise<FieldsTable>;
+  apply(): Promise<EditResult & { changed?: boolean }>;
+  export(format: BomFormat): Promise<{ ok: boolean; error?: string; text: string }>;
+  close(): Promise<unknown>;
+  presets(): Promise<BomPresets>;
+  savePreset(change: PresetChange): Promise<EditResult>;
+  /** The document a job of this BOM is of. */
+  job: ExportRequest["of"];
+  /** The XML for BOM scripts, where there is one. */
+  xml?: string;
+  /** Show in the drawing what a row is of. */
+  select?(keys: string[]): void;
   onMessage(text: string): void;
 }
 
@@ -123,7 +152,6 @@ class PresetChips<T extends { name: string; builtIn?: boolean }> {
   }
 }
 
-/** eeschema's Symbol Fields Table. */
 export class FieldsPanel {
   private readonly status: HTMLDivElement;
   private readonly confirm: HTMLDivElement;
@@ -144,6 +172,7 @@ export class FieldsPanel {
   private readonly fieldsList: HTMLDivElement;
   private readonly grid: HTMLTableElement;
   private readonly count: HTMLSpanElement;
+  private readonly variantNote: HTMLElement;
   readonly applyButton: HTMLButtonElement;
   readonly discardButton: HTMLButtonElement;
   private readonly delimiters: Record<"field_delimiter" | "string_delimiter" | "ref_delimiter" | "ref_range_delimiter", HTMLInputElement>;
@@ -162,26 +191,26 @@ export class FieldsPanel {
   private filterTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
-    private readonly deps: FieldsPanelDeps,
+    private readonly source: FieldsSource,
     private readonly host: HTMLElement,
   ) {
-    host.setAttribute("aria-labelledby", "sch-fields-title");
+    host.setAttribute("aria-labelledby", `${source.id}-title`);
     host.classList.add("ft-panel");
     const head = el("div", "panel-head");
-    const h = el("h3", "", "Symbol Fields Table");
-    h.id = "sch-fields-title";
+    const h = el("h3", "", source.title);
+    h.id = `${source.id}-title`;
     const close = el("button", "icon-btn");
     close.type = "button";
-    close.setAttribute("aria-label", "Close Symbol Fields Table");
+    close.setAttribute("aria-label", `Close ${source.title}`);
     close.innerHTML = iconSvg("close");
     close.addEventListener("click", () => this.hide());
-    head.append(h, helpLink("symbol-fields", "Symbol Fields Table"), close);
+    head.append(h, helpLink(source.help, source.title), close);
 
     this.status = el("div", "dlg-note");
     this.status.setAttribute("role", "status");
     this.confirm = el("div", "dlg-note ft-confirm");
     this.confirm.hidden = true;
-    this.tabs = new Segmented("Symbol Fields Table pages", [["edit", "Edit"], ["export", "Export"]], "edit", (t) => this.showTab(t));
+    this.tabs = new Segmented(`${source.title} pages`, [["edit", "Edit"], ["export", "Export"]], "edit", (t) => this.showTab(t));
 
     // ---- Edit: view presets, filter, scope, grouping, fields, the table
     this.viewChips = new PresetChips<BomPreset>("View presets", (p) => void this.applyPreset(p));
@@ -195,8 +224,8 @@ export class FieldsPanel {
     this.filter.type = "search";
     this.filter.spellcheck = false;
     this.filter.autocomplete = "off";
-    this.filter.placeholder = "Filter symbols…";
-    this.filter.setAttribute("aria-label", "Filter symbols");
+    this.filter.placeholder = `Filter ${source.item}s…`;
+    this.filter.setAttribute("aria-label", `Filter ${source.item}s`);
     this.filter.addEventListener("keydown", (e) => e.stopPropagation());
     this.filter.addEventListener("input", () => {
       if (this.filterTimer) clearTimeout(this.filterTimer);
@@ -211,12 +240,12 @@ export class FieldsPanel {
     this.filterScope.el.classList.add("compact", "wrap");
     this.scope = new Segmented(
       "Scope",
-      [["all", "Entire Project"], ["sheet", "Current Sheet Only"], ["sheetRecursive", "Current Sheet and Down"]],
+      source.scopes(),
       "all",
-      (s) => void this.act([{ scope: { scope: s, path: this.deps.currentSheet() } }]),
+      () => void this.rescope(),
     );
     this.scope.el.classList.add("compact", "wrap");
-    this.groupSymbols = new Switch("Group symbols", true, (on) => void this.act([{ groupSymbols: on }]));
+    this.groupSymbols = new Switch(`Group ${source.item}s`, true, (on) => void this.act([{ groupSymbols: on }]));
     this.excludeDnp = new Switch("Exclude DNP", false, (on) => void this.act([{ excludeDNP: on }]));
 
     this.fieldsList = el("div", "ft-fields");
@@ -226,10 +255,12 @@ export class FieldsPanel {
 
     this.grid = el("table", "ft-grid");
     this.grid.setAttribute("role", "grid");
-    this.grid.setAttribute("aria-label", "Symbol fields");
+    this.grid.setAttribute("aria-label", source.item === "symbol" ? "Symbol fields" : "Footprint fields");
     this.grid.addEventListener("keydown", (e) => this.onGridKey(e));
     const scroller = el("div", "ft-scroll");
     scroller.append(this.grid);
+    this.variantNote = el("p", "dlg-note variant-note");
+    this.variantNote.hidden = true;
     this.count = el("span", "ft-count");
     this.count.setAttribute("aria-live", "polite");
 
@@ -244,13 +275,22 @@ export class FieldsPanel {
       return g;
     };
     this.editTab = el("div", "ft-tab");
-    this.editTab.append(
-      group("View presets", this.viewChips.el, viewActions),
-      group("Filter", this.filter, this.filterScope.el),
-      group("Scope", this.scope.el, this.groupSymbols.el, this.excludeDnp.el),
-      group("Fields", this.fieldsList, addField),
-      scroller,
-      save,
+    /** A tab: its settings, and what they are for beside them (under them where it is narrow). */
+    const parts = (tab: HTMLElement, settings: HTMLElement[], main: HTMLElement[]) => {
+      const [side, body] = [el("div", "ft-side"), el("div", "ft-main")];
+      side.append(...settings);
+      body.append(...main);
+      tab.append(side, body);
+    };
+    parts(
+      this.editTab,
+      [
+        group("View presets", this.viewChips.el, viewActions),
+        group("Filter", this.filter, this.filterScope.el),
+        group("Scope", this.scope.el, this.groupSymbols.el, this.excludeDnp.el),
+        group("Fields", this.fieldsList, addField),
+      ],
+      [this.variantNote, scroller, save],
     );
 
     // ---- Export: format presets, delimiters, preview, download
@@ -282,18 +322,19 @@ export class FieldsPanel {
     this.previewEl.setAttribute("aria-label", "Preview");
     const refresh = button("Refresh Preview", () => void this.refreshPreview());
     const download = button("Download BOM", () => void this.download(), "primary-btn");
-    const xml = button("Download XML for BOM Scripts", () => void this.downloadXml());
+    const { xml } = source;
     const exportActions = el("div", "dlg-actions ft-actions");
-    exportActions.append(refresh, xml, addToJobsetButton(() => this.asJob(), this.status), download);
+    exportActions.append(refresh, ...(xml ? [button("Download XML for BOM Scripts", () => void this.downloadXml(xml))] : []), addToJobsetButton(() => this.asJob(), this.status), download);
     this.exportTab = el("div", "ft-tab");
     this.exportTab.hidden = true;
-    this.exportTab.append(
-      group("Format presets", this.formatChips.el, formatActions),
-      group("Format", delims, this.keepTabs.el, this.keepLineBreaks.el, this.bom.el),
-      group("Preview", this.previewEl),
-      exportActions,
+    parts(
+      this.exportTab,
+      [group("Format presets", this.formatChips.el, formatActions), group("Format", delims, this.keepTabs.el, this.keepLineBreaks.el, this.bom.el)],
+      [group("Preview", this.previewEl), exportActions],
     );
 
+    // (It has a wide side column to itself where there is room: style.css)
+    host.classList.add("fields-table");
     host.append(head, this.status, this.confirm, this.tabs.el, this.editTab, this.exportTab);
     host.hidden = true;
     this.syncButtons();
@@ -323,35 +364,31 @@ export class FieldsPanel {
   async open(preset?: BomPreset | null) {
     this.status.textContent = "Loading…";
     await this.loadPresets();
-    const view = preset ?? readView(this.deps.project) ?? null;
-    const t = await this.deps.core.request("sharedcopper.fields.v1.Open", {
-      preset: view,
-      scope: this.scope.get(),
-      path: this.deps.currentSheet(),
-    });
+    const view = preset ?? readView(this.source.design) ?? null;
+    const t = await this.source.open({ preset: view, scope: this.scope.get(), ...this.source.scope(this.scope.get()) });
     if (!t.ok) {
-      this.status.textContent = `Could not open the Symbol Fields Table: ${t.error}`;
+      this.status.textContent = `Could not open the ${this.source.title}: ${t.error}`;
       return;
     }
     const start = view ?? this.presets?.view;
     if (start && !this.applied) this.applied = { name: start.name, view: viewOf(t.settings) };
     this.show_(t);
     this.status.textContent = t.fieldCaseConflicts
-      ? `${t.fieldCaseConflicts} symbol${t.fieldCaseConflicts === 1 ? " has" : "s have"} field names that differ only in case; they are shown as separate columns.`
+      ? `${t.fieldCaseConflicts} ${this.source.item}${t.fieldCaseConflicts === 1 ? " has" : "s have"} field names that differ only in case; they are shown as separate columns.`
       : "";
   }
 
   /** The table as it is now (after anyone's edits). */
   async refresh() {
-    if (!this.table) return;
-    const t = await this.deps.core.request("sharedcopper.fields.v1.View", {});
+    if (!this.table || !this.shown) return; // (show() catches up)
+    const t = await this.source.view();
     if (!t.ok) return void (await this.open());
     await this.loadPresets();
     this.show_(t);
   }
 
   private async loadPresets() {
-    const p = await this.deps.core.request("sharedcopper.fields.v1.Presets", {});
+    const p = await this.source.presets();
     if (!p.ok) return;
     this.presets = p;
     if (!this.appliedFormat) {
@@ -363,7 +400,7 @@ export class FieldsPanel {
 
   /** Run table actions; the table shown follows. */
   async act(actions: FieldsAction[]) {
-    const t = await this.deps.core.request("sharedcopper.fields.v1.Do", { do: actions });
+    const t = await this.source.do(actions);
     if (!t.ok) {
       this.status.textContent = t.error ?? "That change was refused.";
       await this.refresh();
@@ -371,9 +408,20 @@ export class FieldsPanel {
     }
     this.status.textContent = "";
     this.show_(t);
-    saveView(this.deps.project, { ...t.settings, name: this.applied?.name ?? t.settings.name });
+    saveView(this.source.design, { ...t.settings, name: this.applied?.name ?? t.settings.name });
     if (!this.exportTab.hidden) await this.refreshPreview();
     return t;
+  }
+
+  /** The scope as it is now: another sheet is shown, or something else selected. */
+  async rescope() {
+    const scope = this.scope.get();
+    return this.act([{ scope: { scope, ...this.source.scope(scope) } }]);
+  }
+
+  /** The selection in the drawing changed: a table of the selection follows. */
+  async followSelection() {
+    if (this.table && this.shown && this.scope.get() === "selection") await this.rescope();
   }
 
   private async applyPreset(p: BomPreset) {
@@ -390,6 +438,9 @@ export class FieldsPanel {
     this.filterScope.set(s.filter_scope);
     this.groupSymbols.set(s.group_symbols);
     this.excludeDnp.set(s.exclude_dnp);
+    const variant = this.source.variant();
+    this.variantNote.hidden = !variant;
+    this.variantNote.textContent = variant ? variantNote(variant) : "";
     this.renderFields(t.columns);
     this.renderGrid(t);
     this.syncPresets();
@@ -419,7 +470,7 @@ export class FieldsPanel {
     this.discardButton.disabled = !edited;
     if (this.table) {
       const n = this.table.rows.length;
-      this.count.textContent = `${n} row${n === 1 ? "" : "s"}, ${this.table.symbols} symbol${this.table.symbols === 1 ? "" : "s"}${edited ? " · unapplied changes" : ""}`;
+      this.count.textContent = `${plural(n, "row")}, ${plural(this.table.symbols, this.source.item)}${edited ? " · unapplied changes" : ""}`;
     }
   }
 
@@ -442,7 +493,7 @@ export class FieldsPanel {
       label.addEventListener("change", () => void this.act([{ label: [c.name, label.value] }]));
       const show = new Switch("Show", c.show, (on) => void this.act([{ show: [c.name, on] }]));
       show.el.setAttribute("aria-label", `Show ${c.name}`);
-      const groupBy = new Switch("Group By", c.group, (on) => void this.act([{ groupBy: [c.name, on] }]));
+      const groupBy = new Switch("Group by", c.group, (on) => void this.act([{ groupBy: [c.name, on] }]));
       groupBy.el.setAttribute("aria-label", `Group by ${c.name}`);
       row.append(name, label, show.el, groupBy.el);
       if (!c.mandatory && c.kind === "field") {
@@ -526,10 +577,15 @@ export class FieldsPanel {
         td.append(document.createTextNode(shownText));
         if (!readOnly) td.addEventListener("dblclick", () => this.editCell(td, r, c, value));
       }
-      td.addEventListener("focus", () => (this.focusCell = { keys: tr.dataset.keys!, col: i }));
-      td.addEventListener("click", (e) => {
+      td.addEventListener("focus", () => {
+        const keys = tr.dataset.keys!;
+        // (a table of the selection doesn't change it)
+        if (keys !== this.focusCell?.keys && this.scope.get() !== "selection") this.source.select?.(r.keys);
+        this.focusCell = { keys, col: i };
+      });
+      td.addEventListener("click", () => {
         // A tap on the focused cell edits it (phones have no double click)
-        if (c.kind !== "attribute" && !readOnly && document.activeElement === td && e.detail === 1 && td.dataset.armed) this.editCell(td, r, c, value);
+        if (c.kind !== "attribute" && !readOnly && document.activeElement === td && td.dataset.armed) return this.editCell(td, r, c, value);
         td.dataset.armed = "1";
         td.focus();
       });
@@ -590,20 +646,21 @@ export class FieldsPanel {
     return this.act([{ set: { keys: r.keys, field: c.name, value } }]);
   }
 
-  /** The dialog's OK / Apply: the table's edits as one edit of the schematic. */
+  /** The dialog's OK / Apply: the table's edits as one edit of the document. */
   async apply(): Promise<EditResult & { changed?: boolean }> {
     if (!this.table?.edited) return { ok: true, ops: [], changed: false };
     this.applyButton.disabled = true;
     this.status.textContent = "Applying…";
-    const r = (await this.deps.schematic.edit(() => this.deps.core.request("sharedcopper.fields.v1.Apply", {}))) as EditResult & { changed?: boolean };
+    const r = (await this.source.session.edit(() => this.source.apply())) as EditResult & { changed?: boolean };
     if (!r.ok) {
       this.status.textContent = `Could not apply field changes: ${r.error ?? "refused"}`;
       this.syncButtons();
       return r;
     }
-    const n = r.ops.length;
-    const done = n ? `Applied field changes to ${n} symbol${n === 1 ? "" : "s"}.` : "No fields changed.";
-    this.deps.onMessage(done);
+    // (a board's edit has the teardrops KiCad makes anew, too)
+    const n = r.ops.filter((o) => o.type === (this.source.item === "symbol" ? "SCH_SYMBOL" : "FOOTPRINT")).length;
+    const done = n ? `Applied field changes to ${plural(n, this.source.item)}.` : "No fields changed.";
+    this.source.onMessage(done);
     await this.refresh();
     this.status.textContent = done;
     return r;
@@ -612,7 +669,7 @@ export class FieldsPanel {
   /** Cancel's part: the edits dropped, the table read again with the same view. */
   async discard() {
     const view = this.table?.settings ?? null;
-    await this.deps.core.request("sharedcopper.fields.v1.Close", {});
+    await this.source.close();
     this.table = null;
     await this.open(view);
   }
@@ -646,7 +703,7 @@ export class FieldsPanel {
         run();
       }
     });
-    this.ask(rename ? `Rename the field '${rename}'.` : "Add a field to every symbol in the table.", rename ? "Rename Field" : "Add Field", run, wrap);
+    this.ask(rename ? `Rename the field '${rename}'.` : `Add a field to every ${this.source.item} in the table.`, rename ? "Rename Field" : "Add Field", run, wrap);
   }
 
   private askPresetName(format: boolean) {
@@ -660,7 +717,7 @@ export class FieldsPanel {
         run();
       }
     });
-    this.ask(format ? "Save this format preset to the project for everyone." : "Save this view preset to the project for everyone.", "Save Preset", run, wrap);
+    this.ask(`Save this ${format ? "format" : "view"} preset to the ${this.source.keeper} for everyone.`, "Save Preset", run, wrap);
   }
 
   private askDelete(format: boolean) {
@@ -675,14 +732,14 @@ export class FieldsPanel {
       this.status.textContent = "Enter a preset name.";
       return;
     }
-    const req = remove
+    const req: PresetChange = remove
       ? format
         ? { deleteFormat: name }
         : { deleteBom: name }
       : format
         ? { format: { ...this.currentFormat(), name } }
         : { bom: { ...this.table!.settings, name } };
-    const r = await this.deps.schematic.edit(() => this.deps.core.request("sharedcopper.fields.v1.SavePreset", req));
+    const r = await this.source.session.edit(() => this.source.savePreset(req));
     if (!r.ok) {
       this.status.textContent = r.error ?? "Could not save the preset.";
       return r;
@@ -730,7 +787,7 @@ export class FieldsPanel {
 
   async refreshPreview() {
     if (!this.table) return "";
-    const r = await this.deps.core.request("sharedcopper.fields.v1.Export", { format: this.currentFormat() });
+    const r = await this.source.export(this.currentFormat());
     this.preview = r.ok ? r.text : "";
     this.previewEl.textContent = r.ok ? r.text : (r.error ?? "");
     return this.preview;
@@ -738,28 +795,28 @@ export class FieldsPanel {
 
   /** The BOM file's name: the project's (KiCad's default "${PROJECTNAME}.csv"). */
   fileName() {
-    const base = (this.presets?.fileName || "${PROJECTNAME}.csv").replace(/\$\{PROJECTNAME\}/g, this.deps.project);
-    return base.split(/[\\/]/).pop() || `${this.deps.project}.csv`;
+    const base = (this.presets?.fileName || "${PROJECTNAME}.csv").replace(/\$\{PROJECTNAME\}/g, this.source.name());
+    return base.split(/[\\/]/).pop() || `${this.source.name()}.csv`;
   }
 
   async download(force = false) {
     if (this.table?.edited && !force) {
-      this.ask("Changes have not yet been saved. Export unsaved data?", "Export Anyway", () => void this.download(true));
+      this.ask("You have unapplied changes. Export the table with them anyway?", "Export Anyway", () => void this.download(true));
       return;
     }
     const text = await this.refreshPreview();
     this.save(this.fileName(), text, "text/csv");
-    this.deps.onMessage(`Downloaded ${this.fileName()}`);
+    this.source.onMessage(`Downloaded ${this.fileName()}`);
   }
 
-  /** The BOM as it is shown, for a jobset: kicad-cli's `sch export bom` with this view and format. */
-  private asJob(): ExportRequest | string {
+  /** The BOM as it is shown, for a jobset: kicad-cli's BOM export with this view and format. */
+  asJob(): ExportRequest | string {
     const { table } = this;
     if (!table) return "The table is still loading.";
     const shown = table.columns.filter((c) => c.show);
     const s = table.settings;
     const f = this.currentFormat();
-    const flags = { "sort-asc": s.sort_asc, "exclude-dnp": s.exclude_dnp, "keep-tabs": f.keep_tabs, "keep-line-breaks": f.keep_line_breaks, "include-byte-order-mark": f.include_byte_order_mark };
+    const flags = { "exclude-dnp": s.exclude_dnp, "keep-tabs": f.keep_tabs, "keep-line-breaks": f.keep_line_breaks, "include-byte-order-mark": f.include_byte_order_mark };
     const params = new URLSearchParams({
       fields: shown.map((c) => c.name).join(","),
       labels: shown.map((c) => c.label).join(","),
@@ -771,23 +828,23 @@ export class FieldsPanel {
       "string-delimiter": f.string_delimiter,
       "ref-delimiter": f.ref_delimiter,
       "ref-range-delimiter": f.ref_range_delimiter,
-      ...Object.fromEntries(Object.entries(flags).map(([k, on]) => [k, on ? "1" : "0"])),
+      ...Object.fromEntries(Object.entries(flags).map(([k, on]) => [k, String(on)])),
     });
-    return { of: "schematic", command: "bom", params: params.toString(), settings: { output_filename: this.fileName() } };
+    return { of: this.source.job, command: "bom", params: params.toString(), settings: { output_filename: this.fileName(), sort_asc: s.sort_asc } };
   }
 
   /** kicad-cli's `sch export python-bom` from the server (it has the project's symbol libraries, which the
    *  XML lists): the schematic as the server has it. */
-  async downloadXml() {
-    const res = await fetch(`${this.deps.api}/export/bom-xml`);
+  private async downloadXml(url: string) {
+    const res = await fetch(url);
     if (!res.ok) {
       const body = (await res.json().catch(() => ({}))) as { error?: string; report?: { text: string }[] };
       this.status.textContent = body.report?.map((l) => l.text.trim()).join(" ") || body.error || `Could not export the XML (HTTP ${res.status}).`;
       return;
     }
-    const name = `${this.deps.project}-bom.xml`;
+    const name = `${this.source.name()}-bom.xml`;
     this.save(name, await res.text(), "application/xml");
-    this.deps.onMessage(`Downloaded ${name}`);
+    this.source.onMessage(`Downloaded ${name}`);
   }
 
   private save(name: string, text: string, type: string) {

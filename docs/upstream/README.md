@@ -110,6 +110,8 @@ Bugs a desktop user can hit, fixable on their own with no web code.
 - **0215** The text of a dimension in a footprint moves by the footprint's position each time the board is saved and
   opened: the file has it in board coordinates, and the parser takes it as a position in the footprint. (Seen in the
   RoyalBlue54L-NFC-Antenna demo.)
+- **0219** A field added to a turned footprint (by the fields table, a property or a netlist update) has another angle over
+  the IPC API than in the file: it lies along the footprint, but its attributes, which `Serialize()` sends, say 0.
 - **0216** Spread Tracks: finishing where a track finds no way deletes that track. The patch leaves everything as it was.
 - **0218** `VIEW::Add()` gives an item without layers a pointer to the view but doesn't list it, so `VIEW::Clear()` leaves
   that pointer. The item then reaches freed memory once the view is gone. (A sheet-specific ERC marker, while another

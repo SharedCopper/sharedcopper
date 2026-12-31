@@ -1458,6 +1458,24 @@ same variant. A board that doesn't have it yet shows `<Default>` until the updat
 [Fabrication Outputs](#fabrication-outputs) and [Export 3D](#export-3d) have a **Design Variant** choice, which starts
 with the variant you're looking at. Files that are the same for every variant, such as drill files, don't have it.
 
+## Footprint Fields Table
+
+To see and edit the fields of many footprints at once, open the `⋯` (**More actions**) menu and click **Footprint Fields
+Table**. It works like the schematic's [Symbol Fields Table](schematic-editor.md#symbol-fields-table-and-bom-export), with
+the same filtering, grouping, and BOM export. Here's what is different on a board:
+
+- **Scope** can be **Entire Board** or **Selection**, which follows what you select on the board. In a project, you can
+  also choose **Current Sheet Only** or **Current Sheet and Down**.
+- Click a row to select its footprints on the board (unless the scope is **Selection**).
+- While you're showing a [design variant](#design-variants), the table shows and changes that variant's values.
+- Presets are stored with the board, separate from the schematic's, and shared with everyone who works on it.
+
+Your changes wait in the table until you click **Apply**, which makes them one undoable edit for everyone. If someone
+else edits the board while your changes wait, the table shows their updates and keeps yours.
+
+In a project, fields you change here belong to the board. To bring them to the schematic, run
+[Update Schematic from PCB](sync.md#update-schematic-from-pcb).
+
 ## Board Statistics
 
 Open the `⋯` (**More actions**) menu in the toolbar and click **Board Statistics** to see KiCad's board statistics:

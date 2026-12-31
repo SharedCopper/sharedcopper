@@ -231,6 +231,7 @@
 #include "autoroute.h"
 #include "board_net_chains.h"
 #include "board_origins.h"
+#include "board_fields_table.h"
 #include "board_variants.h"
 #include "board_netlist.h"
 #include "color_themes.h"
@@ -777,6 +778,13 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "boardNetChainEnd", &SHAREDCOPPER::BoardNetChainEnd );
     emscripten::function( "boardOrigins", &SHAREDCOPPER::BoardOrigins );
     emscripten::function( "editBoardOrigin", &SHAREDCOPPER::EditBoardOrigin );
+    emscripten::function( "boardFieldsTableOpen", &SHAREDCOPPER::BoardFieldsTableOpen );
+    emscripten::function( "boardFieldsTableView", &SHAREDCOPPER::BoardFieldsTableView );
+    emscripten::function( "boardFieldsTableDo", &SHAREDCOPPER::BoardFieldsTableDo );
+    emscripten::function( "boardFieldsTableApply", &SHAREDCOPPER::BoardFieldsTableApply );
+    emscripten::function( "boardFieldsTableExport", &SHAREDCOPPER::BoardFieldsTableExport );
+    emscripten::function( "boardFieldsTableClose", &SHAREDCOPPER::BoardFieldsTableClose );
+    emscripten::function( "boardBomPresets", &SHAREDCOPPER::BoardBomPresets );
     emscripten::function( "boardVariants", &SHAREDCOPPER::BoardVariants );
     emscripten::function( "boardVariantEdit", &SHAREDCOPPER::BoardVariantEdit );
     emscripten::function( "boardSetCurrentVariant", &SHAREDCOPPER::BoardSetCurrentVariant );

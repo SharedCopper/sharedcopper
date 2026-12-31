@@ -7,6 +7,7 @@
  */
 
 #include "harness.h"
+#include "board_fields_table.h"
 #include "board_tables.h"
 #include "board_page.h"
 #include "collab.h"
@@ -762,6 +763,7 @@ void SHAREDCOPPER::FreeBoard( int aHandle )
     PointEditForget( aHandle );
     ConstraintsForget( aHandle );
     BoardTablesForget( aHandle );
+    BoardFieldsTableClose( aHandle );
     SelectionForget( aHandle );
     ForgetDrawingSheet( GetBoard( aHandle ) );
     g_sessions.erase( aHandle );

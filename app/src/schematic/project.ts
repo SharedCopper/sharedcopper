@@ -48,7 +48,8 @@ import { ErcPanel } from "./erc-panel";
 import { DrawingBar, EditBar } from "./drawing-bar";
 import { SheetPinsPanel } from "./sheet-pins-panel";
 import { FootprintsPanel } from "./footprints-panel";
-import { FieldsPanel } from "./fields-panel";
+import { FieldsPanel } from "../fields/panel";
+import { schematicFields } from "./fields-source";
 import { UpdatePcbPanel, UpdateSchematicPanel } from "./update-panel";
 import { SchematicFilterPanel } from "./filter-panel";
 import { DEFAULT_VIEW, SheetContextMenu, viewItems, type SheetView } from "./context-menu";
@@ -637,14 +638,15 @@ export async function openProject(opts: {
   );
   // eeschema's Symbol Fields Table and its BOM export
   const fieldsTable = new FieldsPanel(
-    {
+    schematicFields({
       core: client,
-      schematic: session,
+      session,
       project: project.name,
       api: `/api/projects/${encodeURIComponent(project.id)}`,
       currentSheet: () => pane.current?.path,
+      variant: () => shownVariant,
       onMessage: opts.status,
-    },
+    }),
     panelHost("sch-fields"),
   );
   // eeschema's Update Symbols from Library / Change Symbols

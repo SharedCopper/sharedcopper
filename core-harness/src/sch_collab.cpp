@@ -901,15 +901,53 @@ std::pair<wxString, wxString> variantTexts( const SCH_SYMBOL& aBefore, const SCH
 }
 
 
+/// A field of its own that @a aSymbol has by that name, or null.
+const SCH_FIELD* ownField( const SCH_SYMBOL& aSymbol, const wxString& aName )
+{
+    const SCH_FIELD* field = aSymbol.GetField( aName );
+    return field && !field->IsMandatory() ? field : nullptr;
+}
+
+
+/// The field @a aName, which only one of the two symbols has, on @a aTarget as on @a aSource: a copy in the same place on the
+/// symbol (which someone may have moved or turned meanwhile), or none. KiCad's property for it would only give a new one's
+/// text, and empty one that went.
+void takeField( SCH_SYMBOL& aTarget, const SCH_SYMBOL& aSource, const wxString& aName )
+{
+    const SCH_FIELD* theirs = ownField( aSource, aName );
+
+    if( !theirs )
+    {
+        aTarget.RemoveField( aName );
+        return;
+    }
+
+    // (a field's own position is that on the symbol as it is in the library, from the symbol's place on the sheet)
+    SCH_FIELD field( *theirs );
+    field.SetParent( &aTarget );
+    field.SetTextPos( theirs->GetTextPos() - aSource.GetPosition() + aTarget.GetPosition() );
+    aTarget.AddField( field );
+}
+
+
 /// Set @a aNames on @a aTarget to their values in @a aSource (KiCad's merge applier, "theirs"): how many it couldn't.
 size_t applyProps( SCHEMATIC& aSch, SCH_ITEM* aTarget, const SCH_ITEM* aSource, const std::vector<wxString>& aNames )
 {
     std::vector<KICAD_DIFF::PROPERTY_RESOLUTION> resolutions;
+    std::vector<wxString>                        fields;
     size_t                                       failed = 0;
     wxString                                     variant;
 
     for( const wxString& name : aNames )
     {
+        if( aTarget->Type() == SCH_SYMBOL_T && aSource->Type() == SCH_SYMBOL_T
+            && !ownField( *static_cast<SCH_SYMBOL*>( aTarget ), name )
+                       != !ownField( *static_cast<const SCH_SYMBOL*>( aSource ), name ) )
+        {
+            fields.push_back( name );
+            continue;
+        }
+
         if( aTarget->Type() == SCH_SYMBOL_T && aSource->Type() == SCH_SYMBOL_T
             && SHAREDCOPPER::IsVariantProperty( name, variant ) )
         {
@@ -928,7 +966,13 @@ size_t applyProps( SCHEMATIC& aSch, SCH_ITEM* aTarget, const SCH_ITEM* aSource, 
         resolutions.push_back( r );
     }
 
-    return failed + KICAD_DIFF::ApplyPropertyResolutions( aTarget, resolutions, nullptr, aSource, nullptr ).failed;
+    failed += KICAD_DIFF::ApplyPropertyResolutions( aTarget, resolutions, nullptr, aSource, nullptr ).failed;
+
+    // (after the symbol's own place)
+    for( const wxString& name : fields )
+        takeField( *static_cast<SCH_SYMBOL*>( aTarget ), *static_cast<const SCH_SYMBOL*>( aSource ), name );
+
+    return failed;
 }
 
 

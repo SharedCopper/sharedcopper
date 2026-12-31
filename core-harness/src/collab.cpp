@@ -530,14 +530,73 @@ private:
 };
 
 
-/// Set @a aNames on @a aTarget to their values in @a aSource (KiCad's merge applier, "theirs").
-size_t applyProps( BOARD_ITEM* aTarget, const BOARD_ITEM* aSource, const std::vector<wxString>& aNames )
+/// Whether @a aName is a field of its own that only one of the two footprints has. KiCad's property for it would only give
+/// the text of a new one (which it makes upright on the board, whatever the footprint's angle), and empty one that went.
+bool isFieldOfOne( const FOOTPRINT& aOne, const FOOTPRINT& aOther, const wxString& aName )
+{
+    auto own = [&]( const FOOTPRINT& aFootprint )
+    {
+        const PCB_FIELD* field = aFootprint.GetField( aName );
+        return field && !field->IsMandatory();
+    };
+
+    return own( aOne ) != own( aOther );
+}
+
+
+/// The field @a aName of @a aTarget as @a aSource has it: a copy, in the same place on the footprint, or none.
+/// @a aTools: those of the board that shows the footprint, if one does.
+void takeField( FOOTPRINT& aTarget, const FOOTPRINT& aSource, const wxString& aName, TOOL_MANAGER* aTools )
+{
+    KIGFX::VIEW* view = aTools ? aTools->GetView() : nullptr;
+
+    if( PCB_FIELD* gone = aTarget.GetField( aName ) )
+    {
+        if( PCB_SELECTION_TOOL* selection = aTools ? aTools->GetTool<PCB_SELECTION_TOOL>() : nullptr )
+        {
+            if( gone->IsSelected() )
+                selection->RemoveItemFromSel( gone, true );
+        }
+
+        if( view )
+            view->Remove( gone );
+
+        aTarget.Remove( gone );
+        delete gone;
+        return;
+    }
+
+    // Someone may have moved, turned or flipped the footprint meanwhile
+    FOOTPRINT placed( aSource );
+    placed.SetLayerAndFlip( aTarget.GetLayer() );
+    placed.SetOrientation( aTarget.GetOrientation() );
+    placed.SetPosition( aTarget.GetPosition() );
+
+    PCB_FIELD* field = static_cast<PCB_FIELD*>( placed.GetField( aName )->Clone() );
+    aTarget.Add( field, ADD_MODE::APPEND );
+
+    if( view )
+        view->Add( field );
+}
+
+
+/// Set @a aNames on @a aTarget to their values in @a aSource (KiCad's merge applier, "theirs"). @a aTools: as takeField().
+size_t applyProps( BOARD_ITEM* aTarget, const BOARD_ITEM* aSource, const std::vector<wxString>& aNames,
+                   TOOL_MANAGER* aTools = nullptr )
 {
     std::vector<KICAD_DIFF::PROPERTY_RESOLUTION> resolutions;
+    std::vector<wxString>                        fields;
     wxString                                     variant;
 
     for( const wxString& name : aNames )
     {
+        if( aTarget->Type() == PCB_FOOTPRINT_T && aSource->Type() == PCB_FOOTPRINT_T
+            && isFieldOfOne( *static_cast<FOOTPRINT*>( aTarget ), *static_cast<const FOOTPRINT*>( aSource ), name ) )
+        {
+            fields.push_back( name );
+            continue;
+        }
+
         if( aTarget->Type() == PCB_FOOTPRINT_T && aSource->Type() == PCB_FOOTPRINT_T
             && SHAREDCOPPER::IsVariantProperty( name, variant ) )
         {
@@ -554,6 +613,13 @@ size_t applyProps( BOARD_ITEM* aTarget, const BOARD_ITEM* aSource, const std::ve
 
     KICAD_DIFF::PROPERTY_APPLY_COUNTS counts =
             KICAD_DIFF::ApplyPropertyResolutions( aTarget, resolutions, nullptr, aSource, nullptr );
+
+    // (after the footprint's own place)
+    for( const wxString& name : fields )
+    {
+        takeField( *static_cast<FOOTPRINT*>( aTarget ), *static_cast<const FOOTPRINT*>( aSource ), name, aTools );
+    }
+
     return counts.failed;
 }
 
@@ -2131,7 +2197,7 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture,
             if( !inDefault )
                 inDefault.emplace( board );
 
-            if( size_t failed = applyProps( p.target, p.item.get(), p.props ) )
+            if( size_t failed = applyProps( p.target, p.item.get(), p.props, tools ) )
                 wxLogTrace( wxS( "SHAREDCOPPER_COLLAB" ), wxS( "%zu properties failed to apply" ), failed );
         }
     }
@@ -2562,7 +2628,7 @@ std::string SHAREDCOPPER::BoardProjectPieceSet( int aBoard, const std::string& a
     // completes or renumbers, as tuning profiles, component classes and layer pairs, differ by design)
     if( !ProjectPieceIs( kiid ) && kiid != "board-tuning-profiles" && kiid != "board-component-classes"
         && kiid != "board-drc-exclusions" && kiid != "board-layer-pairs"
-        && kiid != "board-embedded-files" && kiid != "board-layer-presets" )
+        && kiid != "board-embedded-files" && kiid != "board-layer-presets" && kiid != "board-bom-presets" )
     {
         for( const auto& [pointer, value] : in["changes"].items() )
         {

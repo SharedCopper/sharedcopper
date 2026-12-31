@@ -801,7 +801,7 @@ Steps (increment c):
        `bom`, `bomXml`, `bomPreset`), Embind; wasm and native link (first try)
 2. [x] Smoke (`scripts/fields-table/smoke.sh`: 23/23 converged on 4 projects, native == wasm) and kicad-cli's
        exports on the same inputs (equal but for 0043's unit order and 0069's ties)
-3. [x] App: protocol, worker, `app/src/schematic/fields-panel.ts`, the edit action, the server's export
+3. [x] App: protocol, worker, `app/src/fields/panel.ts`, the edit action, the server's export
        endpoints and job; e2e F1–F8 (`scripts/fields-table-test.sh`, 10/10 on Cairo and WebGPU); KiCad 10.0.8
        round trip (sheets 20260306, ERC exit 0)
 4. [x] Every suite (`m10-all.sh`, now 36) on the merge with master (`5585624`, 2026-11-27 2:02–3:53 AM PST

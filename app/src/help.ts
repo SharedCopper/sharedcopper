@@ -19,6 +19,7 @@ export const HELP = {
   "microwave-shapes": "board-editor#microwave-shapes",
   "via-stacks": "board-editor#microvia-stacks",
   "text-graphics": "board-editor#edit-text-and-graphics-properties",
+  "footprint-fields": "board-editor#footprint-fields-table",
   "track-via": "board-editor#edit-track-and-via-properties",
   "track-via-sizes": "board-editor#track-and-via-sizes",
   grids: "board-editor#grids",

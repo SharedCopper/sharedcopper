@@ -6797,7 +6797,62 @@ body:has(.popup-menu:not([hidden])) .touch-bar {
   flex-wrap: wrap;
 }
 
-/* ---- Symbol Fields Table (app/src/schematic/fields-panel.ts) */
+/* ---- Symbol and Footprint Fields Tables (app/src/fields/panel.ts) */
+.fields-table {
+  container: fields-table / inline-size;
+}
+
+.ft-side,
+.ft-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 4px;
+  min-width: 0;
+}
+
+/* A table wants width: the column it is in grows, the board's on the left, the schematic's on the right */
+@media (min-width: 1100px) {
+  body.collab .layout:has(> .inspector .fields-table:not([hidden])) {
+    grid-template-columns: min(50vw, 820px) 1fr 236px;
+  }
+
+  body.collab .layout:has(> .right-dock .fields-table:not([hidden])) {
+    grid-template-columns: 268px 1fr min(40vw, 820px);
+  }
+
+  /* (All of it at once, with its buttons, also in Split) */
+  .sheets-panel:has(> .sheets-part > .fields-table:not([hidden])) {
+    min-height: 82vh;
+  }
+
+  body.collab.project:not(.showing-board) .layout:has(> .right-dock .fields-table:not([hidden])) {
+    grid-template-columns: 1fr min(50vw, 820px);
+  }
+}
+
+@container fields-table (min-width: 480px) {
+  .ft-tab:not([hidden]) {
+    display: grid;
+    grid-template-columns: 220px minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .fields-table .ft-grid td:first-child {
+    max-width: 18em;
+  }
+
+  .fields-table .ft-scroll,
+  .fields-table .ft-preview {
+    max-height: calc(100vh - 250px);
+  }
+
+  .right-dock .fields-table .ft-scroll,
+  .right-dock .fields-table .ft-preview {
+    max-height: calc(82vh - 270px);
+  }
+}
+
 .ft-chips {
   display: flex;
   flex-wrap: wrap;
@@ -6905,6 +6960,27 @@ body:has(.popup-menu:not([hidden])) .touch-bar {
   border-bottom: 1px solid var(--border-subtle);
 }
 
+/* (What a row is of stays in view beside the columns further right) */
+.ft-grid :is(th, td):first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--panel);
+}
+
+.ft-grid th:first-child {
+  z-index: 2;
+  background: var(--panel-elev);
+}
+
+.ft-grid td:first-child {
+  max-width: 9em;
+}
+
+.ft-grid td:has(> .ft-editor) {
+  min-width: 10em;
+}
+
 .ft-grid td:focus {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
@@ -6914,7 +6990,11 @@ body:has(.popup-menu:not([hidden])) .touch-bar {
   color: var(--muted);
 }
 
-.ft-grid td.ft-edited {
+.ft-grid td.ft-edited:first-child {
+  background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--panel);
+}
+
+.ft-grid td.ft-edited:not(:first-child) {
   background: var(--accent-soft);
 }
 

@@ -122,6 +122,13 @@ def board_pages(pro, last):
             if not ok:
                 bad.append(kiid)
             continue
+        if kiid == "board-bom-presets":
+            # (the file keeps lists; the state keys them by name)
+            for page, key in (("bom", "bom_presets"), ("formats", "bom_fmt_presets")):
+                held = {e["name"]: e for e in ds.get(key, [])}
+                if not (held.keys() == state[page].keys() and holds(held, state[page])):
+                    bad.append(kiid)
+            continue
         if kiid == "board-viewports":
             held = {e["name"]: {k: v for k, v in e.items() if k != "name"} for e in pro.get("board", {}).get("viewports", [])}
             if held != state["viewports"] or not held:

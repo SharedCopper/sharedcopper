@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Thu, 31 Dec 2026 09:37:08 -0800
+Subject: [PATCH] pcbnew: a new text's attributes have its footprint's angle
+
+A text made on a turned footprint lies along it (its angle in the footprint is 0), but its attributes said 0 on the board. The file is saved with the first, and the API sends the second, so a field added to such a footprint came back turned.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ pcbnew/pcb_text.cpp | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/pcbnew/pcb_text.cpp b/pcbnew/pcb_text.cpp
+index 90c1f0e4c8201e7812dc202c3aed3d3a3a41ee25..2e4397be5a3087ae93a5beeaeb89f0bcaf9944e9 100644
+--- a/pcbnew/pcb_text.cpp
++++ b/pcbnew/pcb_text.cpp
+@@ -71,6 +71,10 @@ PCB_TEXT::PCB_TEXT( FOOTPRINT* aParent, KICAD_T idtype ) :
+     {
+         SetTextPos( aParent->GetPosition() );
+ 
++        // A new text lies along its footprint (m_libTextAngle), and the attributes say so, too: they are what
++        // Serialize() sends.  Otherwise the text arrives at another angle than the one it is saved with.
++        EDA_TEXT::SetTextAngle( aParent->GetOrientation() );
++
+         if( IsBackLayer( aParent->GetLayer() ) )
+             SetLayer( B_SilkS );
+     }

@@ -45,6 +45,7 @@ import type { PlacementAreasDialog } from "./collab/placement-areas-dialog";
 import type { RepeatLayoutCommands } from "./collab/repeat-layout";
 import type { ZoneManagerPanel } from "./collab/zone-manager";
 import type { BoardStatsPanel } from "./collab/board-stats";
+import type { FieldsPanel } from "./fields/panel";
 import type { VariantsPanel } from "./schematic/variants-panel";
 import type { InspectReportPanel } from "./collab/inspect-report";
 import type { TeardropsDialog } from "./collab/teardrops-dialog";
@@ -1337,6 +1338,8 @@ const collabPage: CollabPage = {
   coords,
   footprintLibraryPages: () => libraryPages("footprints", feedbackProject?.id),
   projectId: () => feedbackProject?.id,
+  designName: () => feedbackProject?.name ?? boardFileName().replace(/\.kicad_pcb$/, ""),
+  sheet: () => project?.pane.current?.path,
   projectSheets,
   hasSchematic: () => !!feedbackProject?.sheets.length,
   manageLibraries: (kind) => manageLibraries?.(kind),
@@ -1483,6 +1486,7 @@ async function startBoard(projectInfo: ProjectInfo | null) {
   constraintsPanel = api.constraintsPanel;
   boardStats = api.boardStats;
   boardVariants = api.boardVariants;
+  footprintFields = api.fieldsTable;
   variantShown();
   inspectReport = api.inspectReport;
   startMeasure = api.startMeasure;
@@ -1564,6 +1568,7 @@ let repeatLayout: RepeatLayoutCommands | null = null;
 let constraintsPanel: ConstraintsPanel | null = null;
 let boardStats: BoardStatsPanel | null = null;
 let boardVariants: VariantsPanel | null = null;
+let footprintFields: (() => FieldsPanel) | null = null;
 let inspectReport: InspectReportPanel | null = null;
 let startMeasure: (() => void) | null = null;
 let selectionKiids: () => string[] = () => [];
@@ -1602,6 +1607,7 @@ function openDocMenu() {
         ...(zoneManager ? [{ id: "zone-manager", label: "Zone Manager" }] : []),
         ...(constraintsPanel ? [{ id: "constraints", label: "Geometric Constraints" }] : []),
         ...(boardVariants ? [{ id: "board-variants", label: "Design Variants" }] : []),
+        ...(footprintFields ? [{ id: "board-fields", label: "Footprint Fields Table" }] : []),
         ...(boardStats ? [{ id: "board-stats", label: "Board Statistics" }] : []),
         ...(inspectReport
           ? [
@@ -1693,6 +1699,7 @@ function openDocMenu() {
       else if (id === "repeat:layout") void repeatLayout?.run(id);
       else if (id === "constraints") void constraintsPanel?.show();
       else if (id === "board-variants") void boardVariants?.show();
+      else if (id === "board-fields") void footprintFields?.().show();
       else if (id === "board-stats") void boardStats?.show();
       else if (id === "inspect-clearance") void inspectReport?.clearance(selectionKiids());
       else if (id === "inspect-constraints") void inspectReport?.constraints(selectionKiids());

@@ -65,7 +65,7 @@ Follow these steps to bring a KiCad design into SharedCopper, edit it with a tea
   from other EDA tools, downloading KiCad 10.0 or nightly files, exporting a project's files with jobsets, importing
   edits with **Update Files…**, and deleting to the trash.
 - [Board editor](board-editor.md): rendering, navigation, selection, routing, zones, footprints, placement tools,
-  drawing and edit handles, properties, **Board Setup**, placement links, automatic and manual DRC, **Autoroute**, **Fabrication
+  drawing and edit handles, properties, **Footprint Fields Table**, **Board Setup**, placement links, automatic and manual DRC, **Autoroute**, **Fabrication
   Outputs**, the **MCAD** panel, per-user view state, and collaborator presence.
 - [Schematic editor](schematic-editor.md): navigating sheets, collaborative editing, symbols, annotation, automatic and
   manual ERC,

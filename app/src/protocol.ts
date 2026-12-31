@@ -1839,7 +1839,7 @@ export interface BomPresets {
   fileName: string;
 }
 
-/** A column of the Symbol Fields Table (core-harness/src/sch_fields_table.h). */
+/** A column of a fields table (core-harness/src/fields_table.h). */
 export interface FieldsColumn {
   name: string;
   label: string;
@@ -1876,7 +1876,7 @@ export interface FieldsTable {
   fieldCaseConflicts: number;
 }
 
-/** One of the Symbol Fields Table's actions (sch_fields_table.h SchFieldsTableDo). */
+/** One of a fields table's actions (sch_fields_table.h SchFieldsTableDo). */
 export type FieldsAction =
   | { set: { keys: string[]; field: string; value: string } }
   | { clear: { keys: string[]; field: string } }
@@ -1896,9 +1896,10 @@ export type FieldsAction =
   | { addField: string }
   | { removeField: string }
   | { renameField: [string, string] }
-  | { scope: { scope: FieldsScope; path?: string } };
+  | { scope: { scope: FieldsScope; path?: string; items?: string[] } };
 
-export type FieldsScope = "all" | "sheet" | "sheetRecursive";
+/** (A selection is a board's.) */
+export type FieldsScope = "all" | "selection" | "sheet" | "sheetRecursive";
 
 /** A route or router drag in progress, as the core's router reports it (core-harness/src/router.h). */
 export interface RoutePreview {
@@ -4514,6 +4515,14 @@ export interface Requests extends GerberRequests {
   /** eeschema's Compare Symbol with Library. */
   "sharedcopper.schchange.v1.Compare": [{ kiid: string }, SymbolComparison];
   /** Design variants: the project's (an op group per change) and the one this browser views (not an op). */
+  /** pcbnew's Footprint Fields Table (core-harness/src/board_fields_table.h); its presets are the piece "board-bom-presets". */
+  "sharedcopper.boardfields.v1.Open": [{ preset?: BomPreset | null; scope?: FieldsScope; path?: string; items?: string[] }, FieldsTable];
+  "sharedcopper.boardfields.v1.View": [Record<string, never>, FieldsTable];
+  "sharedcopper.boardfields.v1.Do": [{ do: FieldsAction[] }, FieldsTable];
+  "sharedcopper.boardfields.v1.Apply": [Record<string, never>, EditResult & { changed?: boolean }];
+  "sharedcopper.boardfields.v1.Export": [{ format: BomFormat }, { ok: boolean; error?: string; text: string }];
+  "sharedcopper.boardfields.v1.Close": [Record<string, never>, Record<string, never>];
+  "sharedcopper.boardfields.v1.Presets": [Record<string, never>, BomPresets];
   "sharedcopper.boardvariant.v1.List": [Record<string, never>, DesignVariants];
   "sharedcopper.boardvariant.v1.Edit": [DesignVariantEditRequest, EditResult & Partial<DesignVariants>];
   /** Shows the variant "name" ("" the default) in this browser: no edit. */
@@ -4563,7 +4572,7 @@ export interface Requests extends GerberRequests {
   "sharedcopper.boardsetup.v1.SetPages": [{ pages: { kiid: BoardSetupPage; changes: Record<string, unknown> }[]; follow: BoardSetupPage[] }, BoardPagesResult];
   /** KiCad's "Check rule syntax" on custom rules for the open board (core-harness/src/design_rules.h). */
   "sharedcopper.boardsetup.v1.CheckRules": [{ rules: string }, RuleCheck];
-  "sharedcopper.boardsetup.v1.Set": [{ kiid: BoardSetupPage; changes: Record<string, unknown> }, EditResult & { invalid?: string; state?: Record<string, unknown> }];
+  "sharedcopper.boardsetup.v1.Set": [{ kiid: BoardSetupPage | "board-bom-presets"; changes: Record<string, unknown> }, EditResult & { invalid?: string; state?: Record<string, unknown> }];
   "sharedcopper.boardsetup.v1.EmbedFile": [{ name: string; data: string }, EditResult & { invalid?: string }];
   "sharedcopper.boardsetup.v1.EmbeddedFile": [{ name: string }, { ok: boolean; error?: string; name?: string; data?: string }];
   "sharedcopper.boardsetup.v1.Removals": [{ kiid: BoardSetupPage; changes: Record<string, unknown> }, BoardRemovals];

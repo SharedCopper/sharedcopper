@@ -257,6 +257,39 @@ const edit = (l, updateFields = false) => J(core.schEditSymbolLinks(A, JSON.stri
   check("variant edits: taken back", save(A) === start && save(B) === start);
 }
 
+// ---- a new field, and a symbol moved and turned at the same moment by somebody else
+{
+  const start = save(A);
+  const sheets = (h) => Object.values(J(save(h))).join("");
+  const act = (...actions) => J(core.schFieldsTableDo(A, JSON.stringify({ do: actions })));
+  const only = (r, state) => r.ops.map((o) => ({ kind: o.complete ? "props" : "modify", kiid: o.kiid, parent: o.parent, state: o[state], props: o.props }));
+  const all = (r, state) => r.ops.map((o) => ({ kind: "modify", kiid: o.kiid, parent: o.parent, state: o[state] }));
+  const { uuid } = placed(A).find((s) => s.libId === `${name}:R`);
+  const t = J(core.schFieldsTableOpen(A, "{}"));
+  act({ addField: "MPN" });
+  const added = J(core.schFieldsTableApply(A));
+  const moved = J(core.schEditSetProps(B, uuid, JSON.stringify({ "Position X": 1016000, Orientation: 2 })));
+  check("new field: the change says it is the field alone", t.ok && added.ok && added.ops.length > 1 && added.ops.every((o) => o.complete && o.props.join() === "MPN"), added.ops?.find((o) => !o.complete)?.props);
+  check("new field: a symbol moved and turned", moved.ok && moved.ops.length === 1, moved.error);
+  // (the server has the move first)
+  apply(A, all(moved, "after"));
+  apply(A, only(added, "after"));
+  apply(B, only(added, "after"));
+  const text = sheets(B);
+  const at = text.lastIndexOf("(lib_id ", text.indexOf(`(uuid "${uuid}")`));
+  const symbol = text.slice(at, text.indexOf("(instances", at));
+  check("new field: it is on the symbol where that is now", save(A) === save(B) && /"MPN"/.test(symbol) && /\(at 101\.6 [\d.]+ (90|180|270)\)/.test(symbol), { same: save(A) === save(B), symbol: symbol.slice(0, 200) });
+  for (const h of [A, B]) apply(h, only(added, "before"));
+  check("new field: taken back, and the move stays", save(A) === save(B) && !sheets(B).includes('"MPN"') && /\(at 101\.6 /.test(sheets(B)));
+  for (const h of [A, B]) apply(h, all(moved, "before"));
+  check("new field: all taken back", save(A) === start && save(B) === start);
+
+  const group = act({ preset: "Grouped By Value" }).rows.find((r) => r.state === "group");
+  const children = (rows) => rows.filter((r) => r.state === "child").length;
+  check("fields table: a group opens, and closes", children(act({ expand: { keys: group.keys } }).rows) === group.keys.length && children(act({ expand: { keys: group.keys } }).rows) === 0);
+  core.schFieldsTableClose(A);
+}
+
 // ---- compare a footprint
 {
   const P = core.loadBoard(readFileSync(join(projectDir, `${name}.kicad_pcb`)), files[`${name}.kicad_pro`]);

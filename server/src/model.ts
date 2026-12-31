@@ -117,6 +117,7 @@ export const PROJECT_PIECE_KIIDS = new Set([
   "board-page",
   // (their net classes; their nets and pads are in the board file)
   "board-net-chains",
+  "board-bom-presets",
 ]);
 
 /** Board Setup's pieces kept in the board file (core-harness/src/board_file_setup.h), in the order the

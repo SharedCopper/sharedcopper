@@ -38,7 +38,9 @@ import { DrcPanel } from "./drc-panel";
 import { BoardFindPanel } from "./find-panel";
 import { NetInspectorPanel } from "./net-inspector";
 import { BoardStatsPanel } from "./board-stats";
+import { FieldsPanel } from "../fields/panel";
 import { boardVariantsPanel } from "./board-variants";
+import { boardFields } from "./fields-source";
 import { InspectReportPanel } from "./inspect-report";
 import { downloadFile, formatName, saveResponse } from "./download-file";
 import { askExport, type ExportReport } from "./export-report";
@@ -190,6 +192,10 @@ export interface CollabPage {
   footprintLibraryPages(): LibraryPages;
   /** The project the board is in. */
   projectId(): string | undefined;
+  /** Its name, or that of a board alone. */
+  designName(): string;
+  /** The schematic sheet shown (its KIID path). */
+  sheet(): string | undefined;
   /** Its drawing sheets (null: a board alone). */
   projectSheets(): ProjectSheets | null;
   /** Is there a schematic in the board's project? */
@@ -346,6 +352,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams, inP
   let zoneSelectedHook: (kiid: string | null) => Promise<void> = async () => {};
   let zoneManagerSelection = () => {};
   let findSelection = () => {};
+  let fieldsPanel: FieldsPanel | null = null;
   let inspectReport: InspectReportPanel | null = null;
 
   const tool = new SelectMoveTool(page.client, view, session, page.stage, {
@@ -357,6 +364,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams, inP
       inspectReport?.selected(kiids);
       zoneManagerSelection();
       findSelection();
+      void fieldsPanel?.followSelection();
       pointer?.refresh();
     },
     onDescribe: (text) => ($("pick").textContent = text),
@@ -2230,15 +2238,48 @@ export async function startCollab(page: CollabPage, params: URLSearchParams, inP
     onCurrent: (name) => {
       inspector.variant(name);
       void tool.refresh();
+      void fieldsPanel?.refresh();
       page.variantShown();
     },
     update: () => page.updatePcb(),
   });
   await boardVariants.restore();
+  const fieldsHost = document.createElement("section");
+  fieldsHost.id = "board-fields";
+  fieldsHost.className = "panel-card sch-panel";
+  fieldsHost.hidden = true;
+  variantsHost.after(fieldsHost);
+  /** pcbnew's Footprint Fields Table, made when it is first asked for. */
+  const fieldsTable = () => {
+    if (fieldsPanel) return fieldsPanel;
+    fieldsPanel = new FieldsPanel(
+      boardFields({
+        core: page.client,
+        session,
+        doc,
+        name: page.designName,
+        hasSchematic: page.hasSchematic(),
+        currentSheet: page.sheet,
+        variant: () => boardVariants.state.current,
+        selection: () => tool.selection,
+        select: (kiids) => void tool.select(kiids),
+        onMessage: page.status,
+      }),
+      fieldsHost,
+    );
+    // (it follows everyone's edits)
+    let seq = session.serverSeq;
+    session.onChange(() => {
+      if (session.serverSeq === seq) return;
+      seq = session.serverSeq;
+      void fieldsPanel!.refresh();
+    });
+    return fieldsPanel;
+  };
   const reportHost = document.createElement("section");
   reportHost.id = "inspect-report";
   reportHost.className = "panel-card sch-panel inspect-report";
-  variantsHost.after(reportHost);
+  fieldsHost.after(reportHost);
   inspectReport = new InspectReportPanel(page.client, reportHost, {
     activeLayer: () => route.activeLayer,
     customRules: () => void boardSetup.show("design-rules"),
@@ -2853,6 +2894,8 @@ export async function startCollab(page: CollabPage, params: URLSearchParams, inP
     boardStats,
     /** The board's design variants, and the one shown. */
     boardVariants,
+    /** The Footprint Fields Table. */
+    fieldsTable,
     inspectReport,
     selectionKiids: () => tool.selection,
     measure,
