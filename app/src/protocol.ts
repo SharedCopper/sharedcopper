@@ -124,6 +124,8 @@ export interface LibFootprintRow {
 /** An edit of whole footprints, as the footprint editor's library tree makes it. */
 export type LibFootprintEdit =
   | { op: "new"; name: string }
+  /** One from its file's text, whose name must be free. */
+  | { op: "add"; text: string }
   | { op: "duplicate" | "delete"; kiid: string }
   | { op: "rename"; kiid: string; name: string }
   /** As KiCad's clipboard text (EditResult's "text"), and from it. */
@@ -4073,6 +4075,9 @@ export interface FootprintPreview {
   layers: Record<string, number[][]>;
 }
 
+/** The shapes of a footprint that isn't in a library yet, from its file's text. */
+export type TextPreview = Pick<FootprintPreview, "pads" | "bbox" | "layers"> & { ok: true } | { ok: false; error: string };
+
 /** A microwave shape's sizes (nm, degrees), for pcbnew's microwave tools (core-harness/src/microwave.h). */
 export interface MicrowaveShape {
   shape: "gap" | "stub" | "arcStub" | "polygon" | "inductor";
@@ -4408,6 +4413,7 @@ export interface Requests extends GerberRequests {
   /** An edit of whole footprints; `kiid`: the footprint to show after it. */
   "sharedcopper.fplibdoc.v1.Edit": [LibFootprintEdit, EditResult & { kiid?: string; text?: string }];
   /** Show a footprint ("" for none), and zoom to fit it. */
+  "sharedcopper.fplibdoc.v1.TextPreview": [{ text: string }, { preview: TextPreview }];
   "sharedcopper.fplibdoc.v1.Show": [{ kiid: string }, Record<string, never>];
   /** The pad table of the footprint shown (core-harness/src/fp_pads.h). */
   "sharedcopper.fplibdoc.v1.PadTable": [PadTableStep, PadTable];

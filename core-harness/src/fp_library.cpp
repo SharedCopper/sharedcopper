@@ -9,6 +9,7 @@
 
 #include "fp_library.h"
 #include "base64.h"
+#include "footprints.h"
 #include "fp_pads.h"
 #include "pcb_drawing.h"
 #include "pcb_measure.h"
@@ -2668,6 +2669,19 @@ std::string SHAREDCOPPER::FpLibraryText( const FOOTPRINT& aFootprint )
 }
 
 
+std::string SHAREDCOPPER::FpTextPreview( const std::string& aText )
+{
+    try
+    {
+        return FootprintShapes( *parseFootprint( aText, "new" ) );
+    }
+    catch( const IO_ERROR& e )
+    {
+        return errorJson( utf8( e.What() ) );
+    }
+}
+
+
 std::string SHAREDCOPPER::FpLibEdit( int aLib, const std::string& aJson )
 {
     LIBRARY_DOC* doc = library( aLib );
@@ -2744,6 +2758,24 @@ std::string SHAREDCOPPER::FpLibEdit( int aLib, const std::string& aJson )
 
         return add( std::move( copy ) );
     };
+
+    if( op == "add" )
+    {
+        try
+        {
+            std::unique_ptr<FOOTPRINT> footprint = parseFootprint( in.value( "text", "" ), "new" );
+
+            if( std::string err = FpLibNameError( aLib, utf8( nameOf( *footprint ) ), niluuid ); !err.empty() )
+                return errorJson( err );
+
+            footprint->SetParent( nullptr );
+            return add( std::move( footprint ) );
+        }
+        catch( const IO_ERROR& e )
+        {
+            return errorJson( utf8( e.What() ) );
+        }
+    }
 
     if( op == "paste" )
     {
@@ -2842,5 +2874,5 @@ std::string SHAREDCOPPER::FpLibEdit( int aLib, const std::string& aJson )
                      nullptr );
     }
 
-    return errorJson( "op: new, duplicate, rename, delete, copy or paste" );
+    return errorJson( "op: new, add, duplicate, rename, delete, copy or paste" );
 }

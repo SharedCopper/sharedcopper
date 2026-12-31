@@ -94,22 +94,25 @@ std::string nicknameOf( const std::string& aLibDir )
 }
 
 
+/// The outlines, and the holes in them as outlines too: what is in an odd number of them is filled.
 json polysJson( const SHAPE_POLY_SET& aPolys )
 {
     json out = json::array();
 
     for( int o = 0; o < aPolys.OutlineCount(); o++ )
     {
-        const SHAPE_LINE_CHAIN& chain = aPolys.COutline( o );
-        json                    pts = json::array();
-
-        for( int i = 0; i < chain.PointCount(); i++ )
+        for( const SHAPE_LINE_CHAIN& chain : aPolys.CPolygon( o ) )
         {
-            pts.push_back( chain.CPoint( i ).x );
-            pts.push_back( chain.CPoint( i ).y );
-        }
+            json pts = json::array();
 
-        out.push_back( pts );
+            for( int i = 0; i < chain.PointCount(); i++ )
+            {
+                pts.push_back( chain.CPoint( i ).x );
+                pts.push_back( chain.CPoint( i ).y );
+            }
+
+            out.push_back( pts );
+        }
     }
 
     return out;
@@ -145,7 +148,13 @@ json previewJson( FOOTPRINT& aFootprint )
 
             for( BOARD_ITEM* item : aFootprint.GraphicalItems() )
             {
-                if( item->IsOnLayer( layer ) )
+                if( !item->IsOnLayer( layer ) )
+                    continue;
+
+                // (its letters; as a shape it is the box around them)
+                if( PCB_TEXT* text = dynamic_cast<PCB_TEXT*>( item ) )
+                    text->TransformTextToPolySet( polys, 0, maxError, ERROR_INSIDE );
+                else
                     item->TransformShapeToPolygon( polys, layer, 0, maxError, ERROR_INSIDE );
             }
         }
@@ -153,6 +162,17 @@ json previewJson( FOOTPRINT& aFootprint )
         polys.Simplify();
         layers[lc.name] = polysJson( polys );
     }
+
+    SHAPE_POLY_SET holes;
+
+    for( PAD* pad : aFootprint.Pads() )
+    {
+        if( pad->HasHole() )
+            pad->TransformHoleToPolygon( holes, 0, maxError, ERROR_INSIDE );
+    }
+
+    holes.Simplify();
+    layers["hole"] = polysJson( holes );
 
     BOX2I bb = aFootprint.GetBoundingBox( false );
     json  j;

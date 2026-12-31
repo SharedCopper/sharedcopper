@@ -28,7 +28,7 @@ std::unique_ptr<FOOTPRINT> LoadLibraryFootprint( const std::string& aLibDir, con
 
 /// A library footprint for the chooser's preview: {"ok", "lib", "name", "descr", "tags", "pads",
 /// "bbox": [x, y, w, h] (around its origin, nm), "layers": {"copper"|"silk"|"fab"|"courtyard"|
-/// "back": [[x0, y0, x1, y1, ...] polygon outlines]}}. @a aLibDir is the .pretty directory.
+/// "back"|"hole": [[x0, y0, x1, y1, ...] polygon outlines]}}. @a aLibDir is the .pretty directory.
 std::string FootprintPreview( const std::string& aLibDir, const std::string& aName );
 
 /// The same of a footprint at hand (without "lib" and "name").

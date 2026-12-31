@@ -524,6 +524,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_sch )
     emscripten::function( "fpLibItems", &SHAREDCOPPER::FpLibItems );
     emscripten::function( "fpLibFootprints", &SHAREDCOPPER::FpLibFootprints );
     emscripten::function( "fpLibEdit", &SHAREDCOPPER::FpLibEdit );
+    emscripten::function( "fpTextPreview", &SHAREDCOPPER::FpTextPreview );
     emscripten::function( "fpLibBoard", &SHAREDCOPPER::FpLibBoard );
     emscripten::function( "fpLibShow", &SHAREDCOPPER::FpLibShow );
     emscripten::function( "fpLibShown", &SHAREDCOPPER::FpLibShown );

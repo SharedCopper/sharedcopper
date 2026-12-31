@@ -18,6 +18,7 @@ import { LayersPanel } from "./layers";
 import { kicadLibrary, type LibraryPage, type PageDeps, type PageParts, type PageTools } from "./page";
 import { padTable } from "./pad-table";
 import { reveal, showInstead } from "../phone-panes";
+import { openFootprintWizard } from "./wizard/dialog";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -75,6 +76,9 @@ async function footprintTools(kind: FootprintKind, { client, editor, view, sessi
     check: (row) => checker.open(row).catch(failed),
     cleanup: (row) => cleanupGraphics(client, editor, row, status).catch(failed),
   };
+
+  const wizardBtn = $<HTMLButtonElement>("part-wizard");
+  wizardBtn.addEventListener("click", () => openFootprintWizard({ client, add: (text) => editor.apply(() => client.request("sharedcopper.fplibdoc.v1.Edit", { op: "add", text })), names: () => editor.rows.map((r) => r.name) }));
 
   // ---- What is selected
   const itemInfo = $("item-info");
@@ -169,6 +173,7 @@ async function footprintTools(kind: FootprintKind, { client, editor, view, sessi
   const refresh = async () => {
     $("canvas-draw").hidden = $("canvas-tools").hidden = !editor.current;
     renumberBtn.hidden = !editable();
+    wizardBtn.hidden = !editor.editable;
     layersBox.hidden = !editor.current;
     await layers.refresh();
     await tools.refresh();

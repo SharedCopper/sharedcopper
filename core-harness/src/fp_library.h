@@ -87,12 +87,16 @@ std::string FpLibFootprints( int aLib );
 /// An edit of whole footprints, as the footprint editor's library tree makes it: {"ok","ops","kiid"? (the footprint
 /// to show)} or {"ok": false, "error"}. @a aJson: {"op": ...
 ///  "new", "name"}             PCB_BASE_FRAME::CreateNewFootprint()
+///  "add", "text"}             FOOTPRINT_EDITOR_CONTROL::CreateFootprint(), the wizard's: from its file, its name must be free
 ///  "duplicate", "kiid"}       DuplicateFootprint(): "<name>_copy"
 ///  "rename", "kiid", "name"}  FOOTPRINT_EDITOR_CONTROL::RenameFootprint()
 ///  "delete", "kiid"}          the library's last footprint stays: a .pretty folder with no file is nothing
 ///  "copy", "kiid"}            replies "text", KiCad's own for a footprint
 ///  "paste", "text"}           PasteFootprint(): under a name of its own
 std::string FpLibEdit( int aLib, const std::string& aJson );
+
+/// What a footprint looks like that no library has yet, from its file: as FootprintShapes().
+std::string FpTextPreview( const std::string& aText );
 
 /// A footprint of no board as KiCad's clipboard text, which "paste" takes.
 std::string FpLibraryText( const FOOTPRINT& aFootprint );

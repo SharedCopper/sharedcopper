@@ -28,6 +28,7 @@ import type {
   FootprintModels,
   Events,
   FootprintPreview,
+  TextPreview,
   MicrowaveShapeInfo,
   LayerInfo,
   OnSurface,
@@ -437,6 +438,7 @@ interface KiCadCore extends CanvasCore {
   fpLibStateOf(lib: number, kiid: string): string;
   fpLibFootprints(lib: number): string;
   fpLibEdit(lib: number, json: string): string;
+  fpTextPreview(text: string): string;
   fpLibBoard(lib: number): number;
   fpLibShow(lib: number, kiid: string): boolean;
   fpPadTable(lib: number, json: string): string;
@@ -1233,6 +1235,9 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   },
   "sharedcopper.fplibdoc.v1.Edit"(request) {
     return fpEdit((c, l) => c.fpLibEdit(l, JSON.stringify(request)));
+  },
+  "sharedcopper.fplibdoc.v1.TextPreview"({ text }) {
+    return { preview: JSON.parse(need().fpTextPreview(text)) as TextPreview };
   },
   "sharedcopper.fplibdoc.v1.Show"({ kiid }) {
     const c = need();

@@ -353,6 +353,7 @@ through the canvas cross at the footprint's anchor, the point that places it on 
 With whole footprints, you can do this:
 
 - **New Footprint…** makes an empty footprint with the name you enter.
+- **Footprint Wizard…** makes one [from the sizes in a datasheet](#make-a-footprint-with-the-wizard).
 - **Duplicate** copies a footprint with everything in it, under the same name with `_copy` added.
 - **Copy** (`Ctrl+C` in the list) puts a footprint on the clipboard. **Paste Footprint** (`Ctrl+V`) adds it to the library that's
   open, with `_copy` added to its name if the library already has one with that name. It works between projects. In
@@ -371,6 +372,24 @@ written again.
 Footprints already on a board don't change when their library does. Update them
 [from here](#update-a-board-or-schematic-from-the-library-editor), or select one on the board and click
 [**Update**](board-editor.md#updating-and-changing-footprints) in the **Inspector**.
+
+### Make a footprint with the wizard
+
+For a standard package, you don't need to place the pads yourself. Click **Footprint Wizard…** under the list, pick the
+kind of package, and enter its sizes:
+
+- Surface-mount: **Chip**, **SOIC, SOP, and TSSOP**, **QFP**, **QFN and DFN**, **BGA**, and **FPC connector**. Packages
+  with leads or contacts on two or four sides can have an exposed pad with thermal vias.
+- Through-hole: **DIP**, **Pin header**, and **Circle of pads**, which can also be surface-mount.
+- Copper of the board itself: **Edge connector** and **Touch slider**.
+
+The preview changes as you type, and a dimension line on it shows the size you're editing. You can enter a size in another
+unit, such as `50mil`. The name follows the sizes until you type your own. **Add to Library** adds the footprint with its pads,
+silkscreen, fabrication outline, and courtyard, and with a mark at pin 1 where the package needs one. It's an ordinary
+footprint from then on, so you can edit everything in it.
+
+Pad sizes aren't worked out from the body, so take them from the land pattern in the datasheet. The sizes that the
+wizard starts with are only an example.
 
 ### Edit pads
 

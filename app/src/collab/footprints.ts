@@ -100,31 +100,37 @@ const PREVIEW_COLORS_LIGHT: Record<string, string> = {
 
 const previewLight = () => document.getElementById("stage")?.dataset.theme === "light";
 
-/** Draw the preview of a footprint or a design block's layout (polygons per layer class, nm) into a canvas, fitted. */
+/**
+ * Draw the preview of a footprint or a design block's layout (polygons per layer class, nm) into a canvas, fitted. How it
+ * is fitted: a point's place on the canvas is x * k + ox, y * k + oy; null with nothing to draw.
+ */
 export function drawPreview(canvas: HTMLCanvasElement, p: Pick<FootprintPreview, "ok" | "bbox" | "layers"> | null) {
   const ctx = canvas.getContext("2d")!;
   const light = previewLight();
   const colors = light ? PREVIEW_COLORS_LIGHT : PREVIEW_COLORS_DARK;
-  ctx.fillStyle = light ? "#f6f6f3" : "#001023";
+  const background = light ? "#f6f6f3" : "#001023";
+  ctx.fillStyle = background;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
-  if (!p?.ok) return;
+  if (!p?.ok) return null;
   const [bx, by, bw, bh] = p.bbox;
   const k = Math.min((canvas.width * 0.85) / Math.max(bw, 1), (canvas.height * 0.85) / Math.max(bh, 1));
   const ox = canvas.width / 2 - (bx + bw / 2) * k, oy = canvas.height / 2 - (by + bh / 2) * k;
-  for (const cls of ["back", "inner", "copper", "fab", "silk", "courtyard", "edge"]) {
+  for (const cls of ["back", "inner", "copper", "hole", "fab", "silk", "courtyard", "edge"]) {
     const polys = p.layers[cls] ?? [];
-    ctx.fillStyle = colors[cls] + (cls === "courtyard" || cls === "fab" ? "60" : "d0");
+    ctx.fillStyle = cls === "hole" ? background : colors[cls] + (cls === "fab" ? "b0" : "d0");
+    // (an outline within another is a hole in it)
+    ctx.beginPath();
     for (const pts of polys) {
-      ctx.beginPath();
       for (let i = 0; i + 1 < pts.length; i += 2) {
         const x = pts[i] * k + ox, y = pts[i + 1] * k + oy;
         if (i === 0) ctx.moveTo(x, y);
         else ctx.lineTo(x, y);
       }
       ctx.closePath();
-      ctx.fill();
     }
-  }
+    ctx.fill("evenodd");
+  }
+  return { k, ox, oy };
 }
 
 export type PlacedPreview = Pick<FootprintPreview, "bbox" | "layers">;
