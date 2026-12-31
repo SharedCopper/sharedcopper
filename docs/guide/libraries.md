@@ -158,6 +158,23 @@ replaced in the library.
 A 3D model embedded in the board is saved with its footprint. A model that is a file of the project isn't copied, so other
 projects can't show it. [Embed it](board-editor.md#embed-every-3d-model) first if they should.
 
+### Compare a library with a file
+
+**Compare with File…**, under the list in a library's editor, shows how the library differs from another copy of it: an
+older one, or one that someone sent back.
+
+1. Click **Compare with File…** and choose the other copy. For symbols that's a `.kicad_sym` file. For footprints it's a
+   `.pretty` folder, or some `.kicad_mod` files. A `.zip` works for both.
+2. Pick a symbol or footprint on the left. They're grouped into those that are different, only in this library, and only
+   in the file.
+3. Compare the two drawings, side by side or one at a time (press `/` to switch), and the list of what differs.
+
+A `.zip` can hold several libraries: the one with this library's name is used. If you choose `.kicad_mod` files on their
+own, only those footprints are compared.
+
+Nothing in the library changes, and the file isn't uploaded. If someone edits the library while you compare, the
+comparison follows. You only need to be able to view a library to compare it, so it also works with KiCad's own.
+
 ### Update a board or schematic from the library editor
 
 Parts already placed don't change when their library does. While a board or schematic that uses the part you're looking

@@ -4100,6 +4100,31 @@ export interface LibraryNeed {
   error?: string;
 }
 
+/** Where a part, or something in it, is: "here" is the open library, "file" the other copy. */
+export type LibraryPartStatus = "here" | "file" | "changed";
+
+/** A property that differs, with KiCad's text of its values. */
+export interface LibraryChange {
+  name: string;
+  here: string;
+  file: string;
+}
+
+/** What differs between two copies of a library. A changed part that lists nothing differs in a detail that has no name. */
+export interface LibraryComparison {
+  /** How many parts are the same in both. */
+  same: number;
+  parts: { name: string; status: LibraryPartStatus; changes: LibraryChange[]; items: { type: string; key?: string; status: LibraryPartStatus; changes: LibraryChange[] }[] }[];
+}
+
+/** A part in each copy: a symbol's SVG, or a footprint's shapes. */
+export interface LibraryPartPictures {
+  here?: string | FootprintPreview;
+  file?: string | FootprintPreview;
+  unitNames?: string[];
+  bodyStyleNames?: string[];
+}
+
 /** A library footprint's shapes for the chooser's preview (core-harness/src/footprints.h), nm. */
 export interface FootprintPreview {
   ok: boolean;
@@ -4424,6 +4449,14 @@ export interface Requests extends GerberRequests {
   "sharedcopper.symlibdoc.v1.Show": [LibSymbolShown, { shown: LibSymbolShown }];
   /** The symbol editor's View menu; KiCad's defaults are all on but `pinAltIcons`. */
   "sharedcopper.symlibdoc.v1.SetDisplay": [LibSymbolDisplay, Record<string, never>];
+  /**
+   * The open library (symlibdoc's or fplibdoc's) against another copy of it, from files (core-harness/src/lib_compare.h).
+   * Again: once more, after an edit. Part: a part as it is in each, both in one box.
+   */
+  "sharedcopper.libcompare.v1.Open": [{ files: Record<string, string>; folder: boolean }, LibraryComparison];
+  "sharedcopper.libcompare.v1.Again": [Record<string, never>, LibraryComparison];
+  "sharedcopper.libcompare.v1.Part": [{ name: string; unit: number; bodyStyle: number }, LibraryPartPictures];
+  "sharedcopper.libcompare.v1.Close": [Record<string, never>, Record<string, never>];
   /** A drawing sheet as a document (core-harness/src/wks_document.h), as symlibdoc's. */
   "sharedcopper.sheetdoc.v1.Open": [{ save: string } | { files: Record<string, string> }, Record<string, never>];
   "sharedcopper.sheetdoc.v1.Apply": [{ ops: ApplyOp[]; capture: boolean }, EditResult];

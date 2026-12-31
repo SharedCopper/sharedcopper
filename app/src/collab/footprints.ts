@@ -109,6 +109,8 @@ export function drawPreview(canvas: HTMLCanvasElement, p: Pick<FootprintPreview,
   const light = previewLight();
   const colors = light ? PREVIEW_COLORS_LIGHT : PREVIEW_COLORS_DARK;
   const background = light ? "#f6f6f3" : "#001023";
+  // (And around it, where its box has another shape)
+  canvas.style.background = background;
   ctx.fillStyle = background;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   if (!p?.ok) return null;

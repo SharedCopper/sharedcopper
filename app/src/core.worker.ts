@@ -64,6 +64,8 @@ import type {
   LibSymbolRow,
   SymToolReply,
   LibSymbolShown,
+  LibraryComparison,
+  LibraryPartPictures,
   TextDialog,
   DimensionDialog,
   ReferenceImageDialog,
@@ -434,6 +436,8 @@ interface KiCadCore extends CanvasCore {
   schViewerShowDiff(viewer: number, before: number, json: string): string;
   fpLibLoad(json: string): number;
   fpLibError(): string;
+  fpLibCompare(lib: number, other: number): string;
+  fpLibComparePart(lib: number, other: number, name: string): string;
   fpLibFree(lib: number): void;
   fpLibSave(lib: number): string;
   fpLibApply(lib: number, opsJson: string, capture: boolean): string;
@@ -460,6 +464,8 @@ interface KiCadCore extends CanvasCore {
   wksChoices(): string;
   symLibLoad(json: string): number;
   symLibError(): string;
+  symLibCompare(lib: number, other: number): string;
+  symLibComparePart(lib: number, other: number, name: string, unit: number, bodyStyle: number): string;
   symLibFree(lib: number): void;
   symLibSave(lib: number): string;
   symLibApply(lib: number, opsJson: string, capture: boolean): string;
@@ -842,8 +848,25 @@ function needSheetDoc(): number {
   return sheetDoc;
 }
 
+/** The copy the open library is compared with (libcompare.v1): of the same kind, closed with it. */
+let compared = 0;
+
+function closeCompared() {
+  if (!compared) return;
+  if (symLib) need().symLibFree(compared);
+  else need().fpLibFree(compared);
+  compared = 0;
+}
+
+function compareLibrary(): LibraryComparison {
+  if (!compared) throw new Error("nothing to compare with");
+  const c = need();
+  return JSON.parse(symLib ? c.symLibCompare(symLib, compared) : c.fpLibCompare(needFpLib(), compared)) as LibraryComparison;
+}
+
 function closeSymLib() {
   if (!symLib) return;
+  closeCompared();
   need().symLibFree(symLib); // frees its viewer too
   closeLibrarySurface(surfaces.symbol);
   symLib = 0;
@@ -865,6 +888,7 @@ const libOf = (kind: LibraryPartKind) => (kind === "symbol" ? needSymLib() : nee
 
 function closeFpLib() {
   if (!fpLib) return;
+  closeCompared();
   need().fpLibFree(fpLib); // frees its board and viewer too
   closeLibrarySurface(surfaces.board);
   fpLib = board = 0;
@@ -1135,6 +1159,26 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
     symLib = c.symLibLoad("save" in p ? p.save : JSON.stringify(p));
     if (!symLib) throw new Error(c.symLibError());
     return { symbols: JSON.parse(c.symLibSymbols(symLib)) as LibSymbolRow[], loadMs: performance.now() - t };
+  },
+  "sharedcopper.libcompare.v1.Open"(p) {
+    const c = need();
+    closeCompared();
+    const lib = symLib || needFpLib();
+    compared = lib === symLib ? c.symLibLoad(JSON.stringify(p)) : c.fpLibLoad(JSON.stringify(p));
+    if (!compared) throw new Error(symLib ? c.symLibError() : c.fpLibError());
+    return compareLibrary();
+  },
+  "sharedcopper.libcompare.v1.Again"() {
+    return compareLibrary();
+  },
+  "sharedcopper.libcompare.v1.Part"({ name, unit, bodyStyle }) {
+    if (!compared) throw new Error("nothing to compare with");
+    const c = need();
+    return JSON.parse(symLib ? c.symLibComparePart(symLib, compared, name, unit, bodyStyle) : c.fpLibComparePart(needFpLib(), compared, name)) as LibraryPartPictures;
+  },
+  "sharedcopper.libcompare.v1.Close"() {
+    closeCompared();
+    return {};
   },
   "sharedcopper.symlibdoc.v1.Close"() {
     closeSymLib();

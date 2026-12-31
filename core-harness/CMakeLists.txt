@@ -245,6 +245,10 @@ add_library( core_harness_sch STATIC
     src/sym_edit_script.cpp
     src/lib_fields_table.cpp
     src/sym_fields_table.cpp
+    src/sym_compare.cpp
+    # KiCad's library comparison, which eeschema_core leaves out with the rest of diff_merge/
+    ${CMAKE_SOURCE_DIR}/eeschema/diff_merge/sym_lib_differ.cpp
+    ${CMAKE_SOURCE_DIR}/eeschema/diff_merge/sym_item_diff.cpp
     src/sym_library.cpp
     src/sym_pin_table.cpp
     src/sym_properties.cpp
@@ -349,6 +353,8 @@ add_library( core_harness_common STATIC
     src/fp_catalog.cpp
     src/fp_edit_script.cpp
     src/fp_fields_table.cpp
+    src/fp_compare.cpp
+    ${CMAKE_SOURCE_DIR}/pcbnew/diff_merge/fp_lib_differ.cpp
     src/fp_library.cpp
     src/fp_models.cpp
     src/fp_pads.cpp

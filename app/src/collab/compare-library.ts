@@ -26,7 +26,7 @@ export interface CompareLibraryDeps<C extends Answer> {
 }
 
 /** One of the two: what it is, and its picture. */
-class Picture {
+export class Picture {
   readonly el: HTMLElement;
   private readonly canvas = h("canvas", { width: "560", height: "420" });
   private readonly image = h("img", { alt: "" });
@@ -52,7 +52,7 @@ class Picture {
   }
 }
 
-function around(a: FootprintPreview["bbox"], b: FootprintPreview["bbox"]): FootprintPreview["bbox"] {
+export function around(a: FootprintPreview["bbox"], b: FootprintPreview["bbox"]): FootprintPreview["bbox"] {
   const x = Math.min(a[0], b[0]), y = Math.min(a[1], b[1]);
   return [x, y, Math.max(a[0] + a[2], b[0] + b[2]) - x, Math.max(a[1] + a[3], b[1] + b[3]) - y];
 }

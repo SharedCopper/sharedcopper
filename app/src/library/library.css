@@ -274,7 +274,7 @@
   flex: 1 1 auto;
 }
 
-.lib-new > :is(#part-wizard, #part-fields) {
+.lib-new > :is(#part-wizard, #part-fields, #part-compare) {
   flex: 1 0 100%;
 }
 
@@ -282,6 +282,138 @@
   display: grid;
   align-content: start;
   gap: 6px;
+}
+
+/* ---- Compare with File (compare-file.ts) */
+.place-dialog.lib-compare {
+  width: min(1040px, 94vw);
+}
+
+.lib-compare-columns:not([hidden]) {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 16px;
+  height: min(600px, 92vh - 190px);
+}
+
+.lib-compare-parts,
+.lib-compare-detail {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.lib-compare-parts {
+  padding-right: 8px;
+  border-right: 1px solid var(--border-subtle);
+}
+
+.lib-compare-group {
+  position: sticky;
+  top: 0;
+  padding: 6px 8px 4px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.lib-compare-part {
+  padding: 4px 8px;
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+  cursor: default;
+}
+
+.lib-compare-part:hover {
+  background: var(--hover);
+}
+
+.lib-compare-part[aria-selected="true"] {
+  background: var(--accent-soft);
+}
+
+.lib-compare-part:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.lib-compare-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.lib-compare-detail > * {
+  flex: none;
+}
+
+.lib-compare-name {
+  margin: 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.lib-compare-bar,
+.lib-compare-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.lib-compare-bar:not(:has(.segmented:not([hidden]))) {
+  display: none;
+}
+
+.lib-compare-changes table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.lib-compare-changes :is(th, td) {
+  padding: 4px 8px 4px 0;
+  border-bottom: 1px solid var(--border-subtle);
+  text-align: left;
+  vertical-align: top;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.lib-compare-changes thead :is(th, td) {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.lib-compare-changes .lib-compare-item > * {
+  padding-top: 8px;
+}
+
+.lib-compare-changes .lib-compare-item th {
+  font-weight: 600;
+}
+
+@media (max-width: 720px) {
+  .lib-compare-columns:not([hidden]) {
+    display: flex;
+    flex-direction: column;
+    height: auto;
+  }
+
+  .lib-compare-parts {
+    flex: none;
+    max-height: 26vh;
+    padding: 0 0 8px;
+    border-right: 0;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .lib-compare-part {
+    padding: 10px 8px;
+  }
+
+  .lib-compare-detail {
+    overflow: visible;
+  }
 }
 
 /* ---- The footprint wizard (wizard/dialog.ts) */

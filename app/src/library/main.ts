@@ -32,6 +32,7 @@ import { ShortcutsOverlay, typing } from "../shortcuts-overlay";
 import { ThemeController } from "../theme";
 import { BoardView } from "../view";
 import { LibraryBrowser } from "./browse";
+import { LibraryCompareFile } from "./compare-file";
 import { DesignsPanel } from "./designs";
 import { LibraryEditor, type PartRow } from "./editor";
 import { libraryFieldsPanel } from "./fields-source";
@@ -300,6 +301,7 @@ async function openLibrary<Row extends PartRow>(lib: LibraryPage<Row>, own: Retu
   if (!browser) {
     const kind = lib.pages === "symbols" ? "symbol" : "footprint";
     fields = libraryFieldsPanel({ client, kind, editor: editor as unknown as LibraryEditor<PartRow>, session, name, host: $("lib-fields"), button: $<HTMLButtonElement>("part-fields"), fit: () => void view.fit(), status });
+    new LibraryCompareFile({ client, noun: kind, name, button: $<HTMLButtonElement>("part-compare"), session, status });
   }
 
   $<HTMLButtonElement>("fit").addEventListener("click", () => view.fit());

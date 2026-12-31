@@ -152,6 +152,7 @@
 #include "sch_viewer.h"
 #include "sym_library.h"
 #include "fp_library.h"
+#include "lib_compare.h"
 #include "lib_fields_table.h"
 #include "fp_pads.h"
 #include "fp_properties.h"
@@ -524,6 +525,8 @@ EMSCRIPTEN_BINDINGS( kicad_web_sch )
     emscripten::function( "fpLibItems", &SHAREDCOPPER::FpLibItems );
     emscripten::function( "fpLibFootprints", &SHAREDCOPPER::FpLibFootprints );
     emscripten::function( "fpLibEdit", &SHAREDCOPPER::FpLibEdit );
+    emscripten::function( "fpLibCompare", &SHAREDCOPPER::FpLibCompare );
+    emscripten::function( "fpLibComparePart", &SHAREDCOPPER::FpLibComparePart );
     emscripten::function( "fpTextPreview", &SHAREDCOPPER::FpTextPreview );
     emscripten::function( "fpLibBoard", &SHAREDCOPPER::FpLibBoard );
     emscripten::function( "fpLibShow", &SHAREDCOPPER::FpLibShow );
@@ -547,6 +550,8 @@ EMSCRIPTEN_BINDINGS( kicad_web_sch )
     emscripten::function( "symLibItems", &SHAREDCOPPER::SymLibItems );
     emscripten::function( "symLibSymbols", &SHAREDCOPPER::SymLibSymbols );
     emscripten::function( "symLibEdit", &SHAREDCOPPER::SymLibEdit );
+    emscripten::function( "symLibCompare", &SHAREDCOPPER::SymLibCompare );
+    emscripten::function( "symLibComparePart", &SHAREDCOPPER::SymLibComparePart );
     emscripten::function( "symTool", &SHAREDCOPPER::SymTool );
     emscripten::function( "symPinTable", &SHAREDCOPPER::SymPinTable );
     emscripten::function( "symProperties", &SHAREDCOPPER::SymProperties );
