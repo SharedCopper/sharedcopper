@@ -795,7 +795,7 @@ try {
       plain: first.includes('"REF**"') && !first.includes(`"${placed.ref}"`) && !/\(net |\(path /.test(first) && !excluded(first),
       set: set.ok,
       asked: asksLater && asks,
-      clash: clash.includes(placed.name) && clash.split(placed.name).length === 2 && clash.endsWith(". Choose which footprints stay."),
+      clash: clash.includes(placed.name) && clash.split(placed.name).length === 2 && clash.endsWith(". Choose which ones stay, then save again."),
       kept: kept === "Saved to Parts: 1 kept as it was." && stayed,
       replaced: replaced === "Saved to Parts: 1 replaced." && written,
       linked,

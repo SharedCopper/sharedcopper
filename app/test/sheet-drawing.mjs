@@ -1172,7 +1172,9 @@ try {
       const other = await picture();
       const on = await pressed();
       await choice(id);
-      checks[name] = other !== before && on === "true" && (await pressed()) !== "true" && (await picture()) === before;
+      const [off, after] = [await pressed(), await picture()];
+      checks[name] = other !== before && on === "true" && off !== "true" && after === before;
+      if (!checks[name]) info[name] = { drawn: other !== before, on, off, back: after === before };
     };
     await tool(alice, "");
     await key(alice, "Escape");
