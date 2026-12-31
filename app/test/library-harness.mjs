@@ -7,7 +7,7 @@ import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { dirname, join, relative } from "node:path";
 import { createRequire } from "node:module";
 import { fakeCatalog } from "./fake-catalog.mjs";
-import { WEBGPU_FLAGS } from "./webgpu-flags.mjs";
+import { WEBGPU_CHANNEL, WEBGPU_FLAGS } from "./webgpu-flags.mjs";
 import { TEST_ORG, signedIn, testSession, withTestAccount } from "../../server/test/test-org.ts";
 
 const playwright = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
@@ -88,7 +88,7 @@ export const base = `http://127.0.0.1:${port}`;
 export const result = { renderer, steps: [] };
 export const browser = await playwright[engine].launch({
   headless: true,
-  args: renderer === "webgpu" && engine === "chromium" ? WEBGPU_FLAGS : [],
+  ...(renderer === "webgpu" && engine === "chromium" ? { args: WEBGPU_FLAGS, channel: WEBGPU_CHANNEL } : {}),
   // (Playwright grants Chromium the clipboard for each page)
   firefoxUserPrefs: { "dom.events.testing.asyncClipboard": true },
 });

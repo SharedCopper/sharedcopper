@@ -64,7 +64,8 @@ export class ArrowKeys {
   /** The keyboard's pointer goes with the tool (which may take a moment to end). */
   private settle() {
     clearTimeout(this.leaving);
-    this.leaving = setTimeout(() => this.deps.mode() !== "pointer" && this.deps.view.leaveKeyPointer(), 200);
+    const { mode, view } = this.deps;
+    if (view.hasKeyPointer) this.leaving = setTimeout(() => (mode() === "pointer" ? this.settle() : view.leaveKeyPointer()), 200);
   }
 
   /** The arrow keys hold the selection. */

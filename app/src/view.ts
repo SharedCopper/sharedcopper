@@ -493,6 +493,11 @@ export class BoardView {
     this.standIn("pointerup", at);
   }
 
+  /** The arrow keys have the pointer. */
+  get hasKeyPointer() {
+    return !!this.keyPointer;
+  }
+
   /** The arrow keys' pointer goes: the mouse has it again. */
   leaveKeyPointer() {
     this.keyPointer?.mark.remove();

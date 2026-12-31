@@ -165,7 +165,11 @@ try {
       await press(a, "ArrowRight", "Enter");
       await sleep(300);
       const button = (await mark()) === 1 && (await a.page.locator("#tool-route").getAttribute("aria-pressed")) === "true";
-      await press(a, "Escape", "Escape", "Escape");
+      // (One ends the track, once the router has it, and one the tool)
+      for (let i = 0; i < 4 && (await a.page.locator("#tool-route").getAttribute("aria-pressed")) === "true"; i++) {
+        await press(a, "Escape");
+        await sleep(400);
+      }
       const gone = await until(async () => (await mark()) === 0, 3000);
       await a.page.mouse.move(stage.x + 200, stage.y + 40);
       await ev(a, () => window.sharedcopper.collab.startDrawing("line"));
