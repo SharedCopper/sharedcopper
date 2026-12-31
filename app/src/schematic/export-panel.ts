@@ -11,6 +11,8 @@ import { Segmented, Switch } from "../collab/controls";
 import type { CollabSession } from "../collab/session";
 import { group, panelFrame } from "./update-panel";
 import { reveal } from "../phone-panes";
+import { notInJobset, plotTheme, plotThemeSelect } from "../plot-themes";
+import type { ThemeController } from "../theme";
 
 export interface ExportDeps {
   /** The project's API root (/api/projects/<id>). */
@@ -18,6 +20,7 @@ export interface ExportDeps {
   schematic: CollabSession;
   /** The page number of the sheet shown (Plot Current Page). */
   currentPage: () => string | undefined;
+  themes: ThemeController;
   onMessage(text: string): void;
 }
 
@@ -113,6 +116,8 @@ interface PlotOptions {
   format: PlotFormat;
   drawingSheet: boolean;
   blackAndWhite: boolean;
+  /** (plot-themes.ts) */
+  theme: string;
   background: boolean;
   hopOver: boolean;
   pdfPopups: boolean;
@@ -137,6 +142,7 @@ export class SchematicPlotPanel {
       format: "pdf",
       drawingSheet: true,
       blackAndWhite: false,
+      theme: "",
       background: true,
       hopOver: false,
       pdfPopups: true,
@@ -153,7 +159,10 @@ export class SchematicPlotPanel {
     this.status.setAttribute("role", "status");
     const actions = document.createElement("div");
     actions.className = "dlg-actions";
-    actions.append(addToJobsetButton(() => ({ of: "schematic", command: "plot", params: new URLSearchParams(this.params()).toString() }), this.status), button("Plot Current Page", () => void this.plot(true)), button("Plot All Pages", () => void this.plot(false), "primary-btn"));
+    actions.append(addToJobsetButton(() => {
+      const params = this.params();
+      return notInJobset(params.theme ?? "") ?? { of: "schematic", command: "plot", params: new URLSearchParams(params).toString() };
+    }, this.status), button("Plot Current Page", () => void this.plot(true)), button("Plot All Pages", () => void this.plot(false), "primary-btn"));
     host.append(head, this.body, actions, this.status);
     host.hidden = true;
     this.render();
@@ -168,6 +177,8 @@ export class SchematicPlotPanel {
   }
 
   show() {
+    // (The color themes there are now)
+    this.render();
     this.host.hidden = false;
     reveal(this.host);
   }
@@ -198,11 +209,14 @@ export class SchematicPlotPanel {
       },
     );
     format.el.classList.add("wrap");
-    const mode = new Segmented<"color" | "bw">("Output mode", [["color", "Color"], ["bw", "Black and White"]], o.blackAndWhite ? "bw" : "color", (m) =>
-      this.set("blackAndWhite", m === "bw"));
+    const mode = new Segmented<"color" | "bw">("Output mode", [["color", "Color"], ["bw", "Black and White"]], o.blackAndWhite ? "bw" : "color", (m) => {
+      this.set("blackAndWhite", m === "bw");
+      this.render();
+    });
     const groups = [
       group("Output Format", format.el),
-      group("Options", sw("drawingSheet", "Plot drawing sheet"), labelled("Output mode:", mode.el), sw("hopOver", "Draw hop-overs"),
+      group("Options", sw("drawingSheet", "Plot drawing sheet"), labelled("Output mode:", mode.el),
+        ...(o.format === "dxf" || o.blackAndWhite ? [] : [labelled("Color theme:", plotThemeSelect("schematic", this.deps.themes, o.theme, (theme) => this.set("theme", theme)))]), sw("hopOver", "Draw hop-overs"),
         ...(o.format === "dxf" ? [] : [sw("background", "Plot background color")])),
     ];
     if (o.format === "pdf")
@@ -220,7 +234,9 @@ export class SchematicPlotPanel {
     const o = this.options;
     const params: Record<string, string> = { format: o.format };
     if (!o.drawingSheet) params["exclude-drawing-sheet"] = "1";
+    const theme = plotTheme("schematic", this.deps.themes, o.theme);
     if (o.blackAndWhite) params["black-and-white"] = "1";
+    else if (theme && o.format !== "dxf") params.theme = theme;
     if (o.hopOver) params["draw-hop-over"] = "1";
     if (!o.background && o.format !== "dxf") params["no-background-color"] = "1";
     if (o.format === "pdf") {

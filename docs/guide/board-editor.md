@@ -1526,6 +1526,9 @@ using KiCad's exporters (`kicad-cli pcb export`) against the live board:
 Adjust options and click **Generate**. Multi-file outputs download as a `.zip`. Your dialog options are remembered in
 your browser.
 
+A plot in color can use KiCad's default or classic theme, SharedCopper's light one, or one of your own [color
+themes](#colors): choose it under **Color theme**.
+
 In a project, click **Add to Jobset** to make these files again with one click, along with a BOM or a PDF of the
 schematic. See [Jobsets](projects.md#jobsets).
 

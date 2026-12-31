@@ -466,7 +466,7 @@ export async function openProject(opts: {
     },
   };
   inspector = new SchematicInspector(client, session, $("sch-props"), document.body, opts.status, selectionRuns);
-  const exportDeps = { api: `/api/projects/${encodeURIComponent(project.id)}`, schematic: session, currentPage: () => pane.current?.page, onMessage: opts.status };
+  const exportDeps = { api: `/api/projects/${encodeURIComponent(project.id)}`, schematic: session, themes: opts.themes, currentPage: () => pane.current?.page, onMessage: opts.status };
   /** The sheet shown as a file, with this page's own edits in it. */
   const downloadSheet = async () => {
     const file = pane.current?.file;

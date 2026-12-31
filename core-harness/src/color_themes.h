@@ -36,6 +36,10 @@ bool IsLightPcbTheme( const std::string& aTheme );
 /// Take a KiCad color theme (@a aJson: a file from its colors folder) as "own:<aId>": letters, digits, and "-". What it
 /// leaves out has KiCad's default color. An id's colors never change: a second call does nothing. "", or why it can't be.
 std::string AddColorTheme( const std::string& aId, const std::string& aJson );
+
+/// Make @a aTheme one that KiCad's plot jobs find, and give the name they find it by: "light" or "dark" (a canvas's), or
+/// with @a aColors that color theme file. Any other is KiCad's own name already. Empty, with why in @a aError: it can't be.
+std::string PlotThemeName( const std::string& aTheme, const std::string& aColors, bool aSchematic, std::string* aError );
 } // namespace SHAREDCOPPER
 
 #endif

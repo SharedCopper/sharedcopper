@@ -8,6 +8,7 @@
 
 #include <gal/color4d.h>
 #include <layer_ids.h>
+#include <pgm_base.h>
 #include <settings/color_settings.h>
 #include <settings/settings_manager.h>
 
@@ -225,6 +226,45 @@ COLOR_SETTINGS* ownTheme( const std::string& aTheme )
     auto it = ownThemes().find( aTheme );
     return it == ownThemes().end() ? nullptr : it->second.get();
 }
+
+
+/// The color theme of a KiCad theme file's text, or null with why
+std::unique_ptr<COLOR_SETTINGS> readTheme( const std::string& aJson, std::string* aError )
+{
+    if( !nlohmann::json::parse( aJson, nullptr, false ).is_object() )
+    {
+        *aError = "the color theme isn't valid JSON";
+        return nullptr;
+    }
+
+    // KiCad's own reader, which brings older versions up to date, takes a file
+    static int s_serial = 0;
+    wxFileName file( wxFileName::GetTempDir(), wxString::Format( wxS( "theme-%d" ), ++s_serial ), wxS( "json" ) );
+
+    {
+        wxFFile out( file.GetFullPath(), wxS( "wb" ) );
+
+        if( !out.IsOpened() || out.Write( aJson.data(), aJson.size() ) != aJson.size() )
+        {
+            *aError = "the color theme can't be stored";
+            return nullptr;
+        }
+    }
+
+    wxFileName base( file );
+    base.ClearExt();
+    auto       theme = std::make_unique<COLOR_SETTINGS>( base.GetFullPath(), true );
+    const bool read = theme->LoadFromFile();
+    wxRemoveFile( file.GetFullPath() );
+
+    if( !read )
+    {
+        *aError = "the color theme can't be read";
+        return nullptr;
+    }
+
+    return theme;
+}
 } // namespace
 
 
@@ -262,30 +302,42 @@ std::string SHAREDCOPPER::AddColorTheme( const std::string& aId, const std::stri
     if( ownThemes().count( name ) )
         return "";
 
-    const nlohmann::json j = nlohmann::json::parse( aJson, nullptr, false );
+    std::string                     error;
+    std::unique_ptr<COLOR_SETTINGS> theme = readTheme( aJson, &error );
 
-    if( !j.is_object() )
-        return "the color theme isn't valid JSON";
+    if( theme )
+        ownThemes()[name] = std::move( theme );
 
-    // KiCad's own reader, which brings older versions up to date, takes a file
-    wxFileName file( wxFileName::GetTempDir(), wxString::FromUTF8( "theme-" + aId ), wxS( "json" ) );
+    return error;
+}
 
+
+std::string SHAREDCOPPER::PlotThemeName( const std::string& aTheme, const std::string& aColors, bool aSchematic, std::string* aError )
+{
+    std::unique_ptr<COLOR_SETTINGS> read;
+    const COLOR_SETTINGS*           from = nullptr;
+
+    if( !aColors.empty() )
     {
-        wxFFile out( file.GetFullPath(), wxS( "wb" ) );
+        read = readTheme( aColors, aError );
+        from = read.get();
 
-        if( !out.IsOpened() || out.Write( aJson.data(), aJson.size() ) != aJson.size() )
-            return "the color theme can't be stored";
+        if( !from )
+            return "";
+    }
+    else if( aTheme == "light" || aTheme == "dark" )
+    {
+        from = aSchematic ? SchColorSettings( aTheme ) : PcbColorSettings( aTheme );
+    }
+    else
+    {
+        return aTheme;
     }
 
-    wxFileName base( file );
-    base.ClearExt();
-    auto theme = std::make_unique<COLOR_SETTINGS>( base.GetFullPath(), true );
-    const bool read = theme->LoadFromFile();
-    wxRemoveFile( file.GetFullPath() );
-
-    if( !read )
-        return "the color theme can't be read";
-
-    ownThemes()[name] = std::move( theme );
-    return "";
+    // (One name for them all: a job reads it before the next one starts)
+    const wxString  name = wxS( "sharedcopper-plot" );
+    COLOR_SETTINGS* theme = Pgm().GetSettingsManager().AddNewColorSettings( name );
+    *theme = *from;
+    theme->SetFilename( name );
+    return "sharedcopper-plot";
 }

@@ -503,8 +503,8 @@ the whole page with its drawing sheet, at 300 DPI.
 Both exports run KiCad's exporters on the server against the live schematic (including your latest synced edits):
 
 - **Plot**: click **Plot** in the schematic toolbar, choose **PDF**, **SVG**, **DXF**, **Postscript**, or **PNG**, set
-  options (**Plot drawing sheet**, **Color** or **Black and White**, **Draw hop-overs**, **Plot background color**,
-  and PDF or PNG options), and click **Plot Current Page** or **Plot All Pages** (multi-file plots download as a
+  options (**Plot drawing sheet**, **Color** or **Black and White**, a **Color theme**, which can be one of your own,
+  **Draw hop-overs**, **Plot background color**, and PDF or PNG options), and click **Plot Current Page** or **Plot All Pages** (multi-file plots download as a
   `.zip`).
 - **Export Netlist**: click **Export Netlist** in the schematic toolbar, choose **KiCad**, **KiCad XML**, **OrcadPCB2**,
   **Allegro**, **PADS**, **CadStar**, **SPICE**, or **SPICE Model**, and click **Export Netlist**.

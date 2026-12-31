@@ -9,6 +9,7 @@
 
 #include "sch_exports.h"
 #include "base64.h"
+#include "color_themes.h"
 #include "drawing_sheets.h"
 #include "jobset_type.h"
 #include "report_collector.h"
@@ -129,6 +130,7 @@ std::unique_ptr<JOB_EXPORT_SCH_PLOT> makePlotJob( const SCHEMATIC& aSch, const s
     // CLI::SCH_EXPORT_PLOT_COMMAND's arguments
     static const json defaults = { { "format", "pdf" },
                                    { "theme", "" },
+                                   { "theme-colors", "" },   // (a color theme file's text, in place of a name)
                                    { "black-and-white", false },
                                    { "exclude-drawing-sheet", false },
                                    { "default-font", "" },
@@ -145,6 +147,11 @@ std::unique_ptr<JOB_EXPORT_SCH_PLOT> makePlotJob( const SCHEMATIC& aSch, const s
     json o;
 
     if( !options( defaults, aOptionsJson, &o, aError ) )
+        return nullptr;
+
+    const std::string theme = SHAREDCOPPER::PlotThemeName( o["theme"], o["theme-colors"], true, aError );
+
+    if( !aError->empty() )
         return nullptr;
 
     const std::string fmt = o["format"];
@@ -203,7 +210,7 @@ std::unique_ptr<JOB_EXPORT_SCH_PLOT> makePlotJob( const SCHEMATIC& aSch, const s
     }
 
     job->m_blackAndWhite = o["black-and-white"].get<bool>();
-    job->m_theme = wx( o["theme"].get<std::string>() );
+    job->m_theme = wx( theme );
     job->m_plotAll = job->m_plotPages.empty();
     job->m_drawingSheet = wx( o["drawing-sheet"].get<std::string>() );
 

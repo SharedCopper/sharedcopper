@@ -19,6 +19,8 @@
 //   T8  It's there after a reload, before the account answers too, and in the Gerber viewer; Light goes back
 //   T9  A theme from a file: added, used, removed (its canvas goes back); what isn't a theme is refused; the settings
 //       page has the same dialog
+//   T11 Plots of the board and the sheets in KiCad's themes, SharedCopper's, and the viewer's own; a jobset takes
+//       KiCad's only
 //   T10 A phone; and without the catalog the rest still works, with a way to try again
 //
 //   node themes.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist>
@@ -385,6 +387,71 @@ try {
         state.fcu === "#fa780aff" && state.bcu === "#0ac8dcff" && state.stage === "rgb(40, 20, 60)" && state.light.join() === "dark,light" &&
         state.inUse === "PCB: Dusk · Schematic: Paper" && !errors.length,
       defaults, previews, paperPcb, by, first, second, state, errors,
+    });
+  }
+
+  // T11: plots in these colors
+  {
+    await page.waitForTimeout(1500); // (the account's copy is saved after a moment)
+    const saved = async (press) => {
+      const [d] = await Promise.all([page.waitForEvent("download", { timeout: 120000 }), press()]);
+      return (await readFile(await d.path())).toString("utf8").toUpperCase();
+    };
+    // (Generate closes it)
+    const openFab = async () => {
+      await page.click("#doc-menu-btn");
+      await page.click('.popup-menu [role=menuitem][data-label="Fabrication Outputs…"]');
+    };
+    await openFab();
+    const fab = page.locator("#fab-outputs");
+    await fab.locator('.fab-outputs [data-value="plot"]').click();
+    await fab.locator('[data-option="plotFormat"] [role=radio]:text-is("SVG")').click();
+    await fab.locator('[data-option="plotMode"] [role=radio]').last().click();
+    await fab.locator(".fab-layers").fill("F.Cu");
+    const theme = fab.locator('select[data-option="theme"]');
+    const names = await theme.locator("option").allTextContents();
+    const board = {};
+    for (const label of names) {
+      await theme.selectOption({ label });
+      board[label] = await saved(() => fab.locator("button[type=submit]").click());
+      await fab.waitFor({ state: "hidden" });
+      await openFab();
+    }
+    await fab.screenshot({ path: join(out, "t11-board.png") });
+    await theme.selectOption({ label: "Dusk" });
+    await fab.locator(".add-to-jobset").click();
+    const jobset = await fab.locator(".dlg-note[role=status]").textContent();
+    await fab.locator('[data-option="blackAndWhite"]').click();
+    const whenBlack = await theme.count();
+    await fab.locator('[data-option="blackAndWhite"]').click();
+    await page.keyboard.press("Escape");
+
+    await page.evaluate(() => window.sharedcopper.project.plotPanel.show());
+    const plot = page.locator("#sch-plot");
+    await plot.locator('[role=radio]:text-is("SVG")').click();
+    const schTheme = plot.locator('select[data-option="theme"]');
+    const schNames = await schTheme.locator("option").allTextContents();
+    const sheet = {};
+    for (const label of schNames) {
+      await schTheme.selectOption({ label });
+      sheet[label] = await saved(() => plot.locator('button:text-is("Plot Current Page")').click());
+    }
+    await plot.screenshot({ path: join(out, "t11-sheet.png") });
+    await page.evaluate(() => window.sharedcopper.project.plotPanel.hide());
+
+    const id = await page.evaluate(() => window.sharedcopper.collab.session.doc);
+    const none = await fetch(`${base}/api/boards/${encodeURIComponent(id)}/export/svg?layers=F.Cu&mode-single=true&theme=own:none`);
+    const gone = { status: none.status, error: (await none.json()).error };
+    // The front copper's color in each
+    const copper = { "KiCad Default": "#C83434", "KiCad Classic": "#840000", "SharedCopper Light": "#C22A2A", Dusk: "#FA780A" };
+    const colors = Object.fromEntries(Object.entries(board).map(([n, svg]) => [n, Object.values(copper).filter((c) => svg.includes(c)).join()]));
+    const has = { dusk: sheet.Dusk?.includes("#FFE6C8"), paper: sheet.Paper?.includes("#E6F0FF"), dark: sheet["SharedCopper Dark"]?.includes("#12161C"), light: sheet["KiCad Default"]?.includes("#F5F4EF") };
+    step({
+      name: "T11 plots in KiCad's themes, SharedCopper's, and one's own; a jobset takes KiCad's only",
+      ok: names.join() === "KiCad Default,KiCad Classic,SharedCopper Light,Dusk" && schNames.join() === "KiCad Default,KiCad Classic,SharedCopper Dark,Dusk,Paper" &&
+        names.every((n) => colors[n] === copper[n]) && Object.values(has).every(Boolean) &&
+        /only KiCad's color themes/.test(jobset) && whenBlack === 0 && gone.status === 404 && /isn't in your account/.test(gone.error) && !errors.length,
+      names, schNames, colors, has, jobset, whenBlack, gone, errors,
     });
   }
 

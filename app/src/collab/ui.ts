@@ -1934,7 +1934,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams, inP
     void download(doc, $<HTMLSelectElement>("download-format").value, page.status).catch((e) => page.status(`Download failed: ${e}`)),
   );
   // pcbnew's Fabrication Outputs and Plot: kicad-cli's jobs on the server (the page's ⋯ menu opens it)
-  const fabOutputs = new FabOutputsDialog({ doc, session, onMessage: page.status });
+  const fabOutputs = new FabOutputsDialog({ doc, session, themes: page.themes, onMessage: page.status });
   // pcbnew's Edit Text and Graphics Properties (Edit menu; here the ⋯ menu): one op group
   const textGraphics = new TextGraphicsDialog({ client: page.client, session, status: page.status, selection: () => itemProperties.kiids });
   // pcbnew's Edit Track & Via Properties (Edit menu; here the ⋯ menu): one op group

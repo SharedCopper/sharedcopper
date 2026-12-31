@@ -11,7 +11,9 @@ import { addToJobsetButton } from "../jobsets/add";
 import type { ExportRequest } from "../jobsets/dialog";
 import { DialogShell } from "./dialog-shell";
 import { fieldset, labelled, Segmented, Switch } from "./controls";
+import { notInJobset, plotTheme, plotThemeSelect } from "../plot-themes";
 import { saveBlob } from "../save-blob";
+import type { ThemeController } from "../theme";
 import type { CollabSession } from "./session";
 
 export type FabOutput = "gerbers" | "drill" | "pos" | "bom" | "ipc2581" | "odb" | "ipcd356" | "plot" | "gencad" | "hyperlynx" | "stats" | "stackup" | "specctra" | "footprint-report" | "footprint-associations";
@@ -54,6 +56,8 @@ export interface FabOptions {
   plotMode: "separate" | "one";
   drawingSheet: boolean;
   blackAndWhite: boolean;
+  /** (plot-themes.ts) */
+  theme: string;
   // Reports
   statsFormat: "report" | "json";
   stackupFormat: "csv" | "json";
@@ -93,6 +97,7 @@ export const FAB_DEFAULTS: FabOptions = {
   plotMode: "separate",
   drawingSheet: false,
   blackAndWhite: false,
+  theme: "",
   statsFormat: "report",
   stackupFormat: "csv",
   reportUnits: "mm",
@@ -168,7 +173,10 @@ export function fabRequest(o: FabOptions): { command: string; params: [string, s
       // (SVG plots the drawing sheet unless told not to; the others when told to)
       if (f === "svg") flag("exclude-drawing-sheet", !o.drawingSheet);
       else flag("include-border-title", o.drawingSheet);
-      if (f !== "dxf") flag("black-and-white", o.blackAndWhite);
+      if (f !== "dxf") {
+        flag("black-and-white", o.blackAndWhite);
+        if (!o.blackAndWhite && o.theme) value("theme", o.theme);
+      }
       if (f === "pdf") flag(o.plotMode === "one" ? "mode-multipage" : "mode-separate", true);
       else if (f !== "png") flag(o.plotMode === "one" ? "mode-single" : "mode-multi", true);
       return { command: f, params: p };
@@ -260,6 +268,7 @@ export class FabOutputsDialog {
       /** The board document's id (/api/boards/<id>). */
       doc: string;
       session: CollabSession;
+      themes: ThemeController;
       onMessage(text: string): void;
     },
   ) {
@@ -298,6 +307,8 @@ export class FabOutputsDialog {
       this.shell.body.querySelector<HTMLButtonElement>(`.fab-outputs [data-value="${output}"]`)?.click();
     }
     this.status.textContent = "";
+    // (The color themes there are now)
+    this.render();
     this.shell.open();
   }
 
@@ -385,7 +396,8 @@ export class FabOutputsDialog {
         groups.push(fieldset("Options", seg("plotFormat", "Format", [["pdf", "PDF"], ["svg", "SVG"], ["dxf", "DXF"], ["ps", "PostScript"], ["png", "PNG"]], true),
           labelled("Layers", layers),
           ...(o.plotFormat === "png" ? [] : [seg("plotMode", "Output", [["separate", "One file per layer"], ["one", one]])]),
-          sw("drawingSheet", "Plot drawing sheet"), ...(o.plotFormat === "dxf" ? [] : [sw("blackAndWhite", "Black and white")])));
+          sw("drawingSheet", "Plot drawing sheet"), ...(o.plotFormat === "dxf" ? [] : [sw("blackAndWhite", "Black and white", true)]),
+          ...(o.plotFormat === "dxf" || o.blackAndWhite ? [] : [labelled("Color theme", plotThemeSelect("pcb", this.deps.themes, o.theme, (theme) => this.set("theme", theme)))])));
         break;
       }
       case "stats":
@@ -409,11 +421,18 @@ export class FabOutputsDialog {
     this.options_.replaceChildren(...groups);
   }
 
+  /** The options, without a color theme that has gone. */
+  private wanted(): FabOptions {
+    return { ...this.options, theme: plotTheme("pcb", this.deps.themes, this.options.theme) };
+  }
+
   /** What Generate would make now, for a jobset. */
   private asJob(): ExportRequest | string {
     this.takeLayers();
     if (this.options.output === "footprint-report" || this.options.output === "footprint-associations") return "KiCad has no jobset job for this output.";
-    const { command, params } = fabRequest(this.options);
+    const { command, params } = fabRequest(this.wanted());
+    const refused = notInJobset(params.find(([name]) => name === "theme")?.[1] ?? "");
+    if (refused) return refused;
     return { of: "board", command, params: new URLSearchParams(params).toString() };
   }
 
@@ -430,7 +449,7 @@ export class FabOutputsDialog {
     await this.deps.session.settled();
     let made: Awaited<ReturnType<typeof exportFrom>>;
     try {
-      made = await exportFrom(this.deps.doc, this.options);
+      made = await exportFrom(this.deps.doc, this.wanted());
     } catch (e) {
       this.status.textContent = "";
       this.shell.error.textContent = (e as Error).message;

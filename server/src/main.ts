@@ -197,7 +197,8 @@ import { Thumbnails } from "./thumbnails.ts";
 import { ContinuousChecks } from "./checks.ts";
 import { FabricationFiles } from "./fabrication.ts";
 import type { ProjectFiles } from "../../app/src/account-types.ts";
-import { USER_VIEW_KEYS, viewStateKB } from "../../app/src/viewstate-keys.ts";
+import type { ColorTheme } from "../../app/src/color-theme.ts";
+import { THEMES_VIEW_KEY, USER_VIEW_KEYS, viewStateKB } from "../../app/src/viewstate-keys.ts";
 import { isPersonalKind, isThumbnailKind, THUMBNAIL_IMAGE_MAX_BYTES } from "../../app/src/thumbnail-kinds.ts";
 import { GitHubApp, MirrorConfigError, MirrorSecrets, MirrorService } from "./git-mirror.ts";
 import { githubWebhook, readWebhookSecret } from "./github-webhook.ts";
@@ -1527,7 +1528,7 @@ async function boardApi(req: IncomingMessage, res: ServerResponse, id: string, d
   if (what === "export") {
     if (parts.length !== 5) return json(res, 404, { error: "unknown export" });
     if (req.method !== "GET") return json(res, 405, { error: "method not allowed" });
-    return boardExport(res, doc, parts[4], query);
+    return boardExport(res, doc, parts[4], await withThemeColors(req, "pcb", pcbExportOptions(query)));
   }
 
   if (what === "project-file") {
@@ -1635,10 +1636,23 @@ function schExportOptions(kind: string, query: URLSearchParams) {
   return options;
 }
 
+/** A plot's @a options with the colors of one of the viewer's own color themes: theme=own:<id>, which their pages keep in
+ *  their account (app/src/theme.ts). */
+async function withThemeColors<T extends PcbExportOptions>(req: IncomingMessage, kind: "pcb" | "schematic", options: T): Promise<T> {
+  if (typeof options.theme !== "string" || !options.theme.startsWith("own:")) return options;
+  const id = options.theme.slice("own:".length);
+  const viewer = accounts && (await viewerOf(req));
+  if (!viewer) throw bad(401, "Sign in to plot with your own color themes.");
+  const saved = (await accounts!.viewState(viewer.userId, THEMES_VIEW_KEY)) as { colorThemes?: ColorTheme[] } | null;
+  const theme = Array.isArray(saved?.colorThemes) ? saved.colorThemes.find((t) => t?.id === id && t[kind]) : null;
+  if (!theme) throw bad(404, "This color theme isn't in your account any more.");
+  return { ...options, theme: "", "theme-colors": JSON.stringify(theme.colors) };
+}
+
 /** `kicad-cli pcb export <command>` on the board at the current seq, as a download. */
-async function boardExport(res: ServerResponse, doc: DocSession, command: string, query: URLSearchParams) {
+async function boardExport(res: ServerResponse, doc: DocSession, command: string, options: PcbExportOptions) {
   if (!PCB_EXPORTS.has(command)) return json(res, 404, { error: `unknown export (${[...PCB_EXPORTS].join(", ")})` });
-  const r = await doc.pcbExport(command, pcbExportOptions(query));
+  const r = await doc.pcbExport(command, options);
   const failed = { exitCode: r.exitCode, report: r.report, seq: r.seq };
   if (!r.ok) return json(res, 422, { error: r.error ?? "the export failed", ...failed });
   if (!r.files.length) return json(res, 422, { error: "the export wrote no file", ...failed });
@@ -2357,7 +2371,7 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
     const kind = parts.length === 5 ? SCH_EXPORTS[parts[4]] : undefined;
     if (!kind) return json(res, 404, { error: "unknown export (bom, bom-xml, plot, netlist)" });
     if (req.method !== "GET") return json(res, 405, { error: "method not allowed" });
-    const options = schExportOptions(kind, query);
+    const options = await withThemeColors(req, "schematic", schExportOptions(kind, query));
     return onSchematic(async (doc) => {
       const r = await doc.schExport(kind, options);
       if (!r.ok) return json(res, 422, { error: r.error ?? "the export failed", exitCode: r.exitCode, report: r.report, seq: r.seq });

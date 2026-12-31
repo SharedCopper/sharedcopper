@@ -9,6 +9,7 @@
 
 #include "pcb_exports.h"
 #include "autoroute.h"
+#include "color_themes.h"
 #include "drawing_sheets.h"
 #include "harness.h"
 #include "headless_app.h"
@@ -285,6 +286,25 @@ bool arguments( const std::string& aCommand, const std::string& aJson, const std
     {
         *aError = "expected a JSON object";
         return false;
+    }
+
+    // A theme that kicad-cli doesn't know by name (a canvas's, or theme-colors: a color theme file's text)
+    if( in.contains( "theme" ) || in.contains( "theme-colors" ) )
+    {
+        const json name = in.value( "theme", json( "" ) );
+        const json colors = in.value( "theme-colors", json( "" ) );
+
+        if( !name.is_string() || !colors.is_string() )
+        {
+            *aError = "option 'theme' has the wrong type";
+            return false;
+        }
+
+        in["theme"] = SHAREDCOPPER::PlotThemeName( name, colors, false, aError );
+        in.erase( "theme-colors" );
+
+        if( !aError->empty() )
+            return false;
     }
 
     aArgs->push_back( aCommand );
