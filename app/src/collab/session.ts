@@ -39,7 +39,6 @@ import type { EditResult, OpSource } from "../protocol";
 import type {
   ApplyOp,
   AgentProposal,
-  CanonicalOp,
   CapturedOp,
   ClientMessage,
   DeletedDoc,
@@ -1811,14 +1810,29 @@ export class CollabSession {
     if (!r.ok) this.note(`setTo ${kiid} failed: ${r.error}`);
   }
 
-  /** Re-apply this client's pending edits of @a kiid on top of what the item is now. */
-  private async reapplyPending(kiid: string) {
-    for (const op of this.pendingOn(kiid)) {
-      const { state: local } = await this.core.request(this.api.stateOf, { kiid });
-      const apply = again(op, local);
-      if (apply) {
-        const r = await this.applyCore([apply], false);
-        if (!r.ok) this.note(`rebase of ${op.kind} ${kiid} failed: ${r.error}`);
+  /** The items @a kiids as the server has them (@a to; one that isn't in it: as it is here), and then this client's pending
+   *  edits of them again: a commit for the first, and one for each edit, however many items there are. */
+  private async rebase(to: Map<string, ServerItem>, kiids: Iterable<string> = to.keys()) {
+    await this.setAll(to);
+    const items = new Set([...kiids].filter((kiid) => this.pendingOn(kiid).length));
+    if (!items.size) return;
+    const now = await this.states([...items].map((kiid) => ({ kiid })));
+    const here = new Map([...items].map((kiid) => [kiid, now.get(kiid)!.state]));
+    for (const g of this.pending) {
+      const ops: ApplyOp[] = [];
+      for (const op of g.ops) {
+        const apply = items.has(op.kiid) ? again(op, here.get(op.kiid)!) : null;
+        if (!apply) continue;
+        ops.push(apply);
+        here.set(op.kiid, op.kind === "remove" ? null : op.after!);
+      }
+      if (!ops.length) continue;
+      const r = await this.applyCore(ops, false);
+      if (r.ok) continue;
+      this.note(`rebase of ${ops.length} item(s) failed (${r.error}); one by one`);
+      for (const op of ops) {
+        const one = await this.applyCore([op], false);
+        if (!one.ok) this.note(`rebase of ${op.kind} ${op.kiid} failed: ${one.error}`);
       }
     }
   }
@@ -1830,9 +1844,11 @@ export class CollabSession {
     const adopt = this.adopted.delete(msg.gid);
     const filled = own ? null : this.takeFill(msg.gid);
     const taken: CapturedOp[] = [];
+    // What this client made each item of its own group
+    const made = new Map<string, string | null>();
     if (own) {
       const i = this.pending.findIndex((g) => g.gid === msg.gid);
-      if (i >= 0) this.pending.splice(i, 1);
+      for (const op of i >= 0 ? this.pending.splice(i, 1)[0].ops : []) made.set(op.kiid, op.kind === "remove" ? null : (op.after ?? null));
       this.dropKept([msg.gid]);
       this.answered(msg.gid);
     }
@@ -1840,7 +1856,7 @@ export class CollabSession {
     this.serverGid = msg.gid;
 
     const direct: ApplyOp[] = [];
-    const rebase: CanonicalOp[] = [];
+    const rebase = new Map<string, ServerItem>();
     for (const op of msg.ops) {
       const state = op.kind === "remove" ? null : (op.state ?? null);
       // An item this client has edits on the way for: what the group changed it from is the server's state
@@ -1849,7 +1865,10 @@ export class CollabSession {
         taken.push({ kind: was === null ? "add" : state === null ? "remove" : "modify", kiid: op.kiid, type: "", ...(was !== null ? { before: was } : {}), ...(state !== null ? { after: state } : {}) });
       }
       if (this.confirmed.has(op.kiid)) this.confirmed.set(op.kiid, state);
-      if (this.pendingOn(op.kiid).length || own) rebase.push(op);
+      if (this.pendingOn(op.kiid).length || own) {
+        // (Changed again since, and the server made of it what this client did: what is here has both)
+        if (!(this.pendingOn(op.kiid).length && made.get(op.kiid) === state)) rebase.set(op.kiid, { state, parent: op.parent, files: op.files });
+      }
       else if (op.kind === "remove") direct.push({ kind: "remove", kiid: op.kiid });
       else if (op.state && op.kind === "add") direct.push({ kind: "add", kiid: op.kiid, state: op.state, ...parentOf(op) });
       else if (op.state) direct.push({ kind: "modify", kiid: op.kiid, state: op.state });
@@ -1870,17 +1889,7 @@ export class CollabSession {
 
     // Our own echo, or items we have pending edits on: server state, then our pending edits. (The echo of an edit is
     // nearly always what is here already, unless it had to be rounded: then this copy takes it as the others do.)
-    const now = await this.states(rebase);
-    let changed = false;
-    for (const op of rebase) {
-      const { state, rounded } = now.get(op.kiid)!;
-      if (!changed && !rounded && state === (op.kind === "remove" ? null : (op.state ?? null)) && !this.pendingOn(op.kiid).length) continue;
-      // (from here on an item may have changed with another: each is asked for again)
-      if (!changed) this.others++;
-      changed = true;
-      await this.setTo(op.kiid, op.kind === "remove" ? null : (op.state ?? null), op.parent, op.files);
-      await this.reapplyPending(op.kiid);
-    }
+    await this.rebase(rebase);
 
     if (adopt && taken.length) {
       this.undoStack.push(taken);
@@ -1906,11 +1915,9 @@ export class CollabSession {
     this.others++;
     // Items back to the server's state + our other edits
     this.refused(group, error);
-    for (const kiid of new Set(group.ops.map((o) => o.kiid))) {
-      if (this.confirmed.has(kiid))
-        await this.setTo(kiid, this.confirmed.get(kiid) ?? null, this.parents.get(kiid), this.confirmedFiles.get(kiid));
-      await this.reapplyPending(kiid);
-    }
+    const kiids = new Set(group.ops.map((o) => o.kiid));
+    const back = [...kiids].filter((kiid) => this.confirmed.has(kiid));
+    await this.rebase(new Map(back.map((kiid) => [kiid, { state: this.confirmed.get(kiid) ?? null, parent: this.parents.get(kiid), files: this.confirmedFiles.get(kiid) }])), kiids);
     this.forgetSettled();
   }
 

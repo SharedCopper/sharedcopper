@@ -12,6 +12,7 @@
 //   O7  a symbol library and a drawing sheet
 //   O8  somebody else on this browser never sends them, and whoever may only watch by now is told
 //   O9  the document's history began anew: they can't be added
+//   O11 every track changed and changed again before the server has the first, by two people at once: quick, and the same
 //   O10 where nothing can be kept, leaving asks first
 //
 //   node offline.mjs <library-editor.mjs's arguments>
@@ -197,6 +198,38 @@ try {
         { said: alice.said.slice(-6), fresh },
       );
     }
+  }
+
+  if (runs("O11")) {
+    const tracks = () => ev(alice, () => window.sharedcopper.collab.client.request("sharedcopper.board.v1.List", { class: "PCB_TRACK" }).then((r) => r.items.map((i) => i.kiid)));
+    const all = await tracks();
+    const was = await info(bob, all[0]);
+    const began = Date.now();
+    await Promise.all([
+      ev(alice, async (all) => {
+        const { collab } = window.sharedcopper;
+        // (Each before the one ahead of it is back from the server)
+        await collab.moveBy(all, 1e6, 0);
+        await collab.moveBy(all, 0, 1e6);
+        await collab.session.undo();
+        await collab.session.undo();
+        await collab.moveBy(all, 0, 2e6);
+      }, all),
+      ev(bob, async (some) => {
+        const { collab } = window.sharedcopper;
+        for (let i = 0; i < 3; i++) await collab.setProps(some[i], { Width: 500000 });
+      }, all.slice(0, 3)),
+    ]);
+    const done = (await settled(alice)) && (await settled(bob));
+    const ms = Date.now() - began;
+    const at = await info(bob, all[0]);
+    const same = await until(async () => {
+      const [a, b, s] = await Promise.all([ev(alice, () => window.sharedcopper.collab.boardHash()), ev(bob, () => window.sharedcopper.collab.boardHash()), ev(bob, () => window.sharedcopper.collab.serverHash())]);
+      return a === s.hash && b === s.hash;
+    }, 10000);
+    step("O11 many items changed again before the server has them", { many: all.length > 200, done, quick: ms < 15000, "wide too": at.width === 500000, moved: at.y - was.y === 2e6 && at.x === was.x, same }, { all: all.length, ms, was, at });
+    await ev(alice, () => window.sharedcopper.collab.session.undo());
+    await settled(alice);
   }
 
   if (runs("O4")) {

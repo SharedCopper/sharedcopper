@@ -448,8 +448,12 @@ try {
       await alice.page.screenshot({ path: join(out, `v1-${style}.png`) });
     }
     await alice.page.waitForTimeout(1500);
+    const width = () => ev(alice, () => document.getElementById("stage")?.getBoundingClientRect().width);
+    const wide = await width();
     await alice.page.reload();
     await alice.page.waitForFunction(() => window.sharedcopper?.collab?.session?.connected && window.sharedcopper.collab.drawing, null, { timeout: 180000 });
+    // (The schematic comes beside the board a moment later, and takes half of its room)
+    await until(async () => (await width()) === wide);
     await alice.page.waitForTimeout(800);
     await zoomTo(alice, clear);
     const after = (await inked(alice, clear, 6)) - bare;
