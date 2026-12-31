@@ -16,6 +16,7 @@ import type { ChooseFootprint } from "../collab/footprint-chooser";
 import { groupingActions, runGrouping, type GroupingState, type GroupingTool } from "../collab/groups";
 import { PopupMenu } from "../collab/menu";
 import type { CollabSession } from "../collab/session";
+import { variantNote } from "../collab/variant-picker";
 import type { CommandId } from "../keys/commands";
 import { commandOn } from "../keys/controls";
 import type { DesignBlockRef, EditResult, SchAttribute, SchCommandName, SchLink, SchProperties, SchSelectionActions, SchSwapKind } from "../protocol";
@@ -40,6 +41,8 @@ export interface InspectorActions {
   changeSymbols(mode: "change" | "update"): void;
   /** eeschema's Compare Symbol with Library. */
   compareSymbol(kiid: string): void;
+  /** The design variant shown ("" the default). */
+  variant(): string;
   /** Choose the library symbol that this one has in the variant that is shown, or give it its own again. */
   setVariantSymbol(kiid: string, variant: string): void;
   clearVariantSymbol(kiid: string): void;
@@ -356,6 +359,8 @@ export class SchematicInspector {
     }
     const out: HTMLElement[] = [];
     const head = Object.assign(document.createElement("div"), { className: "props-title", textContent: p.description });
+    const variant = p.symbol && this.run ? this.run.variant() : "";
+    if (variant) head.append(Object.assign(document.createElement("p"), { className: "dlg-note variant-note", textContent: variantNote(variant) }));
     out.push(head, ...(p.symbol ? [this.editorLink] : []), ...actions);
     if (p.pin) out.push(...this.pinRows(p.pin));
     out.push(...this.props.rows(p.properties));

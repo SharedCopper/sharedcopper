@@ -49,6 +49,7 @@ export const HELP = {
   boardTables: "board-editor#board-information-and-drill-charts",
   drillSymbols: "board-editor#drill-symbols",
   constraints: "board-editor#geometric-constraints",
+  boardVariants: "board-editor#design-variants",
   boardStatistics: "board-editor#board-statistics",
   inspection: "board-editor#clearance-and-constraints-resolution",
   mcad: "board-editor#mcad-sync",

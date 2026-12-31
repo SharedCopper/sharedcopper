@@ -8,8 +8,10 @@ import type { ExportRequest } from "../jobsets/dialog";
 import "./export3d.css";
 import type { CoreClient } from "../client";
 import { Entry, fieldset, labelled, row, Segmented, Switch } from "../collab/controls";
+import { ExportVariant } from "../collab/board-variants";
 import { DialogShell } from "../collab/dialog-shell";
 import { saveBlob } from "../save-blob";
+import type { VariantsPanel } from "../schematic/variants-panel";
 import type { ModelPlace } from "../view3d/model-source";
 import type { Export3DMessage, Export3DRequest } from "./export3d.worker";
 import type { Exported3D } from "./make";
@@ -54,6 +56,8 @@ export interface Export3DDeps {
   name(): string;
   /** The footprints selected (KIIDs). */
   selected(): string[];
+  /** The board's design variants. */
+  variants(): VariantsPanel | null;
   /** Says how it went, in the status bar. */
   say(text: string): void;
 }
@@ -68,11 +72,13 @@ export class Export3DDialog {
   private readonly status = document.createElement("div");
   private readonly result = document.createElement("div");
   private selected: string[] = [];
+  private readonly variant: ExportVariant;
   private worker: Worker | null = null;
   /** More options is open. */
   private more = false;
 
   constructor(private readonly deps: Export3DDeps) {
+    this.variant = new ExportVariant(deps.variants);
     this.shell = new DialogShell("export-3d", "Export 3D", "Export", () => this.run(), "export-3d");
     this.shell.dialog.classList.add("export3d-dialog");
     // (Closing the dialog ends an export, and gives back the memory its core has)
@@ -93,6 +99,7 @@ export class Export3DDialog {
 
   open() {
     this.selected = this.deps.selected();
+    this.variant.reset();
     if (this.options.parts === "selected" && !this.selected.length) this.options.parts = "all";
     this.busy(false);
     this.result.replaceChildren();
@@ -247,7 +254,7 @@ export class Export3DDialog {
         ...(o.parts === "none" ? [] : kinds),
       ),
     );
-    this.form.replaceChildren(fieldset("Format", format.el, note(FORMATS.find(([v]) => v === o.format)![2])), columns, fieldset("Origin", origin.el, ...(o.origin === "custom" ? [row(...at), note("From the top left corner of the drawing sheet.")] : [])), ...(isWhole(o.format) ? [] : [more]));
+    this.form.replaceChildren(fieldset("Format", format.el, note(FORMATS.find(([v]) => v === o.format)![2])), ...this.variant.field(this.shell.dialog), columns, fieldset("Origin", origin.el, ...(o.origin === "custom" ? [row(...at), note("From the top left corner of the drawing sheet.")] : [])), ...(isWhole(o.format) ? [] : [more]));
   }
 
   private busy(on: boolean, share: number | null = null, text = "") {
@@ -271,6 +278,10 @@ export class Export3DDialog {
     const { command, options, origin, only } = command3d(o, []);
     if (only) return "A job can't have the parts that are selected now. Choose them by name.";
     const params = new URLSearchParams(Object.entries(options).map(([k, v]): [string, string] => [k, String(v)]));
+    if (this.variant.name) {
+      if (isWhole(o.format)) return "KiCad's jobsets can't make this file for a design variant. Choose <Default> to add it.";
+      params.set("variant", this.variant.name);
+    }
     if (origin === "drill" || origin === "grid") params.set(`${origin}-origin`, "true");
     return { of: "board", command, params: params.toString(), ...(origin === "center" ? { settings: { use_pcb_center_origin: true } } : {}) };
   }
@@ -292,6 +303,7 @@ export class Export3DDialog {
         pcb: new Uint8Array(data),
         pro: state === null ? null : new TextEncoder().encode(state),
         name: this.deps.name(),
+        variant: this.variant.name,
         place: this.deps.place(),
       });
       // (Closed while it was made)

@@ -3220,8 +3220,8 @@ interface Comparison<Drawing> {
 export type SymbolComparison = Comparison<string> | { ok: false; error: string };
 export type FootprintComparison = Comparison<FootprintPreview> | { ok: false; error: string };
 
-/** The project's design variants and the one this browser views ("" is KiCad's default). */
-export interface SchVariants {
+/** The design variants of a project or a board, and the one this browser shows ("" is KiCad's default). */
+export interface DesignVariants {
   ok: boolean;
   error?: string;
   variants: { name: string; description?: string }[];
@@ -3868,7 +3868,7 @@ export interface SchNetNavigatorNet {
   sheets: { path: string; name: string; items: { kiid: string; text: string; x: number; y: number; bbox: [number, number, number, number] }[] }[];
 }
 
-export interface SchVariantEditRequest {
+export interface DesignVariantEditRequest {
   action: "add" | "delete" | "rename" | "copy" | "describe";
   name: string;
   newName?: string;
@@ -4514,11 +4514,15 @@ export interface Requests extends GerberRequests {
   /** eeschema's Compare Symbol with Library. */
   "sharedcopper.schchange.v1.Compare": [{ kiid: string }, SymbolComparison];
   /** Design variants: the project's (an op group per change) and the one this browser views (not an op). */
-  "sharedcopper.schvariant.v1.List": [Record<string, never>, SchVariants];
+  "sharedcopper.boardvariant.v1.List": [Record<string, never>, DesignVariants];
+  "sharedcopper.boardvariant.v1.Edit": [DesignVariantEditRequest, EditResult & Partial<DesignVariants>];
+  /** Shows the variant "name" ("" the default) in this browser: no edit. */
+  "sharedcopper.boardvariant.v1.SetCurrent": [{ name: string }, DesignVariants];
+  "sharedcopper.schvariant.v1.List": [Record<string, never>, DesignVariants];
   /** The library symbol ("lib:name") that a symbol has in the variant that is shown; "": its own again. */
   "sharedcopper.schvariant.v1.SetSymbol": [{ kiid: string; libId: string }, EditResult & { issues?: string[] }];
-  "sharedcopper.schvariant.v1.Edit": [SchVariantEditRequest, EditResult & Partial<SchVariants>];
-  "sharedcopper.schvariant.v1.SetCurrent": [{ name: string }, SchVariants];
+  "sharedcopper.schvariant.v1.Edit": [DesignVariantEditRequest, EditResult & Partial<DesignVariants>];
+  "sharedcopper.schvariant.v1.SetCurrent": [{ name: string }, DesignVariants];
   /** Schematic Setup: every page, and a page's changes (one op group; `invalid`: the pointer refused). */
   "sharedcopper.schsetup.v1.Get": [Record<string, never>, SchSetup];
   "sharedcopper.schsetup.v1.Set": [SchSetupSetRequest, EditResult & { state?: Record<string, unknown>; invalid?: string }];

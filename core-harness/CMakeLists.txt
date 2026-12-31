@@ -329,6 +329,7 @@ add_library( core_harness_common STATIC
     src/board_page.cpp
     src/board_net_chains.cpp
     src/board_origins.cpp
+    src/board_variants.cpp
     src/board_setup.cpp
     src/saved_views.cpp
     src/bulk_edit.cpp

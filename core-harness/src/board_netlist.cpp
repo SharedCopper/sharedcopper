@@ -6,6 +6,7 @@
 
 #include "board_netlist.h"
 #include "board_net_chains.h"
+#include "board_variants.h"
 #include "board_setup.h"
 #include "capture.h"
 #include "collab.h"
@@ -125,8 +126,9 @@ json SHAREDCOPPER::RunNetlistUpdater( int aBoard, bool aDryRun,
     std::vector<json>        groups;
     std::vector<BOARD_ITEM*> orphans;
 
-    // (the update sets them on the nets, which aren't items: no commit has them)
+    // (the update sets them on the nets and the board, which aren't items: no commit has them)
     const json chains = aDryRun ? json() : BoardNetChainsJson( *board );
+    const json variants = aDryRun ? json() : BoardVariantsJson( *board );
 
     {
         std::unique_ptr<BOARD_COMMIT>        commit;
@@ -159,6 +161,9 @@ json SHAREDCOPPER::RunNetlistUpdater( int aBoard, bool aDryRun,
 
     if( !aDryRun && chains != BoardNetChainsJson( *board ) )
         groups.push_back( json::array( { BoardPieceOp( *board, BOARD_NET_CHAINS_KIID, chains ) } ) );
+
+    if( !aDryRun && variants != BoardVariantsJson( *board ) )
+        groups.push_back( json::array( { BoardPieceOp( *board, BOARD_VARIANTS_KIID, variants ) } ) );
 
     json ops = MergeOpGroups( aBoard, groups );
 

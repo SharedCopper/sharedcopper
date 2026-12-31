@@ -769,7 +769,7 @@ void SCENE::addFootprints()
         footprints.push_back(
                 { { "id", std::string( fp->m_Uuid.AsString().utf8_str() ) },
                   { "reference", std::string( fp->GetReference().utf8_str() ) },
-                  { "value", std::string( fp->GetValue().utf8_str() ) },
+                  { "value", std::string( fp->GetFieldValueForVariant( variant, fp->Value().GetName() ).utf8_str() ) },
                   { "back", fp->IsFlipped() },
                   { "type", ( attributes & FP_SMD )            ? "smd"
                             : ( attributes & FP_THROUGH_HOLE ) ? "tht"

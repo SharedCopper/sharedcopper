@@ -15,6 +15,7 @@ import { attachTooltip } from "../tooltip";
 import { DECOUPLES_FIELD, NEAR_FIELD } from "./placement-links-dialog";
 import { onRotationAngle, rotationAngle } from "./rotation";
 import type { CollabSession } from "./session";
+import { variantNote } from "./variant-picker";
 import type { SelectMoveTool } from "./tools";
 import { fingers } from "../fingers";
 import { reveal } from "../phone-panes";
@@ -49,6 +50,8 @@ export class PropertiesInspector {
   private current: ItemInfo | null = null;
   private allItems: ItemInfo[] = [];
   private fpReqSeq = 0;
+  private shownVariant = "";
+  private readonly variantNote = document.createElement("p");
 
   private readonly emptyEl = $("inspector-empty");
   private readonly fpBox = $("props");
@@ -109,7 +112,22 @@ export class PropertiesInspector {
     keyed(card.querySelector("h2")!, "board.properties", { run: false });
     for (const el of card.querySelectorAll<HTMLElement>("[data-tip][data-cmd]")) keyed(el, el.dataset.cmd as CommandId, { run: false });
     keyed($("prop-side"), "board.flip", { run: false, at: $("prop-side-label") });
+    this.variantNote.className = "dlg-note variant-note";
+    this.variantNote.hidden = true;
+    this.fpBox.before(this.variantNote);
     this.bindEvents();
+  }
+
+  /** The design variant shown ("" the default): what changes in it is said over the properties of footprints. */
+  variant(name: string) {
+    this.shownVariant = name;
+    this.noteVariant();
+  }
+
+  private noteVariant() {
+    const { shownVariant } = this;
+    this.variantNote.hidden = !shownVariant || !this.allItems.some((i) => i.class === "FOOTPRINT");
+    this.variantNote.textContent = variantNote(shownVariant);
   }
 
   /** The link to the footprint shown in its library's editor, if it has one. */
@@ -139,6 +157,7 @@ export class PropertiesInspector {
     this.zoneBanner.hidden = !isZone;
     this.itemBox.hidden = !isOther;
     this.multiBox.hidden = !isMulti;
+    this.noteVariant();
 
     if (isFp && single) this.renderFootprint(single);
     else if (isTrackOrVia && single) this.renderTrackOrVia(single);

@@ -40,6 +40,7 @@
 #include "board_file_setup.h"
 #include "board_setup.h"
 #include "board_tables.h"
+#include "board_variants.h"
 #include "capture.h"
 #include "constraint_solve.h"
 #include "courtyard_conflicts.h"
@@ -500,13 +501,51 @@ std::vector<wxString> propNames( const json& aProps )
 }
 
 
+/// Shows the default variant while a list of properties is made or applied. KiCad's field properties read and write the
+/// variant that is shown, and each copy of the board shows its own: a list says what changed in the default. What
+/// changed in the variants is in properties of their own (item_changes.h).
+class DEFAULT_VARIANT_SCOPE
+{
+public:
+    explicit DEFAULT_VARIANT_SCOPE( BOARD* aBoard ) :
+            m_board( aBoard ),
+            m_shown( aBoard ? aBoard->GetCurrentVariant() : wxString() )
+    {
+        if( !m_shown.IsEmpty() )
+            m_board->SetCurrentVariant( wxEmptyString );
+    }
+
+    ~DEFAULT_VARIANT_SCOPE()
+    {
+        if( !m_shown.IsEmpty() )
+            m_board->SetCurrentVariant( m_shown );
+    }
+
+    DEFAULT_VARIANT_SCOPE( const DEFAULT_VARIANT_SCOPE& ) = delete;
+    DEFAULT_VARIANT_SCOPE& operator=( const DEFAULT_VARIANT_SCOPE& ) = delete;
+
+private:
+    BOARD*   m_board;
+    wxString m_shown;
+};
+
+
 /// Set @a aNames on @a aTarget to their values in @a aSource (KiCad's merge applier, "theirs").
 size_t applyProps( BOARD_ITEM* aTarget, const BOARD_ITEM* aSource, const std::vector<wxString>& aNames )
 {
     std::vector<KICAD_DIFF::PROPERTY_RESOLUTION> resolutions;
+    wxString                                     variant;
 
     for( const wxString& name : aNames )
     {
+        if( aTarget->Type() == PCB_FOOTPRINT_T && aSource->Type() == PCB_FOOTPRINT_T
+            && SHAREDCOPPER::IsVariantProperty( name, variant ) )
+        {
+            SHAREDCOPPER::TakeVariant( *static_cast<FOOTPRINT*>( aTarget ), *static_cast<const FOOTPRINT*>( aSource ),
+                                       variant );
+            continue;
+        }
+
         KICAD_DIFF::PROPERTY_RESOLUTION r;
         r.name = name;
         r.kind = KICAD_DIFF::PROP_RES::THEIRS;
@@ -516,6 +555,27 @@ size_t applyProps( BOARD_ITEM* aTarget, const BOARD_ITEM* aSource, const std::ve
     KICAD_DIFF::PROPERTY_APPLY_COUNTS counts =
             KICAD_DIFF::ApplyPropertyResolutions( aTarget, resolutions, nullptr, aSource, nullptr );
     return counts.failed;
+}
+
+
+/// The properties that @a aBefore and @a aAfter have differently (in a DEFAULT_VARIANT_SCOPE).
+json changedProps( const BOARD_ITEM* aBefore, const BOARD_ITEM* aAfter )
+{
+    json names = json::array();
+
+    for( const KICAD_DIFF::PROPERTY_DELTA& d : KICAD_DIFF::DiffItemProperties( aBefore, aAfter ) )
+        names.push_back( utf8( d.name ) );
+
+    if( aBefore->Type() == PCB_FOOTPRINT_T && aAfter->Type() == PCB_FOOTPRINT_T )
+    {
+        for( const wxString& variant : SHAREDCOPPER::ChangedVariants( *static_cast<const FOOTPRINT*>( aBefore ),
+                                                                      *static_cast<const FOOTPRINT*>( aAfter ) ) )
+        {
+            names.push_back( utf8( SHAREDCOPPER::VariantProperty( variant ) ) );
+        }
+    }
+
+    return names;
 }
 
 
@@ -775,6 +835,8 @@ private:
 
         json ops = json::array();
 
+        DEFAULT_VARIANT_SCOPE inDefault( board );
+
         for( const KIID& id : order )
         {
             NET_CHANGE& c = changes[id];
@@ -835,14 +897,7 @@ private:
                     {
                         // Which properties changed, and whether they say everything that changed:
                         // setting them on the old item must reproduce the new one exactly.
-                        json names = json::array();
-
-                        for( const KICAD_DIFF::PROPERTY_DELTA& d :
-                             KICAD_DIFF::DiffItemProperties( c.before.get(), live ) )
-                        {
-                            names.push_back( utf8( d.name ) );
-                        }
-
+                        const json                  names = changedProps( c.before.get(), live );
                         std::unique_ptr<BOARD_ITEM> probe( static_cast<BOARD_ITEM*>( c.before->Clone() ) );
                         size_t failed = applyProps( probe.get(), live, propNames( names ) );
 
@@ -1330,7 +1385,8 @@ json SHAREDCOPPER::MergeOpGroups( int aBoard, const std::vector<json>& aGroups )
         }
     }
 
-    json ops = json::array();
+    json                  ops = json::array();
+    DEFAULT_VARIANT_SCOPE inDefault( board );
 
     for( const std::string& kiid : order )
     {
@@ -1364,11 +1420,7 @@ json SHAREDCOPPER::MergeOpGroups( int aBoard, const std::vector<json>& aGroups )
 
             if( before && live && before->Type() == live->Type() )
             {
-                json names = json::array();
-
-                for( const KICAD_DIFF::PROPERTY_DELTA& d : KICAD_DIFF::DiffItemProperties( before.get(), live ) )
-                    names.push_back( utf8( d.name ) );
-
+                const json                  names = changedProps( before.get(), live );
                 std::unique_ptr<BOARD_ITEM> probe( static_cast<BOARD_ITEM*>( before->Clone() ) );
                 size_t failed = applyProps( probe.get(), live, propNames( names ) );
 
@@ -2014,6 +2066,8 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture,
         made[aItem->m_Uuid] = aItem;
     };
 
+    std::optional<DEFAULT_VARIANT_SCOPE> inDefault;
+
     for( PREPARED& p : prepared )
     {
         // Groups and generators after everything else: their members may be among the items added
@@ -2074,10 +2128,15 @@ std::string collabApply( int aBoard, const std::string& aOpsJson, bool aCapture,
         {
             commit.Modify( p.target );
 
+            if( !inDefault )
+                inDefault.emplace( board );
+
             if( size_t failed = applyProps( p.target, p.item.get(), p.props ) )
                 wxLogTrace( wxS( "SHAREDCOPPER_COLLAB" ), wxS( "%zu properties failed to apply" ), failed );
         }
     }
+
+    inDefault.reset();
 
     // (a group can be a member of another)
     for( PREPARED& p : prepared )
@@ -3139,7 +3198,15 @@ std::string SHAREDCOPPER::EditSetProps( int aBoard, const std::string& aKiid, co
         else if( value.is_number() )
             any = value.get<double>();
 
-        bool ok = !any.IsNull() && item->Set( prop, any );
+        bool ok = !any.IsNull();
+
+        // (a field's own property sets it in the variant that is shown)
+        if( ok && !( value.is_boolean() && item->Type() == PCB_FOOTPRINT_T
+                     && SetVariantAttribute( *static_cast<FOOTPRINT*>( item ), wxString::FromUTF8( name ),
+                                             value.get<bool>() ) ) )
+        {
+            ok = item->Set( prop, any );
+        }
 
         if( !ok )
         {
@@ -3263,6 +3330,15 @@ std::string SHAREDCOPPER::ItemChanges( int aBoard, const std::string& aBefore, c
     const std::map<wxString, wxString> now = fieldsOf( after.get() );
     json changes = ItemChangesJson( before.get(), after.get(), pcbIUScale, was, now );
 
+    if( before->Type() == PCB_FOOTPRINT_T )
+    {
+        const FOOTPRINT& a = *static_cast<FOOTPRINT*>( before.get() );
+        const FOOTPRINT& b = *static_cast<FOOTPRINT*>( after.get() );
+
+        for( const wxString& variant : ChangedVariants( a, b ) )
+            changes.push_back( ChangeJson( VariantProperty( variant ), VariantSummary( a, variant ), VariantSummary( b, variant ) ) );
+    }
+
     // (KiCad's property for a net is its number)
     if( dynamic_cast<BOARD_CONNECTED_ITEM*>( before.get() ) )
     {
@@ -3334,7 +3410,7 @@ std::string SHAREDCOPPER::ItemInfo( int aBoard, const std::string& aKiid )
     if( FOOTPRINT* fp = dynamic_cast<FOOTPRINT*>( item ) )
     {
         j["reference"] = utf8( fp->GetReference() );
-        j["value"] = utf8( fp->GetValue() );
+        j["value"] = utf8( fp->GetFieldValueForVariant( board->GetCurrentVariant(), fp->Value().GetName() ) );
         j["orientation"] = fp->GetOrientationDegrees();
     }
 

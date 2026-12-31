@@ -9,6 +9,7 @@
  */
 
 #include "item_properties.h"
+#include "board_variants.h"
 #include "selection.h"
 #include "capture.h"
 #include "constraint_solve.h"
@@ -192,6 +193,14 @@ bool valueOf( BOARD_ITEM& aItem, PROPERTY_BASE& aProp, json& aValue, std::string
 {
     const wxAny any = aItem.Get( &aProp );
     aOptional = false;
+
+    if( bool set = false; aItem.Type() == PCB_FOOTPRINT_T
+        && SHAREDCOPPER::VariantAttribute( static_cast<FOOTPRINT&>( aItem ), aProp.Name(), set ) )
+    {
+        aType = "bool";
+        aValue = set;
+        return true;
+    }
 
     if( const wxPGChoices choices = choicesOf( aItem, aProp ); choices.GetCount() > 0 )
     {
@@ -897,6 +906,10 @@ std::string SHAREDCOPPER::BoardSetItemProperties( int aBoard, const std::string&
                         wxAny any = anyOf( *item, *prop, value );
 
                         if( setDimensionValue( *board, *item, name, any, aCommit, driving ) )
+                            continue;
+
+                        if( value.is_boolean() && item->Type() == PCB_FOOTPRINT_T
+                            && SetVariantAttribute( *static_cast<FOOTPRINT*>( item ), prop->Name(), value.get<bool>() ) )
                             continue;
 
                         if( !item->Set( prop, any ) )

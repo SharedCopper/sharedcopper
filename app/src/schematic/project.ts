@@ -150,6 +150,8 @@ export async function openProject(opts: {
   onRenderer(info: RendererInfo): void;
   /** An import changed the project's own 3D models. */
   onModelFiles?(): void;
+  /** Another design variant of the schematic is shown. */
+  variantShown(): void;
   /** Simulation models or simulations of the project's have changed. */
   onSimulationFiles?(): void;
   /** One of the project's jobsets changed. */
@@ -402,6 +404,8 @@ export async function openProject(opts: {
   const pressView = () => editBar.press("view", changedView());
   if (changedView()) void client.request("sharedcopper.viewer.v1.Configure", { surface: "sch", ...shown });
   const viewMenu = new PopupMenu(document.body);
+  /** The design variant shown ("" the default). */
+  let shownVariant = "";
   /** One edit: the library symbol of a symbol in the variant that is shown. */
   const variantSymbol = async (kiid: string, libId: string) => {
     let issues: string[] | undefined;
@@ -422,6 +426,7 @@ export async function openProject(opts: {
     tableProperties: (kiid) => void tools.drawing.tableDialog.open(kiid),
     changeSymbols: (mode) => void changeSymbols?.show(mode),
     compareSymbol: (kiid) => void compareSymbol.open(kiid),
+    variant: () => shownVariant,
     setVariantSymbol: (kiid, variant) =>
       void chooser.choose(false, {
         title: `Symbol in “${variant}”`,
@@ -715,18 +720,22 @@ export async function openProject(opts: {
   // KiCad 10's design variants: the project's, and the one this browser shows
   const variants = new VariantsPanel(
     {
-      core: client,
-      schematic: session,
-      project: project.id,
+      id: "sch-variants",
+      help: "variants",
+      session,
+      list: () => client.request("sharedcopper.schvariant.v1.List", {}),
+      show: (name) => client.request("sharedcopper.schvariant.v1.SetCurrent", { name }),
+      change: (request) => client.request("sharedcopper.schvariant.v1.Edit", request),
+      cmd: "sch.variant",
+      design: project.id,
       onCurrent: (name) => {
-        opts.status(name ? `Showing variant "${name}"` : "Showing the default variant");
+        shownVariant = name;
+        opts.variantShown();
         void fieldsTable.refresh();
         void inspector?.refresh();
       },
-      onMessage: opts.status,
     },
     panelHost("sch-variants"),
-    document.body,
   );
   await variants.restore();
   // eeschema's Schematic Setup: the project's settings, one op group per page's Apply
@@ -824,7 +833,7 @@ export async function openProject(opts: {
       applyLocked();
       contextMenu.menu.close();
       $("sch-canvas").classList.toggle("history-preview", on);
-      for (const el of [$("sch-props"), $("sch-filters"), ...document.querySelectorAll<HTMLElement>(".sch-panel")]) el.inert = on;
+      for (const el of [$("sch-props"), $("sch-filters"), ...document.querySelectorAll<HTMLElement>(".sch-panel.sch-props")]) el.inert = on;
       void pane.look(on);
     },
     reveal: () => opts.history.reveal("sch"),

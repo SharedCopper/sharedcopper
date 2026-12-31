@@ -9,10 +9,12 @@
 
 import { addToJobsetButton } from "../jobsets/add";
 import type { ExportRequest } from "../jobsets/dialog";
+import { ExportVariant } from "./board-variants";
 import { DialogShell } from "./dialog-shell";
 import { fieldset, labelled, Segmented, Switch } from "./controls";
 import { notInJobset, plotTheme, plotThemeSelect } from "../plot-themes";
 import { saveBlob } from "../save-blob";
+import type { VariantsPanel } from "../schematic/variants-panel";
 import type { ThemeController } from "../theme";
 import type { CollabSession } from "./session";
 
@@ -197,6 +199,16 @@ export function fabRequest(o: FabOptions): { command: string; params: [string, s
   }
 }
 
+/** The commands whose files are of a design variant (kicad-cli's --variant). The others are the same for each. */
+const OF_A_VARIANT = new Set(["gerbers", "pos", "bom", "ipc2581", "odb", "pdf", "svg", "dxf", "ps", "png"]);
+
+/** fabRequest() for the design variant @a variant ("" the default). */
+function variantRequest(o: FabOptions, variant: string) {
+  const { command, params } = fabRequest(o);
+  if (variant && OF_A_VARIANT.has(command)) params.push(["variant", variant]);
+  return { command, params };
+}
+
 function load(): FabOptions {
   try {
     return { ...FAB_DEFAULTS, ...(JSON.parse(localStorage.getItem(KEY) ?? "{}") as Partial<FabOptions>) };
@@ -220,8 +232,8 @@ function fileName(res: Response, fallback: string) {
 }
 
 /** Run one export of the board @a doc on the server; throws what KiCad had to say when it failed. */
-async function exportFrom(doc: string, o: FabOptions): Promise<{ name: string; blob: Blob; seq: number }> {
-  const { command, params } = fabRequest(o);
+async function exportFrom(doc: string, o: FabOptions, variant: string): Promise<{ name: string; blob: Blob; seq: number }> {
+  const { command, params } = variantRequest(o, variant);
   return made(await fetch(`/api/boards/${encodeURIComponent(doc)}/export/${command}?${new URLSearchParams(params)}`), `${command}.zip`);
 }
 
@@ -241,16 +253,16 @@ export async function versionFabFiles(doc: string, seq: number, folder?: "gerber
   return made(await fetch(`/api/boards/${encodeURIComponent(doc)}/history/${seq}/fabrication${folder ? `?folder=${folder}` : ""}`), `version ${seq}.zip`);
 }
 
-/** The board's Gerbers and drill files for the Gerber viewer: made with this browser's options, or those of named version
- *  @a version. */
-export async function boardFabFiles(doc: string, version: number | null): Promise<{ name: string; file: File }[]> {
+/** The board's Gerbers and drill files for the Gerber viewer: made with this browser's options, of the design variant
+ *  @a variant ("" the default), or those of named version @a version. */
+export async function boardFabFiles(doc: string, version: number | null, variant: string): Promise<{ name: string; file: File }[]> {
   if (version !== null) {
     const { name, blob } = await versionFabFiles(doc, version, "gerbers");
     return [{ name, file: new File([blob], name) }];
   }
   // (Maps and reports aren't layers)
   const o: FabOptions = { ...load(), drillMap: false, drillReport: false };
-  const zips = await Promise.all((["gerbers", "drill"] as const).map((output) => exportFrom(doc, { ...o, output })));
+  const zips = await Promise.all((["gerbers", "drill"] as const).map((output) => exportFrom(doc, { ...o, output }, variant)));
   return zips.map(({ name, blob }) => ({ name, file: new File([blob], name) }));
 }
 
@@ -262,6 +274,7 @@ export class FabOutputsDialog {
   private readonly status: HTMLDivElement;
   private readonly options_: HTMLDivElement;
   private readonly look: HTMLElement;
+  private readonly variant: ExportVariant;
 
   constructor(
     private readonly deps: {
@@ -269,10 +282,12 @@ export class FabOutputsDialog {
       doc: string;
       session: CollabSession;
       themes: ThemeController;
+      variants(): VariantsPanel | null;
       onMessage(text: string): void;
     },
   ) {
     this.options = load();
+    this.variant = new ExportVariant(deps.variants);
     this.shell = new DialogShell("fab-outputs", "Fabrication Outputs", "Generate", () => this.generate(), "fab-outputs");
     this.shell.dialog.classList.add("fab-dialog");
     const outputs = new Segmented<FabOutput>("Output", OUTPUTS, this.options.output, (v) => {
@@ -298,7 +313,6 @@ export class FabOutputsDialog {
     this.look.append(look, about);
     this.shell.body.append(fieldset("Output", outputs.el), this.options_, this.look, this.status);
     this.shell.cancel.before(addToJobsetButton(() => this.asJob(), this.status));
-    this.render();
   }
 
   open(output?: FabOutput) {
@@ -307,6 +321,7 @@ export class FabOutputsDialog {
       this.shell.body.querySelector<HTMLButtonElement>(`.fab-outputs [data-value="${output}"]`)?.click();
     }
     this.status.textContent = "";
+    this.variant.reset();
     // (The color themes there are now)
     this.render();
     this.shell.open();
@@ -324,7 +339,7 @@ export class FabOutputsDialog {
   private async openViewer() {
     // (With the last edits, as a download has)
     await this.deps.session.settled();
-    if (!window.open(`/gerbers?board=${encodeURIComponent(this.deps.doc)}`, "_blank")) this.shell.error.textContent = "Your browser blocked the new tab. Allow pop-ups for this site and try again.";
+    if (!window.open(`/gerbers?board=${encodeURIComponent(this.deps.doc)}${this.variant.name ? `&variant=${encodeURIComponent(this.variant.name)}` : ""}`, "_blank")) this.shell.error.textContent = "Your browser blocked the new tab. Allow pop-ups for this site and try again.";
   }
 
   private set<K extends keyof FabOptions>(key: K, value: FabOptions[K]) {
@@ -418,7 +433,8 @@ export class FabOutputsDialog {
       default:
         groups.push(note("Uses KiCad's default options."));
     }
-    this.options_.replaceChildren(...groups);
+    const { command } = fabRequest(o);
+    this.options_.replaceChildren(...(OF_A_VARIANT.has(command) ? this.variant.field(this.shell.dialog) : []), ...groups);
   }
 
   /** The options, without a color theme that has gone. */
@@ -430,7 +446,7 @@ export class FabOutputsDialog {
   private asJob(): ExportRequest | string {
     this.takeLayers();
     if (this.options.output === "footprint-report" || this.options.output === "footprint-associations") return "KiCad has no jobset job for this output.";
-    const { command, params } = fabRequest(this.wanted());
+    const { command, params } = variantRequest(this.wanted(), this.variant.name);
     const refused = notInJobset(params.find(([name]) => name === "theme")?.[1] ?? "");
     if (refused) return refused;
     return { of: "board", command, params: new URLSearchParams(params).toString() };
@@ -449,7 +465,7 @@ export class FabOutputsDialog {
     await this.deps.session.settled();
     let made: Awaited<ReturnType<typeof exportFrom>>;
     try {
-      made = await exportFrom(this.deps.doc, this.wanted());
+      made = await exportFrom(this.deps.doc, this.wanted(), this.variant.name);
     } catch (e) {
       this.status.textContent = "";
       this.shell.error.textContent = (e as Error).message;

@@ -13,6 +13,7 @@
 #include "board_file_setup.h"
 #include "board_net_chains.h"
 #include "board_origins.h"
+#include "board_variants.h"
 #include "board_page.h"
 #include "design_rules.h"
 #include "embedded_piece.h"
@@ -77,6 +78,7 @@ const char* const EMBEDDED_KIID = "board-embedded-files";
 const char* const PAIRS_KIID = "board-layer-pairs";
 using SHAREDCOPPER::BOARD_NET_CHAINS_KIID;
 using SHAREDCOPPER::BOARD_ORIGINS_KIID;
+using SHAREDCOPPER::BOARD_VARIANTS_KIID;
 using SHAREDCOPPER::BOARD_PAGE_KIID;
 
 /// The tuning profiles' parameter (TUNING_PROFILES)
@@ -92,7 +94,7 @@ bool customIs( const std::string& aKiid )
 {
     return aKiid == TUNING_KIID || aKiid == CLASSES_KIID || aKiid == EMBEDDED_KIID || aKiid == PAIRS_KIID
            || aKiid == BOARD_PAGE_KIID || aKiid == BOARD_NET_CHAINS_KIID || aKiid == BOARD_ORIGINS_KIID
-           || SHAREDCOPPER::SavedViewsIs( aKiid );
+           || aKiid == BOARD_VARIANTS_KIID || SHAREDCOPPER::SavedViewsIs( aKiid );
 }
 
 
@@ -1171,6 +1173,7 @@ const std::vector<std::string>& SHAREDCOPPER::BoardPieceKiids()
         out.push_back( BOARD_PAGE_KIID );
         out.push_back( BOARD_NET_CHAINS_KIID );
         out.push_back( BOARD_ORIGINS_KIID );
+        out.push_back( BOARD_VARIANTS_KIID );
         out.push_back( RULES_KIID );
         out.push_back( NET_SETTINGS_KIID );
         out.push_back( TEXT_VARIABLES_KIID );
@@ -1203,6 +1206,7 @@ const char* SHAREDCOPPER::BoardPieceType( const std::string& aKiid )
                : aKiid == BOARD_PAGE_KIID       ? "PAGE_SETTINGS"
                : aKiid == BOARD_NET_CHAINS_KIID ? "NET_CHAINS"
                : aKiid == BOARD_ORIGINS_KIID    ? "ORIGINS"
+               : aKiid == BOARD_VARIANTS_KIID   ? "VARIANTS"
                                                 : "EMBEDDED_FILES";
     }
 
@@ -1253,6 +1257,9 @@ json SHAREDCOPPER::BoardPieceJson( BOARD& aBoard, const std::string& aKiid )
     if( aKiid == BOARD_ORIGINS_KIID )
         return BoardOriginsJson( aBoard );
 
+    if( aKiid == BOARD_VARIANTS_KIID )
+        return BoardVariantsJson( aBoard );
+
     return ProjectPieceJson( *aBoard.GetProject(), aKiid );
 }
 
@@ -1287,6 +1294,9 @@ json SHAREDCOPPER::BoardPieceDefault( BOARD& aBoard, const std::string& aKiid )
 
     if( aKiid == BOARD_ORIGINS_KIID )
         return BoardOriginsDefault();
+
+    if( aKiid == BOARD_VARIANTS_KIID )
+        return json{ { "variants", json::array() } };
 
     // (the panel has no Reset to Defaults for embedded files)
     if( aKiid == EMBEDDED_KIID )
@@ -1364,6 +1374,9 @@ std::set<std::string> SHAREDCOPPER::BoardPieceSet( BOARD& aBoard, const std::str
 
     if( aKiid == BOARD_ORIGINS_KIID )
         return BoardOriginsSet( aBoard, aState ) ? std::set<std::string>{ aKiid } : std::set<std::string>();
+
+    if( aKiid == BOARD_VARIANTS_KIID )
+        return BoardVariantsSet( aBoard, aState ) ? std::set<std::string>{ aKiid } : std::set<std::string>();
 
     if( !piece )
         return ProjectPieceSet( *aBoard.GetProject(), aKiid, aState );
@@ -1448,6 +1461,9 @@ std::vector<std::string> SHAREDCOPPER::BoardPiecePointers( const std::string& aK
 
     if( aKiid == BOARD_ORIGINS_KIID )
         return { "/drill", "/grid" };
+
+    if( aKiid == BOARD_VARIANTS_KIID )
+        return { "/variants" };
 
     for( const std::string& path : piece ? piece->paths : ProjectPiecePaths( aKiid ) )
         out.push_back( SettingsPointer( path ).to_string() );
@@ -1621,6 +1637,9 @@ std::string SHAREDCOPPER::BoardPieceCheck( const std::string& aKiid, const json&
 
     if( aKiid == BOARD_ORIGINS_KIID )
         return BoardOriginsCheck( aState, aInvalid );
+
+    if( aKiid == BOARD_VARIANTS_KIID )
+        return BoardVariantsCheck( aState, aInvalid );
 
     if( aKiid == PAIRS_KIID )
         return checkPairs( aBoard, aState, aBoard ? pairsJson( *aBoard ) : json(), aInvalid );

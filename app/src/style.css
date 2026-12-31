@@ -2765,6 +2765,21 @@ body.only-3d #selection-panel {
   background: var(--bg);
 }
 
+.status-toggle.view-variant {
+  max-width: 40ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Over the properties of a part, while a design variant is shown. */
+.variant-note {
+  padding-left: 8px;
+  border-left: 2px solid var(--accent);
+  color: var(--text);
+}
+
+.status-toggle.view-variant,
 .status-toggle[aria-pressed="true"] {
   background: var(--accent-soft);
   border-color: var(--accent);

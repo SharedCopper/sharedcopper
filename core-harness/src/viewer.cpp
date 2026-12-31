@@ -336,6 +336,18 @@ void collectDrawable( BOARD_ITEM* aItem, std::vector<VIEW_ITEM*>& aItems )
 }
 
 
+/// The drawing sheet's ${VARIANT} and ${VARIANT_DESC}: the variant that is shown (PCB_EDIT_FRAME::SetCurrentVariant())
+void nameVariant( VIEWER& aViewer )
+{
+    if( !aViewer.sheet )
+        return;
+
+    const wxString variant = aViewer.board->GetCurrentVariant();
+    aViewer.sheet->SetVariantName( TO_UTF8( variant ) );
+    aViewer.sheet->SetVariantDesc( TO_UTF8( aViewer.board->GetVariantDescription( variant ) ) );
+}
+
+
 /// PCB_DRAW_PANEL_GAL::DisplayBoard(): every board item, footprints expanded into their children.
 void addBoard( VIEWER& aViewer )
 {
@@ -387,6 +399,7 @@ void addBoard( VIEWER& aViewer )
     sheet->SetIsFirstPage( true );
     sheet->SetFileName( TO_UTF8( board->GetFileName() ) );
     aViewer.sheet.reset( sheet );
+    nameVariant( aViewer );
     aViewer.view->Add( sheet );
 }
 
@@ -1626,6 +1639,7 @@ void SHAREDCOPPER::ViewerProjectSettingsChanged( int aBoardHandle )
         // (a net's color set or cleared: the project's net settings, PCB_EDIT_FRAME::ApplyProjectFileSettings())
         applyNetColors( *v );
         applyVisibility( *v );
+        nameVariant( *v );
         v->view->UpdateAllItems( KIGFX::ALL );
         v->view->MarkDirty();
     }

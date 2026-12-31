@@ -750,8 +750,8 @@ std::vector<wxString> propNames( const json& aProps )
 
 
 /// Shows the default variant while a list of properties is made or applied. A symbol's properties read and write the
-/// variant that is shown, and each copy of the schematic shows its own: a list says what changed in the default. A change
-/// in a variant then has no complete list, and goes as the whole symbol.
+/// variant that is shown, and each copy of the schematic shows its own: a list says what changed in the default. What
+/// changed in the variants is in properties of their own (item_changes.h).
 class DEFAULT_VARIANT_SCOPE
 {
 public:
@@ -778,20 +778,157 @@ private:
 };
 
 
-/// Set @a aNames on @a aTarget to their values in @a aSource (KiCad's merge applier, "theirs").
-size_t applyProps( SCH_ITEM* aTarget, const SCH_ITEM* aSource, const std::vector<wxString>& aNames )
+const SCH_SYMBOL_VARIANT* variantOf( const SCH_SYMBOL& aSymbol, const KIID_PATH& aPath, const wxString& aName )
+{
+    for( const SCH_SYMBOL_INSTANCE& instance : aSymbol.GetInstances() )
+    {
+        if( instance.m_Path == aPath )
+        {
+            auto it = instance.m_Variants.find( aName );
+            return it == instance.m_Variants.end() ? nullptr : &it->second;
+        }
+    }
+
+    return nullptr;
+}
+
+
+bool sameVariant( const SCH_SYMBOL_VARIANT* a, const SCH_SYMBOL_VARIANT* b )
+{
+    if( !a || !b )
+        return a == b;
+
+    return a->m_ExcludedFromSim == b->m_ExcludedFromSim && a->m_ExcludedFromBOM == b->m_ExcludedFromBOM
+           && a->m_ExcludedFromBoard == b->m_ExcludedFromBoard
+           && a->m_ExcludedFromPosFiles == b->m_ExcludedFromPosFiles && a->m_DNP == b->m_DNP
+           && a->m_Fields == b->m_Fields && a->m_Description == b->m_Description
+           && a->m_PinMapOverride == b->m_PinMapOverride && a->m_SymbolOverride == b->m_SymbolOverride;
+}
+
+
+/// The variants that @a aBefore and @a aAfter have differently on some sheet.
+std::set<wxString> changedVariants( const SCH_SYMBOL& aBefore, const SCH_SYMBOL& aAfter )
+{
+    std::set<wxString> names;
+
+    for( const SCH_SYMBOL* symbol : { &aBefore, &aAfter } )
+    {
+        for( const SCH_SYMBOL_INSTANCE& instance : symbol->GetInstances() )
+        {
+            for( const auto& [name, unused] : instance.m_Variants )
+            {
+                if( !sameVariant( variantOf( aBefore, instance.m_Path, name ), variantOf( aAfter, instance.m_Path, name ) ) )
+                    names.insert( name );
+            }
+        }
+    }
+
+    return names;
+}
+
+
+/// @a aTarget has in the variant @a aName what @a aSource has, on every sheet it is on. False: one of them isn't in this
+/// schematic, or the variant has another library symbol, whose drawing has to come along.
+bool takeVariant( SCHEMATIC& aSch, SCH_SYMBOL& aTarget, const SCH_SYMBOL& aSource, const wxString& aName )
+{
+    const SCH_SHEET_LIST   sheets = aSch.Hierarchy();
+    std::vector<KIID_PATH> paths;
+
+    for( const SCH_SYMBOL_INSTANCE& instance : aTarget.GetInstances() )
+        paths.push_back( instance.m_Path );
+
+    for( const KIID_PATH& path : paths )
+    {
+        const SCH_SYMBOL_VARIANT* now = variantOf( aSource, path, aName );
+        const SCH_SYMBOL_VARIANT* was = variantOf( aTarget, path, aName );
+
+        if( sameVariant( was, now ) )
+            continue;
+
+        if( ( was ? was->m_SymbolOverride : std::nullopt ) != ( now ? now->m_SymbolOverride : std::nullopt ) )
+            return false;
+
+        auto sheet = std::find_if( sheets.begin(), sheets.end(),
+                                   [&]( const SCH_SHEET_PATH& aSheet ) { return aSheet.Path() == path; } );
+
+        if( sheet == sheets.end() )
+            return false;
+
+        aTarget.DeleteVariant( path, aName );
+
+        if( now )
+            aTarget.AddVariant( *sheet, *now );
+    }
+
+    return true;
+}
+
+
+/// What a symbol has in the variant @a aName, on the first of the sheets where @a aBefore and @a aAfter differ: for each.
+std::pair<wxString, wxString> variantTexts( const SCH_SYMBOL& aBefore, const SCH_SYMBOL& aAfter, const wxString& aName )
+{
+    auto text = []( const SCH_SYMBOL_VARIANT* v )
+    {
+        if( !v )
+            return wxString();
+
+        wxString said = SHAREDCOPPER::VariantText(
+                v->m_Fields, { { wxS( "Do not Populate" ), v->m_DNP },
+                               { wxS( "Exclude From Bill of Materials" ), v->m_ExcludedFromBOM },
+                               { wxS( "Exclude From Simulation" ), v->m_ExcludedFromSim },
+                               { wxS( "Exclude From Board" ), v->m_ExcludedFromBoard },
+                               { wxS( "Exclude From Position Files" ), v->m_ExcludedFromPosFiles } } );
+
+        if( v->m_SymbolOverride )
+            said += ( said.IsEmpty() ? wxS( "Symbol " ) : wxS( ", Symbol " ) ) + v->m_SymbolOverride->GetUniStringLibId();
+
+        return said;
+    };
+
+    for( const SCH_SYMBOL* symbol : { &aAfter, &aBefore } )
+    {
+        for( const SCH_SYMBOL_INSTANCE& instance : symbol->GetInstances() )
+        {
+            const SCH_SYMBOL_VARIANT* was = variantOf( aBefore, instance.m_Path, aName );
+            const SCH_SYMBOL_VARIANT* now = variantOf( aAfter, instance.m_Path, aName );
+
+            if( !sameVariant( was, now ) )
+                return { text( was ), text( now ) };
+        }
+    }
+
+    return {};
+}
+
+
+/// Set @a aNames on @a aTarget to their values in @a aSource (KiCad's merge applier, "theirs"): how many it couldn't.
+size_t applyProps( SCHEMATIC& aSch, SCH_ITEM* aTarget, const SCH_ITEM* aSource, const std::vector<wxString>& aNames )
 {
     std::vector<KICAD_DIFF::PROPERTY_RESOLUTION> resolutions;
+    size_t                                       failed = 0;
+    wxString                                     variant;
 
     for( const wxString& name : aNames )
     {
+        if( aTarget->Type() == SCH_SYMBOL_T && aSource->Type() == SCH_SYMBOL_T
+            && SHAREDCOPPER::IsVariantProperty( name, variant ) )
+        {
+            if( !takeVariant( aSch, *static_cast<SCH_SYMBOL*>( aTarget ), *static_cast<const SCH_SYMBOL*>( aSource ),
+                              variant ) )
+            {
+                failed++;
+            }
+
+            continue;
+        }
+
         KICAD_DIFF::PROPERTY_RESOLUTION r;
         r.name = name;
         r.kind = KICAD_DIFF::PROP_RES::THEIRS;
         resolutions.push_back( r );
     }
 
-    return KICAD_DIFF::ApplyPropertyResolutions( aTarget, resolutions, nullptr, aSource, nullptr ).failed;
+    return failed + KICAD_DIFF::ApplyPropertyResolutions( aTarget, resolutions, nullptr, aSource, nullptr ).failed;
 }
 
 
@@ -804,8 +941,17 @@ void diffProps( SCHEMATIC& aSch, SCH_SCREEN* aScreen, const SCH_ITEM* aBefore, S
     for( const KICAD_DIFF::PROPERTY_DELTA& d : KICAD_DIFF::DiffItemProperties( aBefore, aAfter ) )
         names.push_back( utf8( d.name ) );
 
+    if( aBefore->Type() == SCH_SYMBOL_T && aAfter->Type() == SCH_SYMBOL_T )
+    {
+        for( const wxString& variant : changedVariants( *static_cast<const SCH_SYMBOL*>( aBefore ),
+                                                        *static_cast<const SCH_SYMBOL*>( aAfter ) ) )
+        {
+            names.push_back( utf8( SHAREDCOPPER::VariantProperty( variant ) ) );
+        }
+    }
+
     std::unique_ptr<SCH_ITEM> probe( static_cast<SCH_ITEM*>( aBefore->Clone() ) );
-    size_t                    failed = applyProps( probe.get(), aAfter, propNames( names ) );
+    size_t                    failed = applyProps( aSch, probe.get(), aAfter, propNames( names ) );
 
     // A symbol's unit by property is the one on the sheet its copy of the schematic shows (SetUnitProp()), and each
     // copy shows its own: a change of unit travels as the whole symbol
@@ -1805,7 +1951,7 @@ std::string schCollabApply( int aSch, const std::string& aOpsJson, bool aCapture
             if( !inDefault )
                 inDefault.emplace( *sch );
 
-            applyProps( p.target, p.item.get(), p.props );
+            applyProps( *sch, p.target, p.item.get(), p.props );
 
             if( p.target->IsConnectable() )
                 p.target->SetConnectivityDirty();
@@ -2586,8 +2732,21 @@ std::string SHAREDCOPPER::SchItemChanges( int aSch, const std::string& aBefore, 
         return fields;
     };
 
-    return ItemChangesJson( before.get(), after.get(), schIUScale, fieldsOf( before.get() ), fieldsOf( after.get() ) )
-            .dump( -1, ' ', false, json::error_handler_t::replace );
+    json changes = ItemChangesJson( before.get(), after.get(), schIUScale, fieldsOf( before.get() ), fieldsOf( after.get() ) );
+
+    if( before->Type() == SCH_SYMBOL_T )
+    {
+        const SCH_SYMBOL& a = *static_cast<SCH_SYMBOL*>( before.get() );
+        const SCH_SYMBOL& b = *static_cast<SCH_SYMBOL*>( after.get() );
+
+        for( const wxString& variant : changedVariants( a, b ) )
+        {
+            const auto [was, now] = variantTexts( a, b, variant );
+            changes.push_back( ChangeJson( VariantProperty( variant ), was, now ) );
+        }
+    }
+
+    return changes.dump( -1, ' ', false, json::error_handler_t::replace );
 }
 
 

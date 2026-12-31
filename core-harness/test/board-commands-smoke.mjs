@@ -377,6 +377,68 @@ let sticker;
   check("origins: no other origin, and none off the sheet", !J(core.editBoardOrigin(A, "page", 0, 0)).ok && !J(core.editBoardOrigin(A, "grid", 1e12, 0)).ok);
 }
 
+// ---- Design variants
+{
+  const list = (h = A) => { const v = J(core.boardVariants(h)); return `${v.variants.map((x) => x.name + (x.description ? `(${x.description})` : "")).join()}|${v.current}`; };
+  const edit = (request) => J(core.boardVariantEdit(A, JSON.stringify(request)));
+  const show = (name) => J(core.boardSetCurrentVariant(A, name));
+  const part = id(100);
+  const props = () => Object.fromEntries(J(core.boardItemProperties(A, JSON.stringify([part]))).properties.map((p) => [p.name, p.value]));
+  const put = (values) => J(core.boardSetItemProperties(A, JSON.stringify({ kiids: [part], values })));
+  const send = (ops) => J(core.collabApply(B, JSON.stringify(ops.map((o) => ({ kind: o.kind, kiid: o.kiid, state: o.after }))), false));
+  const text = () => new TextDecoder().decode(core.collabSave(A));
+  check("variants: none at first", list() === "|", list());
+  const add = edit({ action: "add", name: "Lite", description: "Without the radio" });
+  check("variants: one is added", add.ok && add.ops.length === 1 && list() === "Lite(Without the radio)|", { add, list: list() });
+  check("variants: no second one of that name, and none without", !edit({ action: "add", name: "LITE" }).ok && !edit({ action: "add", name: "" }).ok);
+  send(add.ops);
+  check("variants: the other copy has it", list(B) === "Lite(Without the radio)|" && sha(A) === sha(B), list(B));
+
+  const was = props();
+  check("variants: it can be shown, here alone", show("Lite").ok && list() === "Lite(Without the radio)|Lite" && list(B).endsWith("|"), list());
+  const dnp = put({ "Do not Populate": true, Value: "47k" });
+  check("variants: what changes goes into it", dnp.ok && dnp.ops.length === 1 && props()["Do not Populate"] === true && props().Value === "47k", { dnp, props: props() });
+  show("");
+  check("variants: and not into the default", props()["Do not Populate"] === was["Do not Populate"] && props().Value === was.Value, props());
+  send(dnp.ops);
+  check("variants: the other copy gets it, whatever it shows", sha(A) === sha(B));
+
+  // As a page sends it: a list of properties, when that says it all. What a list says is the default's
+  const sendProps = (ops) => J(core.collabApply(B, JSON.stringify(ops.map((o) => (o.complete && o.props?.length ? { kind: "props", kiid: o.kiid, state: o.after, props: o.props } : { kind: "modify", kiid: o.kiid, state: o.after }))), false));
+  const set = (h, values) => J(core.editSetProps(h, part, JSON.stringify(values)));
+  const steps = [];
+  for (const [a, b, values] of [["Lite", "", { Value: "22k", "Do not Populate": false }], ["", "Lite", { Value: "33k" }], ["", "Lite", { "Do not Populate": true }], ["Lite", "Lite", { Value: "11k", "Exclude From Bill of Materials": true }]]) {
+    show(a);
+    core.boardSetCurrentVariant(B, b);
+    const r = set(A, values);
+    steps.push(r);
+    sendProps(r.ops);
+    check(`variants: ${JSON.stringify(values)} in "${a}" reaches a copy that shows "${b}"`, r.ok && r.ops[0].complete && sha(A) === sha(B), { ok: r.ok, props: r.ops?.[0]?.props, complete: r.ops?.[0]?.complete });
+  }
+  check("variants: each says its own", props().Value === "11k" && J(core.itemInfo(A, part)).value === "11k" && (show(""), props().Value === "33k" && props()["Do not Populate"] === true), props());
+  core.boardSetCurrentVariant(B, "");
+  for (const { ops } of steps.reverse()) {
+    for (const h of [A, B]) J(core.collabApply(h, JSON.stringify(ops.map((o) => ({ kind: "modify", kiid: o.kiid, state: o.before }))), false));
+  }
+
+  show("Lite");
+  const copy = edit({ action: "copy", name: "Lite", newName: "Lite EU" });
+  const renamed = edit({ action: "rename", name: "Lite", newName: "Basic" });
+  check("variants: copied, and the shown one renamed", copy.ok && renamed.ok && copy.ops.length === 2 && renamed.ops.length === 2 && list() === "Basic(Without the radio),Lite EU(Without the radio)|Basic", { list: list(), copy, renamed });
+  check("variants: each keeps what it says", props().Value === "47k" && show("Lite EU").ok && props().Value === "47k", props());
+  const gone = edit({ action: "delete", name: "Lite EU" });
+  check("variants: the shown one deleted, the default is shown", gone.ok && gone.ops.length === 2 && list() === "Basic(Without the radio)|" && !text().includes("Lite EU"), { list: list(), gone });
+  const said = edit({ action: "describe", name: "Basic", description: "" });
+  check("variants: a description taken away", said.ok && said.ops.length === 1 && list() === "Basic|", list());
+  for (const r of [copy, renamed, gone, said]) send(r.ops);
+  check("variants: both copies agree", sha(A) === sha(B) && list(B) === "Basic|", list(B));
+  check("variants: the file keeps them", J(core.boardVariants(load(text()))).variants.length === 1 && /\(field\s+\(name "Value"\)\s+\(value "47k"\)/.test(text()), text().match(/\(variant\s[^]{0,160}/g));
+  for (const { ops } of [said, gone, renamed, copy, dnp, add]) {
+    for (const h of [A, B]) J(core.collabApply(h, JSON.stringify(ops.map((o) => ({ kind: "modify", kiid: o.kiid, state: o.before }))), false));
+  }
+  check("variants: undo gives the board back", sha(A) === start && sha(B) === start);
+}
+
 // ---- A board with what the commands make, for KiCad to read
 {
   sticker();

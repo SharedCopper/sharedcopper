@@ -15,6 +15,7 @@ export interface Core3D {
   init(json: string): void;
   loadBoardNamed(pcb: Uint8Array, pro: Uint8Array | null, stem: string): number;
   freeBoard(board: number): void;
+  boardSetCurrentVariant(board: number, name: string): string;
   pcbModels(board: number): string;
   pcbHideModels(board: number, footprints: string): void;
   pcbExportJob(board: number, command: string, options: string): string;
@@ -25,6 +26,8 @@ export interface Export3DJob extends Command3D {
   pro: Uint8Array | null;
   /** The file's name, without its extension. */
   name: string;
+  /** The design variant ("" the default). */
+  variant: string;
   place: ModelPlace;
 }
 
@@ -97,6 +100,12 @@ export async function export3d(core: Core3D, job: Export3DJob, fetchModel: (url:
   const options = { ...job.options };
   const board = core.loadBoardNamed(job.pcb, job.pro, job.name.replace(/[^A-Za-z0-9._ -]/g, "_") || "board");
   try {
+    if (job.variant) {
+      const shown = JSON.parse(core.boardSetCurrentVariant(board, job.variant)) as { ok: boolean; error?: string };
+      if (!shown.ok) throw new Error(shown.error);
+      // (KiCad's STEP exporter goes by its option; those of VRML and IDF files by what the board shows)
+      if (!whole) options.variant = job.variant;
+    }
     const listed = JSON.parse(core.pcbModels(board)) as Listed;
     if (!listed.ok) throw new Error(listed.error ?? "the board's models couldn't be listed");
     if (job.origin) {

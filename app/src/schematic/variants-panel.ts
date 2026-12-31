@@ -1,34 +1,38 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// KiCad 10's design variants as a dock panel: the project's variants with their descriptions (eeschema's
-// Variants menu and the Symbol Fields Table's variant list: add, rename, copy, describe, delete), and the
-// variant this person views and edits. The variant set is the project's: every change is one edit of the
-// schematic's collaboration session (the symbols it changes and the project's variant list,
-// core-harness/src/sch_symbol_edits.h). Which variant is shown is this browser's own (eeschema keeps it
-// per window): DNP and exclude flags and field values set while a variant is shown go into that variant.
-// The choice is remembered per project.
+// KiCad 10's design variants as a dock panel, for a schematic and for a board: the variants with their descriptions
+// (eeschema's Variants menu and the Symbol Fields Table's variant list: add, rename, copy, describe, delete), and the
+// variant this person views and edits. The set of variants is the design's: every change is one edit of its collaboration
+// session (core-harness/src/sch_symbol_edits.h, board_variants.h). Which variant is shown is this browser's own (eeschema
+// keeps it per window): DNP and exclude flags and field values set while a variant is shown go into that variant. The
+// choice is remembered per design. In a project the two panels show the same one (link()), and the board's variants come
+// from the schematic.
 
-import type { CoreClient } from "../client";
-import { Segmented } from "../collab/controls";
-import { PopupMenu } from "../collab/menu";
 import type { CollabSession } from "../collab/session";
-import { keyed } from "../keys/controls";
-import type { EditResult, SchVariantEditRequest, SchVariants } from "../protocol";
+import { variantPicker } from "../collab/variant-picker";
+import type { CommandId } from "../keys/commands";
+import type { DesignVariantEditRequest, DesignVariants, EditResult } from "../protocol";
 import { group, panelFrame } from "./update-panel";
 import { reveal } from "../phone-panes";
 
 export interface VariantsDeps {
-  core: CoreClient;
-  schematic: CollabSession;
-  /** The project's id (the remembered variant is per project). */
-  project: string;
-  /** The variant shown changed (the Symbol Fields Table and other views follow). */
+  /** The panel's id. */
+  id: string;
+  session: CollabSession;
+  list(): Promise<DesignVariants>;
+  show(name: string): Promise<DesignVariants>;
+  change(request: DesignVariantEditRequest): Promise<EditResult & Partial<DesignVariants>>;
+  /** Its guide topic (help.ts). */
+  help: "variants" | "boardVariants";
+  /** A project's board: opens Update PCB from Schematic. */
+  update?(): void;
+  /** The key that shows the next variant. */
+  cmd?: CommandId;
+  /** The design's id (the remembered variant is per design). */
+  design: string;
+  /** Another variant is shown: the views that show its values follow. */
   onCurrent(name: string): void;
-  onMessage(text: string): void;
 }
-
-/** KiCad's name for the default variant in its lists. */
-export const DEFAULT_VARIANT = "<Default>";
 
 let ids = 0;
 
@@ -53,23 +57,29 @@ function entry(label: string, value = "") {
 }
 
 export class VariantsPanel {
-  /** The project's variants and the one shown (tests read it). */
-  state: SchVariants = { ok: true, variants: [], current: "" };
+  /** The design's variants and the one shown (tests read it). */
+  state: DesignVariants = { ok: true, variants: [], current: "" };
   private readonly viewing: HTMLDivElement;
   private readonly list: HTMLUListElement;
   private readonly form: HTMLDivElement;
   private readonly status: HTMLDivElement;
-  private readonly menu: PopupMenu;
+  private readonly actions: HTMLDivElement;
+  private readonly note: HTMLParagraphElement;
+  private readonly showing: HTMLElement;
   private readonly key: string;
+  /** The variant to show, once the design has it. */
+  private wanted = "";
+  /** The panel of the project's other document, which shows the same variant. */
+  private other: VariantsPanel | null = null;
+  /** The variants are changed in the schematic. */
+  private follows = false;
 
   constructor(
     private readonly deps: VariantsDeps,
     private readonly host: HTMLElement,
-    menuHost: HTMLElement,
   ) {
-    this.key = `sharedcopper.variant.${deps.project}`;
-    this.menu = new PopupMenu(menuHost);
-    const head = panelFrame(host, "sch-variants", "Design Variants", () => this.hide(), "variants");
+    this.key = `sharedcopper.variant.${deps.design}`;
+    const head = panelFrame(host, deps.id, "Design Variants", () => this.hide(), deps.help);
     this.viewing = document.createElement("div");
     this.list = document.createElement("ul");
     this.list.className = "variant-list";
@@ -80,10 +90,13 @@ export class VariantsPanel {
     this.status = document.createElement("div");
     this.status.className = "dlg-note";
     this.status.setAttribute("role", "status");
-    const actions = document.createElement("div");
-    actions.className = "props-actions";
-    actions.append(button("Add Variant…", () => this.askName("add")));
-    host.append(head, group("Showing", this.viewing), group("Variants", this.list, actions), this.form, this.status);
+    this.actions = document.createElement("div");
+    this.actions.className = "props-actions";
+    this.actions.append(button("Add Variant…", () => this.askName("add")));
+    this.note = Object.assign(document.createElement("p"), { className: "dlg-note", hidden: true });
+    this.note.textContent = "Manage variants in the schematic. Update PCB from Schematic brings them here.";
+    this.showing = group("Showing", this.viewing);
+    host.append(head, this.showing, group("Variants", this.list, this.note, this.actions), this.form, this.status);
     host.hidden = true;
   }
 
@@ -105,55 +118,77 @@ export class VariantsPanel {
     return this.shown ? this.hide() : this.show();
   }
 
-  /** The variant this browser showed last time, shown again (when the project still has it). */
+  /** In a project, the board's panel follows the schematic's: one variant is shown, and the schematic's are the ones to change. */
+  link(schematic: VariantsPanel) {
+    this.other = schematic;
+    schematic.other = this;
+    this.follows = true;
+    this.actions.hidden = true;
+    this.form.hidden = true;
+    return this.follow(schematic.wanted);
+  }
+
+  /** The variant this browser showed last time, shown again (when the design still has it). */
   async restore() {
-    let name = "";
     try {
-      name = localStorage.getItem(this.key) ?? "";
+      this.wanted = localStorage.getItem(this.key) ?? "";
     } catch {
       // (no storage: the default variant)
     }
-    this.state = await this.deps.core.request("sharedcopper.schvariant.v1.List", {});
-    if (name && this.state.variants.some((v) => v.name === name)) await this.setCurrent(name, false);
+    this.state = await this.deps.list();
+    if (!this.has(this.wanted)) this.wanted = "";
+    if (this.wanted) await this.refresh();
+  }
+
+  private has(name: string) {
+    return !name || this.state.variants.some((v) => v.name === name);
   }
 
   /** Read the variants again (someone's edit may have changed them). */
   async refresh() {
     const before = this.state.current;
-    this.state = await this.deps.core.request("sharedcopper.schvariant.v1.List", {});
-    // A variant someone removed or renamed while it was shown: the default is shown (KiCad's rule)
-    if (before !== this.state.current) {
-      this.deps.onCurrent(this.state.current);
-      if (before) this.status.textContent = `Variant "${before}" was removed or renamed. Showing the default variant.`;
-    }
+    this.state = await this.deps.list();
+    if (this.state.current !== this.wanted && this.has(this.wanted)) this.state = await this.deps.show(this.wanted);
+    if (before !== this.state.current) this.deps.onCurrent(this.state.current);
     this.render();
   }
 
   /** Show and edit this variant ("" the default): this browser only. */
-  async setCurrent(name: string, remember = true) {
-    const r = await this.deps.core.request("sharedcopper.schvariant.v1.SetCurrent", { name });
+  async setCurrent(name: string) {
+    const r = await this.deps.show(name);
     if (!r.ok) {
       this.status.textContent = r.error ?? "";
       return r;
     }
+    const another = this.state.current !== r.current;
     this.state = r;
-    if (remember) {
-      try {
-        localStorage.setItem(this.key, name);
-      } catch {
-        // (not remembered)
-      }
-    }
-    this.deps.onCurrent(name);
+    this.want(name);
+    if (another) this.deps.onCurrent(r.current);
     this.render();
+    await this.other?.follow(name);
     return r;
   }
 
-  /** One of the project's variant changes (one edit). */
-  async edit(request: SchVariantEditRequest) {
-    let res: EditResult & Partial<SchVariants> = { ok: false, ops: [] };
-    const r = await this.deps.schematic.edit(async () => {
-      res = await this.deps.core.request("sharedcopper.schvariant.v1.Edit", request);
+  /** The project's other document shows @a name: so does this one, if it has it. */
+  private follow(name: string) {
+    this.wanted = name;
+    return this.refresh();
+  }
+
+  private want(name: string) {
+    this.wanted = name;
+    try {
+      localStorage.setItem(this.key, name);
+    } catch {
+      // (not remembered)
+    }
+  }
+
+  /** One of the design's variant changes (one edit). */
+  async edit(request: DesignVariantEditRequest) {
+    let res: EditResult & Partial<DesignVariants> = { ok: false, ops: [] };
+    const r = await this.deps.session.edit(async () => {
+      res = await this.deps.change(request);
       return res;
     });
     if (!r.ok) {
@@ -161,32 +196,39 @@ export class VariantsPanel {
       return r;
     }
     this.status.textContent = "";
+    // (The one shown may have another name now, or be gone)
+    if (res.current !== undefined && res.current !== this.state.current) {
+      this.want(res.current);
+      await this.other?.follow(res.current);
+    }
     await this.refresh();
     return r;
   }
 
   private render() {
-    const names = ["", ...this.state.variants.map((v) => v.name)];
-    const label = (n: string) => n || DEFAULT_VARIANT;
-    if (names.length <= 5) {
-      const seg = new Segmented<string>("Variant shown", names.map((n) => [n, label(n)]), this.state.current, (n) => void this.setCurrent(n));
-      seg.el.classList.add("wrap");
-      keyed(seg.el, "sch.variant");
-      this.viewing.replaceChildren(seg.el);
-    } else {
-      const b = Object.assign(document.createElement("button"), { type: "button", className: "props-menu-btn", textContent: label(this.state.current) });
-      b.setAttribute("aria-haspopup", "menu");
-      b.setAttribute("aria-label", `Variant shown: ${label(this.state.current)}`);
-      b.addEventListener("click", () => {
-        const r = b.getBoundingClientRect();
-        this.menu.open({
-          at: { x: r.left, y: r.bottom },
-          label: "Variant shown",
-          items: names.map((n) => ({ id: n || DEFAULT_VARIANT, label: label(n) })),
-          onChoose: (id) => void this.setCurrent(id === DEFAULT_VARIANT ? "" : id),
-        });
-      });
-      this.viewing.replaceChildren(b);
+    const { variants, current } = this.state;
+    const focused = this.viewing.contains(document.activeElement);
+    this.viewing.replaceChildren(...(variants.length ? [variantPicker("Variant shown", variants, current, (name) => void this.setCurrent(name), { cmd: this.deps.cmd })] : []));
+    if (focused) this.viewing.querySelector<HTMLElement>('[aria-checked="true"], .props-menu-btn')?.focus();
+    const missing = !this.has(this.wanted);
+    this.showing.hidden = !variants.length && !missing;
+    // (The button for the update says it already)
+    this.note.hidden = !this.follows || missing;
+    if (missing) {
+      this.viewing.append(
+        Object.assign(document.createElement("p"), {
+          className: "dlg-note",
+          textContent: this.follows
+            ? `The board doesn't have "${this.wanted}" yet. Showing <Default> instead.`
+            : `Variant "${this.wanted}" was removed or renamed. Showing <Default> instead.`,
+        }),
+      );
+      if (this.follows && this.deps.update) {
+        const actions = document.createElement("div");
+        actions.className = "props-actions";
+        actions.append(button("Update PCB from Schematic…", this.deps.update));
+        this.viewing.append(actions);
+      }
     }
     this.list.replaceChildren(
       ...this.state.variants.map((v) => {
@@ -196,6 +238,8 @@ export class VariantsPanel {
         text.className = "variant-text";
         text.append(Object.assign(document.createElement("strong"), { textContent: v.name }));
         if (v.description) text.append(Object.assign(document.createElement("span"), { textContent: v.description }));
+        li.append(text);
+        if (this.follows) return li;
         const acts = document.createElement("div");
         acts.className = "props-actions";
         acts.append(
@@ -204,12 +248,12 @@ export class VariantsPanel {
           button("Edit Description…", () => this.askDescription(v.name, v.description ?? "")),
           button("Delete…", () => this.askDelete(v.name)),
         );
-        li.append(text, acts);
+        li.append(acts);
         return li;
       }),
     );
     if (!this.state.variants.length) {
-      this.list.append(Object.assign(document.createElement("li"), { className: "dlg-note", textContent: "No design variants yet." }));
+      this.list.append(Object.assign(document.createElement("li"), { className: "dlg-note", textContent: this.follows ? "None on the board yet." : "No design variants yet." }));
     }
   }
 
@@ -243,7 +287,7 @@ export class VariantsPanel {
         this.status.textContent = "Enter a variant name.";
         return;
       }
-      const request: SchVariantEditRequest =
+      const request: DesignVariantEditRequest =
         action === "add" ? { action, name: n } : { action, name: from, newName: n };
       if (action !== "rename" && desc.input.value.trim()) request.description = desc.input.value.trim();
       void this.edit(request);

@@ -121,7 +121,7 @@ export const PROJECT_PIECE_KIIDS = new Set([
 
 /** Board Setup's pieces kept in the board file (core-harness/src/board_file_setup.h), in the order the
  *  core applies them: an imported board's are compared and applied as its items are. */
-export const BOARD_FILE_PIECE_KIIDS = ["board-stackup", "board-layers", "board-finish", "board-mask-paste", "board-drill-chart", "board-formatting", "board-zones", "board-embedded-files", "board-page", "board-net-chains", "board-origins"];
+export const BOARD_FILE_PIECE_KIIDS = ["board-stackup", "board-layers", "board-finish", "board-mask-paste", "board-drill-chart", "board-formatting", "board-zones", "board-embedded-files", "board-page", "board-net-chains", "board-origins", "board-variants"];
 
 /** A board: the .kicad_pcb bytes, saved with the tracks in reload order (collabSave). */
 export class BoardModel implements DocModel {

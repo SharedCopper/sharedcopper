@@ -249,7 +249,7 @@ const edit = (l, updateFields = false) => J(core.schEditSymbolLinks(A, JSON.stri
     core.schSetCurrentVariant(B, b);
     const r = J(core.schEditSetProps(A, uuid, JSON.stringify(values)));
     back.push(r);
-    check(`variant edits: ${JSON.stringify(values)} in "${a}" reaches a copy that shows "${b}"`, r.ok && r.ops[0].complete === !a && both(r), { ok: r.ok, props: r.ops?.[0]?.props, complete: r.ops?.[0]?.complete });
+    check(`variant edits: ${JSON.stringify(values)} in "${a}" reaches a copy that shows "${b}"`, r.ok && r.ops[0].complete && both(r), { ok: r.ok, props: r.ops?.[0]?.props, complete: r.ops?.[0]?.complete });
   }
   core.schSetCurrentVariant(A, "");
   core.schSetCurrentVariant(B, "");

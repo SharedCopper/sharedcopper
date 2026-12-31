@@ -50,7 +50,8 @@ export class Views {
     document.addEventListener("click", (e) => {
       const at = e.target as Element | null;
       if (at?.closest("#drc, #drc-panel")) this.pressed = "board";
-      else if (at?.closest(".sch-panel")) this.pressed = "sch";
+      else if (at?.closest(".sch-panel.sch-props")) this.pressed = "sch";
+      else if (at?.closest(".sch-panel")) this.pressed = "board";
     }, true);
     this.narrow.addEventListener("change", () => this.apply(false));
   }

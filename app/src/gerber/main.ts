@@ -265,7 +265,7 @@ const version = query.has("version") ? Number(query.get("version")) : null;
 const openBoard = () =>
   opening(async (onFile) => {
     onFile(0, "the board's files");
-    return doc.open(await boardFabFiles(board!, version), onFile);
+    return doc.open(await boardFabFiles(board!, version, new URLSearchParams(location.search).get("variant") ?? ""), onFile);
   }, 1);
 
 doc.onChange((what) => {

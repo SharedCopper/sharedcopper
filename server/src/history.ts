@@ -141,6 +141,7 @@ const SETTINGS: Record<string, string> = {
   "board-page": "page settings",
   "board-net-chains": "net chains",
   "board-origins": "origins",
+  "board-variants": "design variants",
 };
 
 /** Setting @a kiid's name in a list ("Net classes"); undefined: it's an item of the design. */

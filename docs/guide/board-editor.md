@@ -1439,6 +1439,25 @@ The Net Inspector also does the work of KiCad's Appearance panel **Nets** tab:
 - **Net colors** in the **Display** panel controls where those colors appear: **All** (copper and the ratsnest),
   **Ratsnest** (the ratsnest only, KiCad's default), or **None**. This setting is yours alone.
 
+## Design Variants
+
+A design variant is one version of a product: some parts are left out or have other values, on the same board. Open the
+`⋯` (**More actions**) menu and click **Design Variants**:
+
+- **Showing**: the variant you see and edit, on the board and in 3D. The choice is yours alone, your browser remembers
+  it, and the status bar names the variant (click the name to choose another). While a variant is shown, changes to a
+  footprint's fields, **Do not Populate**, and its exclusions apply only to that variant, as the **Inspector** says.
+  Everything else, such as moving a part, applies to all variants.
+- **Variants**: **Add Variant…**, **Rename…**, **Copy…**, **Edit Description…**, and **Delete…**. Each is one edit,
+  shared with everyone, that can be undone.
+
+In a project, manage variants in the [schematic](schematic-editor.md#design-variants), and run
+[Update PCB from Schematic](sync.md#update-pcb-from-schematic) to bring them to the board. Both editors then show the
+same variant. A board that doesn't have it yet shows `<Default>` until the update.
+
+[Fabrication Outputs](#fabrication-outputs) and [Export 3D](#export-3d) have a **Design Variant** choice, which starts
+with the variant you're looking at. Files that are the same for every variant, such as drill files, don't have it.
+
 ## Board Statistics
 
 Open the `⋯` (**More actions**) menu in the toolbar and click **Board Statistics** to see KiCad's board statistics:

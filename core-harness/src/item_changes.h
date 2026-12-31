@@ -9,6 +9,8 @@
 
 #include <map>
 #include <set>
+#include <utility>
+#include <vector>
 
 namespace SHAREDCOPPER
 {
@@ -19,6 +21,47 @@ inline nlohmann::json ChangeJson( const wxString& aName, const wxString& aBefore
     return { { "name", std::string( aName.ToUTF8() ) },
              { "before", std::string( aBefore.ToUTF8() ) },
              { "after", std::string( aAfter.ToUTF8() ) } };
+}
+
+
+/// What a part has in one design variant is one property of the part, besides KiCad's: it merges by itself, whichever
+/// variant a copy of the design shows.
+inline const wxChar* const VARIANT_PROPERTY = wxS( "Variant: " );
+
+inline wxString VariantProperty( const wxString& aVariant )
+{
+    return VARIANT_PROPERTY + aVariant;
+}
+
+
+/// Whether @a aProperty is a variant's, and which one's.
+inline bool IsVariantProperty( const wxString& aProperty, wxString& aVariant )
+{
+    return aProperty.StartsWith( VARIANT_PROPERTY, &aVariant );
+}
+
+
+/// What a part has in a variant, for a person to read: its fields' texts, then the attributes it has.
+inline wxString VariantText( const std::map<wxString, wxString>&             aFields,
+                             const std::vector<std::pair<wxString, bool>>& aAttributes )
+{
+    wxString text;
+
+    auto add = [&]( const wxString& aPart )
+    {
+        text += ( text.IsEmpty() ? wxString() : wxString( wxS( ", " ) ) ) + aPart;
+    };
+
+    for( const auto& [name, value] : aFields )
+        add( name + wxS( " " ) + value );
+
+    for( const auto& [name, on] : aAttributes )
+    {
+        if( on )
+            add( name );
+    }
+
+    return text;
 }
 
 

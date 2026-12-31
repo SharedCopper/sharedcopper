@@ -38,6 +38,7 @@ import { DrcPanel } from "./drc-panel";
 import { BoardFindPanel } from "./find-panel";
 import { NetInspectorPanel } from "./net-inspector";
 import { BoardStatsPanel } from "./board-stats";
+import { boardVariantsPanel } from "./board-variants";
 import { InspectReportPanel } from "./inspect-report";
 import { downloadFile, formatName, saveResponse } from "./download-file";
 import { askExport, type ExportReport } from "./export-report";
@@ -195,6 +196,8 @@ export interface CollabPage {
   hasSchematic(): boolean;
   /** Manage Footprint Libraries, or Design Block Libraries (nothing on a board alone). */
   manageLibraries(kind: TableKind): void;
+  /** Another design variant of the board is shown. */
+  variantShown(): void;
   /** Update PCB from Schematic (nothing on a board alone). */
   updatePcb(): void;
   /** Layer and object visibility by key (canonical layer name, or "object:<name>"). */
@@ -1937,7 +1940,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams, inP
     void download(doc, $<HTMLSelectElement>("download-format").value, page.status).catch((e) => page.status(`Download failed: ${e}`)),
   );
   // pcbnew's Fabrication Outputs and Plot: kicad-cli's jobs on the server (the page's ⋯ menu opens it)
-  const fabOutputs = new FabOutputsDialog({ doc, session, themes: page.themes, onMessage: page.status });
+  const fabOutputs = new FabOutputsDialog({ doc, session, themes: page.themes, variants: () => boardVariants, onMessage: page.status });
   // pcbnew's Edit Text and Graphics Properties (Edit menu; here the ⋯ menu): one op group
   const textGraphics = new TextGraphicsDialog({ client: page.client, session, status: page.status, selection: () => itemProperties.kiids });
   // pcbnew's Edit Track & Via Properties (Edit menu; here the ⋯ menu): one op group
@@ -2219,10 +2222,23 @@ export async function startCollab(page: CollabPage, params: URLSearchParams, inP
   statsHost.className = "panel-card sch-panel board-stats";
   constraintsHost.after(statsHost);
   const boardStats = new BoardStatsPanel(page.client, session, statsHost);
+  const variantsHost = document.createElement("section");
+  variantsHost.id = "board-variants";
+  variantsHost.className = "panel-card sch-panel";
+  statsHost.after(variantsHost);
+  const boardVariants = boardVariantsPanel(page.client, session, doc, variantsHost, {
+    onCurrent: (name) => {
+      inspector.variant(name);
+      void tool.refresh();
+      page.variantShown();
+    },
+    update: () => page.updatePcb(),
+  });
+  await boardVariants.restore();
   const reportHost = document.createElement("section");
   reportHost.id = "inspect-report";
   reportHost.className = "panel-card sch-panel inspect-report";
-  statsHost.after(reportHost);
+  variantsHost.after(reportHost);
   inspectReport = new InspectReportPanel(page.client, reportHost, {
     activeLayer: () => route.activeLayer,
     customRules: () => void boardSetup.show("design-rules"),
@@ -2835,6 +2851,8 @@ export async function startCollab(page: CollabPage, params: URLSearchParams, inP
     constraints,
     constraintsPanel,
     boardStats,
+    /** The board's design variants, and the one shown. */
+    boardVariants,
     inspectReport,
     selectionKiids: () => tool.selection,
     measure,

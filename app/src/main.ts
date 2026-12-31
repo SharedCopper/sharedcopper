@@ -45,6 +45,7 @@ import type { PlacementAreasDialog } from "./collab/placement-areas-dialog";
 import type { RepeatLayoutCommands } from "./collab/repeat-layout";
 import type { ZoneManagerPanel } from "./collab/zone-manager";
 import type { BoardStatsPanel } from "./collab/board-stats";
+import type { VariantsPanel } from "./schematic/variants-panel";
 import type { InspectReportPanel } from "./collab/inspect-report";
 import type { TeardropsDialog } from "./collab/teardrops-dialog";
 import { UpdateFilesDialog } from "./collab/update-files";
@@ -621,6 +622,26 @@ async function showLayer(l: LayerInfo, visible: boolean) {
   await view?.setLayerVisible(l.id, visible);
 }
 
+// ---- The design variant that is shown, unless it's the default one
+const variantBadge = $<HTMLButtonElement>("view-variant");
+attachTooltip(variantBadge, "The design variant you see and edit. Click to choose another", document.body, "above");
+variantBadge.addEventListener("click", () => void (views.shows("sch") ? project?.variants : boardVariants)?.show());
+let hadVariant = false;
+
+function variantShown() {
+  const sch = (views.shows("sch") && project?.variants.state.current) || "";
+  const board = ((views.shows("board") || views.shows("3d")) && boardVariants?.state.current) || "";
+  // (The board gets a new variant with the next update from the schematic)
+  const missing = views.shows("sch") && (views.shows("board") || views.shows("3d")) && !!sch && !boardVariants?.state.variants.some((v) => v.name === sch);
+  const only = missing ? " (schematic only)" : "";
+  const name = sch || board;
+  variantBadge.hidden = !name;
+  variantBadge.textContent = `Variant: ${name}${only}`;
+  if (hadVariant && !name) status("Showing the default variant");
+  hadVariant = !!name;
+}
+views.onChange(variantShown);
+
 // ---- KiCad's Flip Board View, and its layer presets (All, Front, and Back are three of them)
 let flipped = false;
 let builtinPresets: Promise<LayerPreset[]> | null = null;
@@ -953,7 +974,7 @@ async function openExport3d() {
   try {
     if (!export3d) {
       const { Export3DDialog } = await import("./export3d/dialog");
-      export3d ??= new Export3DDialog({ client, place: place3d, name: boardFileName, selected: () => selected3d, say: status });
+      export3d ??= new Export3DDialog({ client, place: place3d, name: boardFileName, selected: () => selected3d, variants: () => boardVariants, say: status });
     }
     export3d.open();
   } catch (e) {
@@ -975,7 +996,7 @@ async function open3d() {
       exportFile: () => void openExport3d(),
       say: status,
       // (An edit's own number, once the server has given it one, is the one it was waiting for: the sum stays)
-      version: () => `${boardsOpened}/${boardSession ? boardSession.serverSeq + boardSession.pendingCount : 0}`,
+      version: () => `${boardsOpened}/${boardSession ? boardSession.serverSeq + boardSession.pendingCount : 0}/${boardVariants?.state.current ?? ""}`,
       saved: saved3d?.state ?? {},
       save: (state) => saved3d?.save(state),
       peers: () => boardSession?.peers.values() ?? [],
@@ -1220,6 +1241,7 @@ async function showProject(info: ProjectInfo, user: string, board: BoardSide | n
     deleted: deletedNotice,
     describe: (text) => ($("pick").textContent = text),
     onModelFiles: () => pane3d?.filesChanged(),
+    variantShown,
     onSimulationFiles: () => plugins.simulationsChanged(),
     onJobsetFiles: () => void jobsets?.then((dialog) => dialog.filesChanged()),
     onViewChange: () => follow?.viewChanged(),
@@ -1273,6 +1295,9 @@ async function showProject(info: ProjectInfo, user: string, board: BoardSide | n
   if (!project.session.readOnly) offerJobsets(jobsetsDialog);
   // (Board Setup's net classes and text variables are the schematic's too: its Apply updates both)
   if (board) boardSetup?.setSchematic(project.session);
+  // (one design variant is shown in both)
+  if (board) await boardVariants?.link(project.variants);
+  variantShown();
   // (and the schematic follows the pins an autoroute swaps)
   if (board) board.session.schematic = project.session;
   // (and what belongs next to what is read from it)
@@ -1289,6 +1314,10 @@ async function schematicFiles(id: string, session: CollabSession) {
 }
 
 const collabPage: CollabPage = {
+  variantShown: () => {
+    pane3d?.changed();
+    variantShown();
+  },
   panes,
   history: historyDock,
   client,
@@ -1453,6 +1482,8 @@ async function startBoard(projectInfo: ProjectInfo | null) {
   repeatLayout = api.repeatLayout;
   constraintsPanel = api.constraintsPanel;
   boardStats = api.boardStats;
+  boardVariants = api.boardVariants;
+  variantShown();
   inspectReport = api.inspectReport;
   startMeasure = api.startMeasure;
   selectionKiids = api.selectionKiids;
@@ -1532,6 +1563,7 @@ let placementAreas: PlacementAreasDialog | null = null;
 let repeatLayout: RepeatLayoutCommands | null = null;
 let constraintsPanel: ConstraintsPanel | null = null;
 let boardStats: BoardStatsPanel | null = null;
+let boardVariants: VariantsPanel | null = null;
 let inspectReport: InspectReportPanel | null = null;
 let startMeasure: (() => void) | null = null;
 let selectionKiids: () => string[] = () => [];
@@ -1569,6 +1601,7 @@ function openDocMenu() {
         ...(netInspector ? [{ id: "net-inspector", label: "Net Inspector" }] : []),
         ...(zoneManager ? [{ id: "zone-manager", label: "Zone Manager" }] : []),
         ...(constraintsPanel ? [{ id: "constraints", label: "Geometric Constraints" }] : []),
+        ...(boardVariants ? [{ id: "board-variants", label: "Design Variants" }] : []),
         ...(boardStats ? [{ id: "board-stats", label: "Board Statistics" }] : []),
         ...(inspectReport
           ? [
@@ -1659,6 +1692,7 @@ function openDocMenu() {
       else if (id === "placement-areas") void placementAreas?.open();
       else if (id === "repeat:layout") void repeatLayout?.run(id);
       else if (id === "constraints") void constraintsPanel?.show();
+      else if (id === "board-variants") void boardVariants?.show();
       else if (id === "board-stats") void boardStats?.show();
       else if (id === "inspect-clearance") void inspectReport?.clearance(selectionKiids());
       else if (id === "inspect-constraints") void inspectReport?.constraints(selectionKiids());

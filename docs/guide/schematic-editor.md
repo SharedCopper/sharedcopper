@@ -419,6 +419,9 @@ Click **Design Variants** in the schematic toolbar to manage KiCad 10 design var
 
 BOM exports respect variants just as `kicad-cli sch export bom --variant` does.
 
+[Update PCB from Schematic](sync.md#update-pcb-from-schematic) brings the variants to the board, and both editors then
+show the same variant. See [Design Variants](board-editor.md#design-variants) in the board editor.
+
 ## Net chains
 
 A net chain is one signal that runs through several nets, such as a clock with a series resistor in it. Parts with two

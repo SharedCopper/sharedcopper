@@ -582,7 +582,7 @@ json footprintJson( const BOARD& aBoard, const FOOTPRINT& aFp )
     j["kiid"] = utf8( aFp.m_Uuid.AsString() );
     j["libId"] = utf8( aFp.GetFPID().Format().wx_str() );
     j["ref"] = utf8( aFp.GetReference() );
-    j["value"] = utf8( aFp.GetValue() );
+    j["value"] = utf8( aFp.GetFieldValueForVariant( aBoard.GetCurrentVariant(), aFp.Value().GetName() ) );
     j["x"] = aFp.GetPosition().x;
     j["y"] = aFp.GetPosition().y;
     j["orientation"] = aFp.GetOrientation().AsDegrees();

@@ -231,6 +231,7 @@
 #include "autoroute.h"
 #include "board_net_chains.h"
 #include "board_origins.h"
+#include "board_variants.h"
 #include "board_netlist.h"
 #include "color_themes.h"
 #include "mcad.h"
@@ -776,6 +777,9 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "boardNetChainEnd", &SHAREDCOPPER::BoardNetChainEnd );
     emscripten::function( "boardOrigins", &SHAREDCOPPER::BoardOrigins );
     emscripten::function( "editBoardOrigin", &SHAREDCOPPER::EditBoardOrigin );
+    emscripten::function( "boardVariants", &SHAREDCOPPER::BoardVariants );
+    emscripten::function( "boardVariantEdit", &SHAREDCOPPER::BoardVariantEdit );
+    emscripten::function( "boardSetCurrentVariant", &SHAREDCOPPER::BoardSetCurrentVariant );
     emscripten::function( "boardCommand", &SHAREDCOPPER::BoardCommand );
     emscripten::function( "boardGenerators", &SHAREDCOPPER::BoardGenerators );
     emscripten::function( "boardMergeOps", &SHAREDCOPPER::BoardMergeOps );

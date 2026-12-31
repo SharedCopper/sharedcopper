@@ -126,6 +126,7 @@ step via-stitch-smoke bash "$S/via-stitch/smoke.sh"
 step via-stitch bash "$S/via-stitch-test.sh" cairo webgpu
 step via-stack-smoke bash "$S/via-stack/smoke.sh"
 step via-stack bash "$S/via-stack-test.sh" cairo webgpu
+step board-variants bash "$S/board-variants-test.sh" cairo webgpu
 step sub-grid-smoke bash "$S/sub-grid/smoke.sh"
 step sub-grid bash "$S/sub-grid-test.sh" cairo webgpu
 step router-tracks-smoke bash "$S/router-tracks/smoke.sh"

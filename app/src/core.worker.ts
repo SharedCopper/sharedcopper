@@ -508,6 +508,9 @@ interface KiCadCore extends CanvasCore {
   schLibraryParts(sch: number, json: string): string;
   schLinkParts(sch: number, json: string): string;
   schCompareSymbol(sch: number, kiid: string, libRoot: string): string;
+  boardVariants(board: number): string;
+  boardVariantEdit(board: number, json: string): string;
+  boardSetCurrentVariant(board: number, name: string): string;
   schVariants(sch: number): string;
   schVariantEdit(sch: number, json: string): string;
   schSetCurrentVariant(sch: number, name: string): string;
@@ -1380,6 +1383,15 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   },
   "sharedcopper.schchange.v1.Compare"({ kiid }) {
     return JSON.parse(need().schCompareSymbol(needSch(), kiid, LIB_ROOT.symbol));
+  },
+  "sharedcopper.boardvariant.v1.List"() {
+    return JSON.parse(need().boardVariants(needBoard()));
+  },
+  "sharedcopper.boardvariant.v1.Edit"(request) {
+    return edit((c, b) => c.boardVariantEdit(b, JSON.stringify(request)));
+  },
+  "sharedcopper.boardvariant.v1.SetCurrent"({ name }) {
+    return edit((c, b) => c.boardSetCurrentVariant(b, name));
   },
   "sharedcopper.schvariant.v1.List"() {
     return JSON.parse(need().schVariants(needSch()));
