@@ -57,7 +57,8 @@ const state = (p) =>
 const shown = (p, which) =>
   until(async () => {
     const s = await state(p);
-    return which.every((w) => s[w].diff) && s;
+    // (The panel lists a conflict a moment after the view has it)
+    return which.every((w) => s[w].diff && s[w].said.length === (s[w].conflicts?.length ?? 0)) && s;
   }, 40000);
 const says = (p, text) => until(async () => (await state(p)).status.includes(text), 30000);
 

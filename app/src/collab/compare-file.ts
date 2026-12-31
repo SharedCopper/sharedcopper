@@ -44,7 +44,8 @@ export class CompareFile {
       const plans = await Promise.all(asked.map(({ of, panel, its }) => panel.filePlan(its).then((plan) => ({ of, plan }), (e) => void errors.push(e as Error))));
       const found = plans.filter((p) => !!p);
       // (404: a zip with only the other of the two)
-      const failed = errors.find((e) => e.status !== 404) ?? (found.length ? undefined : errors[0]);
+      const neither = errors.length > 1 ? new Error("No .kicad_pcb or .kicad_sch file was found. Choose one, or a .zip of the project.") : errors[0];
+      const failed = errors.find((e) => e.status !== 404) ?? (found.length ? undefined : neither);
       if (failed) throw failed;
       // What differs is shown; when nothing does, the canvas on screen says so
       const differ = found.filter((f) => f.plan.diff.length);
