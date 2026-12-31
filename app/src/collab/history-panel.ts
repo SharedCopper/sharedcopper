@@ -748,8 +748,9 @@ export class HistoryPanel {
         return;
       }
       const old = this.beside;
-      await this.subject.show(version);
+      // (Before it is on the canvas: whoever leaves it in the meantime closes it)
       this.beside = version;
+      await this.subject.show(version);
       if (old) await this.subject.close(old);
       if (token === this.token) this.renderBar();
     } catch (e) {
