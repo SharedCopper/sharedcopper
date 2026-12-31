@@ -57,6 +57,9 @@ export interface InspectorActions {
   chooseFootprint: ChooseFootprint;
   /** The page of a library's symbol in the symbol editor, or null: the library isn't here. */
   symbolPage(symbol: { lib: string; name: string }, kiid: string): Promise<string | null>;
+  /** The chip a symbol is, if the pin planner knows it (its reference). */
+  chipOf(kiid: string): Promise<string | null>;
+  planPins(ref: string): void;
   /** eeschema's "allow unconstrained pin swaps" preference (this browser's). */
   allowPinSwaps(on: boolean): Promise<unknown>;
 }
@@ -143,6 +146,8 @@ export class SchematicInspector {
   shown: SchProperties | null = null;
   /** What the selection's context menus offer (tests read it). */
   actions: SchSelectionActions | null = null;
+  /** The selected symbol's reference, if the pin planner knows the chip. */
+  private chip: string | null = null;
   private kiid = "";
   private selection: string[] = [];
   private readonly menu: PopupMenu;
@@ -166,8 +171,10 @@ export class SchematicInspector {
   async select(selection: string[]) {
     this.selection = selection;
     const actions = selection.length && this.run ? await this.core.request("sharedcopper.schselect.v1.Actions", {}) : null;
+    const chip = actions?.ok && actions.symbols === 1 && selection.length === 1 ? await this.run!.chipOf(selection[0]) : null;
     if (this.selection !== selection) return;
     this.actions = actions?.ok ? actions : null;
+    this.chip = chip;
     await this.show(selection.length === 1 ? selection[0] : "");
   }
 
@@ -256,6 +263,13 @@ export class SchematicInspector {
       b.dataset.action = id;
       if (cmd) commandOn(b, cmd);
       b.addEventListener("click", () => void act());
+      buttons.append(b);
+    }
+    if (this.chip) {
+      const ref = this.chip;
+      const b = Object.assign(document.createElement("button"), { type: "button", textContent: "Plan Pins…" });
+      b.dataset.action = "planPins";
+      b.addEventListener("click", () => run.planPins(ref));
       buttons.append(b);
     }
     // (one item: its properties have the same switches, as eeschema's Properties panel)

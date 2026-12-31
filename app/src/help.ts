@@ -87,6 +87,7 @@ export const HELP = {
   "update-pcb": "sync#update-pcb-from-schematic",
   "update-schematic": "sync#update-schematic-from-pcb",
   "assign-footprints": "sync#assign-footprints",
+  "pin-planner": "schematic-editor#pin-planner",
   decoupling: "sync#placement-links-across-schematic-and-board",
   proposals: "agents#review-an-agents-edits",
 } as const;

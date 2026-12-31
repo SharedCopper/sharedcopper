@@ -2083,6 +2083,36 @@ export interface SchDecouplingLink {
   problem?: string;
 }
 
+/** A part on the schematic: its reference, its library symbol's name, and its placed units. */
+export interface SchPart {
+  ref: string;
+  value: string;
+  symbol: string;
+  uuids: string[];
+}
+
+/** What is on a part's pins, by pad number (core-harness/src/sch_pins.h). */
+export interface SchPartPins {
+  ok: boolean;
+  error?: string;
+  ref: string;
+  /** The text of the field asked for, or "". */
+  field: string;
+  /** Why a plan can't be put onto the part, or "". */
+  problem: string;
+  /** `alt` is the function chosen of `alternates`, or ""; `net` is "" where nothing is connected. */
+  pins: { number: string; name: string; alt: string; alternates: string[]; net: string }[];
+}
+
+/** A pin plan to put onto a part: nets that change pins (a permutation), pin functions ("" for a pin's own name), and
+ *  the field that holds the plan (an empty text takes it away). */
+export interface SchPinPlan {
+  ref: string;
+  moves: { from: string; to: string }[];
+  alts: Record<string, string>;
+  field: { name: string; text: string };
+}
+
 /** A capacitor between a ground and a net that parts share, with those parts (for the suggester). */
 export interface DecouplingCap {
   kiid: string;
@@ -4270,6 +4300,10 @@ export interface Requests extends GerberRequests {
   "sharedcopper.sch.v1.NetSheets": [{ net: string }, { sheets: string[] }];
   /** The decoupling links on the schematic (the symbols' "Decouples" fields, else the footprints'). */
   "sharedcopper.sch.v1.DecouplingLinks": [Record<string, never>, { links: SchDecouplingLink[] }];
+  /** The parts on the schematic (no power symbols). */
+  "sharedcopper.sch.v1.Parts": [Record<string, never>, { parts: SchPart[] }];
+  /** What is on a part's pins, and the text of its field `field`. */
+  "sharedcopper.sch.v1.PartPins": [{ ref: string; field: string }, SchPartPins];
 
   /** The board as KiCad's formatter writes it (kicad-cli `pcb upgrade` semantics), tracks in reload
    *  order (what every copy of a shared document saves). `board`: another board the core has loaded
@@ -4448,6 +4482,8 @@ export interface Requests extends GerberRequests {
   "sharedcopper.schedit.v1.SetTableProperties": [{ kiid: string; controls: TableControls }, EditResult];
   /** A symbol pin's alternate function ("" or the pin's own name: its default). */
   "sharedcopper.schedit.v1.SetPinAlt": [{ kiid: string; alt: string }, EditResult];
+  /** Put a pin plan onto a part (the pin planner), all as one step. */
+  "sharedcopper.schedit.v1.PlanPins": [SchPinPlan, EditResult];
   /** Change Symbols / Update Symbols from Library: the dialog's state for its choices (the libraries
    *  it needs; the official ones not yet in the core are fetched first), then the change (one group). */
   "sharedcopper.schchange.v1.Info": [ChangeSymbolsRequest, ChangeSymbolsInfo];

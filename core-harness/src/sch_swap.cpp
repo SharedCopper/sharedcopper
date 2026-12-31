@@ -6,6 +6,7 @@
 
 #include "sch_swap.h"
 #include "sch_collab.h"
+#include "sch_parts.h"
 #include "sch_viewer.h"
 #include "schematic.h"
 #include "swap_tags.h"
@@ -31,6 +32,7 @@
 #include <vector>
 
 using json = nlohmann::json;
+using namespace SHAREDCOPPER::SCH_PARTS;
 
 namespace
 {
@@ -38,73 +40,6 @@ namespace
 std::string utf8( const wxString& aText )
 {
     return aText.ToStdString( wxConvUTF8 );
-}
-
-
-/// One placed unit of a part.
-struct PLACED
-{
-    SCH_SYMBOL*    symbol;
-    SCH_SHEET_PATH path;
-
-    int Unit() const { return symbol->GetUnitSelection( &path ); }
-};
-
-
-/// The schematic's parts by reference, each with its placed units by number.
-std::map<wxString, std::vector<PLACED>> partsOf( SCHEMATIC& aSch )
-{
-    std::map<wxString, std::vector<PLACED>> out;
-
-    for( const SCH_SHEET_PATH& path : aSch.BuildSheetListSortedByPageNumbers() )
-    {
-        for( SCH_ITEM* item : path.LastScreen()->Items().OfType( SCH_SYMBOL_T ) )
-        {
-            SCH_SYMBOL* symbol = static_cast<SCH_SYMBOL*>( item );
-            wxString    ref = symbol->GetRef( &path );
-
-            if( !symbol->IsPower() && !ref.IsEmpty() && !ref.StartsWith( wxS( "#" ) ) )
-                out[ref].push_back( { symbol, path } );
-        }
-    }
-
-    for( auto& [ref, units] : out )
-    {
-        std::sort( units.begin(), units.end(),
-                   []( const PLACED& a, const PLACED& b )
-                   {
-                       const int ua = a.Unit(), ub = b.Unit();
-                       return ua != ub ? ua < ub : a.symbol->m_Uuid < b.symbol->m_Uuid;
-                   } );
-    }
-
-    return out;
-}
-
-
-/// Why a symbol's pins and unit cannot change here, or nothing: another placement of its sheet would change with it.
-std::string sharedBy( const SCHEMATIC& aSch, const SCH_SYMBOL& aSymbol )
-{
-    std::set<wxString> sheets;
-    std::set<wxString> projects;
-
-    if( !SymbolHasSheetInstances( aSymbol, aSch.Project().GetProjectName(), &sheets, &projects ) )
-        return {};
-
-    return projects.empty() ? "its sheet is used more than once" : "its sheet is shared with another project";
-}
-
-
-wxString padOf( const SCH_PIN* aPin, const SCH_SHEET_PATH& aPath )
-{
-    return aPin->GetEffectivePadNumber( aPath );
-}
-
-
-/// Is the pin in every unit of a part that has several?
-bool isCommon( const SCH_SYMBOL* aSymbol, const SCH_PIN* aPin )
-{
-    return aSymbol->GetUnitCount() > 1 && aPin->GetLibPin() && aPin->GetLibPin()->GetUnit() == 0;
 }
 
 
@@ -179,22 +114,6 @@ bool alike( const PLACED& a, const PLACED& b )
     }
 
     return true;
-}
-
-
-/// Why a pin cannot trade nets, or nothing.
-std::string unfit( const SCH_SYMBOL* aSymbol, const SCH_PIN* aPin )
-{
-    if( aPin->IsPower() )
-        return "is a power pin that connects by its name";
-
-    if( aPin->GetStackedPinNumbers().size() > 1 )
-        return "stands for several pins";
-
-    if( isCommon( aSymbol, aPin ) )
-        return "belongs to every unit";
-
-    return {};
 }
 
 
@@ -379,7 +298,7 @@ json SHAREDCOPPER::SchSwapTags( int aSch )
 }
 
 
-json SHAREDCOPPER::SchFollowSwaps( int aSch, const json& aSwapped )
+json SHAREDCOPPER::SchFollowSwaps( int aSch, const json& aSwapped, const SCH_PART_EDIT* aEdit )
 {
     SCHEMATIC* sch = GetSchematic( aSch );
 
@@ -492,6 +411,22 @@ json SHAREDCOPPER::SchFollowSwaps( int aSch, const json& aSwapped )
                 std::swap( has[pin], has[*other] );
             }
         }
+
+        if( aEdit )
+        {
+            const auto placed = parts.find( aEdit->part );
+
+            if( placed == parts.end() )
+                throw std::runtime_error( utf8( aEdit->part ) + " is no longer on the schematic" );
+
+            for( const PLACED& unit : placed->second )
+            {
+                if( const std::string shared = sharedBy( *sch, *unit.symbol ); !shared.empty() )
+                    throw std::runtime_error( utf8( aEdit->part ) + " cannot change: " + shared );
+
+                touched.insert( { unit.symbol, unit.path.LastScreen() } );
+            }
+        }
     }
     catch( const std::exception& e )
     {
@@ -524,7 +459,13 @@ json SHAREDCOPPER::SchFollowSwaps( int aSch, const json& aSwapped )
         placed->symbol->SetUnitSelection( &placed->path, unit );
     }
 
-    json ops = SchPushCaptured( aSch, *commit, wxS( "Swap Pins" ) );
+    if( aEdit )
+    {
+        for( const PLACED& unit : parts.at( aEdit->part ) )
+            aEdit->edit( *unit.symbol, unit.path );
+    }
+
+    json ops = SchPushCaptured( aSch, *commit, aEdit ? aEdit->message : wxString( wxS( "Swap Pins" ) ) );
     SchViewerRefresh( aSch );
     return { { "ok", true }, { "ops", ops } };
 }

@@ -1,0 +1,358 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// The pin planner end to end (plans/pin-planner.md): the panel (app/src/schematic/pin-planner-panel.ts), the chip modules
+// (chips/), and the core's half (core-harness/src/sch_pins.h) with the document server and headless Chromium pages (Alice,
+// Bob) on one project with an STM32G431 and an RP2040 (pin-planner-project.mjs).
+//   P1  the Properties panel offers Plan Pins on a chip; it opens the planner on it; nothing sent
+//   P2  a use finds its nets by their names; Apply sets the pins' functions and the field as one edit everyone gets
+//   P3  two signals on one pin: the reason is there, and Apply is off; once the flash may move, it does, and Apply moves
+//       its nets (every net keeps its label), as one edit
+//   P4  undo and redo are one step everywhere, and the panel follows
+//   P5  a pin that would stop the chip starting: why, and the lasting setting that frees it
+//   P6  pin by pin: a function gives the pin a use
+//   P7  a chip whose symbol has no functions (the RP2040): they are in the field
+//   P8  Bob moves the chip and edits its plan while Alice plans: hers stays, and it says so; Revert shows his
+//   P9  phone width: the planner fits; taps add a use and apply it
+// Then the project downloaded for KiCad 10.0 is written to <out>/kicad10/ for scripts/compare/sch-v10-check.sh.
+//
+//   node pin-planner.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --fplib <dir> --symlib <dir>
+//                        --app <dist> --out <dir>
+import { spawn } from "node:child_process";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { createRequire } from "node:module";
+import { TEST_ORG, signedIn, withTestAccount } from "../../server/test/test-org.ts";
+import { CHIPS, PROJECT, pinsProject } from "./pin-planner-project.mjs";
+
+const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
+
+const args = process.argv.slice(2);
+const opt = (name, dflt) => {
+  const i = args.indexOf(`--${name}`);
+  return i < 0 ? dflt : args[i + 1];
+};
+const out = opt("out");
+const port = Number(opt("port", "8791"));
+const serverPath = opt("server");
+const { zipSync, unzipSync } = createRequire(serverPath)("fflate");
+const FIELD = "SharedCopper Pins";
+
+await rm(out, { recursive: true, force: true });
+await mkdir(out, { recursive: true });
+
+const server = spawn(
+  process.execPath,
+  withTestAccount([serverPath, "--core", opt("core"), "--fonts", opt("fonts"), "--fplib", opt("fplib"), "--symlib", opt("symlib"), "--app", opt("app"), "--port", String(port), "--data", join(out, "data")]),
+  { stdio: ["ignore", "pipe", "pipe"] },
+);
+const serverLog = [];
+server.stdout.on("data", (d) => serverLog.push(String(d)));
+server.stderr.on("data", (d) => serverLog.push(String(d)));
+await new Promise((resolve, reject) => {
+  const t = setInterval(() => {
+    if (serverLog.join("").includes("listening on")) {
+      clearInterval(t);
+      resolve();
+    }
+  }, 50);
+  server.on("exit", (code) => reject(new Error(`server exited ${code}: ${serverLog.join("")}`)));
+  setTimeout(() => reject(new Error(`server did not start: ${serverLog.join("")}`)), 60000);
+});
+const base = `http://127.0.0.1:${port}`;
+
+const result = { steps: [] };
+const browser = await chromium.launch({ headless: true });
+const step = (s) => {
+  const ok = s.ok === true; // a check that came out undefined or null fails
+  result.steps.push({ ...s, ok });
+  console.error(`${ok ? "ok  " : "FAIL"} ${s.name}${ok ? "" : " " + JSON.stringify(s).slice(0, 3000)}`);
+};
+const logs = [];
+let projectId = "";
+let projectUrl = "";
+
+async function open(name, viewport = { width: 1400, height: 900 }, touch = false) {
+  const ctx = await browser.newContext(signedIn({ viewport, deviceScaleFactor: touch ? 2 : 1, hasTouch: touch, isMobile: touch }, name));
+  const page = await ctx.newPage();
+  page.on("pageerror", (e) => logs.push(`${name} pageerror: ${e.message}`));
+  page.on("console", (m) => /error|warn/i.test(m.type()) && logs.push(`${name} ${m.type()}: ${m.text()}`));
+  await page.goto(`${base}${projectUrl}?name=${name}&renderer=cairo`);
+  await page.waitForFunction(() => window.sharedcopper?.project?.pane?.view?.camera && window.sharedcopper.project.session, null, { timeout: 180000 });
+  await page.waitForTimeout(300);
+  await page.evaluate(() => window.sharedcopper.project.setMode("sch"));
+  return { ctx, page, name };
+}
+
+const ev = (p, fn, arg) => p.page.evaluate(fn, arg);
+const schServer = async () => (await fetch(`${base}/api/projects/${projectId}/schematic`)).json();
+
+/** Every page applied the server's latest groups and saves its sheets. */
+async function converge(pages) {
+  const t = Date.now();
+  let last = null;
+  while (Date.now() - t < 30000) {
+    await Promise.all(pages.map((p) => ev(p, () => window.sharedcopper.project.session.settled(20000))));
+    const srv = await schServer();
+    const sheets = await Promise.all(pages.map((p) => ev(p, () => window.sharedcopper.project.save())));
+    const agree = sheets.every((f) => JSON.stringify(f) === JSON.stringify(srv.files));
+    last = { seq: srv.seq, agree };
+    if (agree) return { converged: true, ...last };
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  return { converged: false, ...last };
+}
+
+/** A chip's symbol in the server's sheet: its field, the functions set on its pins, and the labels. */
+const onServer = async (ref) => {
+  const text = Object.values((await schServer()).files).join("\n");
+  const symbol = text.split(/\(symbol\s*(?=\(lib_id )/).slice(1).find((s) => s.includes(`(reference "${ref}")`)) ?? "";
+  return {
+    field: new RegExp(`\\(property\\s+"${FIELD}" "([^"]*)"`).exec(symbol)?.[1] ?? null,
+    alts: Object.fromEntries([...symbol.matchAll(/\(pin "([^"]+)"[^()]*(?:\(uuid "[^"]*"\)\s*)?\(alternate "([^"]+)"/g)].map((m) => [m[1], m[2]])),
+    labels: [...text.matchAll(/\(label "([^"]+)"\s*\(at ([^)]*)\)/g)].map((m) => `${m[1]} ${m[2]}`).sort(),
+  };
+};
+/** The nets on a chip's pins as a page's core has them. */
+const netsOf = (p, ref) =>
+  ev(p, async (ref) => {
+    const prj = window.sharedcopper.project;
+    const planner = prj.pinPlanner;
+    await planner.open(ref);
+    return Object.fromEntries(planner.view.subject.pins.filter((x) => x.net).map((x) => [x.net.replace(/^\//, ""), x.number]));
+  }, ref);
+
+const panel = (p, sel) => p.page.locator(`#sch-pin-planner ${sel}`);
+const act = (p, locator) => (p.touch ? locator.tap() : locator.click());
+/** Open a menu and choose along its labels (submenus too). */
+async function choose(p, from, ...labels) {
+  await act(p, from);
+  for (const label of labels) {
+    const item = p.page.locator(`.popup-menu [role="menuitem"][data-label="${label}"]`).last();
+    await item.waitFor({ timeout: 10000 });
+    await act(p, item);
+  }
+}
+const pinButton = (p, id) => panel(p, `[data-key="pin-${id}"]`);
+const reasons = (p) => panel(p, ".pins-footer [role=status]").innerText();
+const applied = async (p, seq) => {
+  await act(p, panel(p, '[data-key="apply"]'));
+  await p.page.waitForFunction((s) => window.sharedcopper.project.session.serverSeq > s, seq, { timeout: 30000 });
+};
+const shot = async (p, name) => p.page.screenshot({ path: join(out, `${name}.png`) });
+
+try {
+  const files = await pinsProject(opt("symlib"));
+  const zip = zipSync(Object.fromEntries(Object.entries(files).map(([n, d]) => [`${PROJECT}/${n}`, new TextEncoder().encode(d)])));
+  const form = new FormData();
+  form.append("zip", new Blob([zip]), `${PROJECT}.zip`);
+  form.append("by", "Alice");
+  form.set("org", TEST_ORG);
+  const up = await fetch(`${base}/api/projects`, { method: "POST", body: form });
+  const meta = await up.json();
+  if (!up.ok) throw new Error(`upload failed: ${JSON.stringify(meta)}`);
+  projectId = meta.id;
+  projectUrl = meta.url;
+  const alice = await open("Alice");
+  const bob = await open("Bob");
+  const all = [alice, bob];
+  const uuidOf = (ref) => ev(alice, (r) => window.sharedcopper.project.findSymbols([r]).then((s) => s[0].uuid), ref);
+  const u1 = await uuidOf("U1");
+  const start = await onServer("U1");
+
+  // P1 the Properties panel's Plan Pins
+  {
+    const seq = (await schServer()).seq;
+    await ev(alice, (k) => window.sharedcopper.project.showAndSelect([k]), u1);
+    await alice.page.locator('#sch-props [data-action="planPins"]').click();
+    await panel(alice, ".props-menu-btn").first().waitFor();
+    const text = await panel(alice, '[data-key="chip"]').innerText();
+    step({ name: "P1 Properties offers Plan Pins on a chip and opens the planner on it, nothing sent", ok: /^U1: STM32G431/.test(text) && (await schServer()).seq === seq, text });
+  }
+
+  // P2 a use finds its nets; Apply is one edit
+  {
+    const { seq } = await schServer();
+    await choose(alice, panel(alice, '[data-key="add"]'), "SPI");
+    const found = await panel(alice, ".pins-use").innerText();
+    // (the new use's name has the focus)
+    const focused = await ev(alice, () => document.activeElement?.dataset.key);
+    await alice.page.keyboard.press("Control+a");
+    await alice.page.keyboard.type("flash");
+    // A press on a button right from the entry still does what it says
+    await applied(alice, seq);
+    const c = await converge(all);
+    const s = await onServer("U1");
+    await shot(alice, "P2");
+    step({
+      name: "P2 a use finds its nets by their names; Apply sets functions and field as one edit everyone gets",
+      ok: /13 · SPI1_SCK/.test(found) && /FLASH_SCK/.test(found) && focused === "name-0" && c.converged && c.seq === seq + 1 &&
+        s.field === "flash: SPI | SCK 13, MOSI 15, MISO 14" && JSON.stringify(s.alts) === JSON.stringify({ 13: "SPI1_SCK", 14: "SPI1_MISO", 15: "SPI1_MOSI" }) &&
+        JSON.stringify(s.labels) === JSON.stringify(start.labels),
+      found, focused, s, c, seq,
+    });
+  }
+
+  // P3 a clash, and nets that may move
+  {
+    const { seq } = await schServer();
+    await choose(alice, panel(alice, '[data-key="add"]'), "DAC");
+    await choose(alice, pinButton(alice, "dac.OUT"), "Taken by Others", "13 · DAC1_OUT2");
+    const why = await reasons(alice);
+    const off = await panel(alice, '[data-key="apply"]').isDisabled();
+    await shot(alice, "P3-clash");
+    for (const s of ["SCK", "MOSI", "MISO"]) {
+      await panel(alice, `[data-key="moves-flash.${s}"]`).click();
+      await panel(alice, `[data-key="moves-flash.${s}"][aria-pressed="true"]`).waitFor();
+    }
+    const moves = await reasons(alice);
+    await shot(alice, "P3-moves");
+    await applied(alice, seq);
+    const c = await converge(all);
+    const s = await onServer("U1");
+    const nets = await netsOf(bob, "U1");
+    const at = Object.fromEntries([...(s.field ?? "").matchAll(/(SCK|MOSI|MISO|OUT) (\d+)/g)].map((m) => [m[1], m[2]]));
+    step({
+      name: "P3 a clash says why and Apply is off; nets that may move do, their labels stay, as one edit",
+      ok: /both are on pin 13/.test(why) && off && /FLASH_SCK: pin 13 → /.test(moves) && c.converged && c.seq === seq + 1 && at.OUT === "13" && at.SCK !== "13" &&
+        nets.FLASH_SCK === at.SCK && nets.FLASH_MOSI === at.MOSI && nets.FLASH_MISO === at.MISO && nets.LED === "41" && s.alts[13] === "DAC1_OUT2" &&
+        /_SCK$/.test(s.alts[at.SCK] ?? "") && JSON.stringify(s.labels) === JSON.stringify(start.labels),
+      why, off, moves, at, nets, s, c,
+    });
+  }
+
+  // P4 undo and redo
+  {
+    const before = await onServer("U1");
+    await ev(alice, () => window.sharedcopper.project.undo());
+    const c = await converge(all);
+    const undone = await onServer("U1");
+    const nets = await netsOf(bob, "U1");
+    await alice.page.waitForFunction(() => window.sharedcopper.project.pinPlanner.view?.draft.uses.length === 1, null, { timeout: 10000 });
+    await ev(alice, () => window.sharedcopper.project.redo());
+    const c2 = await converge(all);
+    step({
+      name: "P4 undo and redo are one step everywhere, and the panel follows",
+      ok: c.converged && c2.converged && undone.field === "flash: SPI | SCK 13, MOSI 15, MISO 14" && nets.FLASH_SCK === "13" && JSON.stringify(await onServer("U1")) === JSON.stringify(before),
+      undone, nets,
+    });
+  }
+
+  // P5 a pin that is read at reset
+  {
+    const { seq } = await schServer();
+    await alice.page.waitForFunction(() => window.sharedcopper.project.pinPlanner.view?.draft.uses.length === 2, null, { timeout: 10000 });
+    await panel(alice, '[data-value="pin"]').click();
+    await choose(alice, panel(alice, '[data-key="of-46"]'), "CAN", "FDCAN1_RX");
+    const why = await reasons(alice);
+    const row = await panel(alice, '[data-pin="46"]').innerText();
+    await shot(alice, "P5");
+    await panel(alice, '[data-key="chip-BOOT0 pin off"]').click();
+    const after = await panel(alice, ".pins-footer").innerText();
+    await panel(alice, '[data-key="revert"]').click();
+    step({
+      name: "P5 a pin that would stop the chip starting says why, and the setting that frees it does",
+      ok: /Pin 46 \(PB8\) can't be used for/.test(why) && /BOOT0 pin off/.test(why) && /read at reset/.test(row) && !/can't be/.test(after) && (await schServer()).seq === seq,
+      why, row, after,
+    });
+  }
+
+  // P6 pin by pin
+  {
+    const { seq } = await schServer();
+    await choose(alice, panel(alice, '[data-key="of-41"]'), "GPIO", "GPIO");
+    const text = await panel(alice, '[data-pin="41"]').innerText();
+    await applied(alice, seq);
+    const c = await converge(all);
+    const s = await onServer("U1");
+    step({ name: "P6 pin by pin: a function gives the pin a use", ok: /gpio\.IN/.test(text) && /LED/.test(text) && c.converged && /gpio: GPIO \| IN 41/.test(s.field ?? ""), text, s });
+    await panel(alice, '[data-value="use"]').click();
+  }
+
+  // P7 a chip whose symbol has no functions
+  {
+    const { seq } = await schServer();
+    await choose(alice, panel(alice, '[data-key="chip"]'), "U2: RP2040");
+    await alice.page.waitForFunction(() => window.sharedcopper.project.pinPlanner.view?.ref === "U2", null, { timeout: 10000 });
+    await choose(alice, panel(alice, '[data-key="add"]'), "I2C");
+    await applied(alice, seq);
+    const c = await converge(all);
+    const s = await onServer("U2");
+    step({ name: "P7 the RP2040's functions are in the field", ok: c.converged && c.seq === seq + 1 && s.field === "i2c: I2C | SDA 4 (I2C1_SDA), SCL 5 (I2C1_SCL)" && !Object.keys(s.alts).length, s });
+  }
+
+  // P8 Bob edits while Alice plans
+  {
+    await ev(alice, () => window.sharedcopper.project.pinPlanner.open("U1"));
+    await choose(alice, panel(alice, '[data-key="add"]'), "UART");
+    const mine = () => ev(alice, () => window.sharedcopper.project.pinPlanner.view.draft.uses.map((u) => u.name));
+    const had = await mine();
+    await ev(bob, (k) => window.sharedcopper.project.move([k], 2540000, 0, true), u1);
+    await converge(all);
+    const kept = await mine();
+    const quiet = await panel(alice, ".dlg-confirm").count();
+    await ev(bob, ({ k, FIELD }) => window.sharedcopper.project.setField(k, { name: FIELD, text: "" }), { k: u1, FIELD });
+    await converge(all);
+    await alice.page.waitForFunction(() => window.sharedcopper.project.pinPlanner.view.overtaken, null, { timeout: 10000 });
+    const says = await panel(alice, ".dlg-confirm").innerText();
+    const still = await mine();
+    await panel(alice, '[data-key="revert"]').click();
+    const his = await mine();
+    await ev(bob, () => window.sharedcopper.project.undo());
+    const c = await converge(all);
+    step({
+      name: "P8 others' edits keep the plan being made and say when theirs changed; Revert shows theirs",
+      ok: had.includes("uart") && JSON.stringify(kept) === JSON.stringify(had) && quiet === 0 && /Someone else changed/.test(says) && JSON.stringify(still) === JSON.stringify(had) && his.length === 0 && c.converged,
+      had, kept, quiet, says, still, his,
+    });
+  }
+
+  // P9 phone width
+  {
+    const phone = { ...(await open("Phone", { width: 390, height: 844 }, true)), touch: true };
+    const { seq } = await schServer();
+    await phone.page.locator('#sch-draw [data-action="pinPlanner"]').tap();
+    await panel(phone, '[data-key="add"]').waitFor();
+    await choose(phone, panel(phone, '[data-key="add"]'), "UART");
+    const fit = await ev(phone, () => {
+      const d = document.documentElement;
+      const r = document.getElementById("sch-pin-planner").getBoundingClientRect();
+      const wide = [...document.querySelectorAll("#sch-pin-planner *")].filter((e) => e.getBoundingClientRect().right > r.right + 1).map((e) => e.className);
+      return { client: d.clientWidth, scroll: d.scrollWidth, left: r.left, right: r.right, wide };
+    });
+    await shot(phone, "P9");
+    await applied(phone, seq);
+    const c = await converge([...all, phone]);
+    const s = await onServer("U1");
+    step({
+      name: "P9 phone width: the planner fits; taps add a use and apply it",
+      ok: c.converged && /uart: UART \| TX \d+, RX \d+/.test(s.field ?? "") && fit.scroll <= fit.client && fit.left >= 0 && fit.right <= fit.client + 1 && !fit.wide.length,
+      fit, s,
+    });
+    await phone.ctx.close();
+  }
+
+  // The project for KiCad 10.0, for the round trip
+  {
+    const res = await fetch(`${base}/api/projects/${projectId}/download?format=kicad10&force=1`);
+    const z = res.ok ? unzipSync(new Uint8Array(await res.arrayBuffer())) : {};
+    const dir = join(out, "kicad10");
+    for (const [n, d] of Object.entries(z)) {
+      const p = join(dir, n.replace(new RegExp(`^${PROJECT}/`), ""));
+      await mkdir(join(p, ".."), { recursive: true });
+      await writeFile(p, d);
+    }
+    const text = Object.entries(z).filter(([n]) => n.endsWith(".kicad_sch")).map(([, d]) => new TextDecoder().decode(d)).join("\n");
+    step({ name: "the project downloaded for KiCad 10.0 has the plans", ok: res.ok && text.split(`"${FIELD}"`).length === Object.keys(CHIPS).length + 1, files: Object.keys(z) });
+  }
+  step({ name: "no page errors", ok: !logs.some((l) => /pageerror/.test(l)), logs });
+} catch (e) {
+  step({ name: "exception", ok: false, error: String(e?.stack || e), logs: logs.slice(-10) });
+}
+
+result.logs = logs.slice(0, 200);
+result.serverLog = serverLog.join("").split("\n").slice(-80);
+await writeFile(join(out, "results.json"), JSON.stringify(result, null, 2));
+await browser.close();
+server.kill("SIGTERM");
+const failed = result.steps.filter((s) => !s.ok);
+console.error(`${result.steps.length - failed.length}/${result.steps.length} steps passed`);
+process.exit(failed.length ? 1 : 0);

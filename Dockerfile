@@ -166,6 +166,8 @@ COPY server/package.json server/bun.lock server/
 RUN cd server && bun install --frozen-lockfile
 COPY plugins/package.json plugins/bun.lock plugins/
 RUN cd plugins && bun install --frozen-lockfile
+# (The page plans pins with the chip modules)
+COPY chips chips
 COPY app app
 COPY plugins plugins
 COPY docs/guide docs/guide

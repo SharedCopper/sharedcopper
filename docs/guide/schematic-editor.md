@@ -1,7 +1,7 @@
 # Schematic editor
 
 This page covers navigating sheets, collaborative schematic editing, placing symbols, running annotation and ERC,
-editing fields and BOMs, managing design variants and setup, searching nets, and exporting plots and netlists.
+planning a chip's pins, editing fields and BOMs, managing design variants and setup, searching nets, and exporting plots and netlists.
 
 ## Viewing, navigating, and inspecting sheets
 
@@ -358,9 +358,40 @@ Select items on the canvas and use the controls in the **Selection** group of th
   Materials**, **Exclude from Board**, **Exclude from Position Files**, and **Do not Populate** in the **Selection**
   group; with one symbol selected, use the same switches in its properties (labeled **Exclude From …**). Each toggle is
   one undoable edit.
-
 - **Simulation model**: with one symbol selected, **Simulation Model…** in its properties sets what the part is in the
   [simulator](simulator.md).
+
+## Pin Planner
+
+The **Pin Planner** assigns functions to a microcontroller's pins and shows which choices conflict, and why. Click **Pin
+Planner** in the schematic toolbar, or select a chip and click **Plan Pins…** in the **Selection** group of the right
+dock. It knows the STM32G431, RP2040, and ESP32 (the bare chip and the WROOM-32E and WROOM-32UE modules).
+
+1. Under **By Use**, click **Add Use…** and choose what the pins are for, such as **SPI** or **Motor PWM**, then name
+   it. If nets on the chip match by name (`FLASH_SCK` for the SCK of `flash`), the planner starts from those pins.
+   Other signals get free pins.
+2. To put a signal on another pin, click its pin. The menu lists each pin that can do it, and **Taken by Others** lists
+   the ones that clash with a signal that stays where it is.
+3. Signals that are already on the schematic stay on their pins. Turn on **May Move** for a signal to let the planner
+   move it when another signal needs its pin.
+4. Click **Apply**. Nets move to their new pins without changing your wires and labels, pin functions are set, and the
+   plan is saved with the symbol, all as one undoable edit. Nothing changes on the schematic before that. If nets moved
+   and the project has a board, run [Update PCB from Schematic](sync.md#update-pcb-from-schematic) next.
+
+- **By Pin** lists the chip's pins, for choosing a function pin by pin.
+- **Conflicts**: when a plan doesn't fit, the planner lists the reasons, and **Apply** is off until it does.
+- **Shared timers**: PWM signals can share a timer only at the same frequency. Give each use its **Frequency** (`20 kHz`),
+  written the same way for uses that may share one.
+- **While the Chip Starts**: some pins are read at reset or pulled up or down until your firmware runs. The planner
+  won't use a pin that would stop the chip from starting, and shows a warning on other pins to avoid. If your board
+  holds a signal high or low, or needs it to stay at one level, set that in the signal's menu under **While the Chip
+  Starts**.
+- **Chip** settings: turn on what else the design uses, such as **Wi-Fi**, and settings you will write into the chip
+  itself, such as **BOOT0 pin off**. The planner only relies on those you turn on.
+
+The plan is in an ordinary symbol field named `SharedCopper Pins`, so the files open in KiCad as before, and KiCad keeps
+it. Where KiCad's symbol lists a pin's functions, the function is set as KiCad's own pin function too. The planner
+can't change a chip on a sheet that is used more than once.
 
 ## Design Variants
 

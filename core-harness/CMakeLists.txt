@@ -221,6 +221,7 @@ add_library( core_harness_sch STATIC
     src/sch_import.cpp
     src/sch_netlist.cpp
     src/sch_page.cpp
+    src/sch_pins.cpp
     src/sch_properties.cpp
     src/sch_selection.cpp
     src/sch_setup.cpp
