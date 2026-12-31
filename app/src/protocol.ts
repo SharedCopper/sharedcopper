@@ -21,9 +21,16 @@ export interface Envelope<T extends string = string, P = unknown> {
   id: number;
   type: T;
   payload: P;
-  /** Set on a response when the request failed. */
+  /** Set on a response when the request failed: what went wrong, for people, and where in the worker, for us. */
   error?: string;
+  stack?: string;
 }
+
+/** A failed request's answer: the reason alone in its error, since dialogs show that. */
+export const failure = (id: number, type: string, e: unknown): Envelope => {
+  const { message, stack } = e as Partial<Error>;
+  return { id, type, payload: null, error: message || String(e), ...(stack ? { stack } : {}) };
+};
 
 export interface BoardStats {
   [key: string]: unknown;

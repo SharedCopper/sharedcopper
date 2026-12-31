@@ -55,7 +55,7 @@ export class CoreClient {
     const p = this.pending.get(msg.id);
     if (!p) return;
     this.pending.delete(msg.id);
-    if (msg.error) p.reject(new Error(`${msg.type}: ${msg.error}`));
+    if (msg.error) p.reject(Object.assign(new Error(msg.error), { stack: `Error: ${msg.error}\n    in ${msg.type}\n${(msg.stack ?? "").replace(/^(?!\s*at )[^\n]*\n/, "")}` }));
     else p.resolve(msg.payload);
   }
 }

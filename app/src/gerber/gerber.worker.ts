@@ -10,6 +10,7 @@ import { themeName } from "../canvas-colors";
 import { withSpokenErrors } from "../core-errors";
 import { fetchFontIndex, fontFetcher, installFontIndex } from "../fonts";
 import { Frames, newCanvas, type CanvasCore } from "../frames";
+import { failure } from "../protocol";
 import type { CameraOp, Envelope, Events, Notifications, RequestOf, RequestType, ResponseOf } from "../protocol";
 import { moduleMemory, SMALL_MB } from "../module-memory";
 import { fetchWasm } from "../wasm-fetch";
@@ -249,6 +250,6 @@ self.onmessage = async (event: MessageEvent<Envelope>) => {
     const moved = TRANSFERRED[type as RequestType];
     self.postMessage({ id, type, payload: result } satisfies Envelope, moved ? [(result as Record<string, ArrayBuffer>)[moved]] : []);
   } catch (e) {
-    self.postMessage({ id, type, payload: null, error: String((e as Error)?.stack ?? e) } satisfies Envelope);
+    self.postMessage(failure(id, type, e));
   }
 };

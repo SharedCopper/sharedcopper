@@ -321,7 +321,7 @@ export class RenderDialog {
 
   private failed(e: unknown) {
     this.progress(null);
-    this.shell.error.textContent = `The image couldn't be rendered: ${(e as Error).message.replace(/^sharedcopper\.[\w.]+: (?:Error: )?/, "").split("\n")[0]}`;
+    this.shell.error.textContent = `The image couldn't be rendered: ${(e as Error).message}`;
     console.error("Render Image:", e);
   }
 

@@ -9,6 +9,7 @@
 import { themeName } from "./canvas-colors";
 import { withSpokenErrors } from "./core-errors";
 import { fetchFontIndex, fontFetcher, installFontIndex } from "./fonts";
+import { failure } from "./protocol";
 import type { GerberRequests } from "./gerber/types";
 import { Frames, newCanvas, type CanvasCore, type CanvasState } from "./frames";
 import { isDrawingSheet } from "./project-files";
@@ -2887,7 +2888,7 @@ self.onmessage = async (event: MessageEvent<Envelope>) => {
             : [];
     self.postMessage({ id, type, payload: result } satisfies Envelope, transfer);
   } catch (e) {
-    self.postMessage({ id, type, payload: null, error: String((e as Error)?.stack ?? e) } satisfies Envelope);
+    self.postMessage(failure(id, type, e));
   }
 };
 
