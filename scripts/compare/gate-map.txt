@@ -378,7 +378,7 @@ app/test/plugin-panel.mjs -> plugins
 app/test/plugin-design.mjs -> plugins
 app/test/plugin-list.mjs -> plugins
 app/test/plugin-python.mjs -> plugins
-app/src/unzip.ts -> plugins
+app/src/unzip.ts -> plugins library-tables
 server/src/project-plugins.ts -> plugins
 app/test/calculator-engine.mjs -> plugins
 app/public/plugin-box.html -> plugins

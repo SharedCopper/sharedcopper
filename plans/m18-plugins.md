@@ -1,6 +1,6 @@
 # M18: plugins
 
-Status (2026-12-29): **being built, on the branch only.** Cameron answered the questions at the end: "Probably" on the sandbox, yes on the rest. So step a is built and tested first, and **nothing of M18 goes to `master` until Cameron has seen the sandbox's tests and said yes to it.** The browser's side of the sandbox was tried in Chromium, Firefox, and WebKit (findings below).
+Status (2026-12-30): **built, on the branch.** Cameron said yes on 2026-12-30: **the sandbox may go to `master` once its tests pass on the build host**, and the simulator with it. It goes with the third landing. The browser's side of the sandbox was tried in Chromium, Firefox, and WebKit (findings below).
 
 ## Goal
 
@@ -218,11 +218,11 @@ The calculator needs only a and b, and the simulator a to c, so both come early.
 
 ## Questions for Cameron, and the answers (2026-12-29, 10:06 PM PST)
 
-1. **Is this box right?** Recommendation: yes. Code in a Worker in a sandboxed frame, no network by default, panels as data. **Answer: "Probably".** Asked again with the tested sandbox, before anything of it merges.
+1. **Is this box right?** Recommendation: yes. Code in a Worker in a sandboxed frame, no network by default, panels as data. **Answer: "Probably"**, then "yes" to merging it once its tests pass on the build host (2026-12-30).
 2. **Who may run plugins nobody has checked?** Recommendation: anyone, for themselves only, after a plain warning. A project can suggest a plugin, but never turns it on for somebody. **Answer: "Sure".**
 3. **May a plugin send a design to a host the person agreed to?** Recommendation: yes, one named host at a time. Without it, no plugin can price a board or fetch a part. **Answer: "Yes".**
 4. **Server runs:** leave them out until something needs them? Recommendation: yes. **Answer: "Ok".**
-5. **Windows of KiCad's Python plugins (2026-12-30, open):** 25 of the 35 tried stop because they need wxPython. May its usual controls (labels, fields, lists, checkboxes, buttons, and messages) be shown as our own panels, by a stand-in for the `wx` module? Recommendation: yes, after the catalog. It's what makes most of KiCad's current plugins usable here. It's a large piece of work, and plugins that paint their own controls would still not run.
+5. **Windows of KiCad's Python plugins (2026-12-30):** 25 of the 35 tried stop because they need wxPython. May its usual controls (labels, fields, lists, checkboxes, buttons, and messages) be shown as our own panels, by a stand-in for the `wx` module? Recommendation: yes, after the catalog. It's what makes most of KiCad's current plugins usable here. It's a large piece of work, and plugins that paint their own controls would still not run. **Answer: "sure"** (2026-12-30).
 
 ## Don't
 
