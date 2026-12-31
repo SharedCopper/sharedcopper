@@ -92,7 +92,9 @@ try {
     const comp = /\n\t\t\(comp\s+\(ref "C101"\)[\s\S]*?(?=\n\t\t\(comp\b)/.exec(net)[0];
     const added = comp.replace('(ref "C101")', '(ref "C999")').replace(/\(tstamps "[0-9a-f-]{36}"\)/, '(tstamps "11111111-2222-4333-8444-555555555555")')
       .replaceAll("Capacitor_THT:CP_Axial_L11.0mm_D6.0mm_P18.00mm_Horizontal", "complex_hierarchy:CP_Axial_L10.0mm_D4.5mm_P15.00mm_Horizontal");
-    const text = net.replace(comp, comp.replace(/\(value "[^"]+"\)/, '(value "33uF")') + added);
+    // (and one whose footprint isn't in any library, for an error to read)
+    const missing = added.replace('(ref "C999")', '(ref "C998")').replace("11111111-", "22222222-").replaceAll("complex_hierarchy:CP_Axial_L10.0mm_D4.5mm_P15.00mm_Horizontal", "no-such-library:C_Nowhere");
+    const text = net.replace(comp, comp.replace(/\(value "[^"]+"\)/, '(value "33uF")') + added + missing);
     const [s0, h0] = [await seqOf(alice), await hash(alice)];
     await choose(alice, "Import Netlist…", "design.net", text);
     const shown = await previewed(alice);
@@ -101,9 +103,10 @@ try {
     await dialog(alice).getByRole("button", { name: "Import", exact: true }).click();
     await until(async () => (await seqOf(alice)) > s0);
     const line = await said(alice, /Netlist imported/);
-    // The demo's netlist has errors of its own (pads its footprints don't have): they stay to be read
+    // What went wrong stays to be read
     await until(async () => /Imported, with \d+ errors?/.test(await dialog(alice).locator('[role="status"]').textContent()));
     const results = await dialog(alice).locator('[role="status"]').textContent();
+    const errors = await dialog(alice).locator(".report-lines li").allTextContents();
     await dialog(alice).getByRole("button", { name: "Close", exact: true }).click();
     const converged = await same(alice, bob);
     const [there] = await partsOf(bob, "C999");
@@ -116,12 +119,12 @@ try {
     await undo(alice);
     await same(alice, bob);
     step("N1 the netlist's changes are listed, and imported as one group, with the new part selected", {
-      counted: shown.file === `design.net: ${parts + 1} parts`,
+      counted: shown.file === `design.net: ${parts + 2} parts`,
       byId: shown.match === "Unique ID",
       listed: shown.lines.some((l) => l.includes("33uF")) && shown.lines.some((l) => /Add/.test(l) && l.includes("C999")) && shown.ready,
       "nothing yet": before.seq === s0 && before.hash === h0,
       one: s1 === s0 + 1,
-      "its errors are shown": /^Imported, with \d+ errors?\. See the list below\.$/.test(results),
+      "its errors are shown": /^Imported, with \d+ errors?\. See the list below\.$/.test(results) && errors.some((l) => /C998/.test(l) && /no-such-library/.test(l)),
       converged,
       selected: !!there && selection.length === 1 && selection[0] === there.kiid,
       undone: (await hash(alice)) === h0,

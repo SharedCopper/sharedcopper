@@ -6,7 +6,6 @@
 
 import type { Views } from "../views";
 import type { HistoryDock, HistoryOf } from "./history-dock";
-import type { HistoryPlan } from "./protocol";
 
 const ENDINGS: Record<HistoryOf, RegExp> = { board: /\.(kicad_pcb|zip)$/i, sch: /\.(kicad_sch|zip)$/i };
 
@@ -41,9 +40,9 @@ export class CompareFile {
     this.busy = true;
     status("Comparing…");
     try {
-      const found: { of: HistoryOf; plan: HistoryPlan }[] = [];
       const errors: (Error & { status?: number })[] = [];
-      await Promise.all(asked.map(({ of, panel, its }) => panel.filePlan(its).then((plan) => found.push({ of, plan }), (e) => errors.push(e as Error))));
+      const plans = await Promise.all(asked.map(({ of, panel, its }) => panel.filePlan(its).then((plan) => ({ of, plan }), (e) => void errors.push(e as Error))));
+      const found = plans.filter((p) => !!p);
       // (404: a zip with only the other of the two)
       const failed = errors.find((e) => e.status !== 404) ?? (found.length ? undefined : errors[0]);
       if (failed) throw failed;
