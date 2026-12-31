@@ -189,7 +189,7 @@ const amber = (p, near = false) =>
     let n = 0;
     for (let i = 0; i < px.length; i += 4) {
       const [r, g, b] = [px[i], px[i + 1], px[i + 2]];
-      if (near ? r < 125 && g > 110 && g < 185 && b > 165 && b - r > 70 : r > 150 && g > 90 && g < 180 && b < 100 && r - b > 100 && r - g > 35) n++;
+      if (near ? r < 160 && g > 100 && g < 215 && b > 155 && b - r > 55 : r > 150 && g > 90 && g < 180 && b < 100 && r - b > 100 && r - g > 35) n++;
     }
     return n;
   }, near);

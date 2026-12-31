@@ -1470,7 +1470,8 @@ try {
       await alice.page.waitForSelector("#sch-erc:not([hidden])", { timeout: 5000 });
       const seq0 = await seqNow();
       await alice.page.locator("#sch-erc button.primary-btn", { hasText: "Run ERC" }).click();
-      await alice.page.waitForFunction(() => window.sharedcopper.project.ercPanel.report !== null, null, { timeout: 60000 });
+      // (an automatic check's report may be there already)
+      await alice.page.waitForFunction(() => window.sharedcopper.project.ercPanel.report !== null && !/Running/.test(document.querySelector("#sch-erc .erc-status").textContent), null, { timeout: 60000 });
       const r = await ercReport(alice);
       const rows = await alice.page.evaluate(() => document.querySelectorAll("#sch-erc .erc-row").length);
       const status = await alice.page.evaluate(() => document.querySelector("#sch-erc .erc-status").textContent);
