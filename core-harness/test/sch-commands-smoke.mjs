@@ -645,6 +645,27 @@ function loadsAgain(name) {
   }
 }
 
+// A sheet's ERC markers for its other instances aren't drawn: they forget a canvas that goes all the same
+{
+  const C = core.schLoad(files, root);
+  const run = J(core.schErcRun(C, "{}"));
+  let ok = run.ok;
+  try {
+    for (let i = 0; i < 4; i++) {
+      const canvas = core.schViewerCreate(C, 1200, 900);
+      for (const s of J(core.schSheets(C))) core.schViewerShowSheet(canvas, s.path);
+      core.viewerFree(canvas);
+      core.schFree(core.schLoad(files, root));
+      ok &&= J(core.schErcRun(C, "{}")).violations.length === run.violations.length;
+    }
+  } catch (e) {
+    ok = false;
+    console.error(e.stack ?? e);
+  }
+  check("ERC after its canvas has closed", ok, { violations: run.violations?.length });
+  if (ok) core.schFree(C);
+}
+
 loadsAgain("everything it made");
 check("everything it made: changed the sheet", save(A) !== original);
 

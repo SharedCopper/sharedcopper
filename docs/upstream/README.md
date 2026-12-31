@@ -111,6 +111,9 @@ Bugs a desktop user can hit, fixable on their own with no web code.
   opened: the file has it in board coordinates, and the parser takes it as a position in the footprint. (Seen in the
   RoyalBlue54L-NFC-Antenna demo.)
 - **0216** Spread Tracks: finishing where a track finds no way deletes that track. The patch leaves everything as it was.
+- **0218** `VIEW::Add()` gives an item without layers a pointer to the view but doesn't list it, so `VIEW::Clear()` leaves
+  that pointer. The item then reaches freed memory once the view is gone. (A sheet-specific ERC marker, while another
+  instance of its sheet is shown. A frame keeps its view, so desktop KiCad doesn't crash.)
 - **0192** `VisibilityLayerFromRenderLayer()`, `VisibilityLayerToString()` and `RenderLayerFromVisbilityString()`, the names
   of a layer preset's objects, aren't exported from kicommon, so only code inside it can call them.
 - **0193** How near an item has to be to a click, 5 pixels, is a constant in four places, and counts the screen's own

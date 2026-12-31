@@ -277,12 +277,14 @@ const SIZE_STEPS = {
 } as const satisfies Partial<Record<CommandId, readonly ["trackWidth" | "viaSize", boolean]>>;
 const SIZE_COMMANDS = Object.keys(SIZE_STEPS) as (keyof typeof SIZE_STEPS)[];
 
-export async function startCollab(page: CollabPage, params: URLSearchParams) {
+/** @a inProject: the page goes on to open the project that the board is in. */
+export async function startCollab(page: CollabPage, params: URLSearchParams, inProject: boolean) {
   const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
   const doc = params.get("doc")!;
   const name = await resolveName(params);
   const session = new CollabSession(page.client, { doc, name, color: params.get("color") || colorFor(name) });
   session.onNotice = (text) => page.status(text);
+  if (inProject) session.holdFiles();
   showConnection(session);
   PageLibraries.of(page.client).follow(session);
   const wsUrl = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/collab`;

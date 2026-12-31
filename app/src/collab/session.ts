@@ -97,6 +97,13 @@ const AUTO_FILL = "fill-auto-";
 const RETRY_FIRST_MS = 500;
 const RETRY_MAX_MS = 10_000;
 
+/** What an import changed in the document's project. */
+interface FilesChange {
+  import: number;
+  files: string[];
+  by: string;
+}
+
 export interface PendingGroup {
   gid: string;
   baseSeq: number;
@@ -279,11 +286,25 @@ export class CollabSession {
    */
   reloadReason: "updated" | "files" | "reset" | null = null;
   /** Takes an import that changed only libraries into this page (project.ts); null: it changed more, so the page reloads. */
-  libraryFiles: ((change: { import: number; files: string[]; by: string }) => Promise<void> | null) | null = null;
+  private takeLibraryFiles: ((change: FilesChange) => Promise<void> | null) | null = null;
+  /** What changed before the page could take it (holdFiles). */
+  private heldFiles: FilesChange[] | null = null;
+
+  set libraryFiles(take: (change: FilesChange) => Promise<void> | null) {
+    this.takeLibraryFiles = take;
+    const held = this.heldFiles ?? [];
+    this.heldFiles = null;
+    for (const change of held) this.filesChanged(change);
+  }
+
+  /** The page is still opening the document's project: changes to its files wait until libraryFiles is set. */
+  holdFiles() {
+    this.heldFiles = [];
+  }
   /** The libraries of the document's organization changed (libraries.ts). */
   onOrgLibraries: (() => void) | null = null;
   /** The import that changed the project's files (B3a), when reloadReason is "files". */
-  filesChange: { import: number; files: string[]; by: string } | null = null;
+  filesChange: FilesChange | null = null;
   /**
    * Set when the document was deleted on the server, with what was deleted (the board, or the
    * project that took it; null when only the close code said so). The session is over: it never
@@ -587,6 +608,20 @@ export class CollabSession {
     }
     this.pingAt = now;
     this.sendNow({ t: "ping", rid: uid(), sentAt: now });
+  }
+
+  private filesChanged(change: FilesChange) {
+    const reload = (why: string) => {
+      this.note(`import ${change.import} by ${change.by} changed ${change.files.length} project file(s)${why}: reloading once settled`);
+      this.reloadReason ??= "files";
+      this.filesChange = change;
+      this.changed();
+    };
+    // Libraries: into the core as they are, when the page has the project open (libraries.ts)
+    const taken = this.takeLibraryFiles?.(change);
+    if (taken) void taken.catch((e) => reload(` (${e})`));
+    // Settings this page's core read when it opened (B3a): reload them
+    else reload("");
   }
 
   /**
@@ -1622,23 +1657,9 @@ export class CollabSession {
         this.onOrgLibraries?.();
         return;
       case "files": {
-        // Libraries: into the core as they are, when the page has the project open (libraries.ts)
-        const taken = this.libraryFiles?.({ import: msg.import, files: msg.files, by: msg.by });
-        if (taken) {
-          const reload = (e: unknown) => {
-            this.note(`import ${msg.import}'s libraries: ${e}; reloading`);
-            this.reloadReason ??= "files";
-            this.filesChange = { import: msg.import, files: msg.files, by: msg.by };
-            this.changed();
-          };
-          void taken.catch(reload);
-          return;
-        }
-        // Settings this page's core read when it opened (B3a): reload them
-        this.filesChange = { import: msg.import, files: msg.files, by: msg.by };
-        if (!this.reloadReason) this.reloadReason = "files";
-        this.note(`import ${msg.import} by ${msg.by} changed ${msg.files.length} project file(s): reloading once settled`);
-        this.changed();
+        const change = { import: msg.import, files: msg.files, by: msg.by };
+        if (this.heldFiles) this.heldFiles.push(change);
+        else this.filesChanged(change);
         return;
       }
       case "error":

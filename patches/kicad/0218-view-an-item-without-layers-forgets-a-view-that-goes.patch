@@ -1,0 +1,84 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Thu, 31 Dec 2026 04:43:54 -0800
+Subject: [PATCH] view: an item without layers forgets a view that goes
+
+An item whose ViewGetLayers() is empty when it is added, such as a sheet-specific ERC marker of another instance of the shown sheet, got a pointer to the view but wasn't listed in it. VIEW::Clear() didn't find it, so once the view was gone, deleting the item or adding it to another view reached freed memory.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ common/view/view.cpp                          |  9 ++---
+ .../common/view/test_view_null_safety.cpp     | 33 +++++++++++++++++++
+ 2 files changed, 36 insertions(+), 6 deletions(-)
+
+diff --git a/common/view/view.cpp b/common/view/view.cpp
+index 3020e94c5e60fef55610bf4e79fbcc0192ec250a..ef7c485328207166c15f7eea23a2668525e432bf 100644
+--- a/common/view/view.cpp
++++ b/common/view/view.cpp
+@@ -389,9 +389,8 @@ void VIEW::Add( VIEW_ITEM* aItem, int aDrawPriority )
+         return layer < 0 || layer >= VIEW_MAX_LAYERS;
+     } );
+ 
+-    if( layers.empty() )
+-        return;
+-
++    // An item without layers for now (an ERC marker of another instance of this sheet) is listed too: Clear() must
++    // find it, or it keeps pointing at this view after the view is gone
+     aItem->viewPrivData()->saveLayers( layers );
+ 
+     m_allItems->push_back( aItem );
+@@ -451,9 +450,7 @@ void VIEW::AddBatch( const std::vector<VIEW_ITEM*>& aItems )
+             return layer < 0 || layer >= VIEW_MAX_LAYERS;
+         } );
+ 
+-        if( layers.empty() )
+-            continue;
+-
++        // (without layers too, as in Add())
+         item->viewPrivData()->saveLayers( layers );
+         m_allItems->push_back( item );
+         registered.push_back( item );
+diff --git a/qa/tests/common/view/test_view_null_safety.cpp b/qa/tests/common/view/test_view_null_safety.cpp
+index 59cbf506659d82c6a0778b800bc818f938dab164..659ed88d3993725fa21e16a22d900b66dc97e045 100644
+--- a/qa/tests/common/view/test_view_null_safety.cpp
++++ b/qa/tests/common/view/test_view_null_safety.cpp
+@@ -89,6 +89,39 @@ BOOST_AUTO_TEST_CASE( HideAndSetVisibleTolerateNullItem )
+ }
+ 
+ 
++BOOST_AUTO_TEST_CASE( ItemWithoutLayersForgetsItsView )
++{
++    // A sheet-specific ERC marker of another instance of the shown sheet has no layers there
++    class LAYERLESS_ITEM : public VIEW_ITEM
++    {
++    public:
++        wxString         GetClass() const override { return wxT( "LAYERLESS_ITEM" ); }
++        const BOX2I      ViewBBox() const override { return BOX2I( { 0, 0 }, { 10, 10 } ); }
++        std::vector<int> ViewGetLayers() const override { return {}; }
++    };
++
++    GAL_DISPLAY_OPTIONS options;
++    HIDDEN_GAL          gal( options );
++    LAYERLESS_ITEM      added;
++    LAYERLESS_ITEM      batched;
++
++    {
++        VIEW view;
++        view.SetGAL( &gal );
++        view.Add( &added );
++        view.AddBatch( { &batched } );
++        BOOST_TEST( view.HasItem( &added ) );
++        BOOST_TEST( view.HasItem( &batched ) );
++
++        view.Clear();
++        BOOST_TEST( !view.HasItem( &added ) );
++        BOOST_TEST( !view.HasItem( &batched ) );
++    }
++
++    // The items' destructors would reach the view that is gone
++}
++
++
+ BOOST_AUTO_TEST_CASE( ViewGroupRejectsNullItem )
+ {
+     // Issue #24778: a re-entrant ExitGroup() during SCH_SELECTION_TOOL::EnterGroup() left the

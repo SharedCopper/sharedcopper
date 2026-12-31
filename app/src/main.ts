@@ -1365,7 +1365,7 @@ views.onChange(() => follow?.viewChanged());
 async function startBoard(projectInfo: ProjectInfo | null) {
   collabMode = true;
   document.body.classList.add("collab");
-  const api = await startCollab(collabPage, params);
+  const api = await startCollab(collabPage, params, !!projectInfo);
   boardSession = api.session;
   const ownLayers = () => api.view.layers.filter((l) => l.kind !== "object");
   boardDesign = {

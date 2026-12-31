@@ -13,6 +13,7 @@
 //   F8  a viewer sees and downloads, and can't change anything, through the API too; others are told there's nothing here
 //   F10 Update Files… on the project page says the same of the same files: a changed sheet, and a project file as downloaded
 //       that is no change
+//   F11 a library saved while a project opens is taken in: the page doesn't load again
 //   F9  on a phone: every row's actions are there, and nothing is wider than the screen
 //
 //   node project-files.mjs <library-editor.mjs's arguments>
@@ -350,6 +351,38 @@ try {
       only: !/kicad_pro/.test(text2),
       live: (await sheet("ampli_ht.kicad_sch")).includes('"1K21"'),
     }, { text2, now: await p.page.innerText("#update-files-dialog .update-preview") });
+    await p.page.close();
+  }
+
+  if (runs("F11")) {
+    const p = watch("Alice", await alice.newPage());
+    let loads = 0;
+    p.page.on("load", () => loads++);
+    let asked;
+    const waits = new Promise((r) => (asked = r));
+    let go;
+    const held = new Promise((r) => (go = r));
+    // The board is open, and the schematic's files are on their way
+    await p.page.route("**/api/projects/*/files/**", async (route) => {
+      asked();
+      await held;
+      await route.continue();
+    });
+    await p.page.goto(`${base}${site.projectUrl}?renderer=${renderer}`);
+    await waits;
+    const form = new FormData();
+    form.append("files", new Blob([pad("R2", 2)]), "R2.kicad_mod");
+    form.append("paths", '["lib/Bench.pretty/R2.kicad_mod"]');
+    form.append("exact", "1");
+    const saved = (await fetch(`${base}/api/projects/${site.projectId}/files`, { method: "POST", body: form, headers: { cookie } })).status;
+    // (What the server tells the page is there before the page goes on)
+    await p.page.waitForTimeout(1000);
+    go();
+    await p.page.waitForFunction(() => window.sharedcopper?.project?.session?.connected, null, { timeout: 60000 });
+    const said = await until(async () => /updated the project's libraries/.test(await p.page.textContent("#status")), 20000);
+    await p.page.waitForTimeout(1500);
+    const reason = await ev(p, () => window.sharedcopper.collab?.session?.reloadReason ?? null);
+    step("F11 a library saved while a project opens is taken in: the page doesn't load again", { saved: saved === 200, once: loads === 1, reason: reason === null }, { saved, loads, reason, said });
     await p.page.close();
   }
 

@@ -138,7 +138,10 @@ export const allowClipboard = async (ctx) => {
 };
 export const context = (name, o = {}) => browser.newContext(signedIn(supported({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: 1, ...o }), name));
 export function watch(name, page) {
-  page.on("pageerror", (e) => pageErrors.push(`${name}: ${e.message}`));
+  page.on("pageerror", (e) => {
+    pageErrors.push(`${name}: ${e.message}`);
+    logs.push(`${name} uncaught: ${e.stack}`);
+  });
   page.on("console", (m) => /error|warn/i.test(m.type()) && logs.push(`${name} ${m.type()}: ${m.text()}`));
   return { ctx: page.context(), page, name };
 }
