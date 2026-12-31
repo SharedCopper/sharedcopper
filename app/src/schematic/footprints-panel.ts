@@ -157,6 +157,20 @@ export function readAssociations(text: string): Map<string, string> {
   return parts;
 }
 
+/** The footprints an equivalence file (.equ) gives each value, in the file's order: a line has the two between single
+ *  quotes (CvPcb's buildEquivalenceList(), which writes a value's spaces as underscores). */
+export function readEquivalences(text: string): Map<string, string[]> {
+  const values = new Map<string, string[]>();
+  for (const line of text.split("\n")) {
+    const [, value, fpid] = /'([^']+)'[^']*'([^']+)'/.exec(line) ?? [];
+    if (value) values.set(valueKey(value), [...(values.get(valueKey(value)) ?? []), fpid]);
+  }
+  return values;
+}
+
+/** A value as equivalence files compare it. */
+export const valueKey = (value: string) => value.replaceAll(" ", "_").toLowerCase();
+
 /** eeschema's Assign Footprints (CvPcb). */
 export class FootprintsPanel {
   private readonly status: HTMLDivElement;
@@ -310,13 +324,13 @@ export class FootprintsPanel {
       this.pending.clear();
       this.renderSymbols();
     });
-    const file = Object.assign(document.createElement("input"), { type: "file", accept: ".cmp" });
+    const file = Object.assign(document.createElement("input"), { type: "file", accept: ".cmp,.equ" });
     file.addEventListener("change", () => {
       const chosen = file.files?.[0];
       file.value = "";
-      if (chosen) void this.importFile(chosen);
+      if (chosen) void (/\.equ$/i.test(chosen.name) ? this.importEquivalences(chosen) : this.importFile(chosen));
     });
-    const load = el("button", "", "Import .cmp File…");
+    const load = el("button", "", "Import File…");
     load.type = "button";
     load.addEventListener("click", () => file.click());
     const pick = el("div", "dlg-actions cv-actions");
@@ -579,6 +593,62 @@ export class FootprintsPanel {
         ]
           .filter(Boolean)
           .join(" ");
+  }
+
+  /** CvPcb's Automatic Footprint Association: a file's footprint for each value, as picks for the symbols without one. */
+  async importEquivalences(file: File) {
+    const values = readEquivalences(await file.text());
+    if (!values.size) {
+      this.status.textContent = `${file.name} has no footprints for values.`;
+      return;
+    }
+    this.status.textContent = "Loading…";
+    // Whether a library has the footprint, and whether it passes the symbol's own filters
+    const answers = new Map<string, Promise<boolean>>();
+    const has = (fpid: string, by?: CvpcbSymbol) => {
+      const key = `${fpid} ${by?.filters.join(" ") ?? ""}`;
+      const colon = fpid.indexOf(":");
+      const [library, name] = [fpid.slice(0, colon), fpid.slice(colon + 1)];
+      const ask = async () => {
+        if (colon < 1) return false;
+        const filters = { fpFilters: !!by, pinCount: false, library: true };
+        const r = await this.deps.core.request("sharedcopper.cvpcb.v1.Footprints", { ref: by?.ref, filters, library, pattern: name, limit: 10_000 });
+        return !!r.footprints?.some(([l, n]) => l === library && n === name);
+      };
+      if (!answers.has(key)) answers.set(key, ask());
+      return answers.get(key)!;
+    };
+    const picks: [string, string][] = [];
+    const missing = new Set<string>();
+    for (const s of this.list?.symbols ?? []) {
+      if (this.footprintOf(s)) continue;
+      const known: string[] = [];
+      for (const fpid of values.get(valueKey(s.value)) ?? []) {
+        if (await has(fpid)) known.push(fpid);
+        else missing.add(fpid);
+      }
+      let pick: string | undefined = known[0];
+      // More than one for the value: the first the symbol's filters let through
+      if (known.length > 1 && s.filters.length)
+        for (const fpid of known)
+          if (await has(fpid, s)) {
+            pick = fpid;
+            break;
+          }
+      // No line for the value: a symbol made for one footprint names it in its filter
+      if (!pick && s.filters.length === 1 && (await has(s.filters[0]))) pick = s.filters[0];
+      if (pick) picks.push([s.ref, pick]);
+    }
+    for (const [ref, fpid] of picks) this.pending.set(ref, fpid);
+    this.renderSymbols();
+    this.status.textContent = [
+      picks.length
+        ? `Staged footprints for ${picks.length === 1 ? "1 symbol" : `${picks.length} symbols`} from ${file.name}. Check the list, then click Apply.`
+        : `No symbol without a footprint matches a value in ${file.name}.`,
+      missing.size ? `Not in any library: ${[...missing].join(", ")}.` : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
   }
 
   /** CvPcb's Apply: every picked assignment in one edit of the schematic. */

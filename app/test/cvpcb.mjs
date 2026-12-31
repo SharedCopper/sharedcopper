@@ -10,7 +10,8 @@
 //   C4  Apply: one op group on the schematic; Bob's schematic has both footprints
 //   C5  undo of Apply is one step everywhere; redo brings it back
 //   C6  Bob's panel shows Alice's assignment; his Delete Footprint Assignment reaches Alice's panel
-//   C8  Import .cmp File… stages a footprint association file's footprints that differ, says how many, and sends nothing
+//   C9  Import File… with an equivalence file: footprints by value, for symbols without one only
+//   C8  Import File… stages a footprint association file's footprints that differ, says how many, and sends nothing
 //   C7  phone width (390 px): the panel fits; taps pick a footprint and apply it
 // Then the project downloaded for KiCad 10.0 is written to <out>/kicad10/ for
 // scripts/compare/sch-v10-check.sh.
@@ -344,7 +345,7 @@ try {
     const block = (ref, fp) => `BeginCmp\r\nTimeStamp = 5\r\nPath = /5\r\nReference = ${ref};\r\nValeurCmp = 1K;\r\nIdModule  = ${fp};\r\nEndCmp\r\n\r\n`;
     const text = `Cmp-Mod V01 Created by PcbNew   date = 2026-12-30\r\n\r\n${block(resistor.ref, "Resistor_SMD:R_0402_1005Metric")}${block("X77", "A:B")}EndListe\r\n`;
     const choose = async (name, data) => {
-      const [chooser] = await Promise.all([alice.page.waitForEvent("filechooser"), alice.page.locator("#sch-cvpcb button", { hasText: "Import .cmp File…" }).click()]);
+      const [chooser] = await Promise.all([alice.page.waitForEvent("filechooser"), alice.page.locator("#sch-cvpcb button", { hasText: "Import File…" }).click()]);
       await chooser.setFiles([{ name, mimeType: "text/plain", buffer: Buffer.from(data) }]);
       await alice.page.waitForFunction((n) => document.querySelector('#sch-cvpcb [role="status"]').textContent.includes(n), name, { timeout: 15000 });
       return alice.page.locator('#sch-cvpcb [role="status"]').first().textContent();
@@ -361,6 +362,40 @@ try {
       said,
       none,
       pending,
+    });
+  }
+
+  // C9 an equivalence file: a value's footprint for the symbols that have none; the symbol's filters choose between two
+  {
+    const seq0 = (await schServer()).seq;
+    const { symbols } = await panel(alice);
+    const free = symbols.filter((s) => !s.fpid);
+    const target = free.find((s) => s.ref === second.ref);
+    const same = symbols.filter((s) => s.value === target.value);
+    const lines = ["C_0805_2012Metric", "R_0603_1608Metric"].map((n) => `'${target.value.toLowerCase()}'  '${n[0] === "C" ? "Capacitor" : "Resistor"}_SMD:${n}'\r\n`);
+    const choose = async (name, data) => {
+      const [chooser] = await Promise.all([alice.page.waitForEvent("filechooser"), alice.page.locator("#sch-cvpcb button", { hasText: "Import File…" }).click()]);
+      await chooser.setFiles([{ name, mimeType: "text/plain", buffer: Buffer.from(data) }]);
+      await alice.page.waitForFunction((n) => document.querySelector('#sch-cvpcb [role="status"]').textContent.includes(n), name, { timeout: 30000 });
+      return alice.page.locator('#sch-cvpcb [role="status"]').first().textContent();
+    };
+    const said = await choose("parts.equ", `${lines.join("")}'${target.value}' 'Nowhere:R_1'\r\n`);
+    const pending = await ev(alice, () => [...window.sharedcopper.project.footprints.pending]);
+    await alice.page.locator("#sch-cvpcb button", { hasText: "Discard Changes" }).click();
+    const none = await choose("other.equ", "'no such value' 'Resistor_SMD:R_0402_1005Metric'\n");
+    const empty = await choose("empty.equ", "hello");
+    const mine = pending.find(([ref]) => ref === target.ref);
+    step({
+      name: "C9 an .equ file's footprints by value go to symbols without one, past the filters' choice",
+      ok: mine?.[1] === "Resistor_SMD:R_0603_1608Metric" && pending.every(([ref]) => free.some((s) => s.ref === ref)) &&
+        said === `Staged footprints for ${pending.length === 1 ? "1 symbol" : `${pending.length} symbols`} from parts.equ. Check the list, then click Apply. Not in any library: Nowhere:R_1.` &&
+        /^No symbol without a footprint matches a value in other\.equ\.$/.test(none) && empty === "empty.equ has no footprints for values." && (await schServer()).seq === seq0,
+      said,
+      none,
+      empty,
+      pending,
+      filters: target.filters,
+      same: same.map((s) => [s.ref, s.fpid]),
     });
   }
 
