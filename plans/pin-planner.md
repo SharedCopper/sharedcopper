@@ -24,11 +24,11 @@ Branch `pin-planner`. Status (2026-12-28): step 1 is done, Cameron said yes to t
   - [x] The field `SharedCopper Pins` (`chips/field.ts`), and a plan from the sheet's pins to what Apply changes (`chips/plan.ts`), tested
   - [x] The core's half (`core-harness/src/sch_pins.*`): compiles on the build host (2026-12-30)
   - [x] The panel (`app/src/schematic/pin-planner-panel.ts`), its button, Plan Pins… in the properties, guide section: all 11 steps of `app/test/pin-planner.mjs` pass on a local run with the real core (2026-12-30)
-  - [ ] `scripts/pin-planner-test.sh` passes on the build host (core build first: `build-kicad-wasm.sh build kicad-web-core`), and `pin-swap` still does (it shares `sch_swap.cpp`)
+  - [x] `scripts/pin-planner-test.sh` passes on the build host (core build first: `build-kicad-wasm.sh build kicad-web-core`), with KiCad 10.0.8's round trip, and so do `pin-swap` (it shares `sch_swap.cpp`), `sch-decoupling`, and the image's web stage (2026-12-30)
   - [x] Copy review by Gemini; layout checked in screenshots against a stand-in core
   - [x] Looked at the screenshots with the real core, at the dock's real width (236 px) and on a phone, and fixed what they showed
   - [x] Rebased onto `master` at `b8307430`; the branch to merge is `pin-planner-land` (`origin/pin-planner` holds the first two commits as they were before the rebase)
-  - [ ] Push the tested branch and tell the roadmap thread: it merges it into one of its landings on `master`, and that deploys it (Cameron, 2026-12-30: yes to this, instead of landing it from here). It was told on 2026-12-30 that the branch is coming, and not to merge it yet
+  - [ ] Landed. `pin-planner-land` is pushed and the roadmap thread told (2026-12-30): it merges it into one of its landings on `master`, and that deploys it (Cameron, 2026-12-30: yes to this, instead of landing it from here). It was told on 2026-12-30 that the branch is coming, and not to merge it yet
 - [ ] 3. Back from a routed board (the choice in the schematic came with the panel): a moved pin's new function, marked as a firmware change
 - [ ] 4. The router gets the uses (`pins` in its constraints) from the design
 - [ ] 5. More chips: every STM32 with alternate function numbers from ST's data, then what the repo's users need
