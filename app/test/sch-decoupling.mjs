@@ -273,7 +273,7 @@ try {
     step({
       name: "L2 the pick tool (capacitor, then part) is one op group; both pages list the link to the part's supply pin; it is drawn",
       ok: picking === "cap" && second === "pin" && c.converged && (await schServer()).seq === seq0 + 1 && (await fieldOnServer(A.cap)) === A.part &&
-        a?.partRef === A.part && a.source === "symbol" && typeof a.pin === "string" && !a.problem && a.part != null &&
+        a?.partRef === A.part && a.source === "symbol" && typeof a.pin === "string" && !!a.net && !a.problem && a.part != null &&
         JSON.stringify(a) === JSON.stringify(b) && on > off + 30,
       link: a,
       pixels: { off, on },

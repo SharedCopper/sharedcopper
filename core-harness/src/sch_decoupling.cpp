@@ -12,7 +12,7 @@
 #include <gal/graphics_abstraction_layer.h>
 #include <gal/painter.h>
 #include <render_settings.h>
-#include <sch_connection.h>
+#include <connectivity/conn_facade.h>
 #include <sch_field.h>
 #include <sch_pin.h>
 #include <sch_screen.h>
@@ -94,7 +94,8 @@ std::map<wxString, std::vector<PLACED>> symbolsByRef( SCHEMATIC& aSch )
 
 wxString netOf( const SCH_PIN* aPin, const SCH_SHEET_PATH& aPath )
 {
-    SCH_CONNECTION* conn = aPin->Connection( &aPath );
+    const SCHEMATIC* sch = aPin->Schematic();
+    const auto       conn = sch ? sch->Connectivity().Connection( aPin->m_Uuid, aPath.PathRef() ) : std::nullopt;
     return conn ? conn->Name() : wxString();
 }
 
