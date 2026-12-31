@@ -14,6 +14,7 @@
 //   N9  an answer that is late doesn't put back what was typed since
 //   N10 one that fails says so, and Start again starts it; one that answers nothing for a while can be stopped, and one
 //       that was only busy goes on
+//   N12 a text of many lines that grows shows its new end, unless the person scrolled up in it
 //   N11 a plugin ends when its last panel is closed; two of them stand beside each other; no more than there may be
 // Usage: as library-editor.mjs
 import { join } from "node:path";
@@ -330,6 +331,24 @@ try {
     const why = (await text(p)).split("\n").filter((l) => /bad-request|taken/.test(l));
     await closePanel(p);
     step("N8 a panel that isn't right", { "markup is text": markup && first.includes("<b>bold</b>"), "names the plugin": first.includes("Test Plugin"), refused: why.length === 4 && why.every((w) => w.startsWith("bad-request: ")), "with the reason": /has no type/.test(why[0]) && /must be a number/.test(why[1]) }, { first, why });
+  }
+
+  if (runs("N12")) {
+    await plugin(p, `let count = 5; const view = () => [{ type: "entry", id: "log", label: "Log", lines: 6, value: Array.from({ length: count }, (_, i) => "line " + i).join("\\n") }, { type: "button", id: "more", label: "More" }];
+      run = () => show(view());
+      input = () => { count += 20; show(view()); };`);
+    const log = p.page.locator(`${PANEL} textarea`);
+    await log.waitFor();
+    const more = async (lines) => {
+      await p.page.locator(`${PANEL} button`, { hasText: "More" }).click();
+      await until(async () => (await log.inputValue()).endsWith(`line ${lines - 1}`), 5000);
+      return log.evaluate((e) => e.scrollHeight - e.clientHeight - e.scrollTop < 4);
+    };
+    const follows = [await more(25), await more(45)];
+    await log.evaluate((e) => (e.scrollTop = 40));
+    const stays = !(await more(65)) && (await log.evaluate((e) => Math.abs(e.scrollTop - 40) < 2));
+    await closePanel(p);
+    step("N12 a log", { "shows its end": follows.every(Boolean), "stays where the person looks": stays }, { follows, stays });
   }
 
   if (runs("N9")) {

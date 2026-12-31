@@ -458,8 +458,16 @@ class TextField implements Drawn<EntryView> {
     this.input.placeholder = v.placeholder ?? "";
     this.unit.hidden = !v.unit;
     if (this.unit.textContent !== (v.unit ?? "")) this.unit.replaceChildren(...(v.unit ? [unitSpan(v.unit)] : []));
-    if (this.room.seen >= this.n && this.input.value !== v.value) this.input.value = v.value;
+    if (this.room.seen >= this.n && this.input.value !== v.value) this.fill(v.value);
     this.row.say(v, this.input);
+  }
+
+  /** Show @a value: of a log whose end is in view, the new end. */
+  private fill(value: string) {
+    const { input } = this;
+    const follows = value.startsWith(input.value) && input.scrollTop + input.clientHeight > input.scrollHeight - 8;
+    input.value = value;
+    if (follows) input.scrollTop = input.scrollHeight;
   }
 
   gone() {
