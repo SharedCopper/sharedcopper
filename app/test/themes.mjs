@@ -430,6 +430,7 @@ try {
     const mine = colorTheme("Mine", { board: { background: color(5, 60, 5) } });
     await page.setInputFiles('.themes-add input[type="file"]', { name: "mine.json", mimeType: "application/json", buffer: Buffer.from(mine) });
     await canvasOf(page, "Mine", "PCB").waitFor();
+    await page.waitForFunction(() => document.querySelector(".themes-status").textContent);
     const said = await page.textContent(".themes-status");
     await canvasOf(page, "Mine", "PCB").click();
     await page.waitForTimeout(500);

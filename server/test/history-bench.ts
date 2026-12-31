@@ -31,6 +31,7 @@ import { openData } from "../src/data.ts";
 import { DB_FILE, MetaDb } from "../src/db.ts";
 import type { DocLease } from "../src/doc-host.ts";
 import type { JobRunner } from "../src/jobs.ts";
+import { Routers } from "../src/router/router.ts";
 import { CHECKPOINT_REPLAY_MS, type DocSession } from "../src/session.ts";
 import type { BoardMeta } from "../src/store.ts";
 import { testRepo } from "./test-org.ts";
@@ -91,7 +92,7 @@ const mem = () => {
   return { heapUsed: m.heapUsed, arrayBuffers: m.arrayBuffers };
 };
 const mb = (n: number) => +(n / 1048576).toFixed(2);
-const jobs = {} as JobRunner;
+const jobs = { routers: new Routers() } as JobRunner;
 
 // ---- A fake client: a WebSocket that keeps what the server sends, and a peer
 interface FakeWs {

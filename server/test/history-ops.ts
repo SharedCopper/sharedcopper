@@ -35,6 +35,7 @@ import { parseArgs } from "node:util";
 import type { Box, CapturedOp, ClientMessage, DrcMarker, DrcResult, HistoryPlan, OpSource, Peer, PlanRequest } from "../../app/src/collab/protocol.ts";
 import { loadCore, type KiCadCore } from "../src/core.ts";
 import type { JobRunner } from "../src/jobs.ts";
+import { Routers } from "../src/router/router.ts";
 import { FileCheckpointStore } from "../src/journal.ts";
 import { openData } from "../src/data.ts";
 import { testRepo } from "./test-org.ts";
@@ -77,7 +78,7 @@ const check = (name: string, ok: boolean, detail?: unknown) => {
 };
 const log = (msg: string) => console.log(`[${new Date().toISOString().slice(11, 19)}Z] ${msg}`);
 const quiet = () => {};
-const jobs = {} as JobRunner;
+const jobs = { routers: new Routers() } as JobRunner;
 const storeOpts = { core, jobs, revision: null, snapshotEvery: 1e9, snapshotIntervalMs: 1e12, checkpointEvery: 200, idleMs: 0, log: quiet };
 /** The server's stores on @a dataDir (data.ts), documents held open until close(). */
 async function openStore(dataDir: string, checkpointReplayMs?: number) {

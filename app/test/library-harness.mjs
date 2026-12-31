@@ -303,9 +303,17 @@ export function viewer(account) {
 export async function createProject(library, files, kind, org = TEST_ORG) {
   site.library = library;
   requests = kind;
-  const all = { ...(await demo()), ...Object.fromEntries(Object.entries(files).map(([p, text]) => [p, Buffer.from(text)])) };
+  await uploaded(PROJECT, { ...(await demo()), ...Object.fromEntries(Object.entries(files).map(([p, text]) => [p, Buffer.from(text)])) }, org);
+}
+/** A new project of the demo in @a path, with @a files over its own (null: without that one). */
+export async function createDemo(path, files = {}) {
+  const own = await walk(join(opt("demos"), path));
+  const all = Object.entries({ ...own, ...files }).filter(([, d]) => d !== null);
+  await uploaded(path.split("/").pop(), Object.fromEntries(all.map(([p, d]) => [p, Buffer.from(d)])), TEST_ORG);
+}
+async function uploaded(name, all, org) {
   const form = new FormData();
-  form.append("zip", new Blob([zipSync(Object.fromEntries(Object.entries(all).map(([p, d]) => [`${PROJECT}/${p}`, new Uint8Array(d)])))]), `${PROJECT}.zip`);
+  form.append("zip", new Blob([zipSync(Object.fromEntries(Object.entries(all).map(([p, d]) => [`${name}/${p}`, new Uint8Array(d)])))]), `${name}.zip`);
   form.append("by", "Alice");
   form.set("org", org);
   const up = await fetch(`${base}/api/projects`, { method: "POST", body: form });
