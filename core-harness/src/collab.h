@@ -139,6 +139,11 @@ std::string ItemChanges( int aBoard, const std::string& aBefore, const std::stri
 /// @a aLimit (0: no limit): [{"kiid","class","ref"?,"parent"?,"x","y","bbox","locked"}].
 std::string ListItems( int aBoard, const std::string& aClass, int aLimit );
 
+/// New KIIDs for items whose KIID another item already has (when a document is made: ops name items by KIID); how many.
+/// As BOARD::RepairDuplicateItemUuids(), which pcbnew runs on the boards it opens, but for every field too, and a new
+/// KIID follows from the old one: the same file gives the same board each time it is read.
+int BoardReplaceDuplicateKiids( int aBoard );
+
 /// Unrouted connections (the ratsnest's edges), at most @a aLimit (0: all): [{"net","netName",
 /// "a":[x,y],"aItem","aTop","aType","aLayer","b":[x,y],"bItem",...,"length"}] (nm, KIIDs).
 std::string ListRatsnest( int aBoard, int aLimit );

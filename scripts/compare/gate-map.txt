@@ -329,6 +329,7 @@ core-harness/src/table_controls.h -> pcb-drawing footprint-editor sch-shapes-smo
 core-harness/test/sch-shapes-smoke.mjs -> sch-shapes-smoke
 core-harness/test/sch-commands-smoke.mjs -> sch-commands-smoke
 core-harness/test/sch-groups-smoke.mjs -> sch-groups-smoke
+core-harness/test/duplicate-kiids-smoke.mjs -> collab-smoke
 core-harness/src/groups.* -> selection footprint-editor
 core-harness/src/sch_setup.cpp -> sch-setup
 core-harness/src/sch_fields_table.cpp -> fields-table jobsets-smoke

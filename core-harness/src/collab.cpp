@@ -56,6 +56,9 @@
 #include "selection.h"
 #include "zones.h"
 
+#include <boost/uuid/name_generator_sha1.hpp>
+#include <boost/uuid/string_generator.hpp>
+#include <boost/uuid/uuid_io.hpp>
 #include <api/api_pcb_utils.h>
 #include <api/api_utils.h>
 #include <api/board/board_types.pb.h>
@@ -3518,6 +3521,84 @@ std::string SHAREDCOPPER::ItemInfo( int aBoard, const std::string& aKiid )
         j["viaStack"] = { { "kiid", kiidStr( stack->m_Uuid ) }, { "member", stack != item } };
 
     return j.dump();
+}
+
+
+int SHAREDCOPPER::BoardReplaceDuplicateKiids( int aBoard )
+{
+    BOARD* board = GetBoard( aBoard );
+
+    if( !board )
+        return 0;
+
+    std::set<KIID>              ids;
+    std::set<const BOARD_ITEM*> done;
+    int                         duplicates = 0;
+
+    auto claim =
+            [&]( BOARD_ITEM* aItem )
+            {
+                if( !aItem || !done.insert( aItem ).second )
+                    return;
+
+                if( !ids.contains( aItem->m_Uuid ) )
+                {
+                    ids.insert( aItem->m_Uuid );
+                    return;
+                }
+
+                boost::uuids::name_generator_sha1 derive( boost::uuids::string_generator()( aItem->m_Uuid.AsStdString() ) );
+                KIID                              id;
+
+                for( int n = 2; id = KIID( boost::uuids::to_string( derive( std::to_string( n ) ) ) ), ids.contains( id ); ++n )
+                    ;
+
+                board->RebindItemUuid( *aItem, id );
+                ids.insert( id );
+                duplicates++;
+            };
+
+    // The first of each to come keeps its KIID, in KiCad's order: what other items and markers point at comes first
+    for( FOOTPRINT* footprint : board->Footprints() )
+        claim( footprint );
+
+    for( FOOTPRINT* footprint : board->Footprints() )
+    {
+        for( PAD* pad : footprint->Pads() )
+            claim( pad );
+    }
+
+    for( PCB_TRACK* track : board->Tracks() )
+        claim( track );
+
+    for( FOOTPRINT* footprint : board->Footprints() )
+        footprint->RunOnChildren( claim, RECURSE_MODE::RECURSE );
+
+    std::vector<BOARD_ITEM*> rest;
+
+    for( BOARD_ITEM* item : board->Drawings() )
+        rest.push_back( item );
+
+    for( ZONE* zone : board->Zones() )
+        rest.push_back( zone );
+
+    for( PCB_POINT* point : board->Points() )
+        rest.push_back( point );
+
+    for( PCB_GROUP* group : board->Groups() )
+        rest.push_back( group );
+
+    for( PCB_GENERATOR* generator : board->Generators() )
+        rest.push_back( generator );
+
+    for( BOARD_ITEM* item : rest )
+        claim( item );
+
+    // (A table's cells)
+    for( BOARD_ITEM* item : rest )
+        item->RunOnChildren( claim, RECURSE_MODE::RECURSE );
+
+    return duplicates;
 }
 
 

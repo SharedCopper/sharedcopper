@@ -28,6 +28,8 @@ export interface KiCadCore {
   saveBoard(board: number): Uint8Array;
   /** saveBoard with the tracks in reload order: what every copy of the document saves. */
   collabSave(board: number): Uint8Array;
+  /** New KIIDs for items whose KIID another item already has; how many. The same file gives the same ones each time. */
+  boardReplaceDuplicateKiids(board: number): number;
   freeBoard(board: number): void;
   stats(board: number): string;
   runDrc(board: number, optsJson: string): string;

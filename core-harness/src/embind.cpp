@@ -13,6 +13,7 @@
  *   loadBoardNamed(pcb, pro, stem) the same, saved in the virtual filesystem as <stem>.kicad_pcb
  *   saveBoard(h)                  -> Uint8Array, kicad-cli `pcb upgrade --force` semantics
  *   collabSave(h)                 the same, tracks in reload order (KiCad patch 0023)
+ *   boardReplaceDuplicateKiids(h) -> count (when a document is made)
  *   runDrc(h, optsJson)           -> JSON report (kicad-cli --format json), plus "summary"
  *   fillZones(h)                  -> JSON summary
  *   exportOlder(h, optsJson)      -> {report: JSON string, data: Uint8Array | null}: KiCad's "Export
@@ -697,6 +698,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "loadBoardNamed", &loadBoardNamed );
     emscripten::function( "saveBoard", &saveBoard );
     emscripten::function( "collabSave", &collabSave );
+    emscripten::function( "boardReplaceDuplicateKiids", &SHAREDCOPPER::BoardReplaceDuplicateKiids );
     emscripten::function( "runDrc", &runDrc );
     emscripten::function( "boardProjectDir", &boardProjectDir );
     emscripten::function( "fillZones", &fillZones );

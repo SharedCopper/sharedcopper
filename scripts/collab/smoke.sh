@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Core-level collaboration test + protobuf round-trip fidelity report (core-harness/test/collab-smoke.mjs)
-# on the corpus, with the wasm core under Node. Run where the core was built (sentinel).
+# on the corpus, with the wasm core under Node, after items that share a KIID (duplicate-kiids-smoke.mjs). Run where the core was built (sentinel).
 #   scripts/collab/smoke.sh [main-board-stem] [fidelity-board-stem ...]
 # Output: build/collab/smoke.json (+ smoke.log), summary on stdout.
 set -euo pipefail
@@ -15,6 +15,7 @@ board() { echo "$runs/$1/oracle/drc/$1.kicad_pcb"; }
 args=()
 for b in "${more[@]}"; do args+=("$(board "$b")"); done
 mkdir -p "$BUILD/collab"
+node "$ROOT/core-harness/test/duplicate-kiids-smoke.mjs" "$BUILD/wasm/kicad/extra/core-harness/kicad-web-core.mjs"
 set +e
 OUT=$BUILD/collab/smoke.json node "$ROOT/core-harness/test/collab-smoke.mjs" \
   "$BUILD/wasm/kicad/extra/core-harness/kicad-web-core.mjs" "$(board "$main")" "${args[@]}" >"$BUILD/collab/smoke.log" 2>&1

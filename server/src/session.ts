@@ -408,10 +408,11 @@ export class DocSession {
     return data;
   }
 
-  /** The canonical save of a board file as first loaded: the seq-0 base of a new document. */
+  /** The canonical save of a board file as first loaded, every item with its own KIID: the seq-0 base of a new document. */
   static baseOf(core: KiCadCore, pcb: Uint8Array, pro: Uint8Array | null, name: string): Uint8Array {
     const h = core.loadBoardNamed(pcb, pro, name);
     try {
+      core.boardReplaceDuplicateKiids(h);
       return core.collabSave(h);
     } finally {
       core.freeBoard(h);
@@ -1607,6 +1608,7 @@ export class DocSession {
         other = m.load(data, this.name, this.proNow);
         // (as an import does: a copied sheet's items can have the ids of the ones they were copied from)
         if (live) this.core.schReplaceDuplicateKiids(other);
+        else this.core.boardReplaceDuplicateKiids(other);
       } catch (e) {
         throw Object.assign(new Error(`KiCad couldn't read ${name}: ${String((e as Error).message ?? e).replace(/^\w+: /, "")}`), { status: 422 });
       }
