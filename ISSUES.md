@@ -111,7 +111,8 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 
 - **What:** `app/test/project-sync.mjs` on WebGPU (M11 e3b's gate, 2026-11-29): U4 ("a duplicated symbol: Update PCB
   adds its footprint") got an update report that renumbered C101, C104, ... and added no footprint, and U5 followed;
-  Cairo passed 9/9 in the same run, and the whole suite passed 9/9 on both renderers on the next run.
+  Cairo passed 9/9 in the same run, and the whole suite passed 9/9 on both renderers on the next run. On WebGPU with a
+  real GPU and an idle computer, it passed three times out of three (2026-12-31).
 - **Repro:** `scripts/project-sync-test.sh cairo webgpu` on sentinel under load (intermittent).
 - **Why it matters:** an intermittent failure of a gate suite; the report reads as if another change reached the
   schematic first.
@@ -130,7 +131,8 @@ before starting on it; remove it or mark it fixed with the commit hash when done
 
 - **What:** 2026-12-21 (M12 b's gate, sentinel at a load of 15 to 25): `sch-collab.mjs` on WebGPU failed D7, then E2 and
   E7's Run ERC (no report in 60 s), then T2 and T9, and then passed 61/61. Cairo passed all four runs. D7 waits for the
-  drawn view since; the others still read the page after a fixed 300 to 600 ms.
+  drawn view since; the others still read the page after a fixed 300 to 600 ms. On WebGPU with a real GPU and an idle
+  computer, it passed three times out of three (2026-12-31).
 - **Repro:** `scripts/compare/m10-all.sh sch-collab` on sentinel a few times while something else builds.
 - **Why it matters:** a gate can't tell this from a real break, and each red costs a rerun.
 
