@@ -195,7 +195,7 @@ try {
       {
         "no permission": none.code === "not-allowed" && /design:read/.test(none.error),
         "only reading": reads.footprints > 0 && writes.code === "bad-request" && /may not change/.test(writes.error),
-        "saving isn't for plugins": /^bad-request/.test(other.save),
+        "saving is done already": other.save === "done",
         "what KiCad doesn't take": /^bad-request/.test(other.layer),
         "a viewer": sees.footprints > 0 && may.code === "bad-request" && /only view/.test(may.error),
       },
