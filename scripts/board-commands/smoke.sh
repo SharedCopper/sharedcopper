@@ -21,7 +21,7 @@ cp "$OUT/final.kicad_pcb" "$OUT/resave/final.kicad_pcb"
 in_image native env "KICAD_STOCK_DATA_HOME=$ORACLE/share/kicad" "FONTCONFIG_FILE=$FONTS/fonts.conf" \
   "LD_LIBRARY_PATH=$ORACLE/lib" "KICAD_CONFIG_HOME=$OUT/resave/cfg" \
   "$ORACLE/bin/kicad-cli" pcb upgrade --force "$OUT/resave/final.kicad_pcb" >/dev/null || status=1
-if diff <(grep -v '(uuid ' "$OUT/final.kicad_pcb") <(grep -v '(uuid ' "$OUT/resave/final.kicad_pcb") >"$OUT/resave/diff.txt"; then
+if diff <(board_text "$OUT/final.kicad_pcb") <(board_text "$OUT/resave/final.kicad_pcb") >"$OUT/resave/diff.txt"; then
   echo "kicad-cli's save is ours"
 else
   echo "FAIL kicad-cli's save differs"

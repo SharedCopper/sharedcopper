@@ -96,3 +96,9 @@ container_signin() {
   docker cp "$ROOT/server/test/session.ts" "$name:/app/server/test/session.ts" >&2
   docker exec "$name" node server/test/session.ts --data /data --user "$user"
 }
+
+# A board file's text to compare with another program's save of it: without the ids, and without an outline's last point
+# where it repeats the first. We keep that point, as the file has it; KiCad drops it when it turns a footprint's shape.
+board_text() {
+  grep -v '(uuid ' "$1" | perl -0pe 's/\(pts(\s+)(\(xy [^()]*\))((?:\s+\(xy [^()]*\))+?)\s+\2(?=\s*\))/(pts$1$2$3/g'
+}
