@@ -196,6 +196,8 @@ interface KiCadCore extends CanvasCore {
   pcbNetDelete(board: number, json: string): string;
   pcbBoardStatistics(board: number, json: string): string;
   pcbConstraints(board: number, json: string): string;
+  pcbSkewAt(board: number, json: string): string;
+  pcbSkew(board: number, json: string): string;
   pcbMeasureStart(board: number, json: string): string;
   pcbMeasureEvent(board: number, json: string): string;
   pcbMeasureStop(board: number): string;
@@ -2058,6 +2060,12 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   // Board Statistics and the inspection reports (core-harness/src/pcb_inspect.h)
   "sharedcopper.pcbinspect.v1.Statistics"(options) {
     return JSON.parse(need().pcbBoardStatistics(needBoard(), JSON.stringify(options))) as PcbBoardStats;
+  },
+  "sharedcopper.pcbskew.v1.At"(request) {
+    return JSON.parse(need().pcbSkewAt(needBoard(), JSON.stringify(request)));
+  },
+  "sharedcopper.pcbskew.v1.Get"(request) {
+    return JSON.parse(need().pcbSkew(needBoard(), JSON.stringify(request)));
   },
   "sharedcopper.pcbinspect.v1.Clearance"(request) {
     return JSON.parse(need().pcbInspectClearance(needBoard(), JSON.stringify(request))) as InspectionReport;

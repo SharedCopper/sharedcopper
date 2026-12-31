@@ -74,6 +74,7 @@ import { LineAngleSetting } from "./line-angles";
 import { ConstraintTool, constraintMenu } from "./constraints";
 import { ConstraintsPanel } from "./constraints-panel";
 import { MeasureTool } from "./measure";
+import { TrackSkew } from "./track-skew";
 import { LayerPairs } from "./layer-pairs";
 import { SavedViews } from "./saved-views";
 import type { LayerPreset } from "../layer-presets";
@@ -1328,6 +1329,24 @@ export async function startCollab(page: CollabPage, params: URLSearchParams, inP
   // ---- pcbnew's drawing tools (lines, arcs, rectangles, circles, polygons, curves): the toolbar's
   // Draw menu, their keys, and the hint card over the canvas while one runs
   // pcbnew's Measure tool (Ctrl+Shift+M): the ruler is this page's only
+  const trackSkew = new TrackSkew({
+    client: page.client,
+    view,
+    stage: page.stage,
+    picker,
+    hint: stepHint,
+    activeLayer: () => route.activeLayer,
+    redraw: () => overlay.draw(),
+    select: () => setTool("select"),
+  });
+  overlay.painters.unshift((ctx) => trackSkew.paint(ctx));
+  // (it follows every edit, this page's own before the server has them too)
+  let skewOf = "";
+  session.onChange(() => {
+    const now = `${session.serverSeq}.${session.pendingCount}`;
+    if (now !== skewOf) trackSkew.boardChanged();
+    skewOf = now;
+  });
   const measure = new MeasureTool(page.client, "board", {
     onState(s) {
       if (s.strings?.length) page.status(`Measure: ${s.strings.join(" · ")}`);
@@ -1731,6 +1750,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams, inP
     routeSelected: (otherEnd) => routeSelection(otherEnd ? "otherEnd" : "route"),
     optimizeTracks: () => optimizeTracks(),
     spreadTracks: () => spreadTracks(),
+    trackSkew: () => void trackSkew.pick(tool.pointer),
     startTool: (name) => startDrawing(name),
     findSimilar: () => findPanel.open("properties"),
     highlightNetChain: async () => {
@@ -1876,7 +1896,10 @@ export async function startCollab(page: CollabPage, params: URLSearchParams, inP
   // ---- Presence & Session rendering
   page.viewHooks.onViewChange = () => overlay.draw();
   page.viewHooks.onFrame = () => overlay.draw();
-  page.viewHooks.onCursor = (p) => session.presence({ cursor: p });
+  page.viewHooks.onCursor = (p) => {
+    session.presence({ cursor: p });
+    trackSkew.pointer(p);
+  };
 
   let seenSeq = session.serverSeq;
   session.reloadWhenNeeded(page.status, page.deleted);
@@ -2483,13 +2506,27 @@ export async function startCollab(page: CollabPage, params: URLSearchParams, inP
       return;
     }
     // Watching only: nothing edits, but what is shown is everyone's own
-    if (watchOnly) return void pressControl(e, "board");
+    if (watchOnly) {
+      if (e.key === "Escape" && picker.picking) {
+        e.preventDefault();
+        picker.cancel();
+      } else if (keys.is(e, "board.trackSkew")) {
+        e.preventDefault();
+        void trackSkew.pick();
+      } else pressControl(e, "board");
+      return;
+    }
     if (menus) return;
     if (picker.picking) {
       if (e.key === "Escape") {
         e.preventDefault();
         picker.cancel();
       }
+      return;
+    }
+    if (keys.is(e, "board.trackSkew")) {
+      e.preventDefault();
+      void trackSkew.pick();
       return;
     }
     // The local coordinates origin goes to the cursor (pcbnew's Reset Local Coordinates)
@@ -2899,6 +2936,8 @@ export async function startCollab(page: CollabPage, params: URLSearchParams, inP
     inspectReport,
     selectionKiids: () => tool.selection,
     measure,
+    /** How far one track of a pair is ahead of the other, all along. */
+    trackSkew,
     /** pcbnew's layer pairs: the current pair, the presets, Set Layer Pair (layer-pairs.ts). */
     layerPairs,
     /** pcbnew's Measure Tool (Ctrl+Shift+M). */

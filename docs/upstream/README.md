@@ -118,6 +118,11 @@ Bugs a desktop user can hit, fixable on their own with no web code.
 - **0218** `VIEW::Add()` gives an item without layers a pointer to the view but doesn't list it, so `VIEW::Clear()` leaves
   that pointer. The item then reaches freed memory once the view is gone. (A sheet-specific ERC marker, while another
   instance of its sheet is shown. A frame keeps its view, so desktop KiCad doesn't crash.)
+- **0222** Show relative skew of diff pair tracks: a click could take another net's track, or a via, which gives "Phase skew
+  initial selection failed". Tracks that don't start exactly at the middle of a pad were read backwards, so parallel parts
+  counted as unknown, and the coupled track's parts were looked up by the other track's segment numbers.
+- **0223** A net's length stops short of a pad that has a via in it and a short track from its middle to the via: the end of
+  that track counts as an open one. Tune Length and the skew tool then have no pad at that end.
 - **0192** `VisibilityLayerFromRenderLayer()`, `VisibilityLayerToString()` and `RenderLayerFromVisbilityString()`, the names
   of a layer preset's objects, aren't exported from kicommon, so only code inside it can call them.
 - **0193** How near an item has to be to a click, 5 pixels, is a constant in four places, and counts the screen's own
@@ -337,6 +342,8 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
   dialog's Inspect for a violation as functions in `tools/board_inspection_reports.cpp` taking the board, a units
   provider and the active layer, and adding the report's pages through a callback; `BOARD_INSPECTION_TOOL` keeps
   the picking, info bar messages and dialogs, and builds its layer chooser from the per-layer reports).
+- **The skew tool without the frame:** 0221 (`DIFF_PHASE_SKEW_TOOL`'s calculation apart from its drawing, with its errors
+  and the choice of the source pads in virtual functions; the settings dialog isn't in our build).
 - **Library tables without the grid:** 0142 (the checks the library table dialogs make before they save, as
   `LIBRARY_TABLE::Verify()`: which row is wrong and why; `LIB_TABLE_GRID_TRICKS::VerifyTable()` calls it and keeps the
   message box. It also fixes a small desktop bug: a duplicate nickname's error put the cursor in the Enable column, not

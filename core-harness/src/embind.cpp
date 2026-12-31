@@ -102,6 +102,7 @@
  *   the net inspector (pcb_net_inspector.h): pcbNetInspector(h), pcbNetRename(h, json) -> ops,
  *   pcbNetDelete(h, json) -> ops;
  *   Board Statistics and the inspection reports (pcb_inspect.h): pcbBoardStatistics(h, json),
+ *   pcbSkewAt(h, json), pcbSkew(h, json) (how far a pair's tracks are ahead of each other, pcb_skew.h);
  *   pcbInspectClearance(h, json), pcbInspectConstraints(h, json), pcbInspectDrcItem(h, json) -> the pages,
  *   pcbInspectDrcCodes();
  *   the 3D view's scene (board_scene.h): boardScene(h, json) -> Uint8Array, or what went wrong;
@@ -275,6 +276,7 @@
 #include "pcb_drawing.h"
 #include "pcb_constraints.h"
 #include "pcb_measure.h"
+#include "pcb_skew.h"
 #include "point_edit.h"
 #include "router.h"
 #include "model_scenes.h"
@@ -829,6 +831,8 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "pcbNetRename", &SHAREDCOPPER::PcbNetRename );
     emscripten::function( "pcbNetDelete", &SHAREDCOPPER::PcbNetDelete );
     emscripten::function( "pcbBoardStatistics", &SHAREDCOPPER::PcbBoardStatistics );
+    emscripten::function( "pcbSkewAt", &SHAREDCOPPER::PcbSkewAt );
+    emscripten::function( "pcbSkew", &SHAREDCOPPER::PcbSkew );
     emscripten::function( "pcbInspectClearance", &SHAREDCOPPER::PcbInspectClearance );
     emscripten::function( "pcbInspectConstraints", &SHAREDCOPPER::PcbInspectConstraints );
     emscripten::function( "pcbInspectDrcItem", &SHAREDCOPPER::PcbInspectDrcItem );

@@ -1,0 +1,61 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Thu, 31 Dec 2026 12:28:23 -0800
+Subject: [PATCH] pcbnew router: a stub inside a pad isn't where a net ends
+
+TOPOLOGY::walkTuningPath() goes on through a pad. With a via in the pad
+and a short track from the pad's middle to it, that track made the way a
+little longer, and its end, in the same pad, counted as an open one: the
+net had no pad at that end. Its length was measured without the pad, and
+the skew tool said that the pair was missing its pads.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ pcbnew/router/pns_topology.cpp | 13 +++++++++++--
+ 1 file changed, 11 insertions(+), 2 deletions(-)
+
+diff --git a/pcbnew/router/pns_topology.cpp b/pcbnew/router/pns_topology.cpp
+index 8e39a02afc6c0f5e12edba4fcb94d660f6ca1afd..35798279ea79eff16e16ca5a75734a58ca7c00dc 100644
+--- a/pcbnew/router/pns_topology.cpp
++++ b/pcbnew/router/pns_topology.cpp
+@@ -19,6 +19,7 @@
+  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+  */
+ 
++#include <algorithm>
+ #include <wx/log.h>
+ 
+ #include <chrono>
+@@ -711,6 +712,14 @@ TOPOLOGY::WALK_RESULT TOPOLOGY::walkTuningPath( ROUTER_IFACE* aRouterIface, LINE
+             continue;
+         }
+ 
++        // A stub that ends in a pad the path has been to (from the pad to a via in it, for example) leads nowhere.
++        // It must not make the end an open one.
++        const bool inVisitedPad = std::any_of( hits.CItems().begin(), hits.CItems().end(),
++                                               [&]( const ITEM* item )
++                                               {
++                                                   return item->OfKind( ITEM::SOLID_T ) && item->Net() == net;
++                                               } );
++
+         VIA* via = nullptr;
+ 
+         for( ITEM* item : hits )
+@@ -763,7 +772,7 @@ TOPOLOGY::WALK_RESULT TOPOLOGY::walkTuningPath( ROUTER_IFACE* aRouterIface, LINE
+                 stateStack.push( std::move( nextState ) );
+             }
+ 
+-            if( continuations.empty() )
++            if( continuations.empty() && !inVisitedPad )
+             {
+                 if( current.pathLength > best.m_length )
+                 {
+@@ -774,7 +783,7 @@ TOPOLOGY::WALK_RESULT TOPOLOGY::walkTuningPath( ROUTER_IFACE* aRouterIface, LINE
+                 }
+             }
+         }
+-        else
++        else if( !inVisitedPad )
+         {
+             if( current.pathLength > best.m_length )
+             {

@@ -1556,6 +1556,36 @@ export interface MeasureResult {
   strings?: string[];
 }
 
+/** A track under the pointer (core-harness/src/pcb_skew.h): the nets to highlight for it, and its pair's names. */
+export interface PcbSkewHit {
+  net: string;
+  nets: number[];
+  pair?: [string, string];
+}
+
+/** One of the two tracks of a skew, from the pad its signal starts at. */
+export interface PcbSkewTrack {
+  net: string;
+  from: { ref: string; pad: string; x: number; y: number };
+  to: { ref: string; pad: string; x: number; y: number };
+  /** Its length (or time) from pad to pad. */
+  total: number;
+  /** Its pieces: x0, y0, x1, y1, width (nm), and how much more way (or time) than the other track the signal has behind
+   *  it there (null: unknown), six numbers each. */
+  segments: (number | null)[];
+}
+
+/** The skew along two tracks. */
+export type PcbSkew =
+  | { ok: false; error?: string }
+  | {
+      ok: true;
+      /** The values are times, in fs / 1000, not lengths in nm. */
+      delay: boolean;
+      max: number;
+      tracks: [PcbSkewTrack, PcbSkewTrack];
+    };
+
 /** An inspection report (core-harness/src/pcb_inspect.h): the dialog's pages, each KiCad's report lines (HTML). */
 export interface InspectionReport {
   ok: boolean;
@@ -4744,6 +4774,10 @@ export interface Requests extends GerberRequests {
   /** pcbnew's geometric constraint tool, one call at a time. */
   "sharedcopper.constraints.v1.Do": [ConstraintCall, ConstraintResult];
   /** pcbnew's Measure tool (core-harness/src/pcb_measure.h): the ruler, local to this page. */
+  /** The track under a point: one of a pair with its pair; `after`: another than this net's, and none of a pair. */
+  "sharedcopper.pcbskew.v1.At": [{ x: number; y: number; reach: number; layer: number; after?: string }, { ok: boolean; hit?: PcbSkewHit | null }];
+  /** The skew along `a`'s track and its pair's, or `b`'s; `turned`: the signal starts at the other end. */
+  "sharedcopper.pcbskew.v1.Get": [{ a: { net: string; x: number; y: number }; b?: { net: string; x: number; y: number }; turned?: boolean }, PcbSkew];
   "sharedcopper.pcbmeasure.v1.Start": [{ units?: "mm" | "in" | "mils" }, MeasureResult];
   "sharedcopper.pcbmeasure.v1.Event": [{ type: "motion" | "click" | "down" | "up" | "cancel"; x: number; y: number; mods: number }, MeasureResult];
   "sharedcopper.pcbmeasure.v1.Stop": [Record<string, never>, MeasureResult];

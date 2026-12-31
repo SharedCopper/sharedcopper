@@ -375,6 +375,94 @@ dialog > .area-question {
   background: none;
 }
 
+/* Track Skew (collab/track-skew.ts): the scale of the tinted tracks, over the canvas */
+.skew-card {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 5;
+  box-sizing: border-box;
+  width: min(264px, calc(100% - 16px));
+  padding: 8px 12px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+
+.skew-card[hidden] {
+  display: none;
+}
+
+.skew-card p {
+  margin: 0;
+}
+
+.skew-body {
+  display: grid;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.skew-nets {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.skew-way,
+.skew-side,
+.skew-unknown {
+  color: var(--muted);
+}
+
+/* (the value under each end of the bar and its middle, and what the two sides mean below them) */
+.skew-scale {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.skew-scale span:nth-of-type(3n) {
+  text-align: right;
+}
+
+.skew-scale .skew-side:last-child {
+  grid-column: 3;
+  text-align: right;
+}
+
+.skew-bar {
+  grid-column: 1 / -1;
+  height: 10px;
+  margin-bottom: 4px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: linear-gradient(90deg, rgb(255 82 71), #fff, rgb(61 139 255));
+}
+
+.skew-unknown {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.skew-unknown i {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  background: #8b919c;
+}
+
+.skew-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
 /* Following somebody (collab/follow.ts): their color around the canvases, and who it is */
 .follow-frame {
   position: absolute;

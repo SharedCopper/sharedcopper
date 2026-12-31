@@ -34,6 +34,8 @@ export interface BoardCommandDeps extends MoveCommandDeps {
   /** pcbnew's Optimize Selected Track(s) and Spread Tracks. */
   optimizeTracks?(): Promise<void>;
   spreadTracks?(): void;
+  /** Track Skew, from the track at the pointer. */
+  trackSkew?(): void;
   /** The corners table of the selected polygon or zone. */
   editCorners(): void;
   /** Repeat Layout and the linked layouts (not in the footprint editor). */
@@ -141,6 +143,8 @@ export class BoardCommands {
     const [r, repeat] = await Promise.all([this.d.client.request("sharedcopper.edit.v1.CommandState", {}), this.d.repeat?.menu(this.d.tool.selectedItems)]);
     const fits = new Set(r.commands ?? []);
     if (this.d.tool.selectedItems.some((i) => i.class === "PCB_SHAPE")) fits.add("trim").add("extend");
+    const [only, ...others] = this.d.tool.selectedItems;
+    if (this.d.trackSkew && !others.length && (only?.class === "PCB_TRACK" || only?.class === "PCB_ARC")) fits.add("trackSkew");
     if (!this.d.routeSelected) fits.delete("routeSelected");
     else if (fits.has("routeSelected")) fits.add("routeOtherEnd");
     const some = (...groups: MenuEntry[][]) => {
@@ -227,6 +231,7 @@ export class BoardCommands {
               ...(layers.length > 1 ? [entry("trackLayer", "Move to Layer", { submenu: layers })] : []),
             ],
             [entry("optimizeTracks", "Optimize Tracks", { cmd: "board.optimizeTracks" }), entry("spreadTracks", "Spread Tracks", { cmd: "board.spreadTracks" })],
+            [entry("trackSkew", "Show Skew")],
             [entry("rebuildTuning", "Update All Tuning Patterns", { icon: "refresh" })],
             [entry("unrouteSegment", "Unroute Segment", { cmd: "board.unrouteSegment" }), entry("unrouteSelected", "Unroute Selected")],
           ),
@@ -261,6 +266,7 @@ export class BoardCommands {
     else if (name === "routeSelected" || name === "routeOtherEnd") this.d.routeSelected?.(name === "routeOtherEnd");
     else if (name === "optimizeTracks") await this.d.optimizeTracks?.();
     else if (name === "spreadTracks") this.d.spreadTracks?.();
+    else if (name === "trackSkew") this.d.trackSkew?.();
     else if (name === "deleteFull") await tool.deleteFullTrack();
     else if (name === "breakTrack") await this.breakTrack();
     else if (name === "editCorners") this.d.editCorners();

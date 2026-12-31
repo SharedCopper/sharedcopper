@@ -42,6 +42,7 @@ export const HELP = {
   boardFind: "board-editor#find",
   matchProperties: "board-editor#match-properties",
   netInspector: "board-editor#net-inspector",
+  trackSkew: "board-editor#track-skew",
   zones: "board-editor#zone-properties",
   zoneManager: "board-editor#zone-manager",
   placementAreas: "board-editor#placement-rule-areas",

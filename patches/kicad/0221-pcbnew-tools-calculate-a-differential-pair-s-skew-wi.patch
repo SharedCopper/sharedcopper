@@ -1,0 +1,298 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Thu, 31 Dec 2026 11:53:37 -0800
+Subject: [PATCH] pcbnew tools: calculate a differential pair's skew without a
+ frame
+
+A host with no PCB frame could not use the relative skew that
+DIFF_PHASE_SKEW_TOOL works out along a pair's tracks: the calculation
+reads the frame's settings and project, and reports to its info bar.
+
+Split it from the drawing (calculateSkew()), with the message and the
+test for a net's source pad as virtual functions, so a tool derived from
+this one can pick the tracks, say where their signal starts, and read
+the result.  Without a frame the colors are the defaults.
+
+A pair whose paths weren't found now stops there. It went on to the
+source pads' test, whose message replaced the one that said why.  A pair
+assembled without segments gets a message too.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ pcbnew/tools/diff_phase_skew_tool.cpp | 95 ++++++++++++++++++---------
+ pcbnew/tools/diff_phase_skew_tool.h   | 14 +++-
+ 2 files changed, 75 insertions(+), 34 deletions(-)
+
+diff --git a/pcbnew/tools/diff_phase_skew_tool.cpp b/pcbnew/tools/diff_phase_skew_tool.cpp
+index 89a0f13d676283c1f45bddaba4ba3e3086949f17..ee13a5954bc2fd8d4e78869d0ea7605df3538a53 100644
+--- a/pcbnew/tools/diff_phase_skew_tool.cpp
++++ b/pcbnew/tools/diff_phase_skew_tool.cpp
+@@ -225,6 +225,7 @@ int DIFF_PHASE_SKEW_TOOL::ShowDiffPhaseSkew( const TOOL_EVENT& aEvent )
+             doDisplayOverlay();
+             updateMessagePanel();
+         }
++#ifndef KICAD_WEB_CORE  // the web core has no dialogs
+         else if( evt->IsAction( &PCB_ACTIONS::properties ) )
+         {
+             PCBNEW_SETTINGS::DIFF_PHASE_SKEW_SETTINGS settings;
+@@ -241,6 +242,7 @@ int DIFF_PHASE_SKEW_TOOL::ShowDiffPhaseSkew( const TOOL_EVENT& aEvent )
+                     doDisplayOverlay();
+             }
+         }
++#endif
+     }
+ 
+     // Restore UI state
+@@ -368,28 +370,40 @@ void DIFF_PHASE_SKEW_TOOL::buildLengthDelayItems( const PNS::ITEM_SET& aPath, co
+ 
+ 
+ void DIFF_PHASE_SKEW_TOOL::doDisplayOverlay()
++{
++    if( !calculateSkew() )
++    {
++        SetMode( MODE::HOVER );
++        return;
++    }
++
++    drawDiffOverlay();
++}
++
++
++bool DIFF_PHASE_SKEW_TOOL::calculateSkew()
+ {
+     // Extract the diff pair net paths
+-    getNetPaths();
++    if( !getNetPaths() )
++        return false;
+ 
+     // Determine what we are defining as the 'start' of the net
+     const DIFF_PAIR_VALIDITY direction = determinePathDirections();
+ 
+     if( reportValidityErrors( direction ) )
+-    {
+-        SetMode( MODE::HOVER );
+-        return;
+-    }
++        return false;
+ 
+     m_timeDomain = false;
+ 
+     // Check if both nets have time domain parameters
+-    if( m_selectedNetinfo->GetNetClass()->HasTuningProfile() && m_coupledNetinfo->GetNetClass()->HasTuningProfile() )
++    if( m_board->GetProject() && m_selectedNetinfo->GetNetClass()->HasTuningProfile()
++        && m_coupledNetinfo->GetNetClass()->HasTuningProfile() )
+     {
+         wxString selectedTuningProfileName = m_selectedNetinfo->GetNetClass()->GetTuningProfile();
+         wxString coupledTuningProfileName = m_coupledNetinfo->GetNetClass()->GetTuningProfile();
+ 
+-        std::shared_ptr<TUNING_PROFILES> tuningParams = m_frame->Prj().GetProjectFile().TuningProfileParameters();
++        std::shared_ptr<TUNING_PROFILES> tuningParams =
++                m_board->GetProject()->GetProjectFile().TuningProfileParameters();
+         const TUNING_PROFILE& selectedTuningProfile = tuningParams->GetTuningProfile( selectedTuningProfileName );
+         const TUNING_PROFILE& coupledTuningProfile = tuningParams->GetTuningProfile( coupledTuningProfileName );
+ 
+@@ -420,9 +434,7 @@ void DIFF_PHASE_SKEW_TOOL::doDisplayOverlay()
+ 
+     m_maxSkew.reset();
+     buildDiffOverlaySegments( m_targetDiffSegmentSize );
+-
+-    // Finally draw the overlay
+-    drawDiffOverlay();
++    return true;
+ }
+ 
+ 
+@@ -691,8 +703,10 @@ std::vector<DIFF_PHASE_SKEW_TOOL::OUTPUT_SEGMENT> DIFF_PHASE_SKEW_TOOL::buildDif
+     if( aSegments.empty() )
+         return result;
+ 
+-    PCBNEW_SETTINGS*                           cfg = m_frame->GetPcbNewSettings();
+-    PCBNEW_SETTINGS::DIFF_PHASE_SKEW_SETTINGS& settings = cfg->m_DiffPhaseSkewSettings;
++    PCBNEW_SETTINGS::DIFF_PHASE_SKEW_SETTINGS settings;
++
++    if( m_frame )
++        settings = m_frame->GetPcbNewSettings()->m_DiffPhaseSkewSettings;
+ 
+     // Get min and max values
+     double minLen = 0.0;
+@@ -1362,13 +1376,13 @@ bool DIFF_PHASE_SKEW_TOOL::reportValidityErrors( const DIFF_PAIR_VALIDITY aDirec
+     }
+ 
+     if( error )
+-        m_frame->ShowInfoBarError( message, true );
++        showError( message );
+ 
+     return error;
+ }
+ 
+ 
+-void DIFF_PHASE_SKEW_TOOL::getNetPaths()
++bool DIFF_PHASE_SKEW_TOOL::getNetPaths()
+ {
+     if( m_pickerItemFirstIsDiffPair )
+     {
+@@ -1376,7 +1390,7 @@ void DIFF_PHASE_SKEW_TOOL::getNetPaths()
+ 
+         PCB_TRACK* track = nullptr;
+         m_originFirst = PNS::HELPERS::SnapToNearestTrack( m_originFirst, m_board, nullptr, &track );
+-        wxCHECK( track, /* void */ );
++        wxCHECK( track, false );
+ 
+         // Determine primary and secondary net codes
+         m_selectedNetcode = track->GetNetCode();
+@@ -1392,8 +1406,8 @@ void DIFF_PHASE_SKEW_TOOL::getNetPaths()
+ 
+         if( !startItem || !startItem->OfKind( PNS::ITEM::SEGMENT_T | PNS::ITEM::ARC_T ) )
+         {
+-            m_frame->ShowInfoBarError( _( "Phase skew initial selection failed" ), true );
+-            return;
++            showError( _( "Phase skew initial selection failed" ) );
++            return false;
+         }
+ 
+         PNS::NODE*     world = m_router->GetWorld()->Branch();
+@@ -1407,12 +1421,15 @@ void DIFF_PHASE_SKEW_TOOL::getNetPaths()
+ 
+         if( !topo.AssembleDiffPair( startItem, originPair ) )
+         {
+-            m_frame->ShowInfoBarError( _( "Differential pair identification failed" ), true );
+-            return;
++            showError( _( "Differential pair identification failed" ) );
++            return false;
+         }
+ 
+         if( !originPair.PLine().SegmentCount() || !originPair.NLine().SegmentCount() )
+-            return;
++        {
++            showError( _( "Differential pair identification failed" ) );
++            return false;
++        }
+ 
+         if( m_selectedNetcode == m_netcodeP )
+         {
+@@ -1436,11 +1453,11 @@ void DIFF_PHASE_SKEW_TOOL::getNetPaths()
+ 
+         PCB_TRACK* trackFirst = nullptr;
+         m_originFirst = PNS::HELPERS::SnapToNearestTrack( m_originFirst, m_board, nullptr, &trackFirst );
+-        wxCHECK( trackFirst, /* void */ );
++        wxCHECK( trackFirst, false );
+ 
+         PCB_TRACK* trackSecond = nullptr;
+         m_originSecond = PNS::HELPERS::SnapToNearestTrack( m_originSecond, m_board, nullptr, &trackSecond );
+-        wxCHECK( trackSecond, /* void */ );
++        wxCHECK( trackSecond, false );
+ 
+         // Determine primary and secondary net codes
+         m_selectedNetcode = trackFirst->GetNetCode();
+@@ -1459,8 +1476,8 @@ void DIFF_PHASE_SKEW_TOOL::getNetPaths()
+         if( !startItemFirst || !startItemFirst->OfKind( PNS::ITEM::SEGMENT_T | PNS::ITEM::ARC_T ) || !startItemSecond
+             || !startItemSecond->OfKind( PNS::ITEM::SEGMENT_T | PNS::ITEM::ARC_T ) )
+         {
+-            m_frame->ShowInfoBarError( _( "Phase skew initial selection failed" ), true );
+-            return;
++            showError( _( "Phase skew initial selection failed" ) );
++            return false;
+         }
+ 
+         PNS::NODE*    world = m_router->GetWorld()->Branch();
+@@ -1480,8 +1497,24 @@ void DIFF_PHASE_SKEW_TOOL::getNetPaths()
+     // points are in line order here
+     normalisePathItems( m_selectedPath, m_selectedStartPad );
+     normalisePathItems( m_coupledPath, m_coupledStartPad );
++
++    return true;
++}
++
++
++void DIFF_PHASE_SKEW_TOOL::showError( const wxString& aMessage ) const
++{
++    m_frame->ShowInfoBarError( aMessage, true );
++}
++
++
++bool DIFF_PHASE_SKEW_TOOL::isSourcePad( const PAD* aPad ) const
++{
++    return aPad->GetSimElectricalType() == PAD_SIM_ELECTRICAL_TYPE::SOURCE;
+ }
+ 
++
++
+ void DIFF_PHASE_SKEW_TOOL::normalisePathItems( const PNS::ITEM_SET& aPath, const PNS::SOLID* aStartPad )
+ {
+     if( !aStartPad )
+@@ -1533,36 +1566,34 @@ DIFF_PHASE_SKEW_TOOL::DIFF_PAIR_VALIDITY DIFF_PHASE_SKEW_TOOL::determinePathDire
+         return DIFF_PAIR_VALIDITY::NO_START_OR_END_PADS;
+ 
+     // Normalise directions if possible
+-    if( selectedStartPad->GetSimElectricalType() != PAD_SIM_ELECTRICAL_TYPE::SOURCE
+-        && selectedEndPad->GetSimElectricalType() == PAD_SIM_ELECTRICAL_TYPE::SOURCE )
++    if( !isSourcePad( selectedStartPad ) && isSourcePad( selectedEndPad ) )
+     {
+         reversePath( m_selectedPath, &m_selectedStartPad, &m_selectedEndPad );
+         std::swap( selectedStartPad, selectedEndPad );
+     }
+ 
+-    if( coupledStartPad->GetSimElectricalType() != PAD_SIM_ELECTRICAL_TYPE::SOURCE
+-        && coupledEndPad->GetSimElectricalType() == PAD_SIM_ELECTRICAL_TYPE::SOURCE )
++    if( !isSourcePad( coupledStartPad ) && isSourcePad( coupledEndPad ) )
+     {
+         reversePath( m_coupledPath, &m_coupledStartPad, &m_coupledEndPad );
+         std::swap( coupledStartPad, coupledEndPad );
+     }
+ 
+     // Both start pads must be sources
+-    if( selectedStartPad->GetSimElectricalType() != PAD_SIM_ELECTRICAL_TYPE::SOURCE )
++    if( !isSourcePad( selectedStartPad ) )
+     {
+         return DIFF_PAIR_VALIDITY::NO_SOURCE_PADS_SELECTED_TRACK;
+     }
+ 
+-    if( coupledStartPad->GetSimElectricalType() != PAD_SIM_ELECTRICAL_TYPE::SOURCE )
++    if( !isSourcePad( coupledStartPad ) )
+     {
+         return DIFF_PAIR_VALIDITY::NO_SOURCE_PADS_COUPLED_TRACK;
+     }
+ 
+     // End pads can't be a source
+-    if( selectedEndPad->GetSimElectricalType() == PAD_SIM_ELECTRICAL_TYPE::SOURCE )
++    if( isSourcePad( selectedEndPad ) )
+         return DIFF_PAIR_VALIDITY::MULTIPLE_SOURCES_SELECTED_TRACK;
+ 
+-    if( coupledEndPad->GetSimElectricalType() == PAD_SIM_ELECTRICAL_TYPE::SOURCE )
++    if( isSourcePad( coupledEndPad ) )
+         return DIFF_PAIR_VALIDITY::MULTIPLE_SOURCES_COUPLED_TRACK;
+ 
+     return DIFF_PAIR_VALIDITY::VALID;
+diff --git a/pcbnew/tools/diff_phase_skew_tool.h b/pcbnew/tools/diff_phase_skew_tool.h
+index 8d3e18f3db5615ec0a9a34d26dcba6435be02bda..151c090d3b7044b8501466c62c834dd3d5fe943b 100644
+--- a/pcbnew/tools/diff_phase_skew_tool.h
++++ b/pcbnew/tools/diff_phase_skew_tool.h
+@@ -277,8 +277,19 @@ protected:
+     /// Display the phase overlay for the current hover item
+     void doDisplayOverlay();
+ 
++    /// Calculate the skew along the two picked tracks.  Needs no frame.
++    /// @returns false if it can't be calculated (showError() was given the reason)
++    bool calculateSkew();
++
++    /// Tell the user why the skew can't be shown
++    virtual void showError( const wxString& aMessage ) const;
++
++    /// Check if a pad is where its net's signal starts
++    virtual bool isSourcePad( const PAD* aPad ) const;
++
+     /// Use the router to get the +ve and -ve paths from the selected item
+-    void getNetPaths();
++    /// @returns false if they can't be found (the user has been told)
++    bool getNetPaths();
+ 
+     /// Normalises the path to ensure SHAPE_LINE_CHAIN points are in overall path walk order
+     static void normalisePathItems( const PNS::ITEM_SET& aPath, const PNS::SOLID* aStartPad );
+@@ -423,7 +434,6 @@ protected:
+     /// Updates the message panel
+     void updateMessagePanel() const;
+ 
+-private:
+     KIGFX::VIEW*                         m_view{ nullptr };
+     std::shared_ptr<KIGFX::VIEW_OVERLAY> m_viewOverlay{ nullptr };
+     KIGFX::VIEW_CONTROLS*                m_controls{ nullptr };

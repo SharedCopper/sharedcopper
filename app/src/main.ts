@@ -41,6 +41,7 @@ import type { ReannotateDialog } from "./collab/reannotate-dialog";
 import type { BoardFindPanel } from "./collab/find-panel";
 import type { ConstraintsPanel } from "./collab/constraints-panel";
 import type { NetInspectorPanel } from "./collab/net-inspector";
+import type { TrackSkew } from "./collab/track-skew";
 import type { PlacementAreasDialog } from "./collab/placement-areas-dialog";
 import type { RepeatLayoutCommands } from "./collab/repeat-layout";
 import type { ZoneManagerPanel } from "./collab/zone-manager";
@@ -1490,6 +1491,7 @@ async function startBoard(projectInfo: ProjectInfo | null) {
   variantShown();
   inspectReport = api.inspectReport;
   startMeasure = api.startMeasure;
+  trackSkew = api.trackSkew;
   selectionKiids = api.selectionKiids;
   mcad = api.mcad;
   let info = projectInfo;
@@ -1571,6 +1573,7 @@ let boardVariants: VariantsPanel | null = null;
 let footprintFields: (() => FieldsPanel) | null = null;
 let inspectReport: InspectReportPanel | null = null;
 let startMeasure: (() => void) | null = null;
+let trackSkew: TrackSkew | null = null;
 let selectionKiids: () => string[] = () => [];
 let mcad: McadPanel | null = null;
 /** A board alone that has a project file: download it (its project's download has it otherwise). */
@@ -1615,6 +1618,7 @@ function openDocMenu() {
               { id: "inspect-constraints", label: "Constraints Resolution" },
             ]
           : []),
+        ...(trackSkew ? [{ id: "track-skew", label: "Track Skew", cmd: "board.trackSkew" as const }] : []),
         ...(startMeasure ? [{ id: "measure", label: "Measure Tool", cmd: "board.measure" as const }] : []),
       ],
       [
@@ -1704,6 +1708,7 @@ function openDocMenu() {
       else if (id === "inspect-clearance") void inspectReport?.clearance(selectionKiids());
       else if (id === "inspect-constraints") void inspectReport?.constraints(selectionKiids());
       else if (id === "measure") startMeasure?.();
+      else if (id === "track-skew") void trackSkew?.pick();
       else if (id === "text-graphics") void textGraphics?.open();
       else if (id === "track-via") void trackVia?.open();
       else if (id === "teardrops") void teardrops?.open();

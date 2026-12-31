@@ -1,0 +1,144 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Thu, 31 Dec 2026 11:53:37 -0800
+Subject: [PATCH] pcbnew tools: show the skew of the tracks that were picked
+
+DIFF_PHASE_SKEW_TOOL::getNetPaths() starts at the track nearest to each
+click, of any net, so another net's track on another layer, or closer to
+the pointer than the highlighted one, could be taken instead. It looks
+for the nearest one of the picked item's net now, and on that track's
+layer, not the picked item's. SnapToNearestTrack() leaves vias out: they
+have no segment to start from, so a click near one said "Phase skew
+initial selection failed".
+
+normalisePathItems() turned a line round only when it ended exactly at
+the pad's position or the via's. A track can end anywhere in them, so
+the nearer end is where the path comes in.
+
+findParallelRuns() searches the ends of the pair again with the pads'
+spacing, from the first and last segments that run in parallel. For the
+coupled track it took the selected track's segment numbers, so with a
+different number of segments on the two tracks it missed segments, or
+looked at the wrong ones.
+
+The assertion that each item of the path has a length item goes: a via
+between two tracks on the same layer has none.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ pcbnew/router/pns_helpers.cpp         |  4 +++
+ pcbnew/tools/diff_phase_skew_tool.cpp | 35 +++++++++++++++------------
+ 2 files changed, 24 insertions(+), 15 deletions(-)
+
+diff --git a/pcbnew/router/pns_helpers.cpp b/pcbnew/router/pns_helpers.cpp
+index 43c1e950ecdd6fe10f8d62693e469806635099ec..e8a57660f635cc43df1f88173818ea28fb49363f 100644
+--- a/pcbnew/router/pns_helpers.cpp
++++ b/pcbnew/router/pns_helpers.cpp
+@@ -153,6 +153,10 @@ VECTOR2I PNS::HELPERS::SnapToNearestTrack( const VECTOR2I& aP, BOARD* aBoard, NE
+         if( aNet && track->GetNet() != aNet )
+             continue;
+ 
++        // A via at the end of a track is as near, and has no segment to pick
++        if( track->Type() == PCB_VIA_T )
++            continue;
++
+         VECTOR2I nearest;
+ 
+         if( track->Type() == PCB_ARC_T )
+diff --git a/pcbnew/tools/diff_phase_skew_tool.cpp b/pcbnew/tools/diff_phase_skew_tool.cpp
+index ee13a5954bc2fd8d4e78869d0ea7605df3538a53..749ed4f911f347f95ec10c014a793112eba1a78b 100644
+--- a/pcbnew/tools/diff_phase_skew_tool.cpp
++++ b/pcbnew/tools/diff_phase_skew_tool.cpp
+@@ -349,8 +349,6 @@ void DIFF_PHASE_SKEW_TOOL::buildLengthDelayItems( const PNS::ITEM_SET& aPath, co
+ 
+     // Convert path to length / delay interface types
+     aItems = m_iface->GetLengthDelayCalculationItems( aPath, aNet->GetNetClass() );
+-    wxASSERT( aItems.size() == static_cast<size_t>( aPath.Size() ) );
+-
+     // The router returns compound lines - we need to split them in to their constituent segments / arcs
+     splitLengthItems( aItems );
+ 
+@@ -1195,8 +1193,8 @@ std::vector<PARALLEL_RUN> DIFF_PHASE_SKEW_TOOL::findParallelRuns() const
+     // Find parallel segments with start separation if needed
+     const std::size_t firstSegA = minSelected.segA;
+     const std::size_t lastSegA = maxSelected.segA;
+-    const std::size_t firstSegB = minCoupled.segA;
+-    const std::size_t lastSegB = maxCoupled.segA;
++    const std::size_t firstSegB = minCoupled.segB;
++    const std::size_t lastSegB = maxCoupled.segB;
+ 
+     // Assume that tracks start in parallel from pads that are wider than the diff pair spacing. Use the pad separation
+     // to search for start tracks up to the start of the identified existing parallel segments
+@@ -1212,7 +1210,7 @@ std::vector<PARALLEL_RUN> DIFF_PHASE_SKEW_TOOL::findParallelRuns() const
+ 
+     // Assume that tracks end in parallel from pads that are wider than the diff pair spacing. Use the pad separation
+     // to search for end tracks from the end of the identified existing parallel segments
+-    if( lastSegA < m_selectedCumulative.size() || lastSegB > m_coupledCumulative.size() )
++    if( lastSegA < m_selectedCumulative.size() || lastSegB < m_coupledCumulative.size() )
+     {
+         const VECTOR2I selPadLocn = m_selectedEndPad->Pos();
+         const VECTOR2I coupledPadLocn = m_coupledEndPad->Pos();
+@@ -1386,12 +1384,13 @@ bool DIFF_PHASE_SKEW_TOOL::getNetPaths()
+ {
+     if( m_pickerItemFirstIsDiffPair )
+     {
+-        const int pnsLayer = m_iface->GetPNSLayerFromBoardLayer( m_pickerItemFirst->GetLayer() );
+-
+         PCB_TRACK* track = nullptr;
+-        m_originFirst = PNS::HELPERS::SnapToNearestTrack( m_originFirst, m_board, nullptr, &track );
++        m_originFirst = PNS::HELPERS::SnapToNearestTrack( m_originFirst, m_board, m_pickerItemFirst->GetNet(), &track );
+         wxCHECK( track, false );
+ 
++        // The nearest track of the net can be on another layer than the item that was picked
++        const int pnsLayer = m_iface->GetPNSLayerFromBoardLayer( track->GetLayer() );
++
+         // Determine primary and secondary net codes
+         m_selectedNetcode = track->GetNetCode();
+         m_coupledNetcode = m_selectedNetcode == m_netcodeP ? m_netcodeN : m_netcodeP;
+@@ -1448,17 +1447,19 @@ bool DIFF_PHASE_SKEW_TOOL::getNetPaths()
+     }
+     else
+     {
+-        const int pnsLayerFirst = m_iface->GetPNSLayerFromBoardLayer( m_pickerItemFirst->GetLayer() );
+-        const int pnsLayerSecond = m_iface->GetPNSLayerFromBoardLayer( m_pickerItemSecond->GetLayer() );
+-
+         PCB_TRACK* trackFirst = nullptr;
+-        m_originFirst = PNS::HELPERS::SnapToNearestTrack( m_originFirst, m_board, nullptr, &trackFirst );
++        m_originFirst = PNS::HELPERS::SnapToNearestTrack( m_originFirst, m_board, m_pickerItemFirst->GetNet(),
++                                                           &trackFirst );
+         wxCHECK( trackFirst, false );
+ 
+         PCB_TRACK* trackSecond = nullptr;
+-        m_originSecond = PNS::HELPERS::SnapToNearestTrack( m_originSecond, m_board, nullptr, &trackSecond );
++        m_originSecond = PNS::HELPERS::SnapToNearestTrack( m_originSecond, m_board, m_pickerItemSecond->GetNet(),
++                                                            &trackSecond );
+         wxCHECK( trackSecond, false );
+ 
++        const int pnsLayerFirst = m_iface->GetPNSLayerFromBoardLayer( trackFirst->GetLayer() );
++        const int pnsLayerSecond = m_iface->GetPNSLayerFromBoardLayer( trackSecond->GetLayer() );
++
+         // Determine primary and secondary net codes
+         m_selectedNetcode = trackFirst->GetNetCode();
+         m_coupledNetcode = trackSecond->GetNetCode();
+@@ -1537,7 +1538,11 @@ void DIFF_PHASE_SKEW_TOOL::normalisePathItems( const PNS::ITEM_SET& aPath, const
+             const std::size_t numPoints = line.GetPointCount();
+             wxASSERT( numPoints >= 2 );
+ 
+-            if( line.GetPoint( numPoints - 1 ) == pathSearchLoc )
++            // A track can end anywhere in a pad or a via, so the nearer end is where the path comes in
++            const VECTOR2I toFirst = line.GetPoint( 0 ) - pathSearchLoc;
++            const VECTOR2I toLast = line.GetPoint( numPoints - 1 ) - pathSearchLoc;
++
++            if( toLast.SquaredEuclideanNorm() < toFirst.SquaredEuclideanNorm() )
+                 line = line.Reverse();
+ 
+             pathSearchLoc = line.GetPoint( numPoints - 1 );
+@@ -1545,7 +1550,7 @@ void DIFF_PHASE_SKEW_TOOL::normalisePathItems( const PNS::ITEM_SET& aPath, const
+         else if( curItem->Kind() == PNS::ITEM::VIA_T )
+         {
+             const PNS::VIA* viaItem = dynamic_cast<PNS::VIA*>( curItem );
+-            wxASSERT( viaItem->Pos() == pathSearchLoc );
++            pathSearchLoc = viaItem->Pos();
+         }
+     }
+ }
