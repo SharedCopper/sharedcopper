@@ -749,6 +749,35 @@ std::vector<wxString> propNames( const json& aProps )
 }
 
 
+/// Shows the default variant while a list of properties is made or applied. A symbol's properties read and write the
+/// variant that is shown, and each copy of the schematic shows its own: a list says what changed in the default. A change
+/// in a variant then has no complete list, and goes as the whole symbol.
+class DEFAULT_VARIANT_SCOPE
+{
+public:
+    explicit DEFAULT_VARIANT_SCOPE( SCHEMATIC& aSch ) :
+            m_sch( aSch ),
+            m_shown( aSch.GetCurrentVariant() )
+    {
+        if( !m_shown.IsEmpty() )
+            m_sch.SetCurrentVariant( wxEmptyString );
+    }
+
+    ~DEFAULT_VARIANT_SCOPE()
+    {
+        if( !m_shown.IsEmpty() )
+            m_sch.SetCurrentVariant( m_shown );
+    }
+
+    DEFAULT_VARIANT_SCOPE( const DEFAULT_VARIANT_SCOPE& ) = delete;
+    DEFAULT_VARIANT_SCOPE& operator=( const DEFAULT_VARIANT_SCOPE& ) = delete;
+
+private:
+    SCHEMATIC& m_sch;
+    wxString   m_shown;
+};
+
+
 /// Set @a aNames on @a aTarget to their values in @a aSource (KiCad's merge applier, "theirs").
 size_t applyProps( SCH_ITEM* aTarget, const SCH_ITEM* aSource, const std::vector<wxString>& aNames )
 {
@@ -767,7 +796,7 @@ size_t applyProps( SCH_ITEM* aTarget, const SCH_ITEM* aSource, const std::vector
 
 
 /// Which properties changed from @a aBefore to @a aAfter, and whether setting them on a copy of
-/// @a aBefore gives @a aAfter exactly (KiCad's s-expression of both).
+/// @a aBefore gives @a aAfter exactly (KiCad's s-expression of both). In a DEFAULT_VARIANT_SCOPE.
 void diffProps( SCHEMATIC& aSch, SCH_SCREEN* aScreen, const SCH_ITEM* aBefore, SCH_ITEM* aAfter, json& aOp )
 {
     json names = json::array();
@@ -1081,7 +1110,8 @@ private:
             }
         }
 
-        json ops = json::array();
+        json                  ops = json::array();
+        DEFAULT_VARIANT_SCOPE inDefault( *sch );
 
         for( const KIID& id : order )
         {
@@ -1701,6 +1731,8 @@ std::string schCollabApply( int aSch, const std::string& aOpsJson, bool aCapture
         }
     };
 
+    std::optional<DEFAULT_VARIANT_SCOPE> inDefault;
+
     for( PREPARED& p : prepared )
     {
         addAlternates( p.screen, p.alternates );
@@ -1769,12 +1801,18 @@ std::string schCollabApply( int aSch, const std::string& aOpsJson, bool aCapture
         else // props
         {
             commit.Modify( p.target, p.screen );
+
+            if( !inDefault )
+                inDefault.emplace( *sch );
+
             applyProps( p.target, p.item.get(), p.props );
 
             if( p.target->IsConnectable() )
                 p.target->SetConnectivityDirty();
         }
     }
+
+    inDefault.reset();
 
     // As KiCad's Change Symbols: with all of a definition's symbols out, the file drops it, and takes the new one with them
     for( const auto& [definition, symbols] : redefined )

@@ -9,6 +9,7 @@
 //            is still the same; what a library no longer has is said
 //   variant  a symbol has another library symbol in a design variant: refused with other pins; in the file with its drawing,
 //            which leaves it again when nothing uses it
+//   edits    what is changed while a variant is shown is the variant's for everyone, whichever they show
 //   parts    a design's symbols and footprints, each once, as a library's: without what the placed ones say, and then linked
 //            to that library
 //
@@ -231,6 +232,29 @@ const edit = (l, updateFields = false) => J(core.schEditSymbolLinks(A, JSON.stri
   core.schSetCurrentVariant(A, "");
   undo(made);
   check("variant symbol: and the variant too", save(A) === start);
+}
+
+// ---- edits while a design variant is shown, sent as a page does: a list of properties, when that says it all
+{
+  const start = save(A);
+  const both = (r) => {
+    const ops = r.ops.map((o) => (o.complete && o.props?.length ? { kind: "props", kiid: o.kiid, parent: o.parent, state: o.after, props: o.props } : { kind: "modify", kiid: o.kiid, parent: o.parent, state: o.after }));
+    return apply(B, ops).ok && save(A) === save(B);
+  };
+  const back = [J(core.schVariantEdit(A, JSON.stringify({ action: "add", name: "Lite" })))];
+  check("variant edits: the variant", both(back[0]));
+  const { uuid } = placed(A).find((s) => s.libId === `${name}:R`);
+  for (const [a, b, values] of [["Lite", "", { Value: "22k" }], ["Lite", "", { "Do not Populate": true }], ["", "Lite", { Value: "33k" }], ["", "Lite", { "Exclude From Bill of Materials": true }], ["Lite", "Lite", { Value: "11k" }]]) {
+    core.schSetCurrentVariant(A, a);
+    core.schSetCurrentVariant(B, b);
+    const r = J(core.schEditSetProps(A, uuid, JSON.stringify(values)));
+    back.push(r);
+    check(`variant edits: ${JSON.stringify(values)} in "${a}" reaches a copy that shows "${b}"`, r.ok && r.ops[0].complete === !a && both(r), { ok: r.ok, props: r.ops?.[0]?.props, complete: r.ops?.[0]?.complete });
+  }
+  core.schSetCurrentVariant(A, "");
+  core.schSetCurrentVariant(B, "");
+  for (const r of back.reverse()) for (const h of [A, B]) apply(h, r.ops.map((o) => ({ kind: "modify", kiid: o.kiid, parent: o.parent, state: o.before })));
+  check("variant edits: taken back", save(A) === start && save(B) === start);
 }
 
 // ---- compare a footprint
