@@ -388,7 +388,7 @@ std::string SHAREDCOPPER::SchJobsetSettings( int aSch, const std::string& aKind,
         return errorReply( "bad schematic handle" ).dump();
 
     std::unique_ptr<JOB> job;
-    std::string          err = "unknown export '" + aKind + "'";
+    std::string          err;
 
     if( aKind == "plot" )
         job = makePlotJob( *sch, aOptionsJson, &err );
@@ -396,6 +396,8 @@ std::string SHAREDCOPPER::SchJobsetSettings( int aSch, const std::string& aKind,
         job = makeNetlistJob( *sch, aOptionsJson, &err );
     else if( aKind == "bom" )
         job = MakeSchBomJob( *sch, aOptionsJson, &err );
+    else
+        err = "unknown export '" + aKind + "'";
 
     return ( job ? JobsetEntry( *job, KIWAY::FACE_SCH ) : errorReply( err ) ).dump();
 }
