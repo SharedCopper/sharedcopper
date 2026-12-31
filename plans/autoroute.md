@@ -4,7 +4,7 @@
 
 Autorouting in SharedCopper behind a router seam. Backend #1: the stock Freerouting release, run on
 the server as a separate headless process. Backend #2 (2026-12-22): SharedCopper Router, our own native
-Rust router (its own project), the same way. Freerouting stays, and stays the default. Driver: the ESP-XB2 board generator needs headless autorouting; its current path
+Rust router (its own project), the same way. Freerouting stays; SharedCopper Router is the default where a server has it (Cameron, 2026-12-30). Driver: the ESP-XB2 board generator needs headless autorouting; its current path
 (`hardware/pcb/tools/autoroute.py`) uses SWIG `pcbnew`, which is forbidden.
 
 Scope (from the brief):
@@ -33,8 +33,8 @@ Scope (from the brief):
 - Router seam in SharedCopper; Freerouting jar as backend #1 (Cameron).
 - SharedCopper Router as backend #2 over the same Specctra path (Cameron, 2026-12-22). `SHAREDCOPPER_ROUTER` names the
   program; unset, it is not offered. No fallback between routers: an unknown or missing one, or an option it lacks
-  (passes, reroute, no optimizer), is an error. A run that names no router gets the server's first, Freerouting where
-  it is set up.
+  (passes, reroute, no optimizer), is an error. A run that names no router gets the server's first: SharedCopper Router
+  where it is set up, else Freerouting (Cameron, 2026-12-30: "hell yeah!").
 - SharedCopper Router is a separate, private project: its source is not published, and the public image does not have the
   program. This side is pushed once the router works on esp-xb2-head (Cameron, 2026-12-22). Its results stay out of this repo (`plans/private/autorouter/comparison.md`).
 - Freerouting **v2.6.0** (latest, 2026-11-25), `freerouting-2.6.0.jar`, sha256

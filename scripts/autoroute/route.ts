@@ -11,7 +11,7 @@
 //
 //   node scripts/autoroute/route.ts <board.kicad_pcb> --out <routed.kicad_pcb>
 //     (--server <url> | --local --core <dir> (--jar <jar> --java <java> | --router sharedcopper --router-bin <program>))
-//     [--router freerouting|sharedcopper]  (default: the server's default, Freerouting with --local)
+//     [--router freerouting|sharedcopper]  (default: the server's default; Freerouting with --local)
 //     [--pro <board.kicad_pro>]  (default: next to the board, if there)
 //     [--passes N] [--time-limit <seconds>] [--nets A,B,...] [--reroute] [--no-optimize]
 //     [--threads N] [--heap 4g] [--result <result.json>] [--require-complete] [--skip-broken-rules]

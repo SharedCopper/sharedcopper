@@ -1157,12 +1157,12 @@ Only you see the ruler, and it doesn't change the board.
 ## Autoroute
 
 Click **Autoroute** in the toolbar when it is enabled on the server. If the server has both routers, choose
-**Freerouting** or **SharedCopper Router** at the top of the menu first. Your browser remembers the choice. Then click
-**Route All Nets**, or click **Route Selected Nets** to route only the nets of selected tracks, vias, pads, and
+**SharedCopper Router** (the default) or **Freerouting** at the top of the menu first. Your browser remembers the
+choice. Then click **Route All Nets**, or click **Route Selected Nets** to route only the nets of selected tracks, vias, pads, and
 footprints. Existing tracks are left untouched.
 
 Autorouting runs on the server through KiCad's Specctra DSN export and session import, using the board's design rules.
-It uses stock Freerouting by default. Every connected browser sees live progress on the **Autoroute** button badge and
+Every connected browser sees live progress on the **Autoroute** button badge and
 in the **Inspector** (when nothing is selected); anyone can click the toolbar button (it reads **Routing…**, **Waiting…**, or
 **Paused…** during a run) and choose **Cancel Autoroute** to stop a run. Completed routes arrive as a single undoable change by the person
 who started the run (`Autoroute: …` in History), with the zones its routes touch refilled (unless **Refill zones after

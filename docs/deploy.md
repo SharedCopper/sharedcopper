@@ -98,8 +98,8 @@ All environment variables are optional unless noted; the image sets the bundled 
 
 | Variable | Default | Description |
 |---|---|---|
-| `FREEROUTING_JAR`, `JAVA` | `/app/freerouting/freerouting-<version>.jar`, `/opt/java/openjdk/bin/java` (the image's) | Freerouting, the default autorouter: [Autoroute](#autoroute). Unset `FREEROUTING_JAR`: this server does not have it. With it set, `JAVA` is required, and the jar must be named `freerouting-<version>.jar` |
-| `SHAREDCOPPER_ROUTER` | (none) | SharedCopper Router's program (`sharedcopper-router`), a second autorouter people can choose. The image does not have it. Unset: it is not offered. A path that does not run stops the server at startup. With neither router set, autorouting is off (`/health` says `"autoroute": null`) |
+| `FREEROUTING_JAR`, `JAVA` | `/app/freerouting/freerouting-<version>.jar`, `/opt/java/openjdk/bin/java` (the image's) | The Freerouting jar (the image includes it), the default autorouter when `SHAREDCOPPER_ROUTER` is unset: [Autoroute](#autoroute). When unset, Freerouting is not offered. When set, `JAVA` is required, and the jar must be named `freerouting-<version>.jar` |
+| `SHAREDCOPPER_ROUTER` | (none) | The `sharedcopper-router` program (the image does not include it). When set, SharedCopper Router is the default autorouter, and people can still choose Freerouting. When unset, SharedCopper Router is not offered. A path that does not run stops the server at startup. With neither router set, autorouting is off (`/health` says `"autoroute": null`) |
 | `AUTOROUTE_SLOTS`, `AUTOROUTE_THREADS`, `AUTOROUTE_HEAP` | `1`, cores − 1, `4g` | Autoroute runs at a time on this server (more wait in a queue), a router's threads per run, and Freerouting's Java heap (`-Xmx`) |
 | `METRICS_PORT` | (none: not served) | Prometheus metrics of the autoroute runs, at `GET /metrics` on this port: [Metrics](#metrics). There is no login on it: never make it public, or route it through the app's proxy. Must not be `PORT`; anything but a port number stops the server at startup |
 | `MODELS_LOCK` | `/app/models.lock` | KiCad's 3D model library for the git renders' 3D views ([Git](#git-clone-pull-and-push-a-project-b3b)): `kicad-packages3D` at the lock's commit, fetched from `gitlab.com` over HTTPS one model at a time as boards name them (the server needs outbound HTTPS to `gitlab.com`) and kept in `/data/models3d` |
@@ -820,7 +820,7 @@ Selected Nets* (the nets of the selected tracks, vias, pads, and footprints). Ex
 Everyone on the board sees progress in the Inspector; the routes arrive as one change by whoever started the run, so
 one undo takes the whole run back, and the history lists it as "Autoroute: …". Anyone can cancel a run from the same
 button. Refill the zones after routing (the router leaves fills as they were). On a server with both routers the menu
-also chooses between Freerouting (the default) and SharedCopper Router, and the browser remembers the choice.
+also chooses between SharedCopper Router (the default) and Freerouting, and the browser remembers the choice.
 
 How it works ([plans/autoroute.md](../plans/autoroute.md)): KiCad's own Specctra export writes the board as a DSN
 design (what `kicad-cli pcb export specctra` writes, plus the board's minimum clearance and track width, which KiCad's
@@ -832,7 +832,8 @@ meanwhile stays). The router seam is `server/src/router/`, so another router plu
 
 SharedCopper Router (`SHAREDCOPPER_ROUTER`) runs the same way, as a separate process on the same DSN. It always keeps
 existing tracks, always optimizes, and has no pass limit. A run with `--reroute`, `--no-optimize`, or `--passes` fails
-with an error. Naming a router the server does not have also fails. The server never falls back to another router.
+with an error: name Freerouting for those (`--router freerouting`). Naming a router the server does not have also
+fails. The server never falls back to another router.
 
 It also gets what a DSN leaves out, in a file (`--constraints`), read as KiCad's DRC reads it: differential pairs, length
 and skew rules, Board Setup's limits, custom rules for clearances, track widths, and where tracks and vias may not be,
@@ -857,13 +858,13 @@ node scripts/autoroute/route.ts board.kicad_pcb --out routed.kicad_pcb --server 
 # On this machine: the core (a kicad-web-core.mjs/.wasm build), the jar and a Java 25 runtime
 node scripts/autoroute/route.ts board.kicad_pcb --out routed.kicad_pcb --local \
   --core build/wasm/kicad/extra/core-harness --jar freerouting-2.6.0.jar --java java
-# The same with SharedCopper Router (through a server: --router sharedcopper)
+# The same with SharedCopper Router (a server that has it uses it by default)
 node scripts/autoroute/route.ts board.kicad_pcb --out routed.kicad_pcb --local \
   --core build/wasm/kicad/extra/core-harness --router sharedcopper --router-bin sharedcopper-router
 ```
 
-Options: `--router freerouting|sharedcopper` (default: the server's default), `--passes N` (default `100`),
-`--time-limit <seconds>` (default `900`, SharedCopper Router `300`), `--nets A,B`, `--reroute` (existing
+Options: `--router freerouting|sharedcopper` (default: the server's default; Freerouting with `--local`),
+`--passes N` (default `100`), `--time-limit <seconds>` (default `900`, SharedCopper Router `300`), `--nets A,B`, `--reroute` (existing
 tracks may be replaced), `--no-optimize`, `--skip-broken-rules`, `--result <json>`, and `--require-complete` (exit `3` if connections remain).
 The `.kicad_pro` next to the board is sent along. The server's endpoint is `POST /api/autoroute` (multipart `pcb`,
 `pro`, and `options` JSON), answering NDJSON progress lines followed by the routed board.

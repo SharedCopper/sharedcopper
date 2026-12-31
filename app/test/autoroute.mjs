@@ -76,8 +76,8 @@ await new Promise((resolve, reject) => {
 });
 const base = `http://127.0.0.1:${port}`;
 const health = await (await fetch(`${base}/health`)).json();
-check("health names the default router, Freerouting", /^Freerouting \d/.test(health.autoroute ?? ""), health.autoroute);
-const ids = ours ? ["freerouting", "sharedcopper"] : ["freerouting"];
+check("health names the default router: SharedCopper Router where it is, else Freerouting", (ours ? /^SharedCopper Router \d/ : /^Freerouting \d/).test(health.autoroute ?? ""), health.autoroute);
+const ids = ours ? ["sharedcopper", "freerouting"] : ["freerouting"];
 check("health lists the routers", JSON.stringify(health.autorouters?.map((r) => r.id)) === JSON.stringify(ids), health.autorouters);
 
 const browser = await chromium.launch({ headless: true });
@@ -129,20 +129,21 @@ try {
   await A.page.click("#autoroute");
   await A.page.getByRole("menuitem", { name: "Route All Nets" }).waitFor();
   if (ours) {
-    check("the menu offers both routers, Freerouting checked", (await radios(A).allTextContents()).join() === "Freerouting,SharedCopper Router" && (await checked(A)) === "freerouting");
+    check("the menu offers both routers, SharedCopper Router checked", (await radios(A).allTextContents()).join() === "SharedCopper Router,Freerouting" && (await checked(A)) === "sharedcopper");
     check("the menu opens on its first command", await A.page.getByRole("menuitem", { name: "Route All Nets" }).evaluate((b) => b === document.activeElement));
     await A.page.keyboard.press("ArrowUp");
     await A.page.keyboard.press("ArrowRight");
-    check("the keyboard changes the choice", (await checked(A)) === "sharedcopper" && (await radios(A).nth(1).evaluate((b) => b === document.activeElement)));
+    check("the keyboard changes the choice", (await checked(A)) === "freerouting" && (await radios(A).nth(1).evaluate((b) => b === document.activeElement)));
     await radios(A).nth(0).click();
-    check("a click changes it back, and the menu stays open", (await checked(A)) === "freerouting");
+    check("a click changes it back, and the menu stays open", (await checked(A)) === "sharedcopper");
     await radios(A).nth(1).click();
     check("the choice shows its labels whole", await radios(A).evaluateAll((bs) => bs.every((b) => b.scrollWidth <= b.clientWidth)));
     await A.page.locator(".popup-menu").screenshot({ path: join(out, "menu.png") });
     await A.page.keyboard.press("Escape");
     await A.page.click("#autoroute");
     await A.page.getByRole("menuitem", { name: "Route All Nets" }).waitFor();
-    check("the choice is remembered", (await checked(A)) === "sharedcopper");
+    check("the choice is remembered", (await checked(A)) === "freerouting");
+    await radios(A).nth(0).click();
   } else check("the menu offers no choice of one router", (await radios(A).count()) === 0);
   await A.page.keyboard.press("Escape");
 
@@ -219,8 +220,9 @@ try {
     const dest = join(out, `cli-${mode}.kicad_pcb`);
     const argv = [join(process.cwd(), "scripts/autoroute/route.ts"), cli, "--out", dest, "--time-limit", ours ? "60" : "150",
       "--result", join(out, `cli-${mode}.json`)];
-    if (ours) argv.push("--router", "sharedcopper");
-    else argv.push("--passes", "2");
+    // (through the server, the default is what is asked for; --local has Freerouting unless told)
+    if (!ours) argv.push("--passes", "2");
+    else if (mode === "local") argv.push("--router", "sharedcopper");
     if (mode === "server") argv.push("--server", base);
     else {
       argv.push("--local", "--core", opt("core"), "--threads", "8");
@@ -243,7 +245,7 @@ try {
 
   // ---- 5. a router that is not here, one nobody knows, and an option SharedCopper Router does not have
   const refusals = [[{ router: "topola" }, /unknown router/]];
-  if (ours) refusals.push([{ router: "sharedcopper", passes: 2 }, /does not support a pass limit/]);
+  if (ours) refusals.push([{ router: "sharedcopper", passes: 2 }, /does not support a pass limit/], [{ passes: 2 }, /Specify \\*"freerouting\\*" as the router/]);
   else refusals.push([{ router: "sharedcopper" }, /not set up on this server/]);
   for (const [options, why] of refusals) {
     await ev(A, (o) => window.sharedcopper.collab.session.autoroute(o), options);
@@ -265,7 +267,7 @@ try {
       .split("\n")
       .filter((l) => new RegExp(`^sharedcopper_autoroute_${name}[{ ]`).test(l) && Object.entries(labels).every(([k, v]) => l.includes(`${k}="${v}"`)))
       .reduce((n, l) => n + Number(l.split(" ").at(-1)), 0);
-  const router = ids.at(-1);
+  const router = ids[0];
   const counted = {
     all: total("runs_total"),
     cancelled: total("runs_total", { router, outcome: "cancelled" }),

@@ -38,9 +38,9 @@ const version = 'if (args[0] === "--version") { console.log("sharedcopper-router
 // ---- which router
 const ours = new SharedCopperRouter({ bin: "unused", version: "1.2.3", threads: 2 });
 const freerouting = new FreeroutingRouter({ java: "java", jar: "freerouting-9.9.9.jar", version: "9.9.9", maxHeap: "1g", threads: 2 });
-const both = new Routers([freerouting, ours]);
-const one = new Routers([freerouting, null]);
-check("R1 the first router is the default", both.pick({}) === freerouting);
+const both = new Routers([ours, freerouting]);
+const one = new Routers([null, freerouting]);
+check("R1 the first router is the default", both.pick({}) === ours && one.pick({}) === freerouting);
 check("R2 a run gets the router it names", both.pick({ router: "sharedcopper" }) === ours && both.pick({ router: "freerouting" }) === freerouting);
 check("R3 an unknown router is an error", /unknown router "topola"/.test(errorOf(() => both.pick({ router: "topola" } as never))));
 check("R4 a router not set up is an error", /"sharedcopper" is not set up/.test(errorOf(() => one.pick({ router: "sharedcopper" }))));
@@ -49,11 +49,15 @@ check("R6 the infos leave out the one not set up", JSON.stringify(one.infos) ===
 for (const [what, options] of Object.entries({ "to reroute": { keepExisting: false }, passes: { passes: 3 }, "no optimizer": { optimize: false } }))
   check(
     `R7 SharedCopper Router refuses ${what}, Freerouting does not`,
-    errorOf(() => both.pick({ router: "sharedcopper", ...options })) !== "" && both.pick(options) === freerouting,
+    errorOf(() => both.pick({ router: "sharedcopper", ...options })) !== "" && both.pick({ router: "freerouting", ...options }) === freerouting,
   );
+check(
+  "R7 a run that names no router hears which one can do it, a run that names one does not",
+  /pass limit.*\. Specify "freerouting" as the router to use this option$/.test(errorOf(() => both.pick({ passes: 3 }))) && !/Specify/.test(errorOf(() => both.pick({ router: "sharedcopper", passes: 3 }))),
+);
 
 const swap = { name: "U1 1", part: "U1", kind: "pins" as const, units: [["A3"], ["B4"]] };
-check("R8 pin swaps are for SharedCopper Router, Freerouting refuses them", both.pick({ router: "sharedcopper", swaps: [swap] }) === ours && /cannot swap pins/.test(errorOf(() => both.pick({ swaps: [swap] }))));
+check("R8 pin swaps are for SharedCopper Router, Freerouting refuses them", both.pick({ router: "sharedcopper", swaps: [swap] }) === ours && /cannot swap pins/.test(errorOf(() => both.pick({ router: "freerouting", swaps: [swap] }))));
 check(
   "R9 swaps that are not lists of as many pins are refused",
   [{}, [null], [{ ...swap, part: 1 }], [{ ...swap, kind: "x" }], [{ ...swap, units: [["A3"]] }], [{ ...swap, units: [["A3"], ["B4", "C5"]] }], [{ ...swap, units: [[""], ["B4"]] }], [{ ...swap, units: [[], []] }]].every(

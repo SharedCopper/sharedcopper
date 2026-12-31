@@ -276,9 +276,13 @@ export class Routers {
     if (id !== undefined && !isRouterId(id)) throw new Error(`unknown router ${JSON.stringify(id)}: expected ${ROUTER_IDS.join(" or ")}`);
     const router = id === undefined ? this.list[0] : this.list.find((r) => r.id === id);
     if (!router) throw new Error(`router "${id}" is not set up on this server (available: ${this.list.map((r) => r.id).join(", ")})`);
-    const refusal = badSwaps(options.swaps) ?? router.refusal(options);
-    if (refusal) throw new Error(refusal);
-    return router;
+    const bad = badSwaps(options.swaps);
+    if (bad) throw new Error(bad);
+    const refusal = router.refusal(options);
+    if (!refusal) return router;
+    // (a run that named none may not know which it got)
+    const other = id === undefined && this.list.find((r) => !r.refusal(options));
+    throw new Error(other ? `${refusal}. Specify "${other.id}" as the router to use this option` : refusal);
   }
 }
 

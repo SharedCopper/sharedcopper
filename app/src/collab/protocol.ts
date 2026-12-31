@@ -552,7 +552,7 @@ export interface AutorouterInfo {
  * `optimize: false`).
  */
 export interface AutorouteOptions {
-  /** Which router (default: the server's first, Freerouting where it has it). One it does not have is an error. */
+  /** Which router (default: the server's first, SharedCopper Router where it has it). One it does not have is an error. */
   router?: AutorouterId;
   /** Upper limit on the router's passes (Freerouting's autorouter max_passes; default 100). */
   passes?: number;

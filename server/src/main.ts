@@ -329,8 +329,9 @@ const core = await loadCore(coreOptions);
 // The pinned fonts' index (web/font/fontconfig_web.cpp): a page's core knows every face from it and
 // fetches a font file only when a text first uses it
 const fontIndex = coreOptions.fontsDir ? core.fontIndex() : "";
-// Autorouting (plans/autoroute.md): the routers configured, the default first; runs share AUTOROUTE_SLOTS
-const routers = new Routers([freeroutingFromEnv(env, availableParallelism(), existsSync), sharedCopperRouterFromEnv(env, availableParallelism())]);
+// Autorouting (plans/autoroute.md): the routers configured, the default first (ours, where its program is); runs share
+// AUTOROUTE_SLOTS
+const routers = new Routers([sharedCopperRouterFromEnv(env, availableParallelism()), freeroutingFromEnv(env, availableParallelism(), existsSync)]);
 const autorouters = routers.infos;
 const routeSlots = Number(env.AUTOROUTE_SLOTS ?? 1);
 if (!Number.isInteger(routeSlots) || routeSlots < 1)
@@ -338,7 +339,7 @@ if (!Number.isInteger(routeSlots) || routeSlots < 1)
 console.log(
   autorouters.length
     ? `autorouting: ${autorouters.map((r) => r.name).join(", ")}, ${routeSlots} at a time`
-    : "autorouting: off (neither FREEROUTING_JAR nor SHAREDCOPPER_ROUTER is set)",
+    : "autorouting: off (neither SHAREDCOPPER_ROUTER nor FREEROUTING_JAR is set)",
 );
 const jobs = new JobRunner(coreOptions, routers, routeSlots);
 // Converting other tools' boards (POST /api/convert), where the core's directory has the importer module
