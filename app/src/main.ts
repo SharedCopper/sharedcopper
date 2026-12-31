@@ -1131,6 +1131,7 @@ const designs: Designs = {
     const { boardOnDisk, projectOnDisk } = await import("./plugins/disk");
     return feedbackProject ? projectOnDisk(feedbackProject) : boardOnDisk(boardSession!.doc);
   },
+  kicadCli: async (command) => (await import("./plugins/kicad-cli")).kicadCli(feedbackProject?.id ?? null, boardSession?.doc ?? null, command),
   on3d: (paint) => {
     sheets3d = paint;
     pane3d?.sheetsChanged();

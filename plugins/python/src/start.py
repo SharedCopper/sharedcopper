@@ -11,6 +11,7 @@ import types
 
 import _box as box
 import _kept
+import _kicad_cli
 import _processes  # noqa: F401
 import _project
 import _sharedcopper
@@ -50,6 +51,8 @@ class Req0:
             raise NNGException("Nothing was sent")
         sent, self._sent = self._sent, None
         if b".SaveCopyOfDocument" in sent and (done := _project.save_copy(sent, _ask)):
+            return _Message(done)
+        if done := _kicad_cli.answer(sent):
             return _Message(done)
         return _Message(_ask(sent))
 

@@ -173,6 +173,14 @@ Tests: `app/test/plugin-python.mjs` (in the step `plugins`), with programs in `p
 - **They are put back before each program**, and read when it ends; a program that is stopped loses what it wrote since it began.
 - They aren't offered as created files. `~/.cache` and Matplotlib's folder are left out: they can be made again.
 
+### `kicad-cli`, 2026-12-31
+
+- **A plugin starts it as on a computer** (`plugins/python/src/_kicad_cli.py`): `pcb export`, `pcb render`, `pcb drc`, `sch export`, and `sch erc`. The box reads the command line only as far as it must: which command, which options have values, and where the output goes. KiCad's own parser on the server reads the options, so what it says of them is its own.
+- **The server runs it** (`app/src/plugins/kicad-cli.ts`): 2D exports and the schematic's as the page's own exports, which works for a board alone, too; 3D exports, renderings, and checks as a job of a jobset, which needs a project.
+- **Only the open design**, as it is now. The file on the command line has to be the project's own or a copy that KiCad saved, unchanged, with the project's settings and rules if there are some beside it. An export of another file would come out as one of the open design, and nobody would notice, so it is refused.
+- **Not planned:** a board file that the plugin changed itself (PCB to Fritzing recolors one, VelaTrace checks its candidates). The server would have to take any file for a job. Raise it if more plugins need that.
+- It takes `design:read`, as the project's files do.
+
 ### The project's files (step f2), 2026-12-31
 
 - **They are fetched when the program first looks** into the folder that KiCad's API names (`/work/<n>`), and asked for again after the program changed the design or the person used its window. What comes is the project's download, so it is in KiCad 10's format, and others' edits are in it.
@@ -185,13 +193,12 @@ Tests: `app/test/plugin-python.mjs` (in the step `plugins`), with programs in `p
 
 | What came of it | Plugins |
 | --- | --- |
-| Do their work, and are offered (`RUN_HERE`) | Tracklayer, Auto Silkscreen, Silk Reference Tools, Footprint Text Tools, HoleFinder, Via Stitching, Via Placement & Editing, Via Patterns, ViaFence, kicad-splitplane, Kobee Studio, kisi, Z0 Wavelab |
+| Do their work, and are offered (`RUN_HERE`) | Tracklayer, Auto Silkscreen, Silk Reference Tools, Footprint Text Tools, HoleFinder, Via Stitching, Via Placement & Editing, Via Patterns, ViaFence, kicad-splitplane, Kobee Studio, kisi, Z0 Wavelab, GerberZipper2, PCB to Fritzing Part (its 3D picture takes minutes: it goes through the pixels in Python, and has the board's own colors) |
 | Open, but their result is files for the project | Net Class Clearance Matrix, Localize Dependencies |
-| Open, but something is missing | PCB to Fritzing Part and kicad2ant (other programs), Z2Labs EMS (a solver, and more user layers), Z0 Field Solver (its equations need more memory than a browser gives it), Board Revision Report (an older version to compare with; not tried) |
+| Open, but something is missing | kicad2ant (other programs), Z2Labs EMS (a solver, and more user layers), Z0 Field Solver (its equations need more memory than a browser gives it), Board Revision Report (an older version to compare with; not tried) |
 | Won't start its change | Layout Clone: it refuses while a schematic is open, because of an error in KiCad 10, and here one always is |
 | Need packages that aren't here | impartGUI, KiCad-Parasitics, KiPNG, KiPEX, Board2Pdf, z0-suite, pcb-tools, Ingot |
 | Open Qt or web windows | OrthoRoute, VelaTrace, KiPng (another one), Component Position Exporter, Fanout Tool |
-| Need commands that plugins can't use | GerberZipper2 (it runs KiCad's export jobs) |
 
 ## The manifest
 

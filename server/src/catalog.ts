@@ -53,7 +53,9 @@ export type CatalogTheme = ColorTheme & { package: string; url?: string };
  *  need and a browser doesn't have, nothing in the list tells. */
 const RUN_HERE = new Set([
   "ch.ethz.atuzlak.splitplane",
+  "com.github.SteveMayze.pcb2fritzing",
   "com.github.adamws.kicad-via-patterns",
+  "com.github.g200kg.kicad-gerberzipper2",
   "com.github.jOaSbA.via-stitching",
   "com.github.mey-26.kicad-blind-via-stitching",
   "com.github.michaelgaylor.tracklayer",

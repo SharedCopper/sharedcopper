@@ -168,7 +168,8 @@ Each action runs its `entrypoint` as a new program.
 - **Packages**: `kicad-python`, `wxPython`, `numpy`, `scipy`, `shapely`, `pillow`, and `matplotlib` are built in, each in one fixed version, whatever version `requirements.txt` asks for. SharedCopper doesn't install any others. To use another pure-Python package, put its folder beside your program and leave it out of `requirements.txt`.
 - **Windows**: made with wxPython, they appear as panels. See [below](#windows-with-wxpython).
 - **Threads**: `threading`, `queue`, and `concurrent.futures.ThreadPoolExecutor` work, but only one thread runs at a time. The others get their turn when it waits: for the design, for a lock, or in `time.sleep()`.
-- **Other programs**: there are none. Only Python itself can be started, with `subprocess.run([sys.executable, …])`; it runs in the same interpreter before the call returns.
+- **`kicad-cli`**: `pcb export`, `pcb render`, `pcb drc`, `sch export`, and `sch erc` work, with KiCad's own options and default file names. Start it with `subprocess`, as in desktop KiCad; `get_kicad_binary_path("kicad-cli")` returns its path. The input file must be the open board or schematic (under `board.get_project().path`), or a copy made with `board.save_as()` since the last edit, and your plugin must not have changed it. For any other file, `kicad-cli` ends with exit code 3. 3D exports, `pcb render`, and `pcb drc` need a board that is in a project.
+- **Other programs**: only `kicad-cli` and Python itself can be started. `subprocess.run([sys.executable, …])` runs in the same interpreter, not in a process of its own.
 - **Permissions**: a Python plugin asks for `design:read`, `design:write`, `files`, and `clipboard`. To ask for less, add a `sharedcopper` section with `permissions`.
 
 Network access isn't available. SharedCopper runs Python 3.14.

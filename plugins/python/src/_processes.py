@@ -1,39 +1,50 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Other programs, in a plugin's box: there are none. But a plugin whose first script only starts Python with another one
-# (KiCad starts a script, and not a module) gets that: it runs here, in the same interpreter, before the first one goes on.
+# Other programs, in a plugin's box: there are none but kicad-cli (_kicad_cli.py). But a plugin whose first script only
+# starts Python with another one (KiCad starts a script, and not a module) gets that: it runs here, in the same
+# interpreter, before the first one goes on.
 
 import contextlib
 import errno
 import io
 import os
 import runpy
+import shlex
 import subprocess
 import sys
 import types
 import urllib.parse
 
 import _box as box
+import _kicad_cli
 import _sharedcopper
 
 PYTHON = "/usr/bin/python3"
+KICAD_CLI = (_kicad_cli.PATH, "kicad-cli", "kicad-cli.exe")
 
 
 class Popen(subprocess.Popen):
-    def __init__(self, args, bufsize=-1, executable=None, stdin=None, stdout=None, stderr=None, *_, cwd=None, env=None, text=None, universal_newlines=None, encoding=None, errors=None, **__):
-        argv = [args] if isinstance(args, (str, bytes, os.PathLike)) else [os.fspath(a) for a in args]
+    def __init__(self, args, bufsize=-1, executable=None, stdin=None, stdout=None, stderr=None, *_, cwd=None, env=None, text=None, universal_newlines=None, encoding=None, errors=None, shell=False, **__):
+        argv = shlex.split(args) if shell and isinstance(args, str) else [args] if isinstance(args, (str, bytes, os.PathLike)) else [os.fspath(a) for a in args]
         self.args, self.returncode, self.pid, self.stdin, self.stdout, self.stderr = args, None, 1, None, None, None
-        if os.fspath(executable or argv[0]) != PYTHON:
+        program = os.fspath(executable or argv[0])
+        if program != PYTHON and program not in KICAD_CLI:
             raise FileNotFoundError(errno.ENOENT, "Other programs can't run here", argv[0])
         said, wrong = io.BytesIO(), io.BytesIO()
         out = io.TextIOWrapper(said, "utf-8", write_through=True)
         err = out if stderr == subprocess.STDOUT else io.TextIOWrapper(wrong, "utf-8", write_through=True)
-        with contextlib.ExitStack() as redirects:
-            if stdout is not None:
-                redirects.enter_context(contextlib.redirect_stdout(out))
-            if stderr is not None and (stderr != subprocess.STDOUT or stdout is not None):
-                redirects.enter_context(contextlib.redirect_stderr(err))
-            self.returncode = _python(argv[1:], cwd, env)
+        if program in KICAD_CLI:
+            # (Several can run at once, in threads: so what it says isn't caught on the way)
+            self.returncode, *words = _kicad_cli.run(argv[1:], cwd)
+            for told, to, ours, theirs in zip(words, (stdout, stderr), (out, err), (sys.stdout, sys.stderr)):
+                (theirs if to is None or (to == subprocess.STDOUT and stdout is None) else ours).write(told)
+        else:
+            with contextlib.ExitStack() as redirects:
+                if stdout is not None:
+                    redirects.enter_context(contextlib.redirect_stdout(out))
+                if stderr is not None and (stderr != subprocess.STDOUT or stdout is not None):
+                    redirects.enter_context(contextlib.redirect_stderr(err))
+                self.returncode = _python(argv[1:], cwd, env)
         out.detach()
         if err is not out:
             err.detach()
@@ -100,8 +111,11 @@ def _python(argv, cwd, env):
         sys.modules["__main__"] = was[4]
 
 
-def _system(_):
-    return 127
+def _system(command):
+    try:
+        return Popen(command, shell=True).returncode << 8
+    except OSError:
+        return 127 << 8
 
 
 NOT_OPENED = "This plugin tried to open a web page. SharedCopper didn't open it, because the address could contain data from your design. Open it yourself only if you trust it:"
@@ -130,5 +144,6 @@ sys.modules["webbrowser"] = _pages
 
 
 sys.executable = PYTHON
+os.environ["PATH"] = os.path.dirname(PYTHON)
 subprocess.Popen = Popen
 os.system = _system

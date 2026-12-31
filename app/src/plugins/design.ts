@@ -54,6 +54,8 @@ export interface Designs {
   saveWorkbook(name: string, text: string, was: string): Promise<string>;
   /** All of the project's files (of a board without one: the board's) as the server has them now, in KiCad 10's format. */
   filesOnDisk(): Promise<{ parts: OnDisk[]; data: Uint8Array<ArrayBuffer> }>;
+  /** Run a command of kicad-cli's on the project (or on the board without one), as the server has it now. */
+  kicadCli(command: unknown): Promise<{ body: string; data: Uint8Array }>;
   /** Hears when the canvases on screen are others. */
   onView(heard: () => void): void;
   say(text: string): void;
@@ -253,11 +255,7 @@ export class DesignAccess {
 
   /** The project's files, for a program that reads them itself. Without them if @a have is still their version. */
   async projectFiles(have: unknown) {
-    const open = this.page.open();
-    if (!open.length) throw new Refusal("failed", "No design is open");
-    // (They come from the server, which has to have what was just changed)
-    const saved = await Promise.all(open.map((d) => d.session.settled()));
-    if (saved.includes(false)) throw new Refusal("busy", "recent changes are still being saved. Try again in a moment");
+    const open = await this.saved();
     const version = open
       .map(({ session }) => `${session.doc}@${session.serverSeq}`)
       .sort()
@@ -266,6 +264,25 @@ export class DesignAccess {
     try {
       const { parts, data } = await this.page.filesOnDisk();
       return { body: JSON.stringify({ version, parts }), data };
+    } catch (e) {
+      throw new Refusal("failed", (e as Error).message);
+    }
+  }
+
+  /** The open documents, once the server has what was just changed. */
+  private async saved() {
+    const open = this.page.open();
+    if (!open.length) throw new Refusal("failed", "No design is open");
+    const saved = await Promise.all(open.map((d) => d.session.settled()));
+    if (saved.includes(false)) throw new Refusal("busy", "recent changes are still being saved. Try again in a moment");
+    return open;
+  }
+
+  /** What a command of kicad-cli's gives for the open design. */
+  async kicadCli(command: unknown) {
+    await this.saved();
+    try {
+      return await this.page.kicadCli(command);
     } catch (e) {
       throw new Refusal("failed", (e as Error).message);
     }

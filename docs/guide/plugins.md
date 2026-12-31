@@ -28,7 +28,7 @@ A plugin can't run here if it:
 
 - opens desktop windows with Qt or Tk,
 - uses KiCad's old Python interface, `pcbnew`, or
-- needs other programs, the internet, or Python packages that aren't [available here](writing-plugins.md#python).
+- needs the internet, Python packages that aren't [available here](writing-plugins.md#python), or programs other than `kicad-cli`.
 
 If a plugin can't run, SharedCopper tells you why when you install it or run it.
 

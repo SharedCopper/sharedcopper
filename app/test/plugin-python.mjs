@@ -18,6 +18,7 @@
 //   Y15 what a plugin paints itself: pictures, presses, and drags
 //   Y16 the project's files: there, in KiCad 10's format, as they are after its edits, and what it writes to save
 //   Y17 its settings are there again after a reload, wherever it wrote them
+//   Y18 kicad-cli: exports of both documents, checks, and a rendering, of the open design as it is and of nothing else
 //   Y19 a program that prints very much: the end of it is there, and its error
 // Usage: as library-editor.mjs
 import { readFileSync } from "node:fs";
@@ -43,6 +44,7 @@ const PROGRAMS = {
   "dialog.py": program("windows.py"),
   "files.py": program("files.py"),
   "settings.py": program("settings.py"),
+  "cli.py": program("cli.py"),
   "prints.py": "for i in range(20000):\n    print('line', i)\nprint('x' * 150000)\nprint('the end')\nraise ValueError('y' * 300000)\n",
   "config.json": "{}",
   "old.py": "import pcbnew\n",
@@ -50,7 +52,7 @@ const PROGRAMS = {
   "ever.py": "print('on it', flush=True)\nwhile True:\n    pass\n",
   "sheet.py": "from kipy import KiCad\nk = KiCad()\nfrom kipy.proto.common.types import DocumentType\nds = k.get_open_documents(DocumentType.DOCTYPE_SCHEMATIC)\nprint('documents', len(ds))\nfrom kipy.project import Project\nprint('variables', type(Project(k._client, ds[0]).get_text_variables()).__name__)\n",
 };
-const TITLES = { settings: "Remember", reads: "Read All", edits: "Widen a Net", report: "Report", escapes: "Escape", fails: "Fail", needs: "Need", windows: "Open a Window", old: "Old Kind", leaves: "Leave", ever: "Never End", dialog: "Track Tool", files: "Read Files", prints: "Print a Lot" };
+const TITLES = { settings: "Remember", reads: "Read All", edits: "Widen a Net", report: "Report", escapes: "Escape", fails: "Fail", needs: "Need", windows: "Open a Window", old: "Old Kind", leaves: "Leave", ever: "Never End", dialog: "Track Tool", files: "Read Files", cli: "Make Files", prints: "Print a Lot" };
 const manifest = (o = {}) =>
   JSON.stringify({
     $schema: "https://go.kicad.org/api/schemas/v1",
@@ -313,6 +315,23 @@ try {
       "not what can be made again": /cache False/.test(next),
       "only its result is offered": made?.length === 1 && /result\.csv/.test(made[0]),
     }, { first, next, made });
+  }
+
+  if (runs("Y18")) {
+    const said = await output(alice, TITLES.cli, /all tried/, 120000);
+    await close(alice);
+    step("Y18 kicad-cli", {
+      "is found": /found \/usr\/bin\/kicad-cli True True/.test(said) && /version True/.test(said),
+      "Gerbers and drill files": /gerbers 0 \['-Edge_Cuts\.gbr', '-job\.gbrjob', '-top_copper\.gbr'\]/.test(said) && /said 3/.test(said) && /drill True/.test(said),
+      "a file where it runs": /where it runs \['[\w-]*\.csv'\]/.test(said),
+      "a copy that KiCad saved": /a copy 0 b'%PDF-'/.test(said),
+      "not once the design is another": /an old copy 3 .*may be another file, an older copy/.test(said),
+      "checks": /checks \('drc', True\) \('erc', True\)/.test(said),
+      "the schematic's": /netlist True/.test(said) && /parts .*Reference.*Value/.test(said) && /sheets b'%PDF-' True/.test(said),
+      "a rendering": /render 0 b'\\xff\\xd8\\xff'/.test(said),
+      "KiCad's word on its options": /option 1 .*no-such-thing/.test(said),
+      "what isn't here": /command 1 kicad-cli gerber isn't supported in SharedCopper/.test(said) && /no file 3 /.test(said) && /another 3 .*other\.kicad_pcb doesn't match it/.test(said) && /system 0 127/.test(said),
+    }, { said });
   }
 
   if (runs("Y11") || runs("Y12") || runs("Y13") || runs("Y14") || runs("Y15")) {

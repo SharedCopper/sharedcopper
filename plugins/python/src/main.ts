@@ -115,6 +115,8 @@ async function interpreter(): Promise<Pyodide> {
     request: (data: Uint8Array) => answer(ask("design.request", undefined, data, true).then((m) => ({ data: m.data }))),
     // The project's files (_project.py), unless @a have is still their version
     project: (have: string) => answer(ask("project.files", { have }).then((m) => ({ ...(JSON.parse(m.body!) as object), data: m.data }))),
+    // One command of kicad-cli's (_kicad_cli.py), as JSON; what it wrote
+    kicadCli: (command: string) => answer(ask("kicad.cli", JSON.parse(command), undefined, true).then((m) => ({ body: m.body!, data: m.data }))),
     ...windows(
       (text) => hear(text, true),
       () => opens(),

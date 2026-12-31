@@ -72,9 +72,15 @@ def _touch(path):
 
 
 def _bring(root):
-    global _version, _asked
     if _asked and root in roots:
         return
+    _look()
+    with Still():
+        _put(root)
+
+
+def _look():
+    global _version, _asked
     if not _asked:
         got = box.wait(_sharedcopper.project(_version))
         if getattr(got, "code", None):
@@ -83,8 +89,6 @@ def _bring(root):
             _read(got.parts.to_py(), got.data.to_bytes())
             _version = got.version
         _asked = True
-    with Still():
-        _put(root)
 
 
 def _read(parts, data):
@@ -161,6 +165,42 @@ def save_copy(sent, ask):
     done.status.status = ApiStatusCode.AS_OK
     done.message.Pack(Empty())
     return done.SerializeToString()
+
+
+def is_open(path, ending):
+    """Is the file @a path the open board (@a ending .kicad_pcb) or schematic (.kicad_sch), as it is now? The project's
+    own file is, and what KiCad saved as a copy. Its settings and rules beside it count too."""
+    ours, theirs = {}, {}
+    with _lock:
+        _look()
+        for name, (crc, _) in _files.items():
+            if "/" not in name:
+                ours.setdefault(os.path.splitext(name)[1], {})[os.path.splitext(name)[0]] = crc
+    stem, _ = os.path.splitext(path)
+    for e in (ending, ".kicad_pro", ".kicad_dru"):
+        if os.path.isfile(stem + e):
+            with open(stem + e, "rb") as f:
+                theirs[e] = f.read()
+    for e in (".kicad_pro", ".kicad_dru"):
+        if e in theirs and zlib.crc32(theirs[e]) not in ours.get(e, {}).values():
+            return False
+    designs = ours.get(ending, {})
+    # (Of a project's schematics, the one with its name is the whole)
+    named = [designs[s] for s in ours.get(".kicad_pro", {}) if s in designs] or designs.values()
+    mine = theirs.get(ending, b"")
+    return zlib.crc32(mine) in named or (ending == ".kicad_pcb" and _items(mine) == _items(_saved()))
+
+
+def _saved():
+    """The open board as KiCad saves it."""
+    from kipy import KiCad
+
+    return KiCad().get_board().get_as_string().encode()
+
+
+def _items(board):
+    """What is in a board's file. (KiCad can write the same board's zones in another order the next time)"""
+    return sorted(board.split(b"\n\t("))
 
 
 def _looking(look):

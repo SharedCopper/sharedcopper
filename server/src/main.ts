@@ -1649,6 +1649,9 @@ async function withThemeColors<T extends PcbExportOptions>(req: IncomingMessage,
   return { ...options, theme: "", "theme-colors": JSON.stringify(theme.colors) };
 }
 
+/** Says that a zip is of an export's files, and not one that the export wrote (as ODB++'s). */
+const SEVERAL = { "X-SharedCopper-Files": "zip" };
+
 /** `kicad-cli pcb export <command>` on the board at the current seq, as a download. */
 async function boardExport(res: ServerResponse, doc: DocSession, command: string, options: PcbExportOptions) {
   if (!PCB_EXPORTS.has(command)) return json(res, 404, { error: `unknown export (${[...PCB_EXPORTS].join(", ")})` });
@@ -1665,7 +1668,7 @@ async function boardExport(res: ServerResponse, doc: DocSession, command: string
   }
   // Several files (Gerbers, a plot per layer, drill files and maps, ODB++ as a folder): a zip, as kicad-cli writes a folder
   const zip = zipSync(Object.fromEntries(r.files.map((f) => [f.name, bytes(f)])));
-  return attachment(res, `${doc.name}-${command}.zip`, zip, { "Content-Type": "application/zip", ...seqHeader });
+  return attachment(res, `${doc.name}-${command}.zip`, zip, { "Content-Type": "application/zip", ...SEVERAL, ...seqHeader });
 }
 
 /**
@@ -2055,7 +2058,7 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
       const { of, command, params } = await readJson(req);
       const board = of === "board";
       if (typeof command !== "string" || typeof params !== "string" || (!board && of !== "schematic")) return json(res, 400, { error: "of: board or schematic, command, params" });
-      if (board ? !PCB_EXPORTS.has(command) && !EXPORTS_3D.has(command) : !(command in SCH_EXPORTS)) return json(res, 404, { error: "unknown export" });
+      if (board ? !PCB_EXPORTS.has(command) && !EXPORTS_3D.has(command) && command !== "render" : !(command in SCH_EXPORTS)) return json(res, 404, { error: "unknown export" });
       const doc = board ? meta.board : schDoc;
       if (!doc) return json(res, 404, { error: "this project has no board" });
       const options = new URLSearchParams(params);
@@ -2383,14 +2386,14 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
         const bytes = (f: { data: string }) => new Uint8Array(Buffer.from(f.data, "base64"));
         if (files.length === 1) return attachment(res, files[0].name, bytes(files[0]), { "Content-Type": PLOT_TYPES[String(options.format ?? "pdf")] ?? "application/octet-stream", ...seqHeader });
         const zip = zipSync(Object.fromEntries(files.map((f) => [f.name, bytes(f)])));
-        return attachment(res, `${meta.name}-${String(options.format ?? "pdf")}.zip`, zip, { "Content-Type": "application/zip", ...seqHeader });
+        return attachment(res, `${meta.name}-${String(options.format ?? "pdf")}.zip`, zip, { "Content-Type": "application/zip", ...SEVERAL, ...seqHeader });
       }
       if (kind === "netlist") {
         // (Allegro's netlist comes with a folder of device files: then a zip of them all)
         const files = r.files ?? [];
         if (files.length > 1) {
           const zip = zipSync(Object.fromEntries(files.map((f) => [f.name, new Uint8Array(Buffer.from(f.data, "base64"))])));
-          return attachment(res, `${meta.name}-${String(options.format ?? "kicadsexpr")}.zip`, zip, { "Content-Type": "application/zip", ...seqHeader });
+          return attachment(res, `${meta.name}-${String(options.format ?? "kicadsexpr")}.zip`, zip, { "Content-Type": "application/zip", ...SEVERAL, ...seqHeader });
         }
         return attachment(res, r.name || `${meta.name}.net`, new TextEncoder().encode(r.text), { "Content-Type": "text/plain; charset=utf-8", ...seqHeader });
       }
