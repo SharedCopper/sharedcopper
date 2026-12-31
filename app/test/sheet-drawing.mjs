@@ -505,7 +505,8 @@ try {
     const m = await alice.page.locator(".popup-menu").boundingBox();
     const c = await pt(alice, -55, -30);
     info.menuAt = [m.x - c.x, m.y - c.y];
-    checks["it opens at the pointer"] = Math.hypot(m.x - c.x, m.y - c.y) < 12;
+    // (A long one goes up as far as it needs to fit)
+    checks["it opens at the pointer"] = Math.abs(m.x - c.x) < 12 && m.y < c.y + 12 && m.y + m.height > c.y;
     await alice.page.click('.popup-menu [data-id="addCorner"]');
     await alice.page.waitForTimeout(300);
     await settled(alice, bob);
@@ -643,14 +644,14 @@ try {
     await click(vera, 60, 8, { button: "right" });
     await vera.page.waitForSelector(".popup-menu", { timeout: 5000 });
     const menu = await vera.page.locator(".popup-menu [role=menuitem]").evaluateAll((all) => all.map((b) => b.dataset.label ?? b.textContent));
-    checks["only what changes nothing"] = menu.join() === "Select Connection,Copy";
+    checks["only what changes nothing"] = menu.join() === "Show History,Select Connection,Copy";
     await vera.page.keyboard.press("Escape");
     const s0 = await seq(alice);
     for (const k of ["Delete", "r", "e"]) await key(vera, k);
     checks["the keys change nothing"] = (await seq(alice)) === s0 && (await vera.page.locator("dialog[open]").count()) === 0;
     await shot(vera, "viewer");
     await vera.ctx.close();
-    step("D10 watching only: no points, only Select Connection and Copy", checks, { menu });
+    step("D10 watching only: no points, only Show History, Select Connection, and Copy", checks, { menu });
   }
 
   if (runs("D11")) {
