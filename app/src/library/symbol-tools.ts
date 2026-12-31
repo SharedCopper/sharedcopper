@@ -139,9 +139,9 @@ export class SymbolTools implements ToolHandler {
     d.view.onPanning = () => this.toolPointer.refresh();
     const touchBar = new TouchBar(d.host, () => {
       if (!d.editable()) return null;
-      if (this.moving?.kind === "key" || this.placing) return [...inHand(["rotate", "mirrorH", "mirrorV"]), CANCEL];
+      if (this.moving?.kind === "key" || this.placing) return [...inHand("sym", ["rotateCcw", "mirrorH", "mirrorV"]), CANCEL];
       if (this.tool || !this.selection.length) return null;
-      return forSelection(["rotate", "mirrorH", "mirrorV"], () => this.openMenu(this.pointer, d.view.lowerMiddle(), true));
+      return forSelection("sym", ["rotateCcw", "mirrorH", "mirrorV"], () => this.openMenu(this.pointer, d.view.lowerMiddle(), true));
     });
     this.toolPointer.onRefresh = () => touchBar.refresh();
   }

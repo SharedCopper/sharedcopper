@@ -5,6 +5,7 @@
 
 import { ItemProperties } from "../collab/item-properties";
 import { PopupMenu } from "../collab/menu";
+import { keyed } from "../keys/controls";
 import { h } from "../pages/ui";
 import type { LibFootprintRow } from "../protocol";
 import { cleanupGraphics, FootprintChecker } from "./footprint-checks";
@@ -98,6 +99,7 @@ async function footprintTools(kind: FootprintKind, { client, editor, view, sessi
   const padTableBtn = h("button", { type: "button", text: "Pad Table…", onclick: () => void openPadTable() });
   const renumberBtn = h("button", { type: "button", text: "Renumber Pads…", onclick: () => void tools.setTool("renumber").catch(failed) });
   const gridBtn = h("button", { type: "button", "aria-haspopup": "menu", onclick: () => openGrids() });
+  keyed(gridBtn, "fp.gridNext", { back: "fp.gridPrevious", run: false });
   $("canvas-tools").append(padTableBtn, renumberBtn, gridBtn);
   const menu = new PopupMenu(document.body);
   const openGrids = () => {

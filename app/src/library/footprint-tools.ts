@@ -30,6 +30,7 @@ import { ZoneDrawTool } from "../collab/zone";
 import { ZonePropertiesDialog } from "../collab/zone-dialog";
 import { type IconName } from "../icons";
 import type { CommandId } from "../keys/commands";
+import { showChange } from "../keys/controls";
 import { commandIn, keys } from "../keys/keys";
 import { h } from "../pages/ui";
 import { ToolPointer } from "../pointers/pointer";
@@ -336,9 +337,9 @@ export class FootprintTools {
     view.onPanning = () => this.toolPointer.refresh();
     const touchBar = new TouchBar(d.canvas, () => {
       if (!d.editable() || this.tool || this.picker.picking) return null;
-      if (this.select.keyboardDragging) return [...inHand(["rotate", "flip"]), CANCEL];
+      if (this.select.keyboardDragging) return [...inHand("fp", ["rotateCcw", "flip"]), CANCEL];
       if (!this.select.selection.length) return null;
-      return forSelection(["rotate", "flip"], () => this.openMenu(this.select.pointer, view.lowerMiddle(), true));
+      return forSelection("fp", ["rotateCcw", "flip"], () => this.openMenu(this.select.pointer, view.lowerMiddle(), true));
     });
     this.toolPointer.onRefresh = () => touchBar.refresh();
   }
@@ -442,7 +443,7 @@ export class FootprintTools {
       case "ruleArea":
         if (!this.ruleArea.drawing) return { text: "Draw Rule Areas: Click the first corner (opens Rule Area Properties)", actions: done };
         return {
-          text: `Draw Rule Areas: Click the next corner${closes ? "; to finish, double-click, click the first corner, or press End" : ""}`,
+          text: `Draw Rule Areas: Click the next corner${closes ? "; to finish, double-click[, press {fp.drawFinish},] or click the first corner" : ""}`,
           actions: {
             "Delete Last Point": () => this.ruleArea.undoCorner(),
             ...(closes && { "Close Outline": () => this.ruleArea.finish() }),
@@ -668,7 +669,7 @@ export class FootprintTools {
       return true;
     }
     if (keys.is(e, "fp.gridNext") || keys.is(e, "fp.gridPrevious")) {
-      void this.nextGrid(keys.is(e, "fp.gridNext") ? 1 : -1);
+      void this.nextGrid(keys.is(e, "fp.gridNext") ? 1 : -1).then(() => showChange("fp.gridNext"));
       return true;
     }
     if (this.tool) {

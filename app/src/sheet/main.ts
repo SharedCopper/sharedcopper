@@ -22,7 +22,7 @@ import { keepEdits } from "../collab/unsent";
 import { followViewOnly } from "../collab/view-only";
 import { startCore } from "../core-start";
 import { $, failed, join, people, showConnection, status } from "../doc-page";
-import { tooltipsOf } from "../keys/controls";
+import { commandTip, keyed, pressControl, tooltipsOf } from "../keys/controls";
 import { keys } from "../keys/keys";
 import { LibraryHistory } from "../library/history";
 import { ToolBar } from "../collab/tool-bar";
@@ -34,7 +34,6 @@ import type { PageState, SheetDrawing, SheetDrawnItem, SheetDrawRequest, SheetEd
 import { libraryProjects, parseDrawingSheetPage, type RepoInfo } from "../repo-urls";
 import { ShortcutsOverlay, typing } from "../shortcuts-overlay";
 import { ThemeController } from "../theme";
-import { attachTooltip } from "../tooltip";
 import { CANCEL, forSelection, TouchBar } from "../touch-bar";
 import { boxAround, CORNERS, describe, pointAt, type Box } from "./geometry";
 import { SheetList } from "./list";
@@ -266,7 +265,7 @@ async function open() {
     if (!editable()) return null;
     if (tools.busy) return [CANCEL];
     if (tools.tool || !tools.selection.length) return null;
-    return forSelection(tools.selected.some((i) => i.state.rotation !== undefined) ? ["rotate"] : [], () => {
+    return forSelection("ds", tools.selected.some((i) => i.state.rotation !== undefined) ? ["rotateCcw"] : [], () => {
       const r = host.getBoundingClientRect();
       contextMenu({ clientX: r.left + r.width / 2, clientY: r.bottom - 60 }, []);
     });
@@ -481,7 +480,9 @@ async function open() {
     void refresh();
   });
   for (const s of [which, texts]) s.el.classList.add("compact");
-  attachTooltip(texts.el, "Show texts as they're printed, or with their variables, such as ${TITLE}", stage);
+  commandTip(texts.el, "Show texts as they're printed, or with their variables, such as ${TITLE}", "ds.textsShow", stage);
+  keyed(texts.el, "ds.textsShow");
+  keyed(which.el, "ds.pageShown");
   const menu = new PopupMenu(document.body);
   const pageBtn = h("button", { type: "button", "aria-haspopup": "dialog", onclick: () => openPageDialog(choices, page, takePage) });
   pageBtn.dataset.control = "page";
@@ -498,6 +499,7 @@ async function open() {
   };
   showPage();
   const gridBtn = h("button", { type: "button", "aria-haspopup": "menu" });
+  keyed(gridBtn, "ds.gridNext", { back: "ds.gridPrevious", run: false });
   const showGrid = () => (gridBtn.textContent = `Grid: ${tools.grid} mm`);
   showGrid();
   gridBtn.addEventListener("click", () => {
@@ -571,6 +573,7 @@ async function open() {
     else if (keys.is(e, "view.fit")) does(() => view.fit());
     else if (keys.is(e, "ds.properties")) does(focusPanel);
     else if (tools.key(e)) e.preventDefault();
+    else pressControl(e, "ds");
   });
   // (Ctrl+V: the browser's paste event carries what is on the clipboard, with no permission needed)
   document.addEventListener("paste", (e) => {

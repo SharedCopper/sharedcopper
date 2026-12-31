@@ -397,7 +397,7 @@ New tracks and vias take their sizes from one of these, as in KiCad:
 - **Auto width** (pcbnew's Automatically Select Track Width; **Use Starting Track Width** in the right-click menu): a
   route that starts on a track takes that track's width. `W` or `Shift+W` overrides it for the current route and steps
   to the next or previous width.
-- **Custom** (**Custom… (Q)** in **Routing & Grid**, or `Q` in the **Route** tool): a track width, via diameter, and
+- **Custom** (**Custom…** in **Routing & Grid**, or `Q` in the **Route** tool): a track width, via diameter, and
   via hole of your own, at least 0.01 mm each, with the hole smaller than the via diameter. They stay in use until you
   pick a pre-defined size, the net class, or **Auto width**.
 

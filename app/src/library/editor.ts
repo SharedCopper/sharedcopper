@@ -13,6 +13,7 @@ import { DialogShell } from "../collab/dialog-shell";
 import { breakable } from "../collab/part-list";
 import type { PresenceState } from "../collab/protocol";
 import type { CollabSession } from "../collab/session";
+import { pressControl } from "../keys/controls";
 import { keys } from "../keys/keys";
 import { h } from "../pages/ui";
 import type { EditResult, Surface } from "../protocol";
@@ -491,7 +492,7 @@ export class LibraryEditor<Row extends PartRow> {
     else if (keys.is(e, "edit.undo")) void this.undo();
     else if (keys.is(e, "edit.redo")) void this.redo();
     else if (keys.is(e, "view.fit")) this.d.view.fit();
-    else return;
+    else return void pressControl(e, this.d.kind.noun === "symbol" ? "sym" : "fp");
     e.preventDefault();
   }
 

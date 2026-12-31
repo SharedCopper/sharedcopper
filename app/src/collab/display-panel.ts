@@ -10,6 +10,8 @@
 // the view state, never sent to collaborators.
 
 import type { CoreClient } from "../client";
+import type { CommandId } from "../keys/commands";
+import { commandTip, keyed } from "../keys/controls";
 import type { HighContrastMode, NetColorMode, ObjectOpacity, Outlines, RatsnestMode } from "../protocol";
 import { attachTooltip } from "../tooltip";
 import { Segmented, Slider } from "./controls";
@@ -61,6 +63,7 @@ export class OutlineChips {
   private readonly chips = new Map<keyof Outlines, HTMLButtonElement>();
 
   constructor(
+    editor: "board" | "fp",
     private shown: Outlines,
     private readonly onChange: (o: Outlines) => void,
     kinds: (keyof Outlines)[] = OUTLINE_LABELS.map(([k]) => k),
@@ -75,7 +78,9 @@ export class OutlineChips {
         this.set({ ...this.shown, [kind]: !this.shown[kind] });
         this.onChange(this.shown);
       });
-      attachTooltip(b, `Draw ${label.toLowerCase()} as outlines${kind === "tracks" ? " (K)" : ""}`, document.body);
+      const command = (editor === "board" ? `board.outlines.${kind}` : `fp.outlines.${kind}`) as CommandId;
+      commandTip(b, `Draw ${label.toLowerCase()} as outlines`, command, document.body);
+      keyed(b, command);
       this.chips.set(kind, b);
       this.el.append(b);
     }
@@ -138,6 +143,12 @@ export class DisplayPanel {
       d.textContent = text;
       return d;
     };
+    /** A choice under its heading, which shows its key. */
+    const choice = (text: string, control: HTMLElement, command: CommandId) => {
+      const at = sub(text);
+      keyed(control, command, { at });
+      return [at, control];
+    };
     this.contrast = new Segmented<HighContrastMode>(
       "Inactive layers",
       [
@@ -167,7 +178,7 @@ export class DisplayPanel {
       this.settings.netColorMode,
       (v) => void this.set({ netColorMode: v }),
     );
-    this.outlines = new OutlineChips(this.settings.outlines, (outlines) => void this.set({ outlines }));
+    this.outlines = new OutlineChips("board", this.settings.outlines, (outlines) => void this.set({ outlines }));
     this.zones = new Segmented<"fills" | "outlines">(
       "Zones",
       [
@@ -177,8 +188,6 @@ export class DisplayPanel {
       this.settings.zoneFills ? "fills" : "outlines",
       (v) => void this.set({ zoneFills: v === "fills" }),
     );
-    const opacityHead = document.createElement("div");
-    opacityHead.className = "opacity-head";
     const presets = document.createElement("div");
     presets.className = "opacity-presets";
     presets.setAttribute("role", "group");
@@ -200,7 +209,8 @@ export class DisplayPanel {
       TRANSLUCENT_OPACITY,
     );
     presets.append(this.opaqueBtn, this.translucentBtn);
-    opacityHead.append(sub("Opacity"), presets);
+    const opacity = sub("Opacity");
+    keyed(presets, "board.opacityPreset");
 
     const sliders = document.createElement("div");
     sliders.className = "sliders";
@@ -213,24 +223,34 @@ export class DisplayPanel {
       this.sliders.set(k, s);
       sliders.append(s.el);
     }
+    sliders.setAttribute("role", "group");
+    sliders.setAttribute("aria-label", "Opacity");
+    keyed(sliders, "board.opacityDown", {
+      back: "board.opacityUp",
+      at: opacity,
+      run: (down) => {
+        const step = (v: number) => Math.min(1, Math.max(0, Math.round(v * 10 - down) / 10));
+        const values = Object.fromEntries(Object.entries(this.settings.opacity).map(([k, v]) => [k, step(v)])) as unknown as ObjectOpacity;
+        void this.set({ opacity: values });
+        const [first, ...rest] = Object.values(values) as number[];
+        return rest.every((v) => v === first) ? `${Math.round(first * 100)}%` : down > 0 ? "10% less" : "10% more";
+      },
+    });
     this.syncOpacityPresets();
     this.hidden.className = "chips hidden-nets";
     this.hidden.setAttribute("role", "group");
     this.hidden.setAttribute("aria-label", "Hidden in the ratsnest");
     this.renderHidden();
     root.replaceChildren(
-      sub("Inactive layers"),
-      this.contrast.el,
-      sub("Ratsnest"),
-      this.ratsnest.el,
+      ...choice("Inactive layers", this.contrast.el, "board.inactiveLayers"),
+      ...choice("Ratsnest", this.ratsnest.el, "board.ratsnest"),
       this.hidden,
-      sub("Net colors"),
-      this.netColors.el,
+      ...choice("Net colors", this.netColors.el, "board.netColors"),
       sub("Draw as outlines"),
       this.outlines.el,
-      sub("Zones"),
-      this.zones.el,
-      opacityHead,
+      ...choice("Zones", this.zones.el, "board.zoneDisplay"),
+      opacity,
+      presets,
       sliders,
     );
   }
@@ -318,13 +338,6 @@ export class DisplayPanel {
       hiddenNets: [...this.settings.hiddenNets],
       hiddenNetclasses: [...this.settings.hiddenNetclasses],
     };
-  }
-
-  /** pcbnew's Sketch Tracks (K). */
-  async toggleTrackOutlines() {
-    const outlines = { ...this.settings.outlines, tracks: !this.settings.outlines.tracks };
-    await this.set({ outlines });
-    return outlines.tracks;
   }
 
   /** Draw with the settings (at start, from the view state). */

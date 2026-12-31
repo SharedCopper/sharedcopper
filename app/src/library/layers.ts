@@ -7,6 +7,7 @@
 import type { CoreClient } from "../client";
 import { NO_OUTLINES, OutlineChips } from "../collab/display-panel";
 import { iconSvg } from "../icons";
+import { commandTip, keyed } from "../keys/controls";
 import { h } from "../pages/ui";
 import type { LayerInfo, ViewerOptions } from "../protocol";
 import { attachTooltip } from "../tooltip";
@@ -47,10 +48,11 @@ export class LayersPanel {
         configure({ flip: on });
       });
     }
-    attachTooltip(flip, "See the footprint from the back, or turn it to the front again", document.body);
+    commandTip(flip, "See the footprint from the back, or turn it to the front again", "fp.flipView", document.body);
+    keyed(flip, "fp.flipView");
     attachTooltip(flipped, "You're seeing the footprint from the back. Click to turn it to the front", document.body, "above");
     status.before(flipped);
-    const outlines = new OutlineChips(NO_OUTLINES, (o) => configure({ outlines: o }), ["pads", "graphics", "text"]);
+    const outlines = new OutlineChips("fp", NO_OUTLINES, (o) => configure({ outlines: o }), ["pads", "graphics", "text"]);
     host.append(
       h("div", { className: "lib-layer-view lib-layer-group" }, flip, h("h3", { text: "Draw as outlines" }), outlines.el),
       this.list,

@@ -119,6 +119,8 @@ const middle = (p) => ev(p, () => {
 const drawn = async (p) => {
   await p.page.mouse.move(5, 5);
   await p.page.waitForTimeout(300);
+  // (What a key changed is said over the canvas for a moment)
+  await p.page.waitForSelector(".key-change", { state: "detached" });
   const box = await p.page.locator("#stage").boundingBox();
   return createHash("sha256").update(await p.page.screenshot({ clip: { x: box.x + 80, y: box.y + 80, width: box.width - 160, height: box.height - 220 } })).digest("hex").slice(0, 12);
 };
@@ -465,8 +467,8 @@ try {
     await zoomTo(bob, 15, 15, 50);
     const filled = await drawn(alice), bobsBefore = await drawn(bob);
     await A.keyboard.press("k");
+    const said = await A.locator(".key-change").textContent().catch(() => "");
     const tracks = await drawn(alice);
-    const said = await status(alice);
     await A.keyboard.press("k");
     const again = await drawn(alice);
     const chips = A.locator(".outline-chips .chip");
@@ -490,7 +492,7 @@ try {
       "S7 K, Draw as outlines, and Zones: Outlines change what is drawn, for one person only",
       {
         tracks: tracks !== filled && again === filled,
-        said: /outlines/.test(said),
+        said: said === "Draw as outlines: Tracks on", // (the Display panel is collapsed)
         chips: new Set([filled, ...Object.values(looks)]).size === 4,
         zones: zoneOutline !== zoneFilled && zoneAgain === zoneFilled,
         bob: (await drawn(bob)) === bobsBefore,

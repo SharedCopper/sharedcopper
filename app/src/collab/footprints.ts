@@ -16,6 +16,7 @@
 // the release.
 
 import type { CoreClient } from "../client";
+import { keys } from "../keys/keys";
 import { LibraryList } from "../libraries";
 import type { FootprintPreview, FpIndex, LibraryScope } from "../protocol";
 import type { BoardView, ToolHandler } from "../view";
@@ -207,8 +208,9 @@ export class PlaceTool implements ToolHandler {
   key(e: KeyboardEvent): boolean {
     if (!this.pending) return false;
     if (e.key === "Escape") this.cancel();
-    else if (e.key.toLowerCase() === "r" && !e.ctrlKey) this.rotate(e.shiftKey ? -rotationAngle() : rotationAngle());
-    else if (e.key.toLowerCase() === "f" && !e.ctrlKey) this.pending.back = !this.pending.back;
+    else if (keys.is(e, "board.rotateCcw")) this.rotate(rotationAngle());
+    else if (keys.is(e, "board.rotateCw")) this.rotate(-rotationAngle());
+    else if (keys.is(e, "board.flip")) this.pending.back = !this.pending.back;
     else return false;
     e.preventDefault();
     this.redraw();

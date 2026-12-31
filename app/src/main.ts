@@ -9,7 +9,8 @@
 // (First: the feedback dialog's recent errors start here)
 import "./feedback/errors";
 import { CoreClient } from "./client";
-import { tooltipsOf } from "./keys/controls";
+import type { CommandId } from "./keys/commands";
+import { commandTip, keyed, keyHints, pressControl, tooltipsOf } from "./keys/controls";
 import { keys } from "./keys/keys";
 import type { FrameEvent, FrameGpuEvent, HitItem, ItemInfo, LayerInfo, Renderer, TableKind } from "./protocol";
 import { toolPointersOffered } from "./pointers/pointer";
@@ -86,6 +87,7 @@ const fitButton = $<HTMLButtonElement>("fit");
 const toolbar = document.querySelector<HTMLElement>(".toolbar")!;
 fitToolbar(toolbar);
 tooltipsOf(toolbar);
+for (const el of document.querySelectorAll<HTMLElement>("[data-hint]")) keyHints(el, el.dataset.hint!);
 for (const p of $("inspector-empty").querySelectorAll(".empty-note")) p.textContent = tapText(p.textContent!);
 const panes = new PhonePanes(
   document.querySelector<HTMLElement>(".layout")!,
@@ -452,13 +454,10 @@ rendererSelect.value = wantedRenderer;
 function showRenderer(info: RendererInfo) {
   if (info.renderer === "webgpu") {
     rendererEl.textContent = `Active: WebGPU (${info.gpu ?? "GPU"})`;
-    rendererEl.title = `KiCad's GPU canvas on WebGPU (${info.gpu ?? "GPU"})`;
   } else if (info.fallback) {
     rendererEl.textContent = `Active: Cairo (WebGPU unavailable: ${info.fallback})`;
-    rendererEl.title = `WebGPU unavailable: ${info.fallback}`;
   } else {
     rendererEl.textContent = "Active: Cairo (software canvas)";
-    rendererEl.title = "KiCad's software canvas (Cairo)";
   }
 }
 
@@ -667,10 +666,17 @@ for (const { button, name } of QUICK) {
     await (applyPreset ?? showPreset)(preset);
   });
 }
-attachTooltip($("layers-all"), "Show every layer", document.body);
-attachTooltip($("layers-front"), "Show the front layers", document.body);
-attachTooltip($("layers-back"), "Show the back layers, seen from the back", document.body);
-attachTooltip($("flip-view"), "See the board from the back, or turn it to the front again", document.body);
+for (const [id, cmd, tip] of [
+  ["layers-all", "board.layersAll", "Show all layers"],
+  ["layers-front", "board.layersFront", "Show the front layers"],
+  ["layers-back", "board.layersBack", "Show the back layers, seen from the back"],
+  ["flip-view", "board.flipView", "See the board from the back, or turn it to the front again"],
+] as const) {
+  commandTip($(id), tip, cmd, document.body);
+  keyed($(id), cmd);
+}
+keyed($("layer-presets"), "board.layerPresets");
+keyed($("viewports"), "board.viewports");
 attachTooltip($("view-flipped"), "You're seeing the board from the back. Click to turn it to the front", document.body, "above");
 for (const id of ["flip-view", "view-flipped"]) $(id).addEventListener("click", () => void setFlipped(!flipped).then(layersChanged));
 
@@ -924,6 +930,8 @@ views.onChange((byUser) => {
 });
 /** Where Alt+3 goes back to. */
 let before3d: ViewMode = "board";
+/** What a key does to the selection or the page also in the 3D view. */
+const BESIDE_3D = ["board.properties", "board.delete", "edit.undo", "edit.redo"] as const satisfies CommandId[];
 window.addEventListener(
   "keydown",
   (e) => {
@@ -945,7 +953,7 @@ window.addEventListener(
     if (at?.closest?.(".popup-menu, .plugin-panel") || (e.key.startsWith("Arrow") && at?.closest?.("[role=radiogroup]"))) return;
     if (pane3d?.key(e)) e.preventDefault();
     // The canvas's own tools stay out of it; what is about the selection or the page goes through
-    else if (e.ctrlKey || e.metaKey || e.altKey || ["Escape", "Delete", "Tab", "Enter", " "].includes(e.key) || keys.is(e, "board.properties")) return;
+    else if (e.ctrlKey || e.metaKey || e.altKey || ["Escape", "Tab", "Enter", " "].includes(e.key) || keys.which(e, BESIDE_3D)) return;
     e.stopImmediatePropagation();
   },
   true,
@@ -961,6 +969,7 @@ window.addEventListener("keydown", (e) => {
     e.preventDefault();
     coords.setLocalOrigin(coords.last);
   }
+  if (!collabMode && view && views.active === "board" && !document.querySelector("dialog[open]")) pressControl(e, "board");
   if (e.key === "Escape" && view && !collabMode) {
     viewerMenu.cancel();
     void view.highlightNet(0);

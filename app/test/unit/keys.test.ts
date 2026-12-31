@@ -94,6 +94,62 @@ test("no key press means two commands", () => {
   expect(new Set(COMMANDS.map((c) => c.id)).size).toBe(COMMANDS.length);
 });
 
+const own = (changes: unknown) => {
+  const keys = new Keys();
+  keys.load(changes);
+  return keys;
+};
+
+test("a changed key takes the place of the default, and only the change is saved", () => {
+  const keys = own({ "board.flip": ["Alt+F"] });
+  expect(keys.is(press("f", "KeyF", "a"), "board.flip")).toBe(true);
+  expect(keys.is(press("f", "KeyF"), "board.flip")).toBe(false);
+  expect(keys.shown("board.flip")).toBe("Alt+F");
+  expect(keys.of("fp.flip")).toEqual(["F"]);
+  keys.set("board.route", []);
+  expect(keys.shown("board.route")).toBeUndefined();
+  expect(keys.changes).toEqual({ "board.flip": ["Alt+F"], "board.route": [] });
+  keys.set("board.flip", ["F"]);
+  expect(keys.changes).toEqual({ "board.route": [] });
+  keys.reset();
+  expect(keys.changes).toEqual({});
+  expect(keys.of("board.route")).toEqual(["X"]);
+});
+
+test("a key moves from the command that had it, and back with a reset", () => {
+  const keys = new Keys();
+  expect(keys.clashes("board.leftDrag", "H").map((c) => c.id)).toEqual(["board.inactiveLayers"]);
+  // (While routing, F finishes; with the Select tool, it flips)
+  expect(keys.clashes("board.attemptFinish", "F")).toEqual([]);
+  keys.set("board.leftDrag", ["H"]);
+  expect([keys.of("board.leftDrag"), keys.of("board.inactiveLayers")]).toEqual([["H"], []]);
+  expect(keys.differs("board.inactiveLayers")).toBe(true);
+  // The one that lost it is as it comes: a reset of the other is all it takes
+  expect(keys.changes).toEqual({ "board.leftDrag": ["H"] });
+  keys.reset("board.leftDrag");
+  expect(keys.of("board.inactiveLayers")).toEqual(["H"]);
+  keys.set("board.leftDrag", ["H"]);
+  keys.reset("board.inactiveLayers");
+  expect([keys.of("board.leftDrag"), keys.of("board.inactiveLayers")]).toEqual([[], ["H"]]);
+  // From one changed command to another
+  keys.set("board.ratsnest", ["Alt+Y"]);
+  keys.set("board.netColors", ["Alt+Y"]);
+  expect([keys.of("board.ratsnest"), keys.of("board.netColors")]).toEqual([[], ["Alt+Y"]]);
+});
+
+test("saved keys that aren't any are left out, and those of a later version stay", () => {
+  const keys = own({ "board.flip": ["f"], "board.route": "X", "fixed.esc": ["Q"], "board.lock": [7], "board.later": ["Alt+J"], "board.zone": ["Ctrl++"] });
+  expect(keys.changes).toEqual({ "board.later": ["Alt+J"], "board.zone": ["Ctrl++"] });
+  for (const bad of [null, 3, "x", [], [["a"]]]) expect(own(bad).changes).toEqual({});
+});
+
+test("keys that something else needs are refused", () => {
+  const keys = new Keys();
+  const refused = (k: string) => !!keys.refused("board.flip", k);
+  for (const k of ["Esc", "Shift+Enter", "Tab", "Left", "Ctrl+T", "Ctrl+Shift+N", "Ctrl+V"]) expect([k, refused(k)]).toEqual([k, true]);
+  for (const k of ["A", "Alt+Left", "Ctrl+Alt+T", "Space", "F9", "?"]) expect([k, refused(k)]).toEqual([k, false]);
+});
+
 test("every default key is one a press can be", () => {
   const key = /^(Ctrl\+)?(Alt\+)?(Shift\+)?([A-Z0-9]|[^\w\s]|Space|Delete|Backspace|Insert|Home|End|PageUp|PageDown|Left|Right|Up|Down|F\d+|Tab|Enter)$/;
   for (const c of COMMANDS) if (!c.fixed) for (const k of c.defaults) expect([c.id, k, key.test(k)]).toEqual([c.id, k, true]);
@@ -103,7 +159,8 @@ test("the guide's page has the same commands, with their default keys", () => {
   const page = renderGuidePage(readFileSync(join(import.meta.dir, "../../../docs/guide/shortcuts.md"), "utf8"), "shortcuts");
   const guide = page.shortcuts!.flatMap((s) => s.groups.flatMap((g) => g.rows.map((r) => `${s.name} / ${g.name ?? ""} | ${r.keys.join(" or ")} | ${r.action}`)));
   // (Arrow keys are arrows in the guide, but for chords, which read better with their names)
-  const list = COMMANDS.map((c) => `${c.editor} / ${c.group ?? ""} | ${c.defaults.join(" or ")} | ${c.action}`);
+  // Commands with no key are in the overlay only, to be given one
+  const list = COMMANDS.filter((c) => c.defaults.length).map((c) => `${c.editor} / ${c.group ?? ""} | ${c.defaults.join(" or ")} | ${c.action}`);
   expect(guide.filter((r) => !list.includes(r))).toEqual([]);
   expect(list.filter((r) => !guide.includes(r))).toEqual([]);
   expect(guide).toEqual(list);

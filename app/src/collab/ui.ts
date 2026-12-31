@@ -70,6 +70,7 @@ import { TextPropertiesDialog } from "./text-dialog";
 import { ViaStitchPropertiesDialog } from "./via-stitch-dialog";
 import { PointEditor } from "./point-edit";
 import type { CommandId } from "../keys/commands";
+import { keyed, keyHints, pressControl, showChange, tooltipsOf } from "../keys/controls";
 import { keys } from "../keys/keys";
 import { DrawingHint, toolMenuItems } from "./drawing-bar";
 import { TuningSettingsDialog } from "./tuning-dialog";
@@ -270,12 +271,13 @@ async function downloadProjectFile(doc: string, format: string, status: (text: s
 const MEASURE_PROMPT = "Measure: click start and end, or drag";
 
 const TOOL_HINTS: Record<"select" | "route" | "zone" | "draw" | "place" | "measure" | "constrain", string> = {
-  select: "R rotate · F flip · E properties · L lock · Right-click menu",
-  route: "V via · Shift+V pair · / posture · W width · +/- layer · End finish · Esc cancel",
-  zone: "/ line angles · Ctrl off grid · Bksp delete last point · Double-click close · Esc cancel",
-  draw: "/ line angles · Ctrl off grid, any angle (45° for rectangles, circles, ellipses) · Shift no snap to items · Bksp delete point · Ctrl++ / Ctrl+- width · Esc cancel",
-  place: "Click to place · R rotate · F flip side · Esc cancel",
-  measure: `Click or drag · Shift 45°, no item snap · ${shownChord("Ctrl")} off grid · ${keys.shown("board.measureCopy")} copy · Esc clear / exit`,
+  select: "[{board.rotateCcw} rotate · ][{board.flip} flip · ][{board.properties} properties · ][{board.lock} lock · ]Right-click menu",
+  route:
+    "[{board.throughVia} via · ][{board.cycleLayerPair} pair · ][{board.posture} posture · ][{board.widthNext} width · ][{board.layerNext}/{board.layerPrevious} layer · ][{board.finishRoute} finish · ]Esc cancel",
+  zone: `[{board.zoneAngle} line angles · ]${shownChord("Ctrl")} off grid · [{board.zoneUndo} delete last point · ]Double-click close · Esc cancel`,
+  draw: `[{board.lineAngle} line angles · ]${shownChord("Ctrl")} off grid, any angle (45° for rectangles, circles, ellipses) · Shift no snap to items · [{board.drawUndo} delete point · ][{board.lineWidthUp} / {board.lineWidthDown} width · ]Esc cancel`,
+  place: "Click to place · [{board.rotateCcw} rotate · ][{board.flip} flip side · ]Esc cancel",
+  measure: `Click or drag · Shift 45°, no item snap · ${shownChord("Ctrl")} off grid · [{board.measureCopy} copy · ]Esc clear / exit`,
   constrain: `Click shapes or points · Shift no item snap · ${shownChord("Ctrl")} off grid · Esc exit`,
 };
 
@@ -338,6 +340,9 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
 
   // Selection filter + left drag preference (right dock)
   mountRotationAngle($("rotation-angle"));
+  keyed($("rotation-angle"), "board.rotationAngle", { at: $("rotation-angle-title") });
+  keyed($("drag-action"), "board.leftDrag", { at: $("drag-action-title") });
+  keyed($("polar-toggle"), "board.polar");
   const selectionPanel = new SelectionPanel(page.client, $("selection-filter"), $("drag-action"), $("snap-to"), (filter) =>
     viewState.patch({ selectionFilter: filter }),
   );
@@ -422,6 +427,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   const autoWidthButton = $<HTMLButtonElement>("route-auto-width");
   const customSizesButton = $<HTMLButtonElement>("route-custom");
   const gridSelect = $<HTMLSelectElement>("grid");
+  const layerPairButton = $<HTMLButtonElement>("route-layer-pair");
   const unroutedLine = $("unrouted");
 
   const describeRoute = (s: RouterState | null, message?: string) => {
@@ -458,7 +464,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       if (toolName === "route") setTool("select");
     },
     onCustomSizes: () => void trackSize.open(),
-    onSizesChanged: () => void fillRouterChoices(),
+    onSizesChanged: () => fillRouterChoices(),
   });
   // pcbnew's Custom Track/Via Size (Q while routing, the card's Custom…, the route menu's Use Custom Values…)
   const trackSize = new TrackSizeDialog(route, page.status);
@@ -505,10 +511,13 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     syncRouteType(info.state?.routeType ?? "single");
   };
   /** pcbnew's Route Single Track (X) and Route Differential Pair (6): what the next route is. */
-  const setRouteType = async (type: RouterState["routeType"]) => {
+  const setRouteType = async (type: RouterState["routeType"], byKey = false) => {
+    const was = routeTypeSwitch.querySelector<HTMLElement>('[aria-checked="true"]')?.dataset.type;
     const r = await route.configure({ routeType: type });
     if (!r.ok) page.status(`Route type unchanged: ${r.error}`);
-    syncRouteType(route.state?.routeType ?? "single");
+    const now = route.state?.routeType ?? "single";
+    syncRouteType(now);
+    if (byKey && now !== was) showChange(now === "single" ? "board.route" : "board.routePair");
   };
   for (const b of routeTypeSwitch.querySelectorAll<HTMLButtonElement>("button")) {
     b.addEventListener("click", () => {
@@ -516,6 +525,20 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       void setRouteType(b.dataset.type as RouterState["routeType"]);
     });
   }
+  tooltipsOf($("route-panel"));
+  /** The label's text beside @a control shows its key. */
+  const beside = (control: HTMLElement) => control.parentElement!.querySelector("span")!;
+  keyed(gridSelect, "board.gridNext", { back: "board.gridPrevious", at: beside(gridSelect) });
+  keyed(layerSelect, "board.layerNext", { back: "board.layerPrevious", at: beside(layerSelect), run: false });
+  keyed(layerPairButton, "board.cycleLayerPair", { run: false, at: $("route-layer-pair-label") });
+  keyed(widthSelect, "board.widthNext", { back: "board.widthPrevious", at: beside(widthSelect), run: false });
+  keyed(dpSelect, "board.pairSizeNext", { back: "board.pairSizePrevious", at: beside(dpSelect) });
+  keyed(viaSelect, "board.viaSizeNext", { back: "board.viaSizePrevious", at: beside(viaSelect), run: false });
+  keyed(modeSelect, "board.routerMode", { at: beside(modeSelect) });
+  keyed(autoWidthButton, "board.autoWidth");
+  keyed(customSizesButton, "board.customSizes", { run: false });
+  for (const [type, command] of [["single", "board.route"], ["diffPair", "board.routePair"]] as const)
+    keyed(routeTypeSwitch.querySelector<HTMLElement>(`[data-type="${type}"]`)!, command, { run: false });
   dpSelect.addEventListener("change", () => void route.configure({ diffPairIndex: Number(dpSelect.value) }));
 
   const setGrid = async (nmVal: number) => {
@@ -794,7 +817,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     const corners = zoneTool.state?.points?.length ?? 0;
     if (!zoneTool.drawing) zoneHint.show(`${what}: Click the first corner`, { Done: () => setTool("select") });
     else
-      zoneHint.show(`${what}: Click the next corner${corners > 2 ? "; to finish, double-click, click the first corner, or press End" : ""}`, {
+      zoneHint.show(`${what}: Click the next corner${corners > 2 ? "; to finish, double-click[, press {board.zoneFinish},] or click the first corner" : ""}`, {
         "Delete Last Point": () => zoneTool.undoCorner(),
         ...(corners > 2 && { "Close Outline": () => zoneTool.finish() }),
         Cancel: () => zoneTool.cancel(),
@@ -986,6 +1009,11 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   $("zone-fill").addEventListener("click", () => void fillAll());
   $("zone-unfill").addEventListener("click", () => void fillAll(true));
   $("zone-fill-server").addEventListener("click", () => session.fillOnServer());
+  tooltipsOf($("zone-panel"));
+  keyed($("zone-fill"), "board.fillZones", { run: false });
+  keyed($("zone-unfill"), "board.unfillZones", { run: false });
+  keyed($("zone-fill-server"), "board.fillOnServer");
+  keyed($("zone-manager-open"), "board.zoneManager");
 
   // pcbnew's "Automatically refill zones" (Preferences > Editing Options), per browser; on unless turned off
   const autofill = $("zone-autofill");
@@ -996,6 +1024,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     session.autoRefill = true; // storage blocked: the default
   }
   syncAutofill();
+  keyed(autofill, "board.refillZones");
   autofill.addEventListener("click", () => {
     session.autoRefill = !session.autoRefill;
     try {
@@ -1004,7 +1033,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       // private window: not remembered
     }
     syncAutofill();
-    page.status(session.autoRefill ? "Zones refill after each edit" : "Zones refill only on Fill (B)");
+    page.status(session.autoRefill ? "Zones refill after each edit" : keys.label("Zones refill only on Fill all", "board.fillZones"));
   });
 
   // ---- Footprints: chooser (A), placement, update from library, Change Footprint dialog
@@ -1126,7 +1155,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       if (!f) return;
       placeTool.start(f.lib, f.name, f);
       setTool("place");
-      page.status(`Placing ${f.lib}:${f.name}: click to place (R rotate, F flip, Esc cancel)`);
+      page.status(`Placing ${f.lib}:${f.name}: click to place[ ({board.rotateCcw} rotate, {board.flip} flip, Esc cancel)]`);
     } catch (e) {
       page.status(e instanceof Error ? e.message : String(e));
     }
@@ -1200,7 +1229,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     onState(s) {
       drawHint.sync(s);
       pointer?.refresh();
-      if (s.tool && toolName === "draw") hintsEl.textContent = isShapeEditTool(s.tool) ? SHAPE_EDIT_HINTS : TOOL_HINTS.draw;
+      if (s.tool && toolName === "draw") keyHints(hintsEl, isShapeEditTool(s.tool) ? SHAPE_EDIT_HINTS : TOOL_HINTS.draw);
       // Esc with nothing in progress ends pcbnew's tool: back to selecting
       if (!s.tool && toolName === "draw") setTool("select");
     },
@@ -1272,7 +1301,6 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   };
   const drawHint = new DrawingHint(drawing, page.stage, () => view.layers, () => tuningDialog.open(drawing.state.tuning));
   // pcbnew's layer pairs: the current pair is this person's (view state), the presets the project's
-  const layerPairButton = $<HTMLButtonElement>("route-layer-pair");
   const layerPairs = new LayerPairs({
     client: page.client,
     session,
@@ -1283,7 +1311,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     readOnly: () => watchOnly,
     async apply(ids) {
       drawing.layerPair = ids;
-      layerPairButton.textContent = layerPairs.describe(layerPairs.current);
+      layerPairButton.querySelector("span")!.textContent = layerPairs.describe(layerPairs.current);
       await route.configure({ layerPair: ids });
     },
   });
@@ -1383,7 +1411,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     pointer?.refresh();
     syncToolButtons();
     drawBtn.setAttribute("aria-pressed", String(next === "draw"));
-    hintsEl.textContent = TOOL_HINTS[next];
+    keyHints(hintsEl, TOOL_HINTS[next]);
     page.status(
       next === "route"
         ? "Route: click a pad or track to start"
@@ -1426,7 +1454,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     zoneStatus.textContent = tapText("Similar zone: click corners, double-click to close");
     page.status("Similar zone: click corners to outline, double-click to close (Esc to stop)");
   };
-  hintsEl.textContent = TOOL_HINTS.select;
+  keyHints(hintsEl, TOOL_HINTS.select);
   /** The Select tool drags a lasso, or a box; it stays so when another tool ends. */
   const setLasso = (on: boolean) => {
     tool.lasso = on;
@@ -1768,6 +1796,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       const r = await route.stepSize(what, increase);
       if (!r.ok) page.status(r.error ?? "Could not change the size.");
       else if (route.info?.ok) {
+        showChange(what === "trackWidth" ? "board.widthNext" : "board.viaSizeNext");
         const info = route.info;
         const via = info.viaSizes[info.viaSizeIndex];
         page.status(
@@ -2001,22 +2030,22 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   view.onPanning = () => pointer?.refresh();
   const touchBar = new TouchBar(page.stage, () => {
     if (historyReadOnly || watchOnly || picker.picking) return null;
-    if (toolName === "place") return [...inHand(["rotate", "flip"]), CANCEL];
+    if (toolName === "place") return [...inHand("board", ["rotateCcw", "flip"]), CANCEL];
     if (toolName === "route") {
-      const layer: TouchButton = { icon: "layers", label: "Switch Layer", short: "Layer", does: "+" };
+      const layer: TouchButton = { icon: "layers", label: "Switch Layer", short: "Layer", does: "board.layerNext" };
       if (!route.routing) return [layer, { icon: "check", label: "Done", short: "Done", does: () => setTool("select") }];
       return [
-        { icon: "check", label: "Finish Route", short: "Finish", does: "End" },
-        { icon: "undo", label: "Undo Last Segment", short: "Undo", does: "Backspace" },
-        { icon: "via", label: "Place Via", short: "Via", does: "v" },
+        { icon: "check", label: "Finish Route", short: "Finish", does: "board.finishRoute" },
+        { icon: "undo", label: "Undo Last Segment", short: "Undo", does: "board.undoSegment" },
+        { icon: "via", label: "Place Via", short: "Via", does: "board.throughVia" },
         layer,
-        { icon: "swap", label: "Flip Track Posture", short: "Bend", does: "/" },
+        { icon: "swap", label: "Flip Track Posture", short: "Bend", does: "board.posture" },
         { ...CANCEL, short: "Cancel" },
       ];
     }
     if (toolName !== "select") return null;
-    if (tool.keyboardDragging) return [...inHand(["rotate", "flip"]), CANCEL];
-    return tool.selection.length ? forSelection(["rotate", "flip"], () => contextMenu.openSelection()) : null;
+    if (tool.keyboardDragging) return [...inHand("board", ["rotateCcw", "flip"]), CANCEL];
+    return tool.selection.length ? forSelection("board", ["rotateCcw", "flip"], () => contextMenu.openSelection()) : null;
   });
   pointer.onRefresh = () => touchBar.refresh();
   const historyBody = page.history.body("board");
@@ -2120,7 +2149,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       if (e.key === "Escape") {
         e.preventDefault();
         void history.backToLive();
-      }
+      } else pressControl(e, "board");
       return;
     }
     // pcbnew's Measure Tool (Alt+Shift+M too, where the browser keeps Ctrl+Shift+M): it changes nothing, so watchers
@@ -2134,11 +2163,11 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     // pcbnew's Cycle Layer Pair Presets (Shift+V, any tool): the current pair is this person's, so watchers have it
     if (keys.is(e, "board.cycleLayerPair")) {
       e.preventDefault();
-      void layerPairs.cycle();
+      void layerPairs.cycle().then((changed) => changed && showChange("board.cycleLayerPair"));
       return;
     }
-    // Watching only: nothing edits
-    if (watchOnly) return;
+    // Watching only: nothing edits, but what is shown is everyone's own
+    if (watchOnly) return void pressControl(e, "board");
     if (tool.menu.isOpen || contextMenu.isOpen || arrangeMenu.isOpen || drawMenu.isOpen || drawing.menu.isOpen) return;
     if (picker.picking) {
       if (e.key === "Escape") {
@@ -2309,12 +2338,6 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       void commands.command("swap");
       return;
     }
-    // pcbnew's Sketch Tracks
-    if (keys.is(e, "board.trackOutlines")) {
-      e.preventDefault();
-      void display.toggleTrackOutlines().then((on) => page.status(on ? `Tracks are drawn as outlines. Press ${keys.shown("board.trackOutlines")} to fill them again` : "Tracks are filled"));
-      return;
-    }
     // pcbnew's Switch Track Width to Next / Previous and Increase / Decrease Via Size: selected tracks or vias change
     // size (one commit); with none selected, the router's next size
     const sizeKey = toolName === "select" && keys.which(e, SIZE_COMMANDS);
@@ -2351,10 +2374,10 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       void tool.toggleLock();
     } else if (keys.is(e, "board.route")) {
       setTool("route");
-      void setRouteType("single");
+      void setRouteType("single", true);
     } else if (keys.is(e, "board.routePair")) {
       setTool("route");
-      void setRouteType("diffPair");
+      void setRouteType("diffPair", true);
     } else if (keys.is(e, "board.zone")) {
       setTool("zone");
     } else if (keys.is(e, "board.fillZones") || keys.is(e, "board.unfillZones")) {
@@ -2399,7 +2422,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       // (with nothing selected, Esc ends the lasso, as it ends the other tools)
       if (tool.lasso && !tool.selection.length && !tool.group) setLasso(false);
       else void tool.cancel();
-    }
+    } else pressControl(e, "board");
   });
 
   // ---- This user's view of the board: the Display panel, collapsible panels, then everything the

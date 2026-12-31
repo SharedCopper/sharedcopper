@@ -4,11 +4,16 @@
 // and the keyboard shortcut overlay all read this list, through keys.ts, which has the keys a person changed. The guide's
 // page (docs/guide/shortcuts.md) has the same rows with the default keys: test/unit/keys.test.ts compares them.
 //
-// A row is [keys, what it does, when it applies]. Keys are chords as chord.ts writes them, separated by spaces.
+// A row is [keys, what it does, when it applies]. Keys are chords as chord.ts writes them, separated by spaces; none for a
+// command that has no key until someone gives it one.
 //
 // When: two commands can share a key if they never apply at once. "any" is all the editor's tools; the others are a tool,
-// or something it is doing. What a tool does with a key comes before what "any" does with it. "fixed" are keys that
-// can't be changed: those of lists and menus, Esc, and the ones held with the pointer.
+// or something it is doing, and "idle" is while no tool wants the key for itself. What a tool does with a key comes before
+// what "any" does with it. "fixed" are keys that can't be changed: those of lists and menus, Esc, and the ones held with
+// the pointer.
+//
+// What a side bar's control does is a command too (its keys: controls.ts). The same control has the same key in every
+// editor.
 
 export type Editor = "Everywhere" | "Board editor" | "3D view" | "Schematic editor" | "Symbol editor" | "Footprint editor" | "Drawing sheet editor" | "Gerber viewer";
 
@@ -118,6 +123,10 @@ export const GROUPS = [
       "board.routeSelected": ["Shift+X", "Route Selected: route the selection's unrouted connections one after another (Select tool)", "select"],
       "board.routeSelectedOtherEnd": ["Shift+E", "Route Selected From Other End (Select tool)", "select"],
       "board.finishSelected": ["Shift+F", "Attempt Finish Selected: the router finishes the selection's unrouted connections (Select tool)", "select"],
+      "board.routerMode": ["S", "Go to the next routing mode: walk around, shove, or highlight collisions", "any"],
+      "board.autoWidth": ["Shift+A", "Turn Auto width on or off: a route takes the width of the track it starts on", "any"],
+      "board.pairSizeNext": ["", "Next differential pair size", "any"],
+      "board.pairSizePrevious": ["", "Previous differential pair size", "any"],
     },
   },
   {
@@ -126,6 +135,9 @@ export const GROUPS = [
     commands: {
       "board.fillZones": ["B", "Fill all copper zones", "any"],
       "board.unfillZones": ["Ctrl+B", "Unfill all copper zones", "any"],
+      "board.fillOnServer": ["", "Fill all copper zones on the server", "any"],
+      "board.refillZones": ["Shift+B", "Turn Refill zones after edits on or off", "any"],
+      "board.zoneManager": ["", "Open Zone Manager", "any"],
       "board.zoneAngle": ["/ Shift+Space", "Go to the next line angle while drawing a zone: 45°, 90°, or any", "zone"],
       "board.zoneUndo": ["Backspace", "Delete the last point while drawing a zone", "zone"],
       "board.zoneFinish": ["End", "Close the outline while drawing (fills copper zones)", "zone"],
@@ -175,12 +187,64 @@ export const GROUPS = [
     name: "View and coordinates",
     commands: {
       "board.show3d": ["Alt+3", "Show the board in 3D, or go back to the previous view", "any"],
-      "board.trackOutlines": ["K", "Draw tracks as outlines, or fill them again", "any"],
       "board.highlightNet": ["`", "Highlight net under pointer", "select"],
       "board.localOrigin": ["Space", "Set local coordinate origin at pointer", "any"],
+      "board.polar": ["", "Show the pointer's distance and angle from the local origin, or X and Y", "any"],
+      "board.gridNext": ["N", "Switch to the next grid", "any"],
+      "board.gridPrevious": ["Shift+N", "Switch to the previous grid", "any"],
       "board.find": ["Ctrl+F", "Find footprints, text, and nets", "any"],
       "board.findNext": ["F3", "Find next match", "any"],
       "board.findPrevious": ["Shift+F3", "Find previous match", "any"],
+    },
+  },
+  {
+    editor: "Board editor",
+    name: "Layers and display",
+    commands: {
+      "board.inactiveLayers": ["H", "Show, dim, or hide inactive layers", "any"],
+      "board.flipView": ["Shift+Z", "Flip the board view between front and back", "any"],
+      "board.layersAll": ["", "Show all layers", "any"],
+      "board.layersFront": ["", "Show the front layers", "any"],
+      "board.layersBack": ["", "Show the back layers, viewed from the back", "any"],
+      "board.layerPresets": ["", "Open the Presets menu, for the layers", "any"],
+      "board.viewports": ["", "Open the Viewports menu", "any"],
+      "board.ratsnest": ["Y", "Show the ratsnest on all layers, or only between visible ones", "any"],
+      "board.netColors": ["C", "Show net colors on everything, on the ratsnest, or not at all", "any"],
+      "board.zoneDisplay": ["I", "Show zones filled, or only their outlines", "any"],
+      "board.outlines.tracks": ["K", "Draw tracks as outlines, or fill them again", "any"],
+      "board.outlines.vias": ["", "Draw vias as outlines, or fill them again", "any"],
+      "board.outlines.pads": ["", "Draw pads as outlines, or fill them again", "any"],
+      "board.outlines.graphics": ["", "Draw graphics as outlines, or fill them again", "any"],
+      "board.outlines.text": ["", "Draw text as outlines, or fill it again", "any"],
+      "board.opacityPreset": ["Shift+T", "Switch the opacity between opaque and translucent", "any"],
+      "board.opacityDown": ["{", "Decrease the opacity by 10%", "any"],
+      "board.opacityUp": ["}", "Increase the opacity by 10%", "any"],
+    },
+  },
+  {
+    editor: "Board editor",
+    name: "Dragging, snapping, and the selection filter",
+    commands: {
+      "board.leftDrag": ["J", "Change what left-drag does: select, drag selected, or drag any", "any"],
+      "board.rotationAngle": ["0", "Go to the next rotation angle: 90°, 45°, 15°, 5°, or 1°", "any"],
+      "board.snap.pads": ["1", "Turn snapping to pads on or off", "idle"],
+      "board.snap.tracks": ["2", "Turn snapping to tracks on or off", "idle"],
+      "board.snap.graphics": ["3", "Turn snapping to graphics on or off", "idle"],
+      "board.snap.allLayers": ["Shift+S", "Snap to all layers, or only the active one", "any"],
+      "board.snap.guides": ["4", "Turn alignment guides on or off", "idle"],
+      "board.filter.all": ["", "Selection filter: all items", "any"],
+      "board.filter.lockedItems": ["", "Selection filter: locked items", "any"],
+      "board.filter.footprints": ["", "Selection filter: footprints", "any"],
+      "board.filter.text": ["", "Selection filter: text", "any"],
+      "board.filter.tracks": ["", "Selection filter: tracks", "any"],
+      "board.filter.vias": ["", "Selection filter: vias", "any"],
+      "board.filter.pads": ["", "Selection filter: pads", "any"],
+      "board.filter.graphics": ["", "Selection filter: graphics", "any"],
+      "board.filter.zones": ["", "Selection filter: zones", "any"],
+      "board.filter.keepouts": ["", "Selection filter: rule areas", "any"],
+      "board.filter.dimensions": ["", "Selection filter: dimensions", "any"],
+      "board.filter.points": ["", "Selection filter: points", "any"],
+      "board.filter.otherItems": ["", "Selection filter: other items", "any"],
     },
   },
   {
@@ -201,24 +265,34 @@ export const GROUPS = [
     editor: "3D view",
     commands: {
       "3d.back": ["Alt+3", "Go back to the previous view", "any"],
-      "3d.home": ["Home", "Default view, with the whole board", "any"],
+      "3d.home": ["Home", "Go back to the default view, with the whole board", "any"],
       "3d.top": ["Z", "Look from the top", "any"],
       "3d.bottom": ["Shift+Z", "Look from the bottom", "any"],
       "3d.front": ["Y", "Look from the front", "any"],
       "3d.rear": ["Shift+Y", "Look from the back", "any"],
       "3d.right": ["X", "Look from the right", "any"],
       "3d.left": ["Shift+X", "Look from the left", "any"],
-      "3d.flip": ["F", "Turn the board over", "any"],
+      "3d.flip": ["F", "Flip the board over", "any"],
       "3d.spinCw": ["R", "Rotate the board 10° clockwise", "any"],
       "3d.spinCcw": ["Shift+R", "Rotate the board 10° counterclockwise", "any"],
       "3d.pan": ["← → ↑ ↓", "Pan", "fixed"],
       "3d.zoomIn": ["+ =", "Zoom in", "any"],
       "3d.zoomOut": ["-", "Zoom out", "any"],
-      "3d.tht": ["T", "Show or hide through-hole parts", "any"],
-      "3d.smd": ["S", "Show or hide surface-mount parts", "any"],
+      "3d.tht": ["T", "Show or hide through-hole parts (THT)", "any"],
+      "3d.smd": ["S", "Show or hide surface-mount parts (SMD)", "any"],
       "3d.other": ["V", "Show or hide other parts", "any"],
       "3d.notInPos": ["P", "Show or hide parts that aren't in position files", "any"],
-      "3d.dnp": ["D", "Show or hide parts marked Do not populate", "any"],
+      "3d.dnp": ["D", "Show or hide parts marked Do not populate (DNP)", "any"],
+      "3d.missing": ["Shift+M", "Show or hide blocks for missing models", "any"],
+      "3d.boxes": ["Shift+B", "Show or hide model bounding boxes", "any"],
+      "3d.board": ["B", "Show or hide the board body", "any"],
+      "3d.mask": ["M", "Show or hide the solder mask", "any"],
+      "3d.silk": ["Shift+S", "Show or hide the silkscreen", "any"],
+      "3d.paste": ["Shift+P", "Show or hide the solder paste", "any"],
+      "3d.clipSilk": ["Shift+C", "Clip the silkscreen at solder mask openings, or show all of it", "any"],
+      "3d.projection": ["O", "Switch between perspective and orthographic projection", "any"],
+      "3d.gridNext": ["N", "Switch to the next grid (off, 1, 2.5, 5, or 10 mm)", "any"],
+      "3d.gridPrevious": ["Shift+N", "Switch to the previous grid", "any"],
     },
   },
 
@@ -297,6 +371,25 @@ export const GROUPS = [
   },
   {
     editor: "Schematic editor",
+    name: "Selection filter and panels",
+    commands: {
+      "sch.filter.all": ["", "Selection filter: all items", "any"],
+      "sch.filter.ruleAreas": ["", "Selection filter: rule areas", "any"],
+      "sch.filter.symbols": ["", "Selection filter: symbols", "any"],
+      "sch.filter.pins": ["", "Selection filter: pins", "any"],
+      "sch.filter.wires": ["", "Selection filter: wires", "any"],
+      "sch.filter.labels": ["", "Selection filter: labels", "any"],
+      "sch.filter.graphics": ["", "Selection filter: graphics", "any"],
+      "sch.filter.images": ["", "Selection filter: images", "any"],
+      "sch.filter.text": ["", "Selection filter: text", "any"],
+      "sch.filter.otherItems": ["", "Selection filter: other items", "any"],
+      "sch.filter.lockedItems": ["", "Selection filter: locked items", "any"],
+      "sch.placementLinks": ["", "Show placement links on the schematic, or not (with the Placement Links panel open)", "any"],
+      "sch.variant": ["", "Show the next variant (with the Variants panel open)", "any"],
+    },
+  },
+  {
+    editor: "Schematic editor",
     name: "Menus and selection",
     commands: {
       "sch.clarifyPick": ["1–9", "Pick a candidate in the clarification menu", "fixed"],
@@ -365,6 +458,7 @@ export const GROUPS = [
       "sym.importGraphics": ["Ctrl+Shift+F", "Import Graphics", "any"],
       "sym.gridNext": ["N", "Switch to the next grid (100, 50, 25, or 10 mil)", "any"],
       "sym.gridPrevious": ["Shift+N", "Switch to the previous grid", "any"],
+      "sym.syncPins": ["", "Turn Sync Pins on or off", "any"],
     },
   },
   {
@@ -432,6 +526,16 @@ export const GROUPS = [
   },
   {
     editor: "Footprint editor",
+    name: "Layers",
+    commands: {
+      "fp.flipView": ["Shift+Z", "See the footprint from the back, or from the front again", "any"],
+      "fp.outlines.pads": ["", "Draw pads as outlines, or fill them again", "any"],
+      "fp.outlines.graphics": ["", "Draw graphics as outlines, or fill them again", "any"],
+      "fp.outlines.text": ["", "Draw text as outlines, or fill it again", "any"],
+    },
+  },
+  {
+    editor: "Footprint editor",
     name: "Footprint list",
     commands: {
       "fp.listMove": ["↑ ↓", "Show the previous or next footprint", "fixed"],
@@ -461,6 +565,8 @@ export const GROUPS = [
       "ds.importGraphics": ["Ctrl+Shift+F", "Import Graphics", "any"],
       "ds.gridNext": ["N", "Switch to the next grid (5, 2, 1, 0.5, 0.25, or 0.1 mm)", "any"],
       "ds.gridPrevious": ["Shift+N", "Switch to the previous grid", "any"],
+      "ds.pageShown": ["P", "Show the sheet as on the first page, or on the others", "any"],
+      "ds.textsShow": ["V", "Show texts' values, or their variables", "any"],
     },
   },
 
@@ -469,21 +575,32 @@ export const GROUPS = [
     editor: "Gerber viewer",
     commands: {
       "gbr.open": ["Ctrl+O", "Open files", "any"],
-      "gbr.reload": ["Ctrl+Shift+R", "Reload the files after they changed", "any"],
+      "gbr.reload": ["Ctrl+Shift+R", "Reload the open files", "any"],
       "gbr.fit": ["Home", "Zoom to fit", "any"],
       "gbr.panWheel": ["Shift+Wheel", "Pan horizontally", "fixed"],
-      "gbr.flip": ["F", "Look from the back, or from the front again", "any"],
-      "gbr.layerNext": ["PageDown", "Make the next layer the active one", "any"],
-      "gbr.layerPrevious": ["PageUp", "Make the previous layer the active one", "any"],
+      "gbr.flip": ["Shift+Z", "Flip the view between front and back", "any"],
+      "gbr.layerNext": ["PageDown", "Switch to the next layer", "any"],
+      "gbr.layerPrevious": ["PageUp", "Switch to the previous layer", "any"],
       "gbr.listMove": ["↑ ↓", "Go to the layer above or below (with a layer's name focused)", "fixed"],
       "gbr.listReorder": ["Alt+↑ Alt+↓", "Move a layer up or down (with the layer's name focused)", "fixed"],
-      "gbr.only": ["Alt+Click", "On a layer's eye: show only that layer", "fixed"],
+      "gbr.only": ["Alt+Click", "Show only that layer (on its eye icon)", "fixed"],
+      "gbr.inactiveLayers": ["H", "Show, dim, or hide inactive layers", "any"],
+      "gbr.opacityDown": ["{", "Decrease the layers' opacity by 10%", "any"],
+      "gbr.opacityUp": ["}", "Increase the layers' opacity by 10%", "any"],
+      "gbr.fillFlashes": ["F", "Fill pads, or draw their outlines", "any"],
+      "gbr.fillLines": ["L", "Fill lines, or draw their outlines", "any"],
+      "gbr.fillRegions": ["P", "Fill areas, or draw their outlines", "any"],
+      "gbr.showClear": ["C", "Show or hide cleared areas", "any"],
+      "gbr.dcodes": ["D", "Show or hide D-codes", "any"],
+      "gbr.xor": ["X", "Turn Cancel out overlaps (XOR) on or off", "any"],
+      "gbr.units": ["Ctrl+U", "Switch the units: mm, in, or mil", "any"],
+      "gbr.background": ["", "Switch the background: dark, light, or system", "any"],
       "gbr.find": ["Ctrl+F", "Find a net", "any"],
       "gbr.measure": ["Ctrl+Shift+M", "Measure", "any"],
       "gbr.measureCtrl": ["Ctrl", "Measure from anywhere, without snapping (hold)", "fixed"],
       "gbr.measureShift": ["Shift", "Measure at 0°, 45°, or 90° (hold)", "fixed"],
       "gbr.measureCopy": ["Ctrl+C", "Copy the measurement", "measure"],
-      "gbr.esc": ["Esc", "End what you started last: a comparison, a measurement, the selection, the highlight, or the active layer", "fixed"],
+      "gbr.esc": ["Esc", "Cancel or clear, the latest first: a comparison, a measurement, the selection, the highlight, or the active layer", "fixed"],
     },
   },
 ] as const satisfies readonly CommandGroup[];

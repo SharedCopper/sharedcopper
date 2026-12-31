@@ -12,6 +12,7 @@ import type { CoreClient } from "../client";
 import { Segmented } from "../collab/controls";
 import { PopupMenu } from "../collab/menu";
 import type { CollabSession } from "../collab/session";
+import { keyed } from "../keys/controls";
 import type { EditResult, SchVariantEditRequest, SchVariants } from "../protocol";
 import { group, panelFrame } from "./update-panel";
 import { reveal } from "../phone-panes";
@@ -170,6 +171,7 @@ export class VariantsPanel {
     if (names.length <= 5) {
       const seg = new Segmented<string>("Variant shown", names.map((n) => [n, label(n)]), this.state.current, (n) => void this.setCurrent(n));
       seg.el.classList.add("wrap");
+      keyed(seg.el, "sch.variant");
       this.viewing.replaceChildren(seg.el);
     } else {
       const b = Object.assign(document.createElement("button"), { type: "button", className: "props-menu-btn", textContent: label(this.state.current) });

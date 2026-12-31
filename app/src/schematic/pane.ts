@@ -11,6 +11,7 @@
 
 import type { CoreClient } from "../client";
 import type { CollabSession } from "../collab/session";
+import { pressControl } from "../keys/controls";
 import { keys } from "../keys/keys";
 import type { CanvasColors, CanvasTheme, Renderer, SchDrawResult, SchHit, SchSelectionResult, SheetInfo, SymbolPlace } from "../protocol";
 import { BoardView, type RendererInfo, type ToolHandler, type Viewport } from "../view";
@@ -193,9 +194,9 @@ export class SchematicPane {
     const touchBar = new TouchBar(this.canvasHost, () => {
       if (session.locked || tools.picker || tools.drawing.active) return null;
       // (The drawing tools' card has Cancel)
-      if (tools.moving?.kind === "key") return inHand(["rotate", "mirrorH", "mirrorV"]);
+      if (tools.moving?.kind === "key") return inHand("sch", ["rotateCcw", "mirrorH", "mirrorV"]);
       if (!tools.selection.length) return null;
-      return forSelection(["rotate", "mirrorH", "mirrorV"], () => this.events.onMenu?.(tools.pointer, this.view.lowerMiddle()));
+      return forSelection("sch", ["rotateCcw", "mirrorH", "mirrorV"], () => this.events.onMenu?.(tools.pointer, this.view.lowerMiddle()));
     });
     this.pointer.onRefresh = () => touchBar.refresh();
     const viewer = this.tool();
@@ -521,7 +522,7 @@ export class SchematicPane {
       this.picked = null;
       this.renderInfo();
       this.events.onSymbols?.([]);
-    } else return false;
+    } else return pressControl(e, "sch");
     return true;
   }
 

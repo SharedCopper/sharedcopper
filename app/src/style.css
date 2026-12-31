@@ -8,6 +8,8 @@
   --hover: #ebeff5;
   --text: #16191f;
   --muted: #5d6675;
+  /* A control's key: faint, and still readable */
+  --key: #636c7a;
   --border: #d8dee8;
   --border-subtle: #e6ebf2;
   /* Copper, as on the site's pages (pages/shell.css): the fill takes white text in both themes (5:1) */
@@ -33,6 +35,7 @@
     --hover: #262b35;
     --text: #e6e9ef;
     --muted: #8f98a8;
+    --key: #8c95a5;
     --border: #2c323e;
     --border-subtle: #232833;
     --accent: #e07b39;
@@ -893,13 +896,134 @@ body:not(.collab) .inspector {
   margin: 0;
 }
 
-.hint-key {
-  font-size: 10.5px;
-  color: var(--muted);
-  padding: 0 5px;
+/* The key of a side bar's control (keys/controls.ts): one look, always at the right end of its label or heading, so that
+   whoever looks for the keys finds them all, and nobody else sees them */
+[data-keycap]::after {
+  content: attr(data-keycap);
+  content: attr(data-keycap) / "";
+  margin-left: 6px;
+  color: var(--key);
+  font: 400 10px/1 ui-monospace, "Cascadia Code", "SFMono-Regular", Menlo, Consolas, monospace;
+  letter-spacing: 0;
+  text-transform: none;
+  white-space: nowrap;
+}
+
+.dock-subhead[data-keycap],
+.panel-card h2[data-keycap],
+.compact-form label > span[data-keycap],
+.gv-field-label[data-keycap],
+.slider-label[data-keycap],
+.field-row > .field-label[data-keycap],
+.view3d-panel .switch[data-keycap],
+.gv-switches .switch[data-keycap] {
+  display: flex;
+  align-items: baseline;
+}
+
+.panel-card h2[data-keycap] {
+  flex: 1;
+  align-items: center;
+}
+
+.field-row > .field-label[data-keycap] {
+  flex: 1;
+}
+
+/* (A choice without a heading, in a bar) */
+.segmented[data-keycap]::after {
+  align-self: center;
+  margin: 0 6px;
+}
+
+:is(.view3d-panel, .gv-switches) .switch[data-keycap] {
+  align-items: center;
+  width: 100%;
+}
+
+:is(.dock-subhead, .panel-card h2, .compact-form label > span, .gv-field-label, .slider-label, .field-row > .field-label)[data-keycap]::after,
+:is(.view3d-panel, .gv-switches) .switch[data-keycap]::after {
+  margin-left: auto;
+  padding-left: 6px;
+}
+
+/* (On what is on, which is tinted) */
+[aria-pressed="true"][data-keycap]::after {
+  color: color-mix(in srgb, var(--muted) 80%, var(--text));
+}
+
+/* Stronger while the control is pointed at or has the focus */
+[data-keycap]:is(:hover, :focus-visible)::after,
+[data-keycap]:has(+ :is(:hover, :focus-within))::after,
+label:is(:hover, :focus-within) > [data-keycap]::after {
+  color: var(--text);
+}
+
+:is([aria-checked="true"], [aria-selected="true"])[data-keycap]:not(.chip, .switch)::after {
+  color: rgb(255 255 255 / 0.94);
+}
+
+:is(button, input)[data-keycap]:disabled::after {
+  color: inherit;
+}
+
+/* What a key press changed */
+.key-flash {
+  animation: key-flash 0.6s ease-out;
+}
+
+@keyframes key-flash {
+  from {
+    background-color: color-mix(in srgb, var(--accent) 40%, transparent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 40%, transparent);
+  }
+}
+
+/* (A chosen option has that color already) */
+.segmented:has(.key-flash) {
+  animation: key-ring 0.6s ease-out;
+}
+
+@keyframes key-ring {
+  from {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 55%, transparent);
+  }
+}
+
+/* ... said over the canvas if its control can't be seen */
+.key-change {
+  position: fixed;
+  z-index: 60;
+  transform: translateX(-50%);
+  max-width: min(90vw, 420px);
+  padding: 6px 12px;
   border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--bg);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 25%);
+  font-size: 13px;
+  pointer-events: none;
+  animation: key-change-in 0.12s ease-out;
+}
+
+@keyframes key-change-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* It holds, and is gone */
+  .key-flash,
+  .segmented:has(.key-flash) {
+    animation-duration: 0.8s;
+    animation-timing-function: step-end;
+  }
+
+  .key-change {
+    animation: none;
+  }
 }
 
 .empty-note {
@@ -1162,6 +1286,7 @@ body:not(.collab) .inspector {
 
 .compact-form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 5px;
 }
 
@@ -1181,15 +1306,14 @@ body:not(.collab) .inspector {
   font-size: 12px;
 }
 
-/* Routing's Auto width (pcbnew's Automatically Select Track Width) and Custom… (Q), under the size choices */
+/* Routing's Auto width (pcbnew's Automatically Select Track Width) and Custom…, under the size choices */
 .route-size-buttons {
   display: flex;
   gap: 4px;
-  margin-left: 80px;
 }
 
 .route-size-buttons button {
-  flex: 1 1 0;
+  flex: 1 1 auto;
   padding: 3px 6px;
   font-size: 11.5px;
 }
@@ -1210,6 +1334,9 @@ body:not(.collab) .inspector {
   padding: 3px 6px;
   font-size: 11.5px;
   text-align: left;
+}
+
+.route-layer-pair button > span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1318,12 +1445,13 @@ body:not(.collab) .inspector {
 }
 
 .zone-buttons {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  display: flex;
+  flex-wrap: wrap;
   gap: 4px;
 }
 
 .zone-buttons button {
+  flex: 1 1 auto;
   padding: 4px 5px;
   font-size: 11.5px;
 }
@@ -1498,7 +1626,7 @@ body:not(.collab) .inspector {
   font-size: 11px;
 }
 
-.layer-tools .props-menu-btn::after {
+.layer-tools .props-menu-btn::before {
   right: 4px;
 }
 
@@ -2208,13 +2336,6 @@ body.project:not(.showing-board):not(.showing-sch) .right-dock {
   color: var(--muted);
 }
 
-/* (A button's key, where there is a keyboard) */
-@media (hover: none) {
-  .hint-key {
-    display: none;
-  }
-}
-
 /* ---- A choice picked by typing part of its name (collab/combo.ts) */
 .combo {
   display: grid;
@@ -2560,20 +2681,21 @@ body.showing-3d:not(.only-3d) .view3d-panel ~ .dock-section:not(.layers-section)
   margin-top: 6px;
 }
 
-.opacity-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-}
-
-.opacity-head .dock-subhead {
-  margin-top: 0;
-}
-
 .opacity-presets {
-  display: inline-flex;
+  display: flex;
+  align-items: baseline;
   gap: 2px;
+}
+
+.opacity-presets[data-keycap]::after {
+  margin-left: auto;
+  padding-left: 6px;
+}
+
+/* (Under the label, which leaves the layers' names their room) */
+.route-layer-pair > span[data-keycap]::after {
+  display: block;
+  margin: 2px 0 0;
 }
 
 .opacity-presets button {
@@ -3829,18 +3951,14 @@ dialog::backdrop {
   }
 }
 
-/* (What a finger can't press) */
-.fingers .hint-key {
-  display: none;
-}
-
 .pane-bar,
 .popover-section.phone-only {
   display: none;
 }
 
 /* A finger has no keys, and the bar would show behind the menu */
-.fingers :is(.popup-menu kbd, .key-note) {
+.fingers .popup-menu kbd,
+.fingers [data-keycap]::after {
   display: none;
 }
 
@@ -5612,7 +5730,7 @@ body:has(.popup-menu:not([hidden])) .touch-bar {
 }
 
 /* (It opens a menu) */
-.props-menu-btn::after {
+.props-menu-btn::before {
   position: absolute;
   top: calc(50% - 6px);
   right: 8px;
@@ -6929,9 +7047,11 @@ body:has(.popup-menu:not([hidden])) .touch-bar {
   }
 }
 
-/* ---- Keyboard shortcuts overlay (shortcuts-overlay.ts; the guide's shortcuts page) */
+/* ---- Keyboard shortcuts overlay (shortcuts-overlay.ts) */
 .shortcuts-dialog {
-  width: min(620px, 94vw);
+  width: min(680px, 94vw);
+  /* (It stays as high while the search leaves less in it) */
+  height: min(760px, 88vh);
   max-height: 88vh;
   display: none;
   flex-direction: column;
@@ -6941,25 +7061,49 @@ body:has(.popup-menu:not([hidden])) .touch-bar {
   display: flex;
 }
 
+.shortcuts-top {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  flex-shrink: 0;
+}
+
+.shortcuts-top input {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+
+.shortcuts-how {
+  margin: 8px 0 0;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--muted);
+}
+
+/* (What it says needs a keyboard) */
+.fingers .shortcuts-how {
+  display: none;
+}
+
 .shortcuts-body {
+  flex: 1;
   overflow-y: auto;
   min-height: 0;
+  padding-block: 2px 6px;
 }
 
 .shortcuts-pick {
-  align-self: flex-start;
   flex-shrink: 0;
-  margin-bottom: 4px;
 }
 
 .shortcuts-pick button {
   padding: 3px 14px;
 }
 
-/* (All six on a phone's width) */
+/* (All seven on a phone's width) */
 @media (max-width: 480px) {
   .shortcuts-pick {
-    align-self: stretch;
+    flex: 1 1 100%;
   }
 
   .shortcuts-pick button {
@@ -6980,15 +7124,96 @@ body:has(.popup-menu:not([hidden])) .touch-bar {
 }
 
 .shortcut-section dl {
-  display: grid;
-  /* one keys column width for every group, so the tables line up */
-  grid-template-columns: minmax(0, 13em) minmax(0, 1fr);
-  gap: 4px 16px;
   margin: 0;
 }
 
+.key-row {
+  display: grid;
+  /* one keys column width for every group, so the tables line up */
+  grid-template-columns: minmax(0, 13em) minmax(0, 1fr);
+  align-items: baseline;
+  gap: 0 16px;
+  padding: 2px 4px;
+  border-radius: 6px;
+}
+
+.key-row:not(.changing):hover {
+  background: var(--hover);
+}
+
 .shortcut-section dt {
+  position: relative;
   color: var(--muted);
+}
+
+/* (Those that can't be changed are flat, in line with the ones in buttons) */
+.key-fixed {
+  margin-left: 4px;
+}
+
+.key-fixed kbd {
+  border-bottom-width: 1px;
+  background: none;
+  color: var(--muted);
+}
+
+/* A key that can be changed: a button that looks like the key alone */
+.key-btn {
+  padding: 1px 3px;
+  border-color: transparent;
+  background: none;
+  color: var(--muted);
+}
+
+.key-btn:hover {
+  border-color: var(--border);
+  background: var(--panel-elev);
+}
+
+.key-btn.none {
+  border: 1px dashed var(--border);
+  color: var(--key);
+  font-size: 11.5px;
+}
+
+.key-btn.pressing {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.key-reset {
+  width: 22px;
+  height: 22px;
+  margin-left: 4px;
+  padding: 0;
+  vertical-align: middle;
+  color: var(--muted);
+}
+
+.key-row.changing {
+  margin: 4px 0;
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+
+.shortcut-section .key-asks {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding: 4px 3px 6px;
+}
+
+.key-asks p {
+  margin: 0;
+  flex: 1 1 240px;
+}
+
+.key-asks-actions {
+  display: flex;
+  gap: 6px;
 }
 
 .chord {
@@ -7013,19 +7238,39 @@ body:has(.popup-menu:not([hidden])) .touch-bar {
 }
 
 .shortcuts-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
   margin: 12px 0 0;
   padding-top: 8px;
   border-top: 1px solid var(--border-subtle);
 }
 
-@media (max-width: 520px) {
-  .shortcut-section dl {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 0;
-  }
+.shortcuts-foot p {
+  margin: 0;
+}
 
-  .shortcut-section dd {
-    margin-bottom: 6px;
+.shortcuts-said {
+  flex: 1 0 100%;
+}
+
+.shortcuts-said:empty {
+  display: none;
+}
+
+.shortcuts-foot > .shortcuts-reset {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+@media (max-width: 520px) {
+  .key-row {
+    grid-template-columns: minmax(0, 1fr);
+    margin-bottom: 5px;
   }
 }
 

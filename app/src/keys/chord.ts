@@ -59,6 +59,9 @@ export function chordOf(e: KeyPress): string | null {
 /** The parts of a chord: its modifiers and its key ("Ctrl++" ends with "+"). */
 export const chordParts = (chord: string) => chord.split(/\+(?=.)/);
 
+/** Is @a text a chord as chordOf() writes them? */
+export const isChord = (text: string) => /^(Ctrl\+)?(Alt\+)?(Shift\+)?(\p{Lu}|\p{Lo}|[^\s\p{L}]|[A-Z][A-Za-z0-9]+)$/u.test(text);
+
 export const onMac = () => /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "");
 
 const SHORT: Record<string, string> = { Delete: "Del", Backspace: "Bksp", Insert: "Ins", Left: "←", Right: "→", Up: "↑", Down: "↓" };

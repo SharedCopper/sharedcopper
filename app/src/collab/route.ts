@@ -33,6 +33,7 @@ type RouterCall =
   | "sharedcopper.router.v1.PlaceVia"
   | "sharedcopper.router.v1.FlipPosture"
   | "sharedcopper.router.v1.Configure";
+import { showChange } from "../keys/controls";
 import { keys } from "../keys/keys";
 import type { ToolHandler } from "../view";
 import type { CollabSession } from "./session";
@@ -116,7 +117,7 @@ export interface RouteCallbacks {
   /** Custom Track/Via Size (Q): the page's dialog. */
   onCustomSizes?(): void;
   /** The current sizes changed (the page's width and via choices follow). */
-  onSizesChanged?(info: RouterInfo): void;
+  onSizesChanged?(info: RouterInfo): Promise<void>;
 }
 
 export class RouteTool implements ToolHandler {
@@ -333,7 +334,7 @@ export class RouteTool implements ToolHandler {
   async configure(cfg: RouterConfig) {
     const r = await this.step("sharedcopper.router.v1.Configure", cfg);
     const info = await this.refreshInfo();
-    if (info.ok) this.callbacks.onSizesChanged?.(info);
+    if (info.ok) await this.callbacks.onSizesChanged?.(info);
     return r;
   }
 
@@ -372,9 +373,9 @@ export class RouteTool implements ToolHandler {
     } else if (keys.is(e, "board.posture")) {
       void this.flipPosture();
     } else if (keys.is(e, "board.widthNext") || keys.is(e, "board.widthPrevious")) {
-      void this.stepSize("trackWidth", keys.is(e, "board.widthNext"));
+      void this.stepSize("trackWidth", keys.is(e, "board.widthNext")).then(() => showChange("board.widthNext"));
     } else if (keys.is(e, "board.viaSizeNext") || keys.is(e, "board.viaSizePrevious")) {
-      void this.stepSize("viaSize", keys.is(e, "board.viaSizeNext"));
+      void this.stepSize("viaSize", keys.is(e, "board.viaSizeNext")).then(() => showChange("board.viaSizeNext"));
     } else if (keys.is(e, "board.customSizes")) {
       this.customSizes();
     } else if (!this.layerKey(e)) {
@@ -386,10 +387,11 @@ export class RouteTool implements ToolHandler {
 
   /** The keys that change the active layer, which the Select tool has too; true if it was one of them. */
   layerKey(e: KeyboardEvent): boolean {
-    if (keys.is(e, "board.layerNext")) void this.switchLayer(-2);
-    else if (keys.is(e, "board.layerPrevious")) void this.switchLayer(-3);
-    else if (keys.is(e, "board.layerFront")) void this.switchLayer(0); // F.Cu
-    else if (keys.is(e, "board.layerBack")) void this.switchLayer(2); // B.Cu
+    const go = (layer: number) => void this.switchLayer(layer).then(() => showChange("board.layerNext"));
+    if (keys.is(e, "board.layerNext")) go(-2);
+    else if (keys.is(e, "board.layerPrevious")) go(-3);
+    else if (keys.is(e, "board.layerFront")) go(0); // F.Cu
+    else if (keys.is(e, "board.layerBack")) go(2); // B.Cu
     else return false;
     return true;
   }

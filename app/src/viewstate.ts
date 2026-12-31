@@ -15,6 +15,7 @@
 
 import { currentAccount } from "./account";
 import type { HighContrastMode, NetColorMode, ObjectOpacity, Outlines, RatsnestMode, Renderer, SelectionFilter } from "./protocol";
+import type { KeyChanges } from "./keys/keys";
 import type { PersonalKind } from "./thumbnail-kinds";
 import type { OwnTheme, ThemePrefs } from "./theme";
 import type { View3DState } from "./view3d/pane";
@@ -63,6 +64,8 @@ export interface ViewState {
   themes?: ThemePrefs;
   /** The viewer's color themes (kept under THEMES_VIEW_KEY). */
   colorThemes?: OwnTheme[];
+  /** The keys the viewer changed (kept under KEYS_VIEW_KEY). */
+  keys?: KeyChanges;
 }
 
 /** This user's view of a project's schematic. */

@@ -219,6 +219,9 @@ step sch-setup bash "$S/sch-setup-test.sh" cairo webgpu
 step page-settings bash "$S/page-settings-test.sh" cairo webgpu
 step drawing-sheet-smoke bash "$S/drawing-sheet/smoke.sh"
 step drawing-sheet bash "$S/drawing-sheet-test.sh"
+step side-bar-keys bash "$S/side-bar-keys-test.sh"
+step guide bash "$S/guide-test.sh"
+step tool-pointers bash "$S/tool-pointers-test.sh" chromium
 step sch-find-smoke bash "$S/sch-find/smoke.sh"
 step sch-find bash "$S/sch-find-test.sh" cairo webgpu
 step sch-exports-smoke bash "$S/sch-exports/smoke.sh"

@@ -575,6 +575,7 @@ try {
       const q = await pointAt(alice, 80, 95);
       await alice.page.mouse.click(q.x, q.y);
       await d.waitFor();
+      await d.locator(".barcode-note:not(:empty)").waitFor();
       first = { empty: await note.textContent(), focus: await field("text").evaluate((e) => e === document.activeElement) };
       await field("text").fill("https://example.com/board/1");
       await alice.page.waitForFunction(() => document.querySelector("#barcode-props .barcode-note").textContent === "");

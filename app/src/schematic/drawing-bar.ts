@@ -9,7 +9,7 @@
 import { ARC_MODES } from "../collab/arc-modes";
 import { Segmented } from "../collab/controls";
 import { PopupMenu } from "../collab/menu";
-import { SHAPE_HINTS, stepHint, type Hints } from "../collab/shape-hints";
+import { polygonHints, SHAPE_HINTS, stepHint, type Hints } from "../collab/shape-hints";
 import { LASSO_HINT } from "../collab/tools";
 import { ToolBar, type BarTool } from "../collab/tool-bar";
 import { badgeClass } from "../collab/auto-check";
@@ -46,31 +46,32 @@ const EDIT_GROUPS: ReadonlySet<string> = new Set(["annotate", "updatePcb", "assi
 const STEPS: ReadonlySet<SchDrawToolName> = new Set(["arc", "ellipseArc", "bezier"]);
 
 const HINTS: Partial<Record<SchDrawToolName, Hints>> = {
-  wire: ["Click to start a wire", "Click to add a corner; to finish, double-click, press End, or click a pin, wire, or label"],
-  bus: ["Click to start a bus", "Click to add a corner; to finish, double-click, press End, or click a bus"],
-  lines: ["Click to start a line", "Click to add a corner; double-click or press End to finish"],
-  busEntry: ["Click to place a bus entry (R rotates, X and Y mirror)", ""],
+  wire: ["Click to start a wire", "Click to add a corner; to finish, double-click[, press {sch.finish},] or click a pin, wire, or label"],
+  bus: ["Click to start a bus", "Click to add a corner; to finish, double-click[, press {sch.finish},] or click a bus"],
+  lines: ["Click to start a line", "Click to add a corner; double-click[ or press {sch.finish}] to finish"],
+  busEntry: ["Click to place a bus entry[ ({sch.rotateCcw} rotates, {sch.mirrorH} and {sch.mirrorV} mirror)]", ""],
   noConnect: ["Click a pin to flag it as not connected (click again to remove)", ""],
   junction: ["Click where wires or pins meet to place a junction", ""],
-  label: ["Click to add a label", "Click to place (R rotates)"],
-  globalLabel: ["Click to add a global label", "Click to place (R rotates)"],
-  hierLabel: ["Click to add a hierarchical label", "Click to place (R rotates)"],
-  classLabel: ["Click to add a net class directive", "Click to place (R rotates)"],
-  text: ["Click to add text", "Click to place (R rotates)"],
-  symbol: ["Click to choose a symbol", "Click to place (R rotates, X and Y mirror)"],
-  power: ["Click to choose a power symbol", "Click to place (R rotates, X and Y mirror)"],
+  label: ["Click to add a label", "Click to place[ ({sch.rotateCcw} rotates)]"],
+  globalLabel: ["Click to add a global label", "Click to place[ ({sch.rotateCcw} rotates)]"],
+  hierLabel: ["Click to add a hierarchical label", "Click to place[ ({sch.rotateCcw} rotates)]"],
+  classLabel: ["Click to add a net class directive", "Click to place[ ({sch.rotateCcw} rotates)]"],
+  text: ["Click to add text", "Click to place[ ({sch.rotateCcw} rotates)]"],
+  symbol: ["Click to choose a symbol", "Click to place[ ({sch.rotateCcw} rotates, {sch.mirrorH} and {sch.mirrorV} mirror)]"],
+  power: ["Click to choose a power symbol", "Click to place[ ({sch.rotateCcw} rotates, {sch.mirrorH} and {sch.mirrorV} mirror)]"],
   sheet: ["Click to place the first corner", "Click to place the opposite corner"],
-  ruleArea: ["Click to place the first corner", "Click to add a corner; double-click, press End, or click the first corner to finish"],
+  ruleArea: ["Click to place the first corner", "Click to add a corner; double-click[, press {sch.finish},] or click the first corner to finish"],
   table: ["Click a corner", "Click the opposite corner, then fill in the table"],
   image: ["Click to choose an image file, or drop one on the sheet", "Click to place the image"],
   ...SHAPE_HINTS,
+  polygon: polygonHints("sch.finish"),
 };
 
 /** What follows the pointer until a click, by a key or a menu command: its name and what the click does. */
 const MOVES: Record<SchMoveKind | "place", [string, string]> = {
-  move: ["Move", "Click to place; wires detach (R rotates, X and Y mirror)"],
-  drag: ["Drag", "Click to place; wires stay connected (R rotates, X and Y mirror)"],
-  place: ["Place", "Click to place (R rotates, X and Y mirror)"],
+  move: ["Move", "Click to place; wires detach[ ({sch.rotateCcw} rotates, {sch.mirrorH} and {sch.mirrorV} mirror)]"],
+  drag: ["Drag", "Click to place; wires stay connected[ ({sch.rotateCcw} rotates, {sch.mirrorH} and {sch.mirrorV} mirror)]"],
+  place: ["Place", "Click to place[ ({sch.rotateCcw} rotates, {sch.mirrorH} and {sch.mirrorV} mirror)]"],
   break: ["Break", "Click to place the new corner"],
   slice: ["Slice", "Click to place the cut end"],
 };
@@ -288,7 +289,7 @@ export class DrawingBar {
       this.cancel.textContent = cancel;
     };
     if (holding && moving?.kind === "key") return only(MOVES[moving.what].join(": "), "Cancel");
-    if (s.unfolding) return only("Unfold Bus: Click to place the label (R rotates), then draw its wire", "Cancel");
+    if (s.unfolding) return only("Unfold Bus: Click to place the label[ ({sch.rotateCcw} rotates)], then draw its wire", "Cancel");
     if (s.pin) return only(`Sheet Pin: Click along the sheet's edge to place ${s.pin}`, "Done");
     if (!s.tool && this.tools.lasso) return only(LASSO_HINT, "Done");
     if (s.tool !== "arc" && this.menu.isOpen) this.menu.cancel();

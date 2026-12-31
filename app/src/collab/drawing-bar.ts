@@ -35,7 +35,7 @@ import { stepHint, type Hints } from "./shape-hints";
 import { tapText } from "../fingers";
 
 /** (The pad already follows the pointer.) */
-const PAD_HINT: Hints = ["Click to place the pad (R rotates, F flips)", "Click to place the pad (R rotates, F flips)"];
+const PAD_HINT: Hints = ["Click to place the pad[ ({fp.rotateCcw} rotates, {fp.flip} flips)]", "Click to place the pad[ ({fp.rotateCcw} rotates, {fp.flip} flips)]"];
 
 const HINTS: Record<Exclude<PcbDrawToolName, "" | "arc" | "ellipseArc" | "bezier">, Hints> = {
   line: ["Click the start", "Click to place the next point; Esc stops the chain (drawn segments stay)"],
@@ -225,7 +225,7 @@ export class DrawingHint {
     const tuning = isTuneTool(s.tool);
     const label = [...PCB_DRAW_TOOLS, ...PCB_DIMENSION_TOOLS, ...PCB_TUNE_TOOLS, PCB_VIA_TOOL, PCB_VIA_STITCH_TOOL, ...PCB_PAD_TOOLS, PCB_POINT_TOOL, PCB_ANCHOR_TOOL, ...PCB_SHAPE_EDIT_TOOLS].find((t) => t.tool === s.tool)?.label ?? "";
     const step = stepHint(s.tool, { busy, step: s.step, arcMode: s.arcMode });
-    const hint = step ? step + (busy && s.tool === "arc" ? "; / switches direction" : "") : HINTS[s.tool as keyof typeof HINTS][busy ? 1 : 0];
+    const hint = step ? step + (busy && s.tool === "arc" ? `[; {${commandIn(this.drawing.editor, "arcPosture")!}} switches direction]` : "") : HINTS[s.tool as keyof typeof HINTS][busy ? 1 : 0];
     this.text.textContent = tapText(`${label}: ${hint}`);
     const via = s.preview?.via;
     const pad = s.preview?.pad;

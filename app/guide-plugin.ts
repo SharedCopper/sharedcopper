@@ -2,8 +2,8 @@
 //
 // The user guide (docs/guide/*.md) as modules, rendered at build time (plans/app-docs.md): importing a guide page
 // gives its title, its HTML (GitHub's heading anchors, links between pages rewritten to /docs/<page>), and, for
-// shortcuts.md, its tables as data for the editors' keyboard shortcut overlay. A shortcuts.md that doesn't follow
-// its format stops the build.
+// shortcuts.md, its tables as data, to compare with the editors' commands (test/unit/keys.test.ts). A shortcuts.md that
+// doesn't follow its format stops the build.
 
 import { Marked, type Token, type Tokens } from "marked";
 import type { Plugin } from "vite";

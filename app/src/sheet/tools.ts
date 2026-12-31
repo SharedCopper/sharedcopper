@@ -5,6 +5,7 @@
 // (wks_document.h) makes the edit when it ends, or draws an item whose shape changes.
 
 import { boxModsOf, clickModsOf, modsOf, paintSelectionBox } from "../collab/tools";
+import { showChange } from "../keys/controls";
 import { keys } from "../keys/keys";
 import type { SheetCorner, SheetDrawing, SheetDrawnItem, SheetItemPatch, SheetItemState, SheetPatches } from "../protocol";
 import { boxAround, boxed, boxOf, cornersFor, ends, hit, inside, movedBy, placeOf, pointAt, round, snapped, type Box, type Point } from "./geometry";
@@ -668,6 +669,7 @@ export class SheetTools implements SheetInput {
     else if (keys.is(e, "ds.gridNext") || keys.is(e, "ds.gridPrevious")) {
       const at = Math.max(0, GRIDS.indexOf(this.grid)) + (keys.is(e, "ds.gridNext") ? 1 : -1);
       this.setGrid(GRIDS[(at + GRIDS.length) % GRIDS.length]);
+      showChange("ds.gridNext");
     } else return false;
     return true;
   }

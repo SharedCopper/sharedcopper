@@ -514,7 +514,7 @@ try {
 
   await part("V1", async () => {
     const [x0] = await client(0, 0);
-    await p.keyboard.press("f");
+    await p.keyboard.press("Shift+Z");
     await settled();
     const mirrored = (await state()).camera.mirrored;
     const [x1] = await client(0, 0);

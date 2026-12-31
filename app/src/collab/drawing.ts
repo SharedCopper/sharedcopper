@@ -201,7 +201,7 @@ export class PcbDrawingTool implements ToolHandler {
   constructor(
     private readonly core: CoreClient,
     /** Whose keys it has: the board editor's or the footprint editor's. */
-    private readonly editor: "board" | "fp",
+    readonly editor: "board" | "fp",
     private readonly session: ToolSession,
     host: HTMLElement,
     readonly angles: LineAngleSetting,

@@ -6,7 +6,8 @@
 // form), pads, footprint fields, board text, graphics, dimensions, and multi-item selections.
 
 import type { CoreClient } from "../client";
-import { tooltipsOf } from "../keys/controls";
+import type { CommandId } from "../keys/commands";
+import { keyed, retip, tooltipsOf } from "../keys/controls";
 import type { DecouplingLink, FootprintDetails, ItemInfo } from "../protocol";
 import { icon } from "../icons";
 import { h } from "../pages/ui";
@@ -103,7 +104,11 @@ export class PropertiesInspector {
   private readonly zoneLockBtn = $<HTMLButtonElement>("zone-lock");
 
   constructor(private readonly deps: InspectorDeps) {
-    tooltipsOf(this.fpBox);
+    const card = $("inspector-card");
+    tooltipsOf(card);
+    keyed(card.querySelector("h2")!, "board.properties", { run: false });
+    for (const el of card.querySelectorAll<HTMLElement>("[data-tip][data-cmd]")) keyed(el, el.dataset.cmd as CommandId, { run: false });
+    keyed($("prop-side"), "board.flip", { run: false, at: $("prop-side-label") });
     this.bindEvents();
   }
 
@@ -263,7 +268,7 @@ export class PropertiesInspector {
         b.type = "button";
         b.className = "net-pill";
         b.textContent = net;
-        b.title = `Highlight net ${net}`;
+        b.setAttribute("aria-label", `Highlight net ${net}`);
         b.addEventListener("click", () => void this.deps.highlightNetByName(net));
         wrap.append(b);
       }
@@ -326,7 +331,6 @@ export class PropertiesInspector {
     if (info.net) {
       this.trackNetBtn.hidden = false;
       this.trackNetBtn.textContent = info.net;
-      this.trackNetBtn.title = `Highlight net ${info.net}`;
     } else {
       this.trackNetBtn.hidden = true;
     }
@@ -377,7 +381,6 @@ export class PropertiesInspector {
     if (info.net) {
       this.itemNetRow.hidden = false;
       this.itemNetBtn.textContent = info.net;
-      this.itemNetBtn.title = `Highlight net ${info.net}`;
     } else {
       this.itemNetRow.hidden = true;
     }
@@ -452,7 +455,7 @@ export class PropertiesInspector {
 
   private setLockButton(btn: HTMLButtonElement, locked: boolean) {
     btn.setAttribute("aria-pressed", String(locked));
-    btn.title = locked ? "Unlock item (L)" : "Lock item (L)";
+    retip(btn, locked ? "Unlock" : "Lock");
     btn.classList.toggle("locked", locked);
     btn.textContent = locked ? "Locked" : "Unlocked";
   }
@@ -561,14 +564,11 @@ export class PropertiesInspector {
     // The buttons say the angle they turn by
     onRotationAngle((a) => {
       $("prop-rot-ccw").textContent = `+${a}°`;
-      $("prop-rot-ccw").title = `Rotate ${a}° CCW (R)`;
       $("prop-rot-cw").textContent = `−${a}°`;
-      $("prop-rot-cw").title = `Rotate ${a}° CW (Shift+R)`;
-      $("item-rot-ccw").title = `Rotate ${a}° (R)`;
       $("multi-rot-ccw").textContent = `Rot +${a}°`;
-      $("multi-rot-ccw").title = `Rotate ${a}° CCW (R)`;
       $("multi-rot-cw").textContent = `Rot −${a}°`;
-      $("multi-rot-cw").title = `Rotate ${a}° CW (Shift+R)`;
+      for (const id of ["prop-rot-ccw", "item-rot-ccw", "multi-rot-ccw"]) retip($(id), `Rotate ${a}° counterclockwise`);
+      for (const id of ["prop-rot-cw", "multi-rot-cw"]) retip($(id), `Rotate ${a}° clockwise`);
     });
     $("multi-flip").addEventListener("click", () => void this.deps.tool.flipSelection());
     $("multi-change-fp").addEventListener("click", () => {

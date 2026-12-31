@@ -6,7 +6,7 @@
 
 import { ARC_MODES } from "../collab/arc-modes";
 import { PopupMenu } from "../collab/menu";
-import { SHAPE_HINTS, stepHint, type Hints } from "../collab/shape-hints";
+import { polygonHints, SHAPE_HINTS, stepHint, type Hints } from "../collab/shape-hints";
 import { ToolBar, type BarTool } from "../collab/tool-bar";
 import { h } from "../pages/ui";
 import type { PcbArcMode } from "../protocol";
@@ -21,8 +21,8 @@ const IMPORT: BarTool<SymbolTool | "importGraphics"> = {
 
 export const SYMBOL_TOOLS: (BarTool<SymbolTool> & { hints?: Hints })[] = [
   { tool: "", label: "Select", icon: "select" },
-  { tool: "pin", label: "Draw Pins", icon: "pin", hints: ["Click where a new pin goes", "Click to place the pin (R rotates, X and Y mirror)"] },
-  { tool: "text", label: "Draw Text", icon: "text", hints: ["Click to add text", "Click to place the text (R rotates)"] },
+  { tool: "pin", label: "Draw Pins", icon: "pin", hints: ["Click where a new pin goes", "Click to place the pin[ ({sym.rotateCcw} rotates, {sym.mirrorH} and {sym.mirrorV} mirror)]"] },
+  { tool: "text", label: "Draw Text", icon: "text", hints: ["Click to add text", "Click to place the text[ ({sym.rotateCcw} rotates)]"] },
   { tool: "textBox", label: "Draw Text Boxes", icon: "textBox", hints: SHAPE_HINTS.textBox },
   { tool: "rectangle", label: "Draw Rectangles", icon: "rectangle", hints: SHAPE_HINTS.rectangle },
   { tool: "circle", label: "Draw Circles", icon: "circle", hints: SHAPE_HINTS.circle },
@@ -30,8 +30,8 @@ export const SYMBOL_TOOLS: (BarTool<SymbolTool> & { hints?: Hints })[] = [
   { tool: "arc", label: "Draw Arcs", icon: "arc" },
   { tool: "ellipseArc", label: "Draw Elliptical Arcs", icon: "ellipseArc" },
   { tool: "bezier", label: "Draw Bézier Curves", icon: "bezier" },
-  { tool: "lines", label: "Draw Lines", icon: "line", hints: ["Click the start", "Click the next point; double-click or press End to finish"] },
-  { tool: "polygon", label: "Draw Polygons", icon: "polygon", hints: SHAPE_HINTS.polygon },
+  { tool: "lines", label: "Draw Lines", icon: "line", hints: ["Click the start", "Click the next point; double-click[ or press {sym.finish}] to finish"] },
+  { tool: "polygon", label: "Draw Polygons", icon: "polygon", hints: polygonHints("sym.finish") },
   { tool: "anchor", label: "Move Symbol Anchor", icon: "anchor", hints: ["Click the new anchor, the point that places the symbol on a schematic", ""] },
 ];
 

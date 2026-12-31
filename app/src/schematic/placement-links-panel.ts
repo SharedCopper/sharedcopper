@@ -12,6 +12,7 @@ import { Switch } from "../collab/controls";
 import { DECOUPLES_FIELD, NEAR_FIELD } from "../collab/placement-links-dialog";
 import type { CollabSession } from "../collab/session";
 import { iconSvg } from "../icons";
+import { keyed } from "../keys/controls";
 import type { SchDecouplingLink, SchHit } from "../protocol";
 import type { SchematicPicker, SchematicTools } from "./tools";
 import { helpLink } from "../help";
@@ -83,6 +84,7 @@ export class PlacementLinksPanel {
       // no storage: shown, as the core starts
     }
     this.show = new Switch("Show on schematic", shown, (on) => void this.setShown(on));
+    keyed(this.show.el, "sch.placementLinks");
     if (!shown) void this.setShown(false);
 
     const actions = document.createElement("div");

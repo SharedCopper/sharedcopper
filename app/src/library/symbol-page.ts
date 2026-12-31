@@ -6,10 +6,10 @@
 import { Switch } from "../collab/controls";
 import { ImportGraphicsDialog } from "../collab/import-dialog";
 import { PopupMenu } from "../collab/menu";
+import { commandTip, keyed } from "../keys/controls";
 import { keys } from "../keys/keys";
 import { h } from "../pages/ui";
 import type { EditResult, LibSymbolDisplay, LibSymbolRow } from "../protocol";
-import { attachTooltip } from "../tooltip";
 import { ItemPanel } from "./item-panel";
 import { kicadLibrary, type LibraryPage, type PageDeps, type PageParts, type PageTools } from "./page";
 import { askPin } from "./pin-dialog";
@@ -72,7 +72,8 @@ function symbolTools(kind: SymbolKind, { client, editor, view, session, stage, t
   const syncPins = new Switch("Sync Pins", true, (on) => void tools.syncPins(on));
   const viewMenu = h("button", { type: "button", "aria-haspopup": "menu", text: "View", onclick: () => openView() });
   $("canvas-tools").append(pinTableBtn, syncPins.el, viewMenu);
-  attachTooltip(syncPins.el, "An edit to a pin also changes the matching pins in the other units", stage);
+  commandTip(syncPins.el, "An edit to a pin also changes the matching pins in the other units", "sym.syncPins", stage);
+  keyed(syncPins.el, "sym.syncPins");
   const openPinTable = () =>
     pinTable({ client, session, row: editor.current!, editable: ownEditable(), selection: tools.selection, status }).open().catch((e) => status(String(e)));
   // (KiCad's defaults: its symbol editor shows everything, its symbol viewer what a schematic does)

@@ -106,16 +106,17 @@ export class LayerPairs {
       presets = (await this.presets()).filter((p) => p.enabled);
     } catch (err) {
       this.deps.status(String((err as Error).message ?? err));
-      return;
+      return false;
     }
     if (presets.length < 2) {
       this.deps.status("Cycle Layer Pair Presets needs two or more enabled presets. Open Set Layer Pair from Routing & Grid to add them.");
-      return;
+      return false;
     }
     const i = presets.findIndex((p) => sameLayers([p.top, p.bottom], this.pair));
     const next = presets[(i + 1) % presets.length];
     await this.set([next.top, next.bottom]);
     this.deps.status(`Layer pair: ${this.describe([next.top, next.bottom], next.name)}`);
+    return true;
   }
 }
 

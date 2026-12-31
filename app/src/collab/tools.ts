@@ -951,7 +951,7 @@ export class SelectMoveTool implements ToolHandler {
     if (!r.ok && this.again === again) this.again = null;
     if (!r.ok || !this.drag) return r;
     this.placed = `${block.lib}:${block.name}`;
-    this.callbacks.onMessage?.(`Placing ${this.placed}: click to place (R rotate, F flip, Esc ${keep ? "when done" : "cancel"})`);
+    this.callbacks.onMessage?.(`Placing ${this.placed}: click to place [ ({board.rotateCcw} rotate, {board.flip} flip, Esc ${keep ? "when done" : "cancel"})]`);
     return r;
   }
 
@@ -961,7 +961,7 @@ export class SelectMoveTool implements ToolHandler {
     const r = await this.placing(at, `append ${board.name}`, (p) => this.core.request("sharedcopper.edit.v1.AppendDrag", { ...board, x: p.x, y: p.y }));
     if (!r.ok || !this.drag) return r;
     this.placed = board.name;
-    this.callbacks.onMessage?.(`Appending ${board.name}: click to place (R rotate, F flip, Esc cancel)`);
+    this.callbacks.onMessage?.(`Appending ${board.name}: click to place[ ({board.rotateCcw} rotate, {board.flip} flip, Esc cancel)]`);
     return r;
   }
 
@@ -976,7 +976,7 @@ export class SelectMoveTool implements ToolHandler {
     });
     if (!r.ok || !this.drag) return;
     this.placed = `the ${name}`;
-    this.callbacks.onMessage?.(`Placing ${this.placed}: click to place (R rotate, Esc cancel)`);
+    this.callbacks.onMessage?.(`Placing ${this.placed}: click to place[ ({board.rotateCcw} rotate, Esc cancel)]`);
   }
 
   /** What @a begin places at @a at follows the pointer from there. @a what: "paste", for "Can't paste". */

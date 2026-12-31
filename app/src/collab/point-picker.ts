@@ -61,7 +61,7 @@ export class StepHint {
             const now = this.runs[label];
             return void (typeof now === "function" ? now() : now.run());
           };
-          return h("button", { type: "button", onclick: run }, label, ...(key ? [h("span", { className: "hint-key", text: ` (${key})` })] : []));
+          return h("button", { type: "button", onclick: run, ...(key ? { "data-keycap": key } : {}) }, label);
         }),
       );
     }

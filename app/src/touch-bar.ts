@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // What a finger can't press: while fingers are in use, a bar at the bottom of a canvas has the keys that fit what is
-// going on there as buttons, such as Rotate, Delete and Cancel. A button presses its key, so the editor's key handling
-// is the one place that says what it does. A drawing tool's own card (.sch-draw-hint) has its buttons already.
+// going on there as buttons, such as Rotate, Delete and Cancel. A button does what its command's key does, so the
+// editor's key handling is the one place that says what that is. A drawing tool's own card (.sch-draw-hint) has its buttons already.
 
 import { iconSvg, type IconName } from "./icons";
 import { fingers } from "./fingers";
+import type { CommandId } from "./keys/commands";
+import { commandIn, keys, type CommandPrefix } from "./keys/keys";
 import { h } from "./pages/ui";
 import { selectMore } from "./touch";
 import { attachTooltip } from "./tooltip";
@@ -15,8 +17,8 @@ export interface TouchButton {
   label: string;
   /** Shown under the icon: for what an icon alone doesn't say. */
   short?: string;
-  /** The key it presses ("Ctrl+d", "End"), or what it does. */
-  does: string | (() => unknown);
+  /** The command whose key it stands in for, or what it does. */
+  does: CommandId | (() => unknown);
   /** For a switch: whether it's on. */
   on?: boolean;
   danger?: boolean;
@@ -24,37 +26,35 @@ export interface TouchButton {
 
 /** The buttons that turn what is selected or in hand. */
 const TURNS = {
-  rotate: { icon: "rotateCcw", label: "Rotate", does: "r" },
-  flip: { icon: "flip", label: "Flip to Other Side", does: "f" },
-  mirrorH: { icon: "mirrorH", label: "Mirror Horizontally", does: "x" },
-  mirrorV: { icon: "mirrorV", label: "Mirror Vertically", does: "y" },
-} satisfies Record<string, TouchButton>;
+  rotateCcw: { icon: "rotateCcw", label: "Rotate" },
+  flip: { icon: "flip", label: "Flip to Other Side" },
+  mirrorH: { icon: "mirrorH", label: "Mirror Horizontally" },
+  mirrorV: { icon: "mirrorV", label: "Mirror Vertically" },
+} satisfies Record<string, Omit<TouchButton, "does">>;
 
 export type Turn = keyof typeof TURNS;
 
-export const CANCEL: TouchButton = { icon: "close", label: "Cancel", does: "Escape" };
+export const CANCEL: TouchButton = { icon: "close", label: "Cancel", does: "fixed.esc" };
 
 /** The bar while something follows the pointer until a tap. */
-export const inHand = (turns: Turn[]): TouchButton[] => turns.map((t) => TURNS[t]);
+export const inHand = (editor: CommandPrefix, turns: Turn[]): TouchButton[] => turns.map((t) => ({ ...TURNS[t], does: commandIn(editor, t)! }));
 
 /** The bar of a selection. @a menu opens its context menu. */
-export function forSelection(turns: Turn[], menu: () => unknown): TouchButton[] {
+export function forSelection(editor: CommandPrefix, turns: Turn[], menu: () => unknown): TouchButton[] {
   return [
     { icon: "plus", label: "Select More", does: () => (selectMore.on = !selectMore.on), on: selectMore.on },
-    ...inHand(turns),
-    { icon: "duplicate", label: "Duplicate", does: "Ctrl+d" },
-    { icon: "trash", label: "Delete", does: "Delete", danger: true },
+    ...inHand(editor, turns),
+    { icon: "duplicate", label: "Duplicate", does: commandIn(editor, "duplicate")! },
+    { icon: "trash", label: "Delete", does: commandIn(editor, "delete")!, danger: true },
     { icon: "more", label: "More Actions", does: menu },
-    { icon: "close", label: "Clear Selection", does: "Escape" },
+    { icon: "close", label: "Clear Selection", does: "fixed.esc" },
   ];
 }
 
-function press(keys: string) {
-  const parts = keys.split("+");
-  // ("+" is a key itself)
-  const key = parts.pop() || "+";
-  const init = { key, ctrlKey: parts.includes("Ctrl"), shiftKey: parts.includes("Shift"), bubbles: true, cancelable: true };
-  for (const type of ["keydown", "keyup"]) document.body.dispatchEvent(new KeyboardEvent(type, type === "keyup" ? { key, bubbles: true } : init));
+function press(id: CommandId) {
+  if (id !== "fixed.esc") return keys.send(id);
+  // (Whatever is open listens for Esc itself)
+  for (const type of ["keydown", "keyup"]) document.body.dispatchEvent(new KeyboardEvent(type, { key: "Escape", bubbles: true, cancelable: true }));
 }
 
 export class TouchBar {

@@ -12,7 +12,7 @@ import { boardFabFiles } from "../collab/fab-outputs";
 import { PopupMenu } from "../collab/menu";
 import { savedRenderer, startCore } from "../core-start";
 import { iconSvg } from "../icons";
-import { tooltipsOf } from "../keys/controls";
+import { pressControl, tooltipsOf } from "../keys/controls";
 import { keys } from "../keys/keys";
 import { LoadingScreen } from "../loading";
 import { h } from "../pages/ui";
@@ -385,6 +385,7 @@ window.addEventListener("keydown", (e) => {
   if (keys.is(e, "gbr.flip")) return does(flip);
   if (keys.is(e, "gbr.layerNext")) return does(() => step(1));
   if (keys.is(e, "gbr.layerPrevious")) return does(() => step(-1));
+  pressControl(e, "gbr");
 });
 
 if (board) void queued(openBoard).catch((e) => (console.error(e), stop(`Couldn't open the board's fabrication files: ${(e as Error).message}`)));

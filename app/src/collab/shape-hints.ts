@@ -2,6 +2,7 @@
 //
 // What the next click does with KiCad's shape tools, on a sheet, in a symbol, and on a board.
 
+import type { CommandId } from "../keys/commands";
 import type { PcbArcMode } from "../protocol";
 
 /** Before anything is drawn, and once something is. */
@@ -43,5 +44,7 @@ export const SHAPE_HINTS = {
   rectangle: ["Click a corner", "Click the opposite corner"],
   circle: ["Click the center", "Click a point on the circle"],
   ellipse: ["Click a corner of the bounding box", "Click the opposite corner"],
-  polygon: ["Click the first corner", "Click the next corner; to finish, double-click or press End"],
 } satisfies Record<string, Hints>;
+
+/** @a finish: the editor's command that ends it. */
+export const polygonHints = (finish: CommandId): Hints => ["Click the first corner", `Click the next corner; to finish, double-click[ or press {${finish}}]`];

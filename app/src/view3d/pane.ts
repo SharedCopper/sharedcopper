@@ -8,6 +8,8 @@ import type { CoreClient } from "../client";
 import { Segmented, Switch } from "../collab/controls";
 import { PopupMenu } from "../collab/menu";
 import { icon, type IconName } from "../icons";
+import type { CommandId } from "../keys/commands";
+import { commandTip, keyed, pressControl } from "../keys/controls";
 import { keys } from "../keys/keys";
 import { attachTooltip } from "../tooltip";
 import { ViewCube } from "./cube";
@@ -65,7 +67,6 @@ const SPIN = Math.PI / 18;
 
 /** What the view's commands show, by their names in the list. */
 const LOOKS = ["home", "top", "bottom", "front", "rear", "right", "left"] as const;
-const PARTS = ["tht", "smd", "other", "notInPos", "dnp"] as const;
 /** Which way the arrow keys pan. */
 const PANS: Partial<Record<string, readonly [x: number, y: number]>> = { ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 
@@ -119,9 +120,9 @@ export class Pane3D {
     this.tools.append(this.cube.el);
     const buttons = document.createElement("div");
     buttons.className = "buttons-3d";
-    buttons.append(this.button("home", "Default view", "Home", () => this.view?.look("home")), this.button("flip", "Turn the board over", "F", () => this.view?.flip()));
+    buttons.append(this.button("home", "Default view", "3d.home", () => this.view?.look("home")), this.button("flip", "Turn the board over", "3d.flip", () => this.view?.flip()));
     this.menu = new PopupMenu(stage);
-    const images: HTMLButtonElement = this.button("image", "Images and 3D files", "", () => this.imageMenu(images));
+    const images: HTMLButtonElement = this.button("image", "Images and 3D files", undefined, () => this.imageMenu(images));
     images.setAttribute("aria-haspopup", "menu");
     buttons.append(images);
     this.tools.append(buttons);
@@ -160,30 +161,36 @@ export class Pane3D {
       names.map(([name, label]) => {
         const s = new Switch(label, !!this.shown[name], (on) => this.show({ [name]: on }));
         this.switches.set(name, s);
-        return s.el;
+        return keyed(s.el, `3d.${name}` as CommandId);
       });
+    keyed(clip.el, "3d.clipSilk");
+    const projectionHead = sub("Projection");
+    keyed(this.projection.el, "3d.projection", { at: projectionHead });
+    const gridHead = sub("Grid (mm)");
+    keyed(this.grid.el, "3d.gridNext", { back: "3d.gridPrevious", at: gridHead });
     panel.replaceChildren(
+      projectionHead,
       this.projection.el,
       sub("Parts"),
       ...list(["smd", "Surface mount"], ["tht", "Through hole"], ["other", "Other parts"], ["notInPos", "Not in position files"], ["dnp", "Do not populate"], ["missing", "Blocks for missing models"], ["boxes", "Model bounding boxes"]),
       sub("Board"),
       ...list(["board", "Board body"], ["mask", "Solder mask"], ["silk", "Silkscreen"], ["paste", "Solder paste"]),
       clip.el,
-      sub("Grid (mm)"),
+      gridHead,
       this.grid.el,
       this.missing,
     );
     matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => this.accent());
   }
 
-  private button(name: IconName, label: string, key: string, run: () => void) {
+  private button(name: IconName, label: string, command: CommandId | undefined, run: () => void) {
     const b = document.createElement("button");
     b.type = "button";
     b.className = "icon-btn";
     b.setAttribute("aria-label", label);
     b.append(icon(name));
     b.addEventListener("click", run);
-    attachTooltip(b, key ? `${label} (${key})` : label, document.body);
+    commandTip(b, label, command, document.body);
     return b;
   }
 
@@ -358,13 +365,6 @@ export class Pane3D {
     this.save();
   }
 
-  /** A key that switches a kind of part (KiCad's 3D viewer keys). */
-  private toggle(name: "tht" | "smd" | "other" | "dnp" | "notInPos") {
-    const on = !this.shown[name];
-    this.switches.get(name)!.set(on);
-    this.show({ [name]: on });
-  }
-
   private save() {
     this.opts.save({ shown: { ...this.shown }, clipSilk: this.clipSilk, camera: this.view?.state ?? this.camera });
   }
@@ -403,17 +403,15 @@ export class Pane3D {
     const v = this.view;
     if (!v) return false;
     const look = LOOKS.find((at) => keys.is(e, `3d.${at}`));
-    const part = PARTS.find((kind) => keys.is(e, `3d.${kind}`));
     const pan = !e.ctrlKey && !e.metaKey && !e.altKey && PANS[e.key];
     if (look) v.look(look === "rear" ? "back" : look);
-    else if (part) this.toggle(part);
     else if (pan) v.shift(pan[0] * PAN, pan[1] * PAN);
     else if (keys.is(e, "3d.flip")) v.flip();
     else if (keys.is(e, "3d.spinCw")) v.spin(-SPIN);
     else if (keys.is(e, "3d.spinCcw")) v.spin(SPIN);
     else if (keys.is(e, "3d.zoomIn")) v.shift(0, 0, 1.25);
     else if (keys.is(e, "3d.zoomOut")) v.shift(0, 0, 0.8);
-    else return false;
+    else return pressControl(e, "3d");
     return true;
   }
 

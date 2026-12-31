@@ -11,6 +11,7 @@
 
 import type { CoreClient } from "../client";
 import type { DragAction, FilterCategory, SelectionFilter, SnapOptions } from "../protocol";
+import { keyed } from "../keys/controls";
 import { h } from "../pages/ui";
 import { PopupMenu } from "./menu";
 import { platformName } from "./tools";
@@ -151,6 +152,7 @@ export class SelectionPanel {
       b.setAttribute("role", "checkbox");
       b.textContent = label;
       b.dataset.category = id;
+      keyed(b, `board.filter.${id}`);
       b.addEventListener("animationend", () => b.classList.remove("flash"));
       this.chips.set(id, b);
       return b;
@@ -203,7 +205,10 @@ export class SelectionPanel {
     this.snapRoot.replaceChildren(
       ...SNAP_LABELS.flatMap(([key, text]) => [
         ...(key === "allLayers" ? [h("span", { className: "chips-break" })] : []),
-        h("button", { type: "button", className: "chip", role: "checkbox", "data-snap": key, text, onclick: () => void this.setSnap({ [key]: !this.snap[key] }) }),
+        keyed(
+          h("button", { type: "button", className: "chip", role: "checkbox", "data-snap": key, text, onclick: () => void this.setSnap({ [key]: !this.snap[key] }) }),
+          `board.snap.${key}`,
+        ),
       ]),
     );
     this.sync();

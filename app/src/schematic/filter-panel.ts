@@ -7,6 +7,8 @@
 // flashes their boxes.
 
 import type { CoreClient } from "../client";
+import type { CommandId } from "../keys/commands";
+import { keyed } from "../keys/controls";
 
 const LABELS: [string, string][] = [
   ["ruleAreas", "Rule Areas"],
@@ -77,6 +79,7 @@ export class SchematicFilterPanel {
       b.setAttribute("role", "checkbox");
       b.textContent = label;
       b.dataset.category = id;
+      keyed(b, `sch.filter.${id}` as CommandId);
       b.addEventListener("animationend", () => b.classList.remove("flash"));
       this.chips.set(id, b);
       return b;

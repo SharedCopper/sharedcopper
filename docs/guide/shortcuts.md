@@ -3,6 +3,27 @@
 This reference lists the keyboard shortcuts supported in SharedCopper. On macOS, `Cmd` works wherever `Ctrl` is listed
 (and for click modifiers) and `Option` works in place of `Alt`.
 
+The controls in the side bars show their keys in gray. The key turns a switch on or off, or moves a choice to its next
+option, and what it changed lights up for a moment. If that's out of view, or its panel is closed, the change is named
+over the canvas instead.
+
+**To change the keys,** press `?` in an editor, or click the **?** button in its toolbar. This page lists the defaults;
+the list there has your own keys.
+
+- **Change a key:** click it, and press the new one: a single key, or a combination with `Ctrl`, `Alt`, or `Shift`. `Esc`
+  cancels.
+- **Add or remove one:** **Set key** gives a key to a command that has none. To take a key away, click it, then
+  **Remove Key**.
+- **A key that's in use:** choose **Move It Here** to take it from the other command, which may then have none. The same
+  key can do different things in different editors.
+- **Go back to the defaults:** the arrow beside a changed key resets that key. **Reset All…** resets the keys of all
+  editors.
+
+Keys shown flat, such as the arrow keys and the ones you hold while you drag, can't be changed. `Esc`, `Enter`, `Tab`,
+and the keys that the browser keeps for itself, such as `Ctrl+T` and `Ctrl+W`, can't be given to a command.
+
+Your keys are saved with your account, or in this browser when you're signed out.
+
 ## Everywhere
 
 | Keys | Action |
@@ -97,6 +118,8 @@ This reference lists the keyboard shortcuts supported in SharedCopper. On macOS,
 | `Shift+X` | Route Selected: route the selection's unrouted connections one after another (Select tool) |
 | `Shift+E` | Route Selected From Other End (Select tool) |
 | `Shift+F` | Attempt Finish Selected: the router finishes the selection's unrouted connections (Select tool) |
+| `S` | Go to the next routing mode: walk around, shove, or highlight collisions |
+| `Shift+A` | Turn Auto width on or off: a route takes the width of the track it starts on |
 
 ### Zones
 
@@ -104,6 +127,7 @@ This reference lists the keyboard shortcuts supported in SharedCopper. On macOS,
 |---|---|
 | `B` | Fill all copper zones |
 | `Ctrl+B` | Unfill all copper zones |
+| `Shift+B` | Turn Refill zones after edits on or off |
 | `/` or `Shift+Space` | Go to the next line angle while drawing a zone: 45°, 90°, or any |
 | `Backspace` | Delete the last point while drawing a zone |
 | `End` | Close the outline while drawing (fills copper zones) |
@@ -149,12 +173,39 @@ This reference lists the keyboard shortcuts supported in SharedCopper. On macOS,
 | Keys | Action |
 |---|---|
 | `Alt+3` | Show the board in 3D, or go back to the previous view |
-| `K` | Draw tracks as outlines, or fill them again |
 | `` ` `` | Highlight net under pointer |
 | `Space` | Set local coordinate origin at pointer |
+| `N` | Switch to the next grid |
+| `Shift+N` | Switch to the previous grid |
 | `Ctrl+F` | Find footprints, text, and nets |
 | `F3` | Find next match |
 | `Shift+F3` | Find previous match |
+
+### Layers and display
+
+| Keys | Action |
+|---|---|
+| `H` | Show, dim, or hide inactive layers |
+| `Shift+Z` | Flip the board view between front and back |
+| `Y` | Show the ratsnest on all layers, or only between visible ones |
+| `C` | Show net colors on everything, on the ratsnest, or not at all |
+| `I` | Show zones filled, or only their outlines |
+| `K` | Draw tracks as outlines, or fill them again |
+| `Shift+T` | Switch the opacity between opaque and translucent |
+| `{` | Decrease the opacity by 10% |
+| `}` | Increase the opacity by 10% |
+
+### Dragging, snapping, and the selection filter
+
+| Keys | Action |
+|---|---|
+| `J` | Change what left-drag does: select, drag selected, or drag any |
+| `0` | Go to the next rotation angle: 90°, 45°, 15°, 5°, or 1° |
+| `1` | Turn snapping to pads on or off |
+| `2` | Turn snapping to tracks on or off |
+| `3` | Turn snapping to graphics on or off |
+| `Shift+S` | Snap to all layers, or only the active one |
+| `4` | Turn alignment guides on or off |
 
 ### Menus and selection
 
@@ -172,24 +223,34 @@ This reference lists the keyboard shortcuts supported in SharedCopper. On macOS,
 | Keys | Action |
 |---|---|
 | `Alt+3` | Go back to the previous view |
-| `Home` | Default view, with the whole board |
+| `Home` | Go back to the default view, with the whole board |
 | `Z` | Look from the top |
 | `Shift+Z` | Look from the bottom |
 | `Y` | Look from the front |
 | `Shift+Y` | Look from the back |
 | `X` | Look from the right |
 | `Shift+X` | Look from the left |
-| `F` | Turn the board over |
+| `F` | Flip the board over |
 | `R` | Rotate the board 10° clockwise |
 | `Shift+R` | Rotate the board 10° counterclockwise |
 | `←` or `→` or `↑` or `↓` | Pan |
 | `+` or `=` | Zoom in |
 | `-` | Zoom out |
-| `T` | Show or hide through-hole parts |
-| `S` | Show or hide surface-mount parts |
+| `T` | Show or hide through-hole parts (THT) |
+| `S` | Show or hide surface-mount parts (SMD) |
 | `V` | Show or hide other parts |
 | `P` | Show or hide parts that aren't in position files |
-| `D` | Show or hide parts marked **Do not populate** |
+| `D` | Show or hide parts marked Do not populate (DNP) |
+| `Shift+M` | Show or hide blocks for missing models |
+| `Shift+B` | Show or hide model bounding boxes |
+| `B` | Show or hide the board body |
+| `M` | Show or hide the solder mask |
+| `Shift+S` | Show or hide the silkscreen |
+| `Shift+P` | Show or hide the solder paste |
+| `Shift+C` | Clip the silkscreen at solder mask openings, or show all of it |
+| `O` | Switch between perspective and orthographic projection |
+| `N` | Switch to the next grid (off, 1, 2.5, 5, or 10 mm) |
+| `Shift+N` | Switch to the previous grid |
 
 ## Schematic editor
 
@@ -391,6 +452,12 @@ Pressing the active tool's key again while drawing or placing clicks at the poin
 | `Backspace` or `Delete` | Take back the last point |
 | `End` | Finish the arc, the Bézier curve, or the rule area |
 
+### Layers
+
+| Keys | Action |
+|---|---|
+| `Shift+Z` | See the footprint from the back, or from the front again |
+
 ### Footprint list
 
 | Keys | Action |
@@ -420,24 +487,36 @@ Pressing the active tool's key again while drawing or placing clicks at the poin
 | `Ctrl+Shift+F` | Import Graphics |
 | `N` | Switch to the next grid (5, 2, 1, 0.5, 0.25, or 0.1 mm) |
 | `Shift+N` | Switch to the previous grid |
+| `P` | Show the sheet as on the first page, or on the others |
+| `V` | Show texts' values, or their variables |
 
 ## Gerber viewer
 
 | Keys | Action |
 |---|---|
 | `Ctrl+O` | Open files |
-| `Ctrl+Shift+R` | Reload the files after they changed |
+| `Ctrl+Shift+R` | Reload the open files |
 | `Home` | Zoom to fit |
 | `Shift+Wheel` | Pan horizontally |
-| `F` | Look from the back, or from the front again |
-| `PageDown` | Make the next layer the active one |
-| `PageUp` | Make the previous layer the active one |
+| `Shift+Z` | Flip the view between front and back |
+| `PageDown` | Switch to the next layer |
+| `PageUp` | Switch to the previous layer |
 | `↑` or `↓` | Go to the layer above or below (with a layer's name focused) |
 | `Alt+↑` or `Alt+↓` | Move a layer up or down (with the layer's name focused) |
-| `Alt+Click` | On a layer's eye: show only that layer |
+| `Alt+Click` | Show only that layer (on its eye icon) |
+| `H` | Show, dim, or hide inactive layers |
+| `{` | Decrease the layers' opacity by 10% |
+| `}` | Increase the layers' opacity by 10% |
+| `F` | Fill pads, or draw their outlines |
+| `L` | Fill lines, or draw their outlines |
+| `P` | Fill areas, or draw their outlines |
+| `C` | Show or hide cleared areas |
+| `D` | Show or hide D-codes |
+| `X` | Turn Cancel out overlaps (XOR) on or off |
+| `Ctrl+U` | Switch the units: mm, in, or mil |
 | `Ctrl+F` | Find a net |
 | `Ctrl+Shift+M` | Measure |
 | `Ctrl` | Measure from anywhere, without snapping (hold) |
 | `Shift` | Measure at 0°, 45°, or 90° (hold) |
 | `Ctrl+C` | Copy the measurement |
-| `Esc` | End what you started last: a comparison, a measurement, the selection, the highlight, or the active layer |
+| `Esc` | Cancel or clear, the latest first: a comparison, a measurement, the selection, the highlight, or the active layer |

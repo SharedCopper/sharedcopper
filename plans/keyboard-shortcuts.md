@@ -1,6 +1,6 @@
 # Keys for the side bars' controls
 
-Status (2026-12-30): **in progress**, steps a and b are done. On the list in [roadmap-push.md](roadmap-push.md), whose thread builds it. It replaces "customizable shortcuts" in item 9d4 there.
+Status (2026-12-30): **in progress**, all steps are built; the review, the gate, and the merge are left. On the list in [roadmap-push.md](roadmap-push.md), whose thread builds it. It replaces "customizable shortcuts" in item 9d4 there.
 
 ## Goal
 
@@ -75,16 +75,22 @@ Each command has an id, a name, the editor and the state it works in (Select too
 - A tool's command has the tool's name (`board.via`, `fp.via`), so tool tables, menus, and tooltips find their keys without a table of their own.
 - A control says which command it does (`data-cmd`); its tooltip and `aria-keyshortcuts` follow when the key changes (`controls.ts`).
 
+- A side bar's control is `keyed(control, command)` (`controls.ts`): its key is on it or its heading (`data-keycap`), and a press that nothing in the editor took works it (`pressControl()`). A key that a tool takes itself points out what it changed with `showChange()`.
+- `idle` in `when` is for keys that only count while no tool wants them: `1` to `4` are snapping, but a tool may ask for a number.
+- The Gerber viewer's Flip moved from `F` to `Shift+Z`, as on the board. `F`, `L`, and `P` fill pads, lines, and areas there, as in KiCad.
+- **What is saved** is only what a person changed (view state key `keys`, and a copy in the browser). A default that another command took isn't saved as changed: when that one gives the key back, so does this.
+- Hints in words name commands, not keys (`"[ ({sch.rotateCcw} rotates)]"`, `fingers.ts`): they show the person's own key, and leave out what has none. A finger's buttons do a command (`keys.send()`), not a key press.
+
 ## Steps
 
 - [x] a. The command list, and the board editor's keys read from it, with no change in what any key does (the existing browser tests are the proof)
 - [x] b. The same for the schematic, symbol, footprint, and drawing sheet editors, the Gerber viewer, and the 3D view
-- [ ] c. The key on the control, in every side bar; the old ways of showing keys go
-- [ ] d. The highlight, and the label when the control can't be seen
-- [ ] e. Commands and default keys for every side bar control
-- [ ] f. Changing keys in the `?` overlay, saved with the account
-- [ ] The guide and `shortcuts.md`; a Gemini 4 Neon review, with screenshots of the side bars in light and dark
-- [ ] Tests: a unit test for clashes among the defaults and for the guide's page; a browser test that presses each side bar key and checks the control, the highlight, and a changed key after a reload
+- [x] c. The key on the control, in every side bar; the old ways of showing keys go
+- [x] d. The highlight, and the label when the control can't be seen
+- [x] e. Commands and default keys for every side bar control
+- [x] f. Changing keys in the `?` overlay, saved with the account
+- [x] The guide and `shortcuts.md`; a Gemini 4 Neon review, with screenshots of the side bars in light and dark (2026-12-30, [Review: keys on the side bars, and changing keys](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/thread:delegated-task:command%3Amcp%3A08ed6985-4079-4e87-95b1-19c248342a56%3Adelegate-task%3A2a77b74f-bf19-45c5-9c70-c3bb15358920): nearly all taken, such as clearer command names, a refused key that says what it's kept for, `Enter` to move a key that another command has, and fainter keycaps, though never under a 4.5:1 contrast. Not taken: a heading for changing keys in the guide's page, whose headings are the editors)
+- [x] Tests (`side-bar-keys`, `keys.test.ts`, `fingers.test.ts`): a unit test for clashes among the defaults and for the guide's page; a browser test that presses each side bar key and checks the control, the highlight, and a changed key after a reload
 - [ ] The gate, merge
 
 c and d can land before e: the keys that exist already get the new look.
