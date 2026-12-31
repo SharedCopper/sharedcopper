@@ -292,7 +292,7 @@ try {
     const offered = (p) => ev(p, () => window.sharedcopper.project.inspector.actions?.variantSymbol ?? null);
     const pick = async (query) => {
       await alice.page.fill(`${chooser} input[type=search]`, query);
-      await alice.page.locator(`${chooser} .sym-open[aria-label*="${query}"]`).waitFor({ state: "visible", timeout: 60000 });
+      await alice.page.locator(`${chooser} .sym-open[aria-label*="${query}"]`).first().waitFor({ state: "visible", timeout: 60000 });
       await alice.page.locator(`${chooser} .primary-btn`).click();
     };
     const seq0 = (await schServer()).seq;
@@ -302,7 +302,7 @@ try {
     await alice.page.locator('#sch-props [data-action="setVariantSymbol"]').click();
     await alice.page.waitForSelector(`${chooser}[open]`, { timeout: 60000 });
     const words = [await alice.page.locator(`${chooser} h3`).textContent(), await alice.page.locator(`${chooser} .primary-btn`).textContent()];
-    await pick("Device:Q_NPN_BCE");
+    await pick("Device:Q_NPN");
     await alice.page.waitForFunction((c) => document.querySelector(`${c} .dlg-error`).textContent, chooser, { timeout: 60000 }).catch(() => {});
     const refused = await alice.page.locator(`${chooser} .dlg-error`).textContent();
     await alice.page.locator(chooser).screenshot({ path: join(out, "variant-symbol-refused.png") });
@@ -322,7 +322,7 @@ try {
         converged: c1.converged && c2.converged,
         offeredInVariant: before.alice?.variant === "Assembly-A" && before.bob === null,
         words: words[0] === "Symbol in “Assembly-A”" && words[1] === "Use Symbol",
-        refused: /^Q_NPN_BCE needs the same pins as this symbol\. ./.test(refused),
+        refused: /^Q_NPN needs the same pins as this symbol\. ./.test(refused),
         oneGroup: seq1 === seq0 + 1,
         inVariant: /\(symbol_override "Device:C_Polarized"\)/.test(has.text) && libIdOf(has.text) === "Device:C",
         cleared: !(await symbol(bob, "C103")).text.includes("C_Polarized"),
