@@ -58,7 +58,7 @@ import type { ExportReport, KiCadCore } from "./core.ts";
 import { followsFrom } from "./derived.ts";
 import { ItemHistory } from "./item-history.ts";
 import { AUTO_FILL, FILL_AUTHOR, lowerFirst, OWN_SOURCE_WHATS, summaryOf, versionOf, type VersionInfo } from "./history.ts";
-import type { DrcJob, Jobs, PcbExportOptions, PcbExportResult, SchematicFiles, SchExportKind, SchExportResult } from "./jobs.ts";
+import type { BoardFiles, DrcJob, Jobs, JobsetEntry, JobsetJob, JobsetJobResult, PcbExportOptions, PcbExportResult, SchematicFiles, SchExportKind, SchExportResult } from "./jobs.ts";
 import { AutorouteCancelled, type BoardSwap, type Router, type SesImport } from "./router/router.ts";
 import { checkpointAtOrBelow, MemoryProjectFileStore, MemoryProposalStore, type DocStorage, type JournalEntry, type ProjectFileStore, type ProposalStore, type StoredProposal, type VersionName } from "./journal.ts";
 import { boardAmong, sheetsAmong } from "./compare-file.ts";
@@ -569,8 +569,31 @@ export class DocSession {
 
   /** A schematic as it is now, for a job. */
   schematicNow(): SchematicFiles {
-    if (!(this.model instanceof SchematicModel)) throw new Error("not a schematic");
-    return { ...this.model.jobFiles(this.h), seq: this.seq };
+    return this.schematicAt(this.seq);
+  }
+
+  /** A schematic as it was at @a seq, for a job. */
+  schematicAt(seq: number): SchematicFiles {
+    const { model } = this;
+    if (!(model instanceof SchematicModel)) throw new Error("not a schematic");
+    if (seq === this.seq) return { ...model.jobFiles(this.h), seq };
+    if (!Number.isInteger(seq) || seq < 0 || seq > this.seq) throw Object.assign(new Error(`no seq ${seq} (document at ${this.seq})`), { status: 400 });
+    const h = this.rebuild(seq);
+    try {
+      return { ...model.jobFiles(h), seq };
+    } finally {
+      model.free(h);
+    }
+  }
+
+  /** A board as it is, or as it was at @a at (with the drawing sheets of now), for a job: with the zones filled that its
+   *  last edits left to the server. */
+  private async boardAt(at?: number) {
+    await this.filled();
+    let then = at;
+    while (then !== undefined && then < this.seq && this.gidAt(then + 1)?.startsWith(AUTO_FILL)) then++;
+    const { seq, data: pcb } = this.save(then);
+    return { seq, pcb, pro: this.proAt(seq), stem: this.name, sheets: await this.sheets() };
   }
 
   /** The board's DRC or the schematic's ERC on @a jobs, without anybody having asked (checks.ts). */
@@ -1013,15 +1036,10 @@ export class DocSession {
   async pcbExports(exports: { command: string; options: PcbExportOptions }[], at: { seq?: number; jobs?: Pick<Jobs, "pcbExport"> } = {}) {
     if (!(this.model instanceof BoardModel)) throw Object.assign(new Error("not a board"), { status: 400 });
     return this.job(async () => {
-      await this.filled();
-      let then = at.seq;
-      while (then !== undefined && then < this.seq && this.gidAt(then + 1)?.startsWith(AUTO_FILL)) then++;
-      const { seq, data: pcb } = this.save(then);
-      const pro = this.proAt(seq);
-      const sheets = await this.sheets();
+      const { seq, ...board } = await this.boardAt(at.seq);
       const jobs = at.jobs ?? this.jobs;
       const out: (PcbExportResult & { seq: number })[] = [];
-      for (const { command, options } of exports) out.push({ ...(await jobs.pcbExport({ pcb, pro, stem: this.name, command, options, sheets })), seq });
+      for (const { command, options } of exports) out.push({ ...(await jobs.pcbExport({ ...board, command, options })), seq });
       return out;
     });
   }
@@ -1037,6 +1055,33 @@ export class DocSession {
     const files = this.model.jobFiles(this.h);
     const r = await this.job(() => this.jobs.schExport({ ...files, exportKind: kind, options }));
     return { ...r, seq };
+  }
+
+  /**
+   * A job of a jobset (jobsets.ts) on the board or the schematic as it was at @a seq. For a board, @a schematic is what
+   * its DRC compares it with, and @a models finds what its 3D jobs need.
+   */
+  jobsetJob(
+    job: JobsetEntry,
+    seq: number,
+    more: { schematic?: SchematicFiles | null; models?: (board: BoardFiles) => Promise<Partial<JobsetJob["board"]>> } = {},
+  ): Promise<JobsetJobResult> {
+    const board = this.model instanceof BoardModel;
+    if (!board && !(this.model instanceof SchematicModel)) throw new Error("not a board or a schematic");
+    return this.job(async () => {
+      const { libraries, orgLibraries } = job.type === "pcb_drc" || job.type === "sch_erc" ? await this.libraries() : {};
+      if (this.closed) throw new Error("the document was closed");
+      if (!board) return this.jobs.jobset({ job, schematic: this.schematicAt(seq), orgLibraries });
+      const at = await this.boardAt(seq);
+      return this.jobs.jobset({ job, board: { ...at, libraries, ...(await more.models?.(at)) }, schematic: more.schematic, orgLibraries });
+    });
+  }
+
+  /** An export of the board or the schematic with its options (pcbExport(), schExport()) as a job of a jobset. */
+  jobsetEntry(command: string, options: PcbExportOptions): Promise<JobsetEntry> {
+    const { model } = this;
+    if (model instanceof SchematicModel) return this.job(() => this.jobs.jobsetEntry({ command, options, schematic: this.schematicNow() }));
+    return this.job(() => this.jobs.jobsetEntry({ command, options, board: this.snapshot() }));
   }
 
   /** eeschema's ERC as a job pinned to the current seq, on a job worker; the report goes to everyone. */
@@ -1144,7 +1189,7 @@ export class DocSession {
   }
 
   /** Resolves when no edit's zones are left to fill. */
-  private async filled() {
+  async filled() {
     while (this.fillingStale && !this.closed) await new Promise((r) => setTimeout(r, 50));
   }
 

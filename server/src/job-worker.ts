@@ -18,6 +18,10 @@ import {
   type BoardFiles,
   type DrcJob,
   type ErcJob,
+  type JobsetEntry,
+  type JobsetEntryJob,
+  type JobsetJob,
+  type JobsetJobResult,
   type JobWorkerOptions,
   type PcbExportJob,
   type PcbExportOptions,
@@ -165,15 +169,20 @@ function fill(c: KiCadCore, job: { pcb: Uint8Array; pro: Uint8Array | null; stem
   }
 }
 
+/** The official symbols and footprints that schematic @a h's are compared with. */
+function ercLibraries(c: KiCadCore, h: number) {
+  type Need = { official?: string; items: string[] };
+  const needs = JSON.parse(c.schErcLibraryNeeds(h, LIB_ROOT.symbol, LIB_ROOT.footprint)) as { symbols?: Need[]; footprints?: Need[] };
+  for (const { official, items } of needs.symbols ?? []) if (official) putOfficial(c, "symbol", official, items);
+  for (const { official, items } of needs.footprints ?? []) if (official) putOfficial(c, "footprint", official, items);
+}
+
 /** eeschema's ERC (core-harness/src/sch_erc.h) on the schematic as the snapshot has it. */
 function erc(c: KiCadCore, job: ErcJob): ErcResult {
   const h = c.schLoad(job.files, job.root);
   try {
     const r = withOrgLibraries(c, job.orgLibraries, () => {
-      type Need = { official?: string; items: string[] };
-      const needs = JSON.parse(c.schErcLibraryNeeds(h, LIB_ROOT.symbol, LIB_ROOT.footprint)) as { symbols?: Need[]; footprints?: Need[] };
-      for (const { official, items } of needs.symbols ?? []) if (official) putOfficial(c, "symbol", official, items);
-      for (const { official, items } of needs.footprints ?? []) if (official) putOfficial(c, "footprint", official, items);
+      ercLibraries(c, h);
       const report = c.schErcRun(h, JSON.stringify({ symbolRoot: LIB_ROOT.symbol, footprintRoot: LIB_ROOT.footprint }));
       return JSON.parse(report) as Omit<ErcResult, "seq"> & { ok: boolean; error?: string };
     });
@@ -238,50 +247,77 @@ function putSheets(c: KiCadCore, h: number, sheets: Record<string, Uint8Array> =
   if (Object.keys(sheets).length) c.drawingSheetFilesChanged();
 }
 
+/** Files that a job writes outside its board's folder, which it removes after. */
+function scratchFiles(c: KiCadCore) {
+  const written: string[] = [];
+  return {
+    write: (path: string, data: Uint8Array) => {
+      put(c.FS, path, data);
+      written.push(path);
+    },
+    remove: () => {
+      for (const path of written) c.FS.unlink(path);
+    },
+  };
+}
+
+type Scratch = ReturnType<typeof scratchFiles>;
+
+/** The files that board @a h's 3D models are in, where the core looks for them. */
+function putModels(c: KiCadCore, h: number, job: { projectFiles?: Record<string, Uint8Array>; libraryFiles?: Record<string, Uint8Array> }, scratch: Scratch) {
+  const { projectDir } = boardModels(c, h);
+  // (In the board's folder, which freeBoard removes with them)
+  for (const [rel, data] of Object.entries(job.projectFiles ?? {})) put(c.FS, projectDir + rel, data);
+  for (const [rel, data] of Object.entries(job.libraryFiles ?? {})) scratch.write(`${LIBRARY_MODELS_DIR}/${rel}`, data);
+}
+
+/** The scenes of board @a h's models (putModels()): the kept ones @a scenes, and a new one for each file that has none
+ *  yet, made with the models module @a m. */
+function putScenes(c: KiCadCore, m: KiCadModels, h: number, scenes: Record<string, Uint8Array>, scratch: Scratch) {
+  for (const [name, data] of Object.entries(scenes)) scratch.write(`${MODEL_SCENES_DIR}/${name}`, data);
+  const { models: listed } = boardModels(c, h);
+  const have = new Set(Object.keys(scenes));
+  const sceneErrors = new Map<string, string>();
+  const newScenes: Record<string, Uint8Array> = {};
+  m.FS.mkdirTree("/out");
+  for (const model of listed) {
+    if (!model.path || !model.scene || have.has(model.scene) || sceneErrors.has(model.scene)) continue;
+    const src = `/in/${posix.basename(model.path)}`;
+    put(m.FS, src, c.FS.readFile(model.path));
+    try {
+      const r = JSON.parse(m.convert(src, "/out")) as { ok: boolean; scene?: string; error?: string };
+      if (!r.ok || !r.scene) {
+        sceneErrors.set(model.scene, r.error ?? "couldn't be read");
+        continue;
+      }
+      if (r.scene !== model.scene) throw new Error(`models module named ${model.path}'s scene ${r.scene}, the core ${model.scene}`);
+      const scene = m.FS.readFile(`/out/${r.scene}`);
+      m.FS.unlink(`/out/${r.scene}`);
+      scratch.write(`${MODEL_SCENES_DIR}/${r.scene}`, scene);
+      newScenes[r.scene] = scene;
+      have.add(r.scene);
+    } finally {
+      m.FS.unlink(src);
+    }
+  }
+  const models = listed.map((model) => {
+    const loaded = !!model.path && have.has(model.scene);
+    const reason = loaded ? undefined : model.path ? (sceneErrors.get(model.scene) ?? "couldn't be read") : "not found";
+    return { reference: model.reference, model: model.model, loaded, ...(reason ? { reason } : {}) };
+  });
+  return { models, newScenes };
+}
+
 /** 3D views of the board (kicad-cli's `pcb render`): the job's model files and scenes put where the core looks, the
  *  missing scenes made with the models module, then each view rendered. Synchronous on the core, so no other job
  *  runs on it in between; every file it wrote is removed after. */
 function pcbRender(c: KiCadCore, m: KiCadModels, job: PcbRenderJob): PcbRenderResult {
   const h = c.loadBoardNamed(job.pcb, job.pro, job.stem);
-  const written: string[] = [];
-  const write = (path: string, data: Uint8Array) => {
-    put(c.FS, path, data);
-    written.push(path);
-  };
+  const scratch = scratchFiles(c);
   try {
-    const { projectDir } = boardModels(c, h);
-    // (In the board's folder, which freeBoard removes with them)
-    for (const [rel, data] of Object.entries(job.projectFiles)) put(c.FS, projectDir + rel, data);
-    for (const [rel, data] of Object.entries(job.libraryFiles)) write(`${LIBRARY_MODELS_DIR}/${rel}`, data);
-    for (const [name, data] of Object.entries(job.scenes)) write(`${MODEL_SCENES_DIR}/${name}`, data);
-
-    // The models as the core finds them now, and a scene for each file that has none yet
-    const { models: listed } = boardModels(c, h);
-    const have = new Set(Object.keys(job.scenes));
-    const sceneErrors = new Map<string, string>();
-    const newScenes: Record<string, Uint8Array> = {};
+    putModels(c, h, job, scratch);
     const t0 = performance.now();
-    m.FS.mkdirTree("/out");
-    for (const model of listed) {
-      if (!model.path || !model.scene || have.has(model.scene) || sceneErrors.has(model.scene)) continue;
-      const src = `/in/${posix.basename(model.path)}`;
-      put(m.FS, src, c.FS.readFile(model.path));
-      try {
-        const r = JSON.parse(m.convert(src, "/out")) as { ok: boolean; scene?: string; error?: string };
-        if (!r.ok || !r.scene) {
-          sceneErrors.set(model.scene, r.error ?? "couldn't be read");
-          continue;
-        }
-        if (r.scene !== model.scene) throw new Error(`models module named ${model.path}'s scene ${r.scene}, the core ${model.scene}`);
-        const scene = m.FS.readFile(`/out/${r.scene}`);
-        m.FS.unlink(`/out/${r.scene}`);
-        write(`${MODEL_SCENES_DIR}/${r.scene}`, scene);
-        newScenes[r.scene] = scene;
-        have.add(r.scene);
-      } finally {
-        m.FS.unlink(src);
-      }
-    }
+    const { models: shown, newScenes } = putScenes(c, m, h, job.scenes, scratch);
     const t1 = performance.now();
 
     const views: PcbRenderResult["views"] = {};
@@ -299,17 +335,13 @@ function pcbRender(c: KiCadCore, m: KiCadModels, job: PcbRenderJob): PcbRenderRe
 
     return {
       views,
-      models: listed.map((model) => {
-        const loaded = !!model.path && have.has(model.scene);
-        const reason = loaded ? undefined : model.path ? (sceneErrors.get(model.scene) ?? "couldn't be read") : "not found";
-        return { reference: model.reference, model: model.model, loaded, ...(reason ? { reason } : {}) };
-      }),
+      models: shown,
       newScenes,
       ms: { convert: t1 - t0, render: performance.now() - t1 },
     };
   } finally {
     c.freeBoard(h);
-    for (const path of written) c.FS.unlink(path);
+    scratch.remove();
   }
 }
 
@@ -318,16 +350,9 @@ function pcbRender(c: KiCadCore, m: KiCadModels, job: PcbRenderJob): PcbRenderRe
  *  Every file it wrote is removed after. */
 function pcbModel(c: KiCadCore, job: PcbModelJob): PcbModelResult {
   const h = c.loadBoardNamed(job.pcb, job.pro, job.stem);
-  const written: string[] = [];
-  const write = (path: string, data: Uint8Array) => {
-    put(c.FS, path, data);
-    written.push(path);
-  };
+  const scratch = scratchFiles(c);
   try {
-    const { projectDir } = boardModels(c, h);
-    // (In the board's folder, which freeBoard removes with them)
-    for (const [rel, data] of Object.entries(job.projectFiles)) put(c.FS, projectDir + rel, data);
-    for (const [rel, data] of Object.entries(job.libraryFiles)) write(`${LIBRARY_MODELS_DIR}/${rel}`, data);
+    putModels(c, h, job, scratch);
 
     const result: PcbModelResult = { files: {}, report: {}, ms: {} };
     const exportOne = (command: string, options: PcbExportOptions) => {
@@ -361,7 +386,55 @@ function pcbModel(c: KiCadCore, job: PcbModelJob): PcbModelResult {
     return result;
   } finally {
     c.freeBoard(h);
-    for (const path of written) c.FS.unlink(path);
+    scratch.remove();
+  }
+}
+
+/** A job of a jobset (core-harness/src/pcb_exports.h PcbJobsetJob(), sch_exports.h SchJobsetJob()) on the snapshot, with
+ *  what its type needs: a check's libraries, and the board's 3D models (@a m: a rendering reads them as scenes). */
+function jobsetJob(c: KiCadCore, m: KiCadModels | null, job: JobsetJob): JobsetJobResult {
+  const { board } = job;
+  const { type, settings } = job.job;
+  const sch = job.schematic ? c.schLoad(job.schematic.files, job.schematic.root) : 0;
+  try {
+    if (!board)
+      return withOrgLibraries(c, job.orgLibraries, () => {
+        if (type === "sch_erc") ercLibraries(c, sch);
+        const roots = { symbolRoot: LIB_ROOT.symbol, footprintRoot: LIB_ROOT.footprint };
+        return JSON.parse(c.schJobsetJob(sch, JSON.stringify({ type, settings, ...roots }))) as JobsetJobResult;
+      });
+    const h = c.loadBoardNamed(board.pcb, board.pro, board.stem);
+    const scratch = scratchFiles(c);
+    try {
+      putFiles(c, c.boardProjectDir(h), board.libraries);
+      putSheets(c, h, board.sheets);
+      putModels(c, h, board, scratch);
+      const scenes = m && putScenes(c, m, h, board.scenes ?? {}, scratch);
+      const result = withOrgLibraries(c, job.orgLibraries, () => {
+        if (type === "pcb_drc") drcLibraries(c, h, sch, board.pcb);
+        return JSON.parse(c.pcbJobsetJob(h, sch, JSON.stringify({ type, settings, libRoot: LIB_ROOT.footprint }))) as JobsetJobResult;
+      });
+      return { ...result, ...scenes };
+    } finally {
+      c.freeBoard(h);
+      scratch.remove();
+    }
+  } finally {
+    if (sch) c.schFree(sch);
+  }
+}
+
+/** An export's options as a job of a jobset (PcbJobsetSettings(), SchJobsetSettings() there). */
+function jobsetEntry(c: KiCadCore, { command, options, board, schematic }: JobsetEntryJob): JobsetEntry {
+  const h = board ? c.loadBoardNamed(board.pcb, board.pro, board.stem) : c.schLoad(schematic!.files, schematic!.root);
+  try {
+    const opts = JSON.stringify(options);
+    const r = JSON.parse(board ? c.pcbJobsetSettings(h, command, opts) : c.schJobsetSettings(h, command, opts)) as JobsetEntry & { ok: boolean; error?: string };
+    if (!r.ok) throw new Error(r.error ?? "KiCad has no such job");
+    return { type: r.type, settings: r.settings };
+  } finally {
+    if (board) c.freeBoard(h);
+    else c.schFree(h);
   }
 }
 
@@ -421,6 +494,12 @@ parentPort!.on("message", async (msg: JobMessage) => {
       const m = await getModels();
       return post({ id: msg.id, ok: true, result: pcbRender(c, m, msg as unknown as PcbRenderJob) });
     }
+    if (msg.kind === "jobset" || msg.kind === "jobset3d") {
+      const job = msg as unknown as JobsetJob;
+      const m = job.job.type === "pcb_render" ? await getModels() : null;
+      return post({ id: msg.id, ok: true, result: jobsetJob(c, m, job) });
+    }
+    if (msg.kind === "jobsetEntry") return post({ id: msg.id, ok: true, result: jobsetEntry(c, msg as unknown as JobsetEntryJob) });
     if (msg.kind === "pcbExport") return post({ id: msg.id, ok: true, result: pcbExport(c, msg) });
     if (msg.kind === "pcbModel") {
       const result = pcbModel(c, msg as unknown as PcbModelJob);

@@ -7,6 +7,8 @@
 // zip, as kicad-cli writes a folder). The options are kicad-cli's, kept per browser (pcbnew keeps them in its own
 // settings and the board's plot settings).
 
+import { addToJobsetButton } from "../jobsets/add";
+import type { ExportRequest } from "../jobsets/dialog";
 import { DialogShell } from "./dialog-shell";
 import { fieldset, labelled, Segmented, Switch } from "./controls";
 import { saveBlob } from "../save-blob";
@@ -286,6 +288,7 @@ export class FabOutputsDialog {
     this.look.className = "fab-look";
     this.look.append(look, about);
     this.shell.body.append(fieldset("Output", outputs.el), this.options_, this.look, this.status);
+    this.shell.cancel.before(addToJobsetButton(() => this.asJob(), this.status));
     this.render();
   }
 
@@ -406,11 +409,23 @@ export class FabOutputsDialog {
     this.options_.replaceChildren(...groups);
   }
 
-  /** Generate: kicad-cli's job on the server's board (this page's edits first), downloaded. */
-  async generate(): Promise<boolean> {
-    // (the layers entry commits on change; a click on Generate comes first)
+  /** What Generate would make now, for a jobset. */
+  private asJob(): ExportRequest | string {
+    this.takeLayers();
+    if (this.options.output === "footprint-report" || this.options.output === "footprint-associations") return "KiCad has no jobset job for this output.";
+    const { command, params } = fabRequest(this.options);
+    return { of: "board", command, params: new URLSearchParams(params).toString() };
+  }
+
+  /** The layers' entry commits on change; a click on a button comes first. */
+  private takeLayers() {
     const layers = this.shell.body.querySelector<HTMLInputElement>(".fab-layers");
     if (layers && layers.value.trim() !== this.options.layers) this.set("layers", layers.value.trim());
+  }
+
+  /** Generate: kicad-cli's job on the server's board (this page's edits first), downloaded. */
+  async generate(): Promise<boolean> {
+    this.takeLayers();
     this.status.textContent = "Generating…";
     await this.deps.session.settled();
     let made: Awaited<ReturnType<typeof exportFrom>>;

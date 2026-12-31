@@ -1503,6 +1503,9 @@ using KiCad's exporters (`kicad-cli pcb export`) against the live board:
 Adjust options and click **Generate**. Multi-file outputs download as a `.zip`. Your dialog options are remembered in
 your browser.
 
+In a project, click **Add to Jobset** to make these files again with one click, along with a BOM or a PDF of the
+schematic. See [Jobsets](projects.md#jobsets).
+
 To check the files before you send them out, click **Open in Gerber Viewer** under **Gerbers** or **Drill Files**. See
 [Gerber viewer](gerber-viewer.md).
 

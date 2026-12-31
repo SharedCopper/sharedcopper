@@ -6,6 +6,7 @@
 // (a file per sheet comes as a zip, as kicad-cli writes a folder). The options are this browser's (eeschema keeps
 // them in its own settings).
 
+import { addToJobsetButton } from "../jobsets/add";
 import { Segmented, Switch } from "../collab/controls";
 import type { CollabSession } from "../collab/session";
 import { group, panelFrame } from "./update-panel";
@@ -152,7 +153,7 @@ export class SchematicPlotPanel {
     this.status.setAttribute("role", "status");
     const actions = document.createElement("div");
     actions.className = "dlg-actions";
-    actions.append(button("Plot Current Page", () => void this.plot(true)), button("Plot All Pages", () => void this.plot(false), "primary-btn"));
+    actions.append(addToJobsetButton(() => ({ of: "schematic", command: "plot", params: new URLSearchParams(this.params()).toString() }), this.status), button("Plot Current Page", () => void this.plot(true)), button("Plot All Pages", () => void this.plot(false), "primary-btn"));
     host.append(head, this.body, actions, this.status);
     host.hidden = true;
     this.render();
@@ -214,8 +215,8 @@ export class SchematicPlotPanel {
     this.body.replaceChildren(...groups);
   }
 
-  /** Plot All Pages / Plot Current Page: kicad-cli's options from the panel's. */
-  async plot(currentOnly: boolean) {
+  /** kicad-cli's options from the panel's. */
+  private params() {
     const o = this.options;
     const params: Record<string, string> = { format: o.format };
     if (!o.drawingSheet) params["exclude-drawing-sheet"] = "1";
@@ -231,6 +232,12 @@ export class SchematicPlotPanel {
       params.dpi = String(o.dpi);
       if (!o.antialias) params["no-antialias"] = "1";
     }
+    return params;
+  }
+
+  /** Plot All Pages / Plot Current Page. */
+  async plot(currentOnly: boolean) {
+    const params = this.params();
     if (currentOnly) {
       const page = this.deps.currentPage();
       if (page) params.pages = page;
@@ -267,7 +274,7 @@ export class SchematicNetlistPanel {
     this.status.setAttribute("role", "status");
     const actions = document.createElement("div");
     actions.className = "dlg-actions";
-    actions.append(button("Export Netlist", () => void this.export(), "primary-btn"));
+    actions.append(addToJobsetButton(() => ({ of: "schematic", command: "netlist", params: `format=${this.format}` }), this.status), button("Export Netlist", () => void this.export(), "primary-btn"));
     host.append(head, group("Format", formats.el), actions, this.status);
     host.hidden = true;
   }

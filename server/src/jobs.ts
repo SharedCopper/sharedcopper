@@ -121,6 +121,48 @@ export interface PcbExportResult {
   error?: string;
 }
 
+/** A job of a KiCad jobset (.kicad_jobset): its type ("pcb_export_gerbers", "sch_erc", ...) and its settings as they are
+ *  there. */
+export interface JobsetEntry {
+  type: string;
+  settings: Record<string, unknown>;
+}
+
+/** One on a snapshot of the board, or of the schematic when there is no board here. */
+export interface JobsetJob {
+  job: JobsetEntry;
+  board?: BoardFiles & {
+    /** The project's drawing sheets (.kicad_wks), by path. */
+    sheets?: Record<string, Uint8Array>;
+    /** For DRC: the project's footprint library table and libraries, by path. */
+    libraries?: Record<string, Uint8Array>;
+  } & Partial<Pick<PcbRenderJob, "projectFiles" | "libraryFiles" | "scenes">>;
+  /** The schematic: with a board, what its DRC compares it with. */
+  schematic?: SchematicFiles | null;
+  /** For DRC and ERC: the library tables and libraries of the organization, by path. */
+  orgLibraries?: Record<string, Uint8Array>;
+}
+
+/** Every file the job wrote, and KiCad's report. A check that failed for what it found (exit code 5) has files too. */
+export interface JobsetJobResult extends PcbExportResult {
+  /** A rendering's models, and the scenes made for them (PcbRenderResult). */
+  models?: PcbRenderResult["models"];
+  newScenes?: Record<string, Uint8Array>;
+}
+
+/** An export of the board or the schematic with its options (PcbExportJob, SchExportJob), whose entry in a jobset is wanted. */
+export interface JobsetEntryJob {
+  command: string;
+  options: PcbExportOptions;
+  board?: BoardFiles;
+  schematic?: SchematicFiles;
+}
+
+/** The types that read the board's 3D models. */
+export const JOBSET_3D: ReadonlySet<string> = new Set(["pcb_render", "pcb_export_3d", "pcb_export_idf"]);
+
+const jobsetKind = (job: JobsetJob) => (JOBSET_3D.has(job.job.type) ? "jobset3d" : "jobset");
+
 /** A board's snapshot, as the jobs that load one take it. */
 export interface BoardFiles {
   pcb: Uint8Array;
@@ -235,6 +277,9 @@ const KINDS: Record<string, JobKind> = {
   pcbModels: "3d",
   pcbRender: "3d",
   pcbModel: "3d",
+  jobset: "export",
+  jobset3d: "3d",
+  jobsetEntry: "export",
   mcadExport: "mcad",
   mcadApply: "mcad",
 };
@@ -242,7 +287,7 @@ const KINDS: Record<string, JobKind> = {
 /** The jobs a document (or a request) runs: JobRunner's, or a view of them counted for someone (JobRunner.metered). */
 export type Jobs = Pick<
   JobRunner,
-  "routers" | "boardSide" | "mcad" | "autoroute" | "drc" | "erc" | "schExport" | "pcbExport" | "pcbModels" | "pcbRender" | "pcbModel" | "fill" | "exportOlder"
+  "routers" | "boardSide" | "mcad" | "autoroute" | "drc" | "erc" | "schExport" | "pcbExport" | "pcbModels" | "pcbRender" | "pcbModel" | "jobset" | "jobsetEntry" | "fill" | "exportOlder"
 >;
 
 /** The global the core runs on (the server's lib has no WebAssembly types). */
@@ -426,6 +471,16 @@ export class JobRunner {
     return this.run<PcbModelResult>("pcbModel", job);
   }
 
+  /** A job of a jobset, on a snapshot of the board or the schematic. */
+  jobset(job: JobsetJob): Promise<JobsetJobResult> {
+    return this.run<JobsetJobResult>(jobsetKind(job), job);
+  }
+
+  /** An export's options as a job of a jobset. Throws KiCad's reason when there is no such job. */
+  jobsetEntry(job: JobsetEntryJob): Promise<JobsetEntry> {
+    return this.run<JobsetEntry>("jobsetEntry", job);
+  }
+
   /** Fill every zone (KiCad's Fill All Zones), or only `zones`, on a snapshot of the document at a seq. */
   fill(job: DrcJob & { zones?: string[] }): Promise<FillResult> {
     return this.run<FillResult>("fill", job);
@@ -471,6 +526,8 @@ export class JobRunner {
       pcbModels: (job) => run<PcbModelsResult>("pcbModels", job),
       pcbRender: (job) => run<PcbRenderResult>("pcbRender", job),
       pcbModel: (job) => run<PcbModelResult>("pcbModel", job),
+      jobset: (job) => run<JobsetJobResult>(jobsetKind(job), job),
+      jobsetEntry: (job) => run<JobsetEntry>("jobsetEntry", job),
       fill: (job) => run<FillResult>("fill", job),
       exportOlder: (job) => this.exportOlder(job),
     };

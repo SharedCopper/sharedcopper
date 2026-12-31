@@ -29,6 +29,8 @@ import type { BoardSetupPanel } from "./collab/board-setup";
 import type { PageSettingsDialog, ProjectSheets } from "./page-settings";
 import type { McadPanel } from "./collab/mcad-panel";
 import type { FabOutputsDialog } from "./collab/fab-outputs";
+import { offerJobsets } from "./jobsets/add";
+import type { JobsetsDialog } from "./jobsets/dialog";
 import type { ImportNetlistDialog, ImportSession } from "./collab/board-imports";
 import type { TextGraphicsDialog } from "./collab/text-graphics-dialog";
 import type { TrackViaDialog } from "./collab/track-via-dialog";
@@ -906,6 +908,46 @@ async function saveToLibrary(kind: "symbols" | "footprints") {
   }
 }
 
+/** The Jobsets dialog, loaded the first time. */
+function jobsetsDialog(): Promise<JobsetsDialog> {
+  jobsets ??= import("./jobsets/dialog").then(
+    ({ JobsetsDialog }) => {
+      const { id, name } = feedbackProject!;
+      const { session, plotPanel, netlistPanel, fieldsTable } = project!;
+      const onSheet = (open: () => void) => () => {
+        if (!views.shows("sch")) views.set("sch");
+        open();
+      };
+      return new JobsetsDialog({
+        project: { id, name },
+        write: !session.readOnly,
+        settled: () => Promise.all([session.settled(), boardSession?.settled()]),
+        exports: [
+          ...(fabOutputs ? [{ label: "Fabrication Outputs…", open: () => fabOutputs!.open() }, { label: "Export 3D…", open: () => void openExport3d() }] : []),
+          { label: "Plot Schematic…", open: onSheet(() => plotPanel.show()) },
+          { label: "Bill of Materials…", open: onSheet(() => void fieldsTable.show().then(() => fieldsTable.showTab("export"))) },
+          { label: "Netlist…", open: onSheet(() => netlistPanel.show()) },
+        ],
+        hasBoard: !!boardSession,
+        say: status,
+      });
+    },
+    (e: unknown) => {
+      jobsets = null;
+      throw e;
+    },
+  );
+  return jobsets;
+}
+
+async function openJobsets() {
+  try {
+    await (await jobsetsDialog()).open();
+  } catch (e) {
+    status(`Jobsets didn't load: ${(e as Error).message}`);
+  }
+}
+
 async function openExport3d() {
   try {
     if (!export3d) {
@@ -1176,6 +1218,7 @@ async function showProject(info: ProjectInfo, user: string, board: BoardSide | n
     describe: (text) => ($("pick").textContent = text),
     onModelFiles: () => pane3d?.filesChanged(),
     onSimulationFiles: () => plugins.simulationsChanged(),
+    onJobsetFiles: () => void jobsets?.then((dialog) => dialog.filesChanged()),
     onViewChange: () => follow?.viewChanged(),
     projectSheets,
     openSheet: params.get("sheet"),
@@ -1223,6 +1266,7 @@ async function showProject(info: ProjectInfo, user: string, board: BoardSide | n
     $("presence-pill").hidden = false;
     panes.onOpen((pane) => pane === "history" && historyDock.reveal("sch", false));
   }
+  if (!project.session.readOnly) offerJobsets(jobsetsDialog);
   // (Board Setup's net classes and text variables are the schematic's too: its Apply updates both)
   if (board) boardSetup?.setSchematic(project.session);
   // (and the schematic follows the pins an autoroute swaps)
@@ -1464,6 +1508,8 @@ let addSchematicDialog: AddSchematicDialog | null = null;
 /** Manage Symbol Libraries, Manage Footprint Libraries, and Manage Design Block Libraries (a project's page). */
 let manageLibraries: ((kind: TableKind) => void) | null = null;
 let fabOutputs: FabOutputsDialog | null = null;
+/** The project's jobsets (a project's page). */
+let jobsets: Promise<JobsetsDialog> | null = null;
 let textGraphics: TextGraphicsDialog | null = null;
 let boardImports: { netlist: ImportNetlistDialog; session: ImportSession } | null = null;
 let trackVia: TrackViaDialog | null = null;
@@ -1553,6 +1599,7 @@ function openDocMenu() {
               { id: "import-session", label: "Import Specctra Session…" },
             ]
           : []),
+        ...(project ? [{ id: "jobsets", label: "Jobsets…" }] : []),
         ...(mcad ? [{ id: "mcad", label: "Link MCAD tool…" }] : []),
       ],
       [
@@ -1622,6 +1669,7 @@ function openDocMenu() {
       else if (id === "reannotate") void reannotate?.open();
       else if (id === "fab-outputs") fabOutputs?.open();
       else if (id === "export-3d") void openExport3d();
+      else if (id === "jobsets") void openJobsets();
       else if (id === "import-netlist") boardImports?.netlist.choose();
       else if (id === "import-session") boardImports?.session.choose();
       else if (id === "mcad") mcad?.openLink();

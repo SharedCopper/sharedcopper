@@ -1260,7 +1260,7 @@ Earlier note (after M11 e2):
   measure tool, layer pair presets, show ratsnest per net/net class. — done 2026-12-16 (f1-f6 merged), [M11f: inspection](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/mcp:913513ae-1f9c-4ddd-91b9-b27e7ef3ab3a)
 - g. Fab outputs as server jobs, downloadable as a zip: Gerber (X2/X3), drill (Excellon, Gerber X2,
   drill map), footprint positions, IPC-2581, ODB++, IPC-D-356, STEP/VRML/GLB/STL, PDF/SVG/DXF plots,
-  footprint report, BOM; KiCad jobsets (`.kicad_jobset`) run as server jobs.
+  footprint report, BOM; KiCad jobsets (`.kicad_jobset`) run as server jobs ([jobsets.md](jobsets.md), built 2026-12-31).
 - h. ~~Groups~~ and locking as ops, ~~generators~~, Position Relative To / Array already done (M6); ~~paste
   preview follows the pointer, rotation angle setting, M/D keys~~ (done 2026-12-12 in
   [m4-followups.md](m4-followups.md) items 3-5, 12a; KiCad patch 0108); KiCad 11's geometric constraints (the

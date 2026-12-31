@@ -246,6 +246,48 @@ KiCad 10 cannot open).
   (including **Board Setup** changes) in the format chosen beside **Export**, or a `.zip` containing both
   `.kicad_pro` and `.kicad_dru` when the board has custom rules.
 
+## Jobsets
+
+A jobset makes a project's files in one go: Gerbers and drill files, a BOM, PDFs, a 3D model, and the checks to pass
+before them. It's KiCad's own `.kicad_jobset` file, so one made here runs in desktop KiCad too, and the other way around.
+
+In a project, open the `⋯` (**More actions**) menu and click **Jobsets…**. A jobset has two lists:
+
+- **Jobs**, which run from top to bottom. Each makes one kind of output, or checks the board or the schematic.
+- **Downloads**, which each get the files of all the jobs, or of the ones you choose.
+
+### Making a jobset
+
+1. Click **New Jobset**. It starts with one download: a `.zip` named after the project.
+2. Add jobs with the options you want:
+   - In the export's own dialog, such as **Fabrication Outputs**, **Export 3D**, **Plot**, **Export Netlist**, or the
+     **Export** tab of the Symbol Fields Table, set the options and click **Add to Jobset**. **Add Job** in the Jobsets
+     dialog opens these for you.
+   - **Perform DRC**, **Perform ERC**, and **Archive Project** (a `.zip` of the project's files) are in the **Add Job**
+     menu itself.
+3. Click a job's pencil to rename it, change its file name or folder under **Save as**, move it, or remove it. To change
+   its other options, add it again from its dialog and remove the old one.
+4. Click a download's pencil to rename it, change its file or folder name, choose its jobs, or remove it. **Add Download**
+   adds another, such as one for the fab and one for the assembly house.
+
+Changes save automatically in the project's files. If somebody else changed the same jobset in the meantime, your last
+change isn't saved, and the dialog shows their version.
+
+### Running a jobset
+
+Click **Run** to run all of it, or **Run** beside a download for only its jobs. Every job sees the same version of the
+project, even if somebody edits it meanwhile. You can close the dialog while the jobs run.
+
+- When you run one download, its file saves automatically when the jobs are done. When you run several, click
+  **Download** beside each.
+- If a job fails, the downloads that include it have no files, and the job says why.
+- A check that finds violations doesn't hold back its report or the other files. With **Warn when it finds violations**
+  on, the job shows a warning here, and counts as failed in desktop KiCad.
+- An **Execute Command** job runs a command on your computer, so it's skipped here. A **Copy Files** job can copy only the
+  project's own files.
+
+Anyone who can view a project can run its jobsets. Changing them takes the **Editor** or **Owner** role.
+
 ## Updating files edited in desktop KiCad
 
 If you edit schematic sheets, the PCB, libraries, or `.kicad_pro` locally in desktop KiCad, you can import those

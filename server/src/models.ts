@@ -308,6 +308,32 @@ export class BoardRenderer {
     return (await this.prepareBoard(board, files)).model(exports);
   }
 
+  /** What a job of a jobset needs to see @a board's models: their files, and for a rendering (@a drawn) the scenes there
+   *  are of them (keepScenes() takes the ones it makes). A model that isn't found is missing there, as in KiCad; throws when
+   *  the library can't be reached. */
+  async forJob(board: BoardFiles, files: RepoFiles, drawn: boolean) {
+    const found = await this.find(board, files);
+    const { libraryFiles, unreachable } = await this.fetchLibrary(found, new Map());
+    if (unreachable) throw Object.assign(new Error(`${this.library!.name} can't be reached now; try again in a few minutes`), { status: 503 });
+    return { projectFiles: found.projectFiles, libraryFiles, ...(drawn ? { scenes: this.keptScenes(found, libraryFiles) } : {}) };
+  }
+
+  keepScenes(scenes: Record<string, Uint8Array>) {
+    for (const [name, data] of Object.entries(scenes)) this.scenes.put(name, data);
+  }
+
+  /** The scenes kept for the files the core finds now, and the files it will find with these. */
+  private keptScenes(found: FoundModels, libraryFiles: Record<string, Uint8Array>): Record<string, Uint8Array> {
+    const scenes: Record<string, Uint8Array> = {};
+    const want = new Set<string>(found.listed.map((m) => m.scene).filter(Boolean));
+    for (const data of [...Object.values(found.projectFiles), ...Object.values(libraryFiles)]) want.add(`${createHash("sha256").update(data).digest("hex")}.3dc`);
+    for (const name of want) {
+      const s = this.scenes.get(name);
+      if (s) scenes[name] = s;
+    }
+    return scenes;
+  }
+
   private async find(board: BoardFiles, files: RepoFiles): Promise<FoundModels> {
     const listed = await this.jobs.pcbModels(board);
     const projectFiles: Record<string, Uint8Array> = {};
@@ -400,17 +426,9 @@ export class BoardRenderer {
       return { images: new Map(), failed: new Map(Object.keys(views).map((v) => [v, why])), models: { total: found.listed.length, missing: [] }, retry: true };
     }
 
-    // The scenes kept for the files the core finds now, and the files it will find with these
-    const scenes: Record<string, Uint8Array> = {};
-    const want = new Set<string>(found.listed.map((m) => m.scene).filter(Boolean));
-    for (const data of [...Object.values(found.projectFiles), ...Object.values(libraryFiles)]) want.add(`${createHash("sha256").update(data).digest("hex")}.3dc`);
-    for (const name of want) {
-      const s = this.scenes.get(name);
-      if (s) scenes[name] = s;
-    }
-
+    const scenes = this.keptScenes(found, libraryFiles);
     const r = await this.jobs.pcbRender({ ...board, projectFiles: found.projectFiles, libraryFiles, scenes, views });
-    for (const [name, data] of Object.entries(r.newScenes)) this.scenes.put(name, data);
+    this.keepScenes(r.newScenes);
     for (const m of r.models) if (!m.loaded) missing.set(`${m.reference}\0${m.model}`, { reference: m.reference, model: m.model, reason: missing.get(`${m.reference}\0${m.model}`)?.reason ?? m.reason ?? "couldn't be read" });
     const images = new Map<string, Uint8Array>();
     const failed = new Map<string, string>();

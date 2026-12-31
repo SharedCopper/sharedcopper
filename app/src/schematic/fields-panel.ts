@@ -11,6 +11,8 @@
 // The project's own presets are part of the project file, so saving or deleting one is an edit everyone
 // gets; the view this page shows (the last preset applied, its changes) is this browser's.
 
+import { addToJobsetButton } from "../jobsets/add";
+import type { ExportRequest } from "../jobsets/dialog";
 import type { CoreClient } from "../client";
 import { Segmented, Switch } from "../collab/controls";
 import type { CollabSession } from "../collab/session";
@@ -282,7 +284,7 @@ export class FieldsPanel {
     const download = button("Download BOM", () => void this.download(), "primary-btn");
     const xml = button("Download XML for BOM Scripts", () => void this.downloadXml());
     const exportActions = el("div", "dlg-actions ft-actions");
-    exportActions.append(refresh, xml, download);
+    exportActions.append(refresh, xml, addToJobsetButton(() => this.asJob(), this.status), download);
     this.exportTab = el("div", "ft-tab");
     this.exportTab.hidden = true;
     this.exportTab.append(
@@ -421,7 +423,7 @@ export class FieldsPanel {
     }
   }
 
-  private showTab(t: "edit" | "export") {
+  showTab(t: "edit" | "export") {
     this.editTab.hidden = t !== "edit";
     this.exportTab.hidden = t !== "export";
     if (t === "export") void this.refreshPreview();
@@ -748,6 +750,30 @@ export class FieldsPanel {
     const text = await this.refreshPreview();
     this.save(this.fileName(), text, "text/csv");
     this.deps.onMessage(`Downloaded ${this.fileName()}`);
+  }
+
+  /** The BOM as it is shown, for a jobset: kicad-cli's `sch export bom` with this view and format. */
+  private asJob(): ExportRequest | string {
+    const { table } = this;
+    if (!table) return "The table is still loading.";
+    const shown = table.columns.filter((c) => c.show);
+    const s = table.settings;
+    const f = this.currentFormat();
+    const flags = { "sort-asc": s.sort_asc, "exclude-dnp": s.exclude_dnp, "keep-tabs": f.keep_tabs, "keep-line-breaks": f.keep_line_breaks, "include-byte-order-mark": f.include_byte_order_mark };
+    const params = new URLSearchParams({
+      fields: shown.map((c) => c.name).join(","),
+      labels: shown.map((c) => c.label).join(","),
+      "group-by": s.group_symbols ? table.columns.filter((c) => c.group).map((c) => c.name).join(",") : "",
+      "sort-field": s.sort_field,
+      filter: s.filter_string,
+      "filter-scope": s.filter_scope,
+      "field-delimiter": f.field_delimiter,
+      "string-delimiter": f.string_delimiter,
+      "ref-delimiter": f.ref_delimiter,
+      "ref-range-delimiter": f.ref_range_delimiter,
+      ...Object.fromEntries(Object.entries(flags).map(([k, on]) => [k, on ? "1" : "0"])),
+    });
+    return { of: "schematic", command: "bom", params: params.toString(), settings: { output_filename: this.fileName() } };
   }
 
   /** kicad-cli's `sch export python-bom` from the server (it has the project's symbol libraries, which the

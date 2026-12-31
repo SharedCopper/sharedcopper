@@ -64,7 +64,7 @@ export function describe(row: FileRow, root: string): { what: string; icon: Icon
       if (ext === "kicad_dbl" || ext === "kicad_httplib") return { what: "Database library", icon: "symbol" };
       return { what: "Design block file", icon: "designBlock" };
     case "settings":
-      return { what: /lib-table$/.test(row.name) ? "Library table" : ext === "kicad_dru" ? "Custom design rules" : ext === "wbk" ? "Simulator workbook" : "Settings", icon: ext === "wbk" ? "simulator" : "settings" };
+      return { what: /lib-table$/.test(row.name) ? "Library table" : ext === "kicad_dru" ? "Custom design rules" : ext === "wbk" ? "Simulator workbook" : ext === "kicad_jobset" ? "Jobset" : "Settings", icon: ext === "wbk" ? "simulator" : "settings" };
     case "model":
       return { what: "3D model", icon: "model" };
     case "simulation":

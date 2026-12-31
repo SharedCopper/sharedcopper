@@ -62,8 +62,8 @@ Follow these steps to bring a KiCad design into SharedCopper, edit it with a tea
 - [Accounts and organizations](accounts.md): signing in without passwords, organizations, member roles, public versus
   private repositories, and API tokens.
 - [Projects, uploads, and downloads](projects.md): uploading KiCad projects and standalone boards, converting boards
-  from other EDA tools, downloading KiCad 10.0 or nightly files, importing edits with **Update Files…**, and deleting
-  to the trash.
+  from other EDA tools, downloading KiCad 10.0 or nightly files, exporting a project's files with jobsets, importing
+  edits with **Update Files…**, and deleting to the trash.
 - [Board editor](board-editor.md): rendering, navigation, selection, routing, zones, footprints, placement tools,
   drawing and edit handles, properties, **Board Setup**, placement links, automatic and manual DRC, **Autoroute**, **Fabrication
   Outputs**, the **MCAD** panel, per-user view state, and collaborator presence.

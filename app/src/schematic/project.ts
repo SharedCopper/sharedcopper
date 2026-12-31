@@ -64,7 +64,7 @@ import { OutlinesDialog } from "../collab/outlines-dialog";
 import { LibraryTablesDialog } from "../collab/library-tables-dialog";
 import { PageLibraries, type LibraryPages } from "../libraries";
 import type { ProjectFiles } from "../account-types";
-import { isDrawingSheet, isLibraryFile, isModelFile, isSimulationFile, isWorkbook } from "../project-files";
+import { isDrawingSheet, isJobset, isLibraryFile, isModelFile, isSimulationFile, isWorkbook } from "../project-files";
 import { offerPlaced, openedFrom } from "../placed";
 import { SymbolChooser, SymbolLibrary } from "./symbol-chooser";
 import { symbolsPlaced } from "./symbols-placed";
@@ -150,6 +150,8 @@ export async function openProject(opts: {
   onModelFiles?(): void;
   /** Simulation models or simulations of the project's have changed. */
   onSimulationFiles?(): void;
+  /** One of the project's jobsets changed. */
+  onJobsetFiles?(): void;
   /** The canvas moved, or another sheet is shown. */
   onViewChange?(): void;
   /** The project's drawing sheets (null: this page is outside a repo). */
@@ -168,7 +170,7 @@ export async function openProject(opts: {
   // something needs them), the sheets as
   // the schematic document holds them now (the welcome), the rest as uploaded
   opts.status(`Loading schematic for ${project.name}…`);
-  const wanted = project.files.filter((f) => f.kind !== "board" && f.kind !== "schematic" && f.kind !== "model" && f.kind !== "simulation" && !isWorkbook(f.path));
+  const wanted = project.files.filter((f) => f.kind !== "board" && f.kind !== "schematic" && f.kind !== "model" && f.kind !== "simulation" && !isWorkbook(f.path) && !isJobset(f.path));
   const files: Record<string, ArrayBuffer> = {};
   await Promise.all(
     wanted.map(async (f) => {
@@ -189,20 +191,22 @@ export async function openProject(opts: {
   const sheetsB64 = welcome.board;
   session.reloadWhenNeeded(opts.status, opts.deleted);
   session.onNotice = opts.status;
-  // An import that changed only libraries and models: into this page, once though both documents tell of it
+  // An import that changed only libraries, models and jobsets: into this page, once though both documents tell of it
   const libraries = PageLibraries.of(client);
   let modelImport = 0;
   const libraryFiles = (change: { import: number; files: string[]; by: string }) => {
     const simulation = (f: string) => isSimulationFile(f) || isWorkbook(f) || project.files.some((p) => p.path === f && p.kind === "simulation");
-    const parts = change.files.filter((f) => !isModelFile(f) && !simulation(f));
+    const parts = change.files.filter((f) => !isModelFile(f) && !simulation(f) && !isJobset(f));
     if (!parts.every(isLibraryFile)) return null;
     const who = change.by || "Someone";
     if (parts.length < change.files.length && change.import > modelImport) {
       modelImport = change.import;
-      const what = !change.files.some(simulation) ? "3D models" : change.files.every(isWorkbook) ? "simulations" : change.files.every(simulation) ? "simulation models" : "3D and simulation models";
+      const what = change.files.every(isJobset) ? "jobsets" : !change.files.some(simulation) ? "3D models" : change.files.every(isWorkbook) ? "simulations" : change.files.every(simulation) ? "simulation models" : "3D and simulation models";
       if (change.files.some(isModelFile)) opts.onModelFiles?.();
       if (change.files.some(simulation)) opts.onSimulationFiles?.();
-      if (!parts.length) opts.status(`${who} updated the project's ${what}`);
+      if (change.files.some(isJobset)) opts.onJobsetFiles?.();
+      // (The Jobsets dialog says what it saves)
+      if (!parts.length && !(change.files.every(isJobset) && change.by === session.name)) opts.status(`${who} updated the project's ${what}`);
     }
     if (!parts.length) return Promise.resolve();
     // (Of this user's own changes nothing is said: what made them has)

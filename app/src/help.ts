@@ -53,6 +53,7 @@ export const HELP = {
   mcad: "board-editor#mcad-sync",
   "render-image": "board-editor#images-of-the-board",
   "export-3d": "board-editor#export-3d",
+  jobsets: "projects#jobsets",
   "gerber-position": "gerber-viewer#layers",
   "gerber-drill": "gerber-viewer#drill-file-format",
   "gerber-image": "gerber-viewer#save-a-layer-as-an-image",

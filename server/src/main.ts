@@ -218,6 +218,8 @@ import { libraryDocId, libraryOf, ownedLibraryDocId, parseLibraryDoc, parseOwned
 import { OwnedLibraries } from "./owned-libs.ts";
 import { OwnedLibraryDocs, type OwnedLibraryDocsOptions } from "./owned-library-docs.ts";
 import { PLUGINS_DIR, projectPlugins } from "./project-plugins.ts";
+import type { JobsetAt } from "../../app/src/jobsets/jobset.ts";
+import { JobsetJobs } from "./jobsets.ts";
 import { cleanPath, isModelFile, isProjectPath, kindOf, MAX_MODEL_BYTES, SCH_DOC_PREFIX, selectProject, type ProjectMeta } from "./projects.ts";
 import { AccountsDb, agentIdentity, type Repo } from "./accounts-db.ts";
 import type { CopiedFrom } from "./db/schema.ts";
@@ -512,6 +514,8 @@ let pastProjects: ProjectGitSource | null = null;
 let thumbnails: Thumbnails | null = null;
 // The browser's 3D view's models (model-glb.ts)
 let modelGlbs: ModelGlbs | null = null;
+// The jobs of the projects' jobsets (jobsets.ts)
+let jobsetJobs: JobsetJobs | null = null;
 if (projects && db) {
   console.log(`git remote: ${await checkGit()}; README.md links to ${cfg.publicUrl ? `${cfg.publicUrl}/<org>/<repo>` : "nothing (PUBLIC_URL not set)"}`);
   // The renders' 3D views (models.ts), where the core's directory has the models module
@@ -565,6 +569,16 @@ if (projects && db) {
     // The project's own 3D models outside its KiCad files, as its repository has them
     repoFile: async (id, path) => (isProjectPath(path) ? null : ((await git.file(id, `refs/heads/${GIT_BRANCH}`, path))?.bytes ?? null)),
     quietMs: cfg.thumbnailQuietS * 1000,
+  });
+  jobsetJobs = new JobsetJobs({
+    projects,
+    host,
+    source,
+    renderer,
+    others: {
+      list: async (id) => (await git.otherFiles(id)).filter((f) => !f.special).map((f) => f.path),
+      read: async (id, path) => (await git.file(id, `refs/heads/${GIT_BRANCH}`, path))?.bytes ?? null,
+    },
   });
   const thumbs = thumbnails;
   host.onChange((doc) => thumbs.changed(doc));
@@ -1570,6 +1584,9 @@ function boardProjectFile(res: ServerResponse, doc: DocSession, query: URLSearch
 /** The `kicad-cli pcb export` commands the core runs (core-harness/src/pcb_exports.h). */
 const PCB_EXPORTS = new Set(["gerbers", "drill", "pos", "ipc2581", "odb", "ipcd356", "gencad", "hyperlynx", "svg", "dxf", "pdf", "ps", "png", "stats", "stackup", "bom", "hpgl", "specctra", "footprint-report", "footprint-associations"]);
 
+/** Its commands for 3D models, which pages run themselves, and jobsets. */
+const EXPORTS_3D = new Set(["step", "stpz", "glb", "stl", "ply", "u3d", "3dpdf", "brep", "xao", "vrml", "idf"]);
+
 /** A file's type by its extension (the fabrication formats are text). */
 const EXPORT_TYPES: Record<string, string> = {
   pdf: "application/pdf",
@@ -1602,6 +1619,19 @@ function pcbExportOptions(query: URLSearchParams): PcbExportOptions {
     else if (values[0] === "true") options[key] = true;
     else if (values[0] !== "false") options[key] = values[0];
   }
+  return options;
+}
+
+/** The schematic's exports, by their names in the API. */
+const SCH_EXPORTS: Record<string, SchExportKind> = { bom: "bom", "bom-xml": "bomXml", plot: "plot", netlist: "netlist" };
+
+/** The options of a schematic export from its query. */
+function schExportOptions(kind: string, query: URLSearchParams) {
+  const options: Record<string, string | boolean | number> = {};
+  const flag = (v: string) => v === "" || v === "1" || v === "true";
+  if (kind === "bom") for (const [k, v] of query) options[k] = BOM_FLAGS.has(k) ? flag(v) : v;
+  if (kind === "plot") for (const [k, v] of query) options[k] = PLOT_FLAGS.has(k) ? flag(v) : k === "dpi" ? Number(v) : v;
+  if (kind === "netlist") for (const [k, v] of query) options[k] = v;
   return options;
 }
 
@@ -1971,7 +2001,7 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
   const need: Level =
     mutating && (what === "" || (what === "mirror" && parts.length === 4) || what === "thumbnail")
       ? "admin"
-      : mutating && !history
+      : mutating && !history && what !== "job"
         ? "write"
         : "read";
   const { viewer, repo } = await allowed(req, projects.has(id) ? projects.meta(id).repo : null, need, "project");
@@ -2000,6 +2030,30 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
       /** Whoever asks may change it. */
       write: who.write,
     });
+  }
+
+  if (what === "job") {
+    if (parts.length !== 4 && !(parts.length === 5 && parts[4] === "entry")) return json(res, 404, { error: "unknown endpoint" });
+    if (req.method !== "POST") return json(res, 405, { error: "method not allowed" });
+    if (!jobsetJobs) return json(res, 400, { error: "this server runs no jobsets" });
+    if (parts.length === 5) {
+      // An export's query (boardExport(), or the schematic's `export` here) as a jobset has it: {type, settings}
+      const { of, command, params } = await readJson(req);
+      const board = of === "board";
+      if (typeof command !== "string" || typeof params !== "string" || (!board && of !== "schematic")) return json(res, 400, { error: "of: board or schematic, command, params" });
+      if (board ? !PCB_EXPORTS.has(command) && !EXPORTS_3D.has(command) : !(command in SCH_EXPORTS)) return json(res, 404, { error: "unknown export" });
+      const doc = board ? meta.board : schDoc;
+      if (!doc) return json(res, 404, { error: "this project has no board" });
+      const options = new URLSearchParams(params);
+      return withDoc(host, doc, async (d) => json(res, 200, await d.jobsetEntry(command, board ? pcbExportOptions(options) : schExportOptions(command, options))));
+    }
+    // One job of a jobset: {type, settings, at?} -> JobsetReply (a job that failed is an answer like any other)
+    const { type, settings, at } = await readJson(req, 256);
+    const seq = (v: unknown) => Number.isInteger(v) && (v as number) >= 0;
+    const when = at as JobsetAt | undefined;
+    if (typeof type !== "string" || !settings || typeof settings !== "object" || Array.isArray(settings)) return json(res, 400, { error: "a job has a type and settings" });
+    if (when !== undefined && !(when && seq(when.schematic) && (when.board === null || seq(when.board)))) return json(res, 400, { error: "at: {schematic, board}, each a version" });
+    return json(res, 200, await jobsetJobs.run(meta, { type, settings: settings as Record<string, unknown> }, when));
   }
 
   if (what === "mirror") {
@@ -2300,15 +2354,10 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
     // kicad-cli's schematic exports as jobs on the schematic at the current seq: export/bom (`sch export
     // bom`, its options as query parameters), export/bom-xml (`sch export python-bom`), export/plot (`sch export
     // pdf|svg|dxf|ps|png`: format=, and the command's options) and export/netlist (`sch export netlist`: format=)
-    const kinds: Record<string, SchExportKind> = { bom: "bom", "bom-xml": "bomXml", plot: "plot", netlist: "netlist" };
-    const kind = parts.length === 5 ? kinds[parts[4]] : undefined;
+    const kind = parts.length === 5 ? SCH_EXPORTS[parts[4]] : undefined;
     if (!kind) return json(res, 404, { error: "unknown export (bom, bom-xml, plot, netlist)" });
     if (req.method !== "GET") return json(res, 405, { error: "method not allowed" });
-    const options: Record<string, string | boolean | number> = {};
-    const flag = (v: string) => v === "" || v === "1" || v === "true";
-    if (kind === "bom") for (const [k, v] of query) options[k] = BOM_FLAGS.has(k) ? flag(v) : v;
-    if (kind === "plot") for (const [k, v] of query) options[k] = PLOT_FLAGS.has(k) ? flag(v) : k === "dpi" ? Number(v) : v;
-    if (kind === "netlist") for (const [k, v] of query) options[k] = v;
+    const options = schExportOptions(kind, query);
     return onSchematic(async (doc) => {
       const r = await doc.schExport(kind, options);
       if (!r.ok) return json(res, 422, { error: r.error ?? "the export failed", exitCode: r.exitCode, report: r.report, seq: r.seq });

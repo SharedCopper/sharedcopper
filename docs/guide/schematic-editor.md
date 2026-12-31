@@ -502,6 +502,9 @@ Both exports run KiCad's exporters on the server against the live schematic (inc
 - **Export Netlist**: click **Export Netlist** in the schematic toolbar, choose **KiCad**, **KiCad XML**, **OrcadPCB2**,
   **Allegro**, **PADS**, **CadStar**, **SPICE**, or **SPICE Model**, and click **Export Netlist**.
 
+Click **Add to Jobset** in either to save the export and its options in a jobset, and run it with others in one click.
+See [Jobsets](projects.md#jobsets).
+
 ## Undo and redo
 
 Press `Ctrl+Z` to undo your last schematic edit and `Ctrl+Shift+Z` (or `Ctrl+Y`) to redo it. Undo is per user: you

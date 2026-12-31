@@ -5,7 +5,7 @@
 // to read, and the files of a drop.
 
 import type { PlanConflict } from "./protocol";
-import { inDesignBlock, isLibraryFile, isModelFile, isWorkbook } from "../project-files";
+import { inDesignBlock, isJobset, isLibraryFile, isModelFile, isWorkbook } from "../project-files";
 
 /** One document's part of an answer (server/src/import.ts ImportResult), the parts shown. */
 interface DocImport {
@@ -112,9 +112,9 @@ export const planChanges = (p: ImportAnswer) =>
 /** Whether the files give the project its first board. */
 export const addsBoard = (files: { kind: string; action: string }[]) => files.some((f) => f.kind === "board" && f.action === "added");
 
-/** Whether it changes a file open pages' cores read as they opened: not libraries or models, nor what isn't KiCad's. */
+/** Whether it changes a file open pages' cores read as they opened: not libraries, models or jobsets, nor what isn't KiCad's. */
 const planSettings = (p: ImportAnswer) =>
-  p.files.some((f) => f.action !== "unchanged" && f.kind !== "other" && f.kind !== "simulation" && f.kind !== "board" && !isLibraryFile(f.path) && !isModelFile(f.path) && !isWorkbook(f.path));
+  p.files.some((f) => f.action !== "unchanged" && f.kind !== "other" && f.kind !== "simulation" && f.kind !== "board" && !isLibraryFile(f.path) && !isModelFile(f.path) && !isWorkbook(f.path) && !isJobset(f.path));
 
 /** Whether open pages reload for it. */
 export const planReloads = (p: ImportAnswer) => addsBoard(p.files) || planSettings(p);

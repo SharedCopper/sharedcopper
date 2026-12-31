@@ -33,6 +33,7 @@ Checked against the code on 2026-12-28.
 12. **P5: browsers and devices.** Merged; a measured first load is left. Steps below.
 13. **M18: plugins.** The design is written, and its sandbox was tried in three browsers: [m18-plugins.md](m18-plugins.md). The questions are answered: it merges once its tests pass on the build host (Cameron, 2026-12-30). Steps a to e are written: the box, panels with the PCB Calculator, the design API, layers over the canvas and checks, and installing one. So is g, the simulator ([m15-simulator.md](m15-simulator.md)). f (Python) and h (KiCad's catalog: themes, libraries, and plugins) are written too, and so are f2 (the project's files) and i, the stand-in for wxPython (Cameron, 2026-12-30: "sure"). 13 of the catalog's 35 plugins do their work here.
 14. **B track without "needs yes":** B6 continuous checks ([b6-continuous-checks.md](b6-continuous-checks.md)), B8 follow mode, soft locks, and offline editing, B9 remote compute ([b9-remote-compute.md](b9-remote-compute.md)), B10 placement links ([b10-placement-links.md](b10-placement-links.md)), and what was left of B1 ([history-everywhere.md](history-everywhere.md)) and B3 ([merge-files.md](merge-files.md)). All merged.
+15. **KiCad's jobsets** (M11 g left them for later): written, [jobsets.md](jobsets.md). They go with the third landing.
 
 Why M12 e and f come before M13: they build on the library documents while those are fresh.
 

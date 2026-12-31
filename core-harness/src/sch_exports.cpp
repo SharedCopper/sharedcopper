@@ -43,7 +43,8 @@ namespace
 
 json errorReply( const std::string& aError )
 {
-    return json{ { "ok", false }, { "exitCode", CLI::EXIT_CODES::ERR_ARGS }, { "error", aError } };
+    return json{ { "ok", false }, { "exitCode", CLI::EXIT_CODES::ERR_ARGS }, { "error", aError },
+                 { "report", json::array() }, { "files", json::array() } };
 }
 
 

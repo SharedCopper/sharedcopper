@@ -231,6 +231,7 @@ COPY app/src/feedback-types.ts app/src/feedback-types.ts
 COPY app/src/thumbnail-kinds.ts app/src/thumbnail-kinds.ts
 COPY app/src/viewstate-keys.ts app/src/viewstate-keys.ts
 COPY app/src/bytes.ts app/src/bytes.ts
+COPY app/src/jobsets/paths.ts app/src/jobsets/paths.ts
 COPY app/src/color-theme.ts app/src/color-theme.ts
 COPY app/src/docs/anchors.ts app/src/docs/anchors.ts
 # The hosted service's Terms of Service and Privacy Policy (app.sharedcopper.com sets TERMS_DIR=/app/legal;

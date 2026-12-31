@@ -1,0 +1,188 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later
+ *
+ * The Jobsets dialog (dialog.ts).
+ */
+
+.jobsets-dialog {
+  width: min(600px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  overflow: hidden;
+}
+
+/* The list scrolls; how the run goes, and Run, stay in sight */
+.jobsets-dialog form {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  max-height: min(720px, calc(100dvh - 60px));
+}
+
+.jobsets-dialog form > .dlg-stack {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  min-height: 0;
+}
+
+.jobsets,
+.jobsets section {
+  display: grid;
+  gap: 8px;
+}
+
+.jobsets {
+  align-content: start;
+  gap: 18px;
+  margin: 0 -8px;
+  padding: 2px 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.jobsets :is(ul, h4, p) {
+  margin: 0;
+}
+
+.jobsets-pick,
+.jobsets-head,
+.jobsets-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.jobsets-pick,
+.jobsets-head {
+  justify-content: space-between;
+}
+
+.jobsets-head h4 {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.jobsets button:has(> svg):not(.icon-btn) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.jobsets ul {
+  display: grid;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  list-style: none;
+}
+
+.jobsets li {
+  display: grid;
+  gap: 8px;
+  padding: 8px 8px 8px 12px;
+}
+
+.jobsets li + li {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.jobsets-row {
+  min-height: 34px;
+}
+
+.jobsets-text {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.jobsets-text b {
+  font-weight: 600;
+}
+
+.jobsets-mark {
+  display: grid;
+  flex: none;
+  color: var(--muted);
+}
+
+.jobsets-mark.is-done {
+  color: var(--ok);
+}
+
+.jobsets-mark.is-violations {
+  color: var(--warn);
+}
+
+.jobsets-mark.is-failed {
+  color: var(--danger);
+}
+
+.jobsets-mark.is-running {
+  color: var(--accent);
+  animation: jobsets-turn 1s linear infinite;
+}
+
+@keyframes jobsets-turn {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .jobsets-mark.is-running {
+    animation: none;
+  }
+}
+
+.jobsets-report summary {
+  cursor: pointer;
+}
+
+.jobsets-report pre {
+  max-height: 180px;
+  margin: 6px 0 0;
+  overflow: auto;
+  font-size: 11px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.jobsets-edit {
+  display: grid;
+  gap: 10px;
+  padding: 4px 0 6px;
+}
+
+.jobsets-field {
+  display: grid;
+  grid-template-columns: 90px 1fr;
+  align-items: center;
+  gap: 8px;
+}
+
+.jobsets-field input {
+  min-width: 0;
+}
+
+.jobsets-only {
+  display: grid;
+  gap: 6px;
+}
+
+.jobsets-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.jobsets-none {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+}
+
+.jobsets-foot {
+  display: grid;
+  gap: 6px;
+  min-height: 24px;
+}

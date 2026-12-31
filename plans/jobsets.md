@@ -1,6 +1,6 @@
 # Jobsets: KiCad's `.kicad_jobset`, run on the server
 
-Status (2026-12-31): **being built.** From [parity.md](parity.md), M11 g: "KiCad jobsets (`.kicad_jobset`) run as server jobs", which g left for later.
+Status (2026-12-31): **built; the gate is left.** From [parity.md](parity.md), M11 g: "KiCad jobsets (`.kicad_jobset`) run as server jobs", which g left for later.
 
 ## Goal
 
@@ -20,13 +20,16 @@ A jobset is a list of a project's outputs with their options (Gerbers, a BOM, a 
 ## Steps
 
 - [x] a. Core: `PcbJobsetJob()`, `SchJobsetJob()`, and the settings of an export; a core test on the demos against the exports themselves
-- [ ] b. Server: `job` (every type; 3D models and libraries where a job needs them; Copy Files, and Archive Project)
-- [ ] c. The page: Jobsets on the `⋯` menu: run, stop, what each job said, downloads
-- [ ] d. The page: add from the export dialogs, rename, order, remove, destinations
-- [ ] Guide, unit tests, a browser test (`jobsets`), gate steps, Gemini review
+- [x] b. Server: `job` (every type; 3D models and libraries where a job needs them; Copy Files, and Archive Project)
+- [x] c. The page: Jobsets on the `⋯` menu: run, stop, what each job said, downloads
+- [x] d. The page: add from the export dialogs, rename, order, remove, destinations
+- [x] Guide, unit tests, a browser test (`jobsets`), gate steps, Gemini review
 - [ ] The gate, merge
 
 ## Findings
+
+- 2026-12-31: the browser test passes on its own machine (`app/test/jobsets.mjs`: R1–R5, A1, A2, E1, E2, V1, P1, and D1's rendering). **D1's STEP file needs the core with OpenCASCADE, so only the gate can say.** What the test found: a jobset counted as one of KiCad's settings files, so saving one loaded everybody's page anew; now open pages take it as they take a simulator workbook, and an open Jobsets dialog shows the new version.
+- A setting that a jobset leaves out has the job's default in KiCad, which isn't always `kicad-cli`'s: Gerbers have a drawing sheet and a precision of 5 then. Files that KiCad writes have every setting.
 
 - KiCad's registry has 28 types, 3 of them with no part of KiCad's behind them ("special"): Execute Command, Copy Files, and Archive Project.
 - 2026-12-31: `jobsets-smoke` passes on pic_programmer, complex_hierarchy, interf_u, and video (70 checks). The exports whose code moved for it give the same files as the engine before (46 exports on each of the four).

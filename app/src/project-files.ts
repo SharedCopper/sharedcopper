@@ -20,5 +20,8 @@ export const isSimulationFile = (path: string) => /\.(lib|sub|subckt|cir|ckt|mod
 /** The simulator's workbook: what a project runs and shows. Only the simulator reads it. */
 export const isWorkbook = (path: string) => /\.wbk$/i.test(path);
 
+/** A jobset: only the Jobsets dialog reads it. */
+export const isJobset = (path: string) => /\.kicad_jobset$/i.test(path);
+
 /** A file of a design block: its sheet and layout are none of the project's own. */
 export const inDesignBlock = (path: string) => /\.kicad_block\//.test(path);

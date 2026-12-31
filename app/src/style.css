@@ -607,6 +607,7 @@ button:disabled {
 
 .rules-messages .link-btn,
 .link-others .link-btn,
+.dlg-note .link-btn,
 .report-body .link-btn {
   background: none;
   border: 0;
@@ -616,6 +617,17 @@ button:disabled {
   text-align: left;
   text-decoration: underline;
   cursor: pointer;
+}
+
+/* "Add to Jobset" in the export dialogs (jobsets/add.ts) */
+.add-to-jobset {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.add-to-jobset[hidden] {
+  display: none;
 }
 
 /* What a download for an older KiCad would change (export-report.ts) */

@@ -3,6 +3,8 @@
 // a mesh. KiCad's exporter makes it in this browser, in a worker with a core of its own (export3d.worker.ts), of the
 // board as it is on the page.
 
+import { addToJobsetButton } from "../jobsets/add";
+import type { ExportRequest } from "../jobsets/dialog";
 import "./export3d.css";
 import type { CoreClient } from "../client";
 import { Entry, fieldset, labelled, row, Segmented, Switch } from "../collab/controls";
@@ -86,6 +88,7 @@ export class Export3DDialog {
     foot.className = "export3d-foot";
     foot.append(this.bar, this.status);
     this.shell.body.append(this.form, this.result, foot);
+    this.shell.cancel.before(addToJobsetButton(() => this.asJob(), this.status));
   }
 
   open() {
@@ -260,6 +263,18 @@ export class Export3DDialog {
   }
 
   /** Export: true closes the dialog, when there is nothing more to say than that it is saved. */
+  /** The export for a jobset. */
+  private asJob(): ExportRequest | string {
+    const o = this.options;
+    if (isEmpty(o)) return "Choose something to export.";
+    if (o.parts === "some" && !o.filter.trim()) return "Enter the names of the parts to export, or choose All.";
+    const { command, options, origin, only } = command3d(o, []);
+    if (only) return "A job can't have the parts that are selected now. Choose them by name.";
+    const params = new URLSearchParams(Object.entries(options).map(([k, v]): [string, string] => [k, String(v)]));
+    if (origin === "drill" || origin === "grid") params.set(`${origin}-origin`, "true");
+    return { of: "board", command, params: params.toString(), ...(origin === "center" ? { settings: { use_pcb_center_origin: true } } : {}) };
+  }
+
   private async run(): Promise<boolean> {
     const o = this.options;
     if (isEmpty(o)) throw "Choose something to export.";

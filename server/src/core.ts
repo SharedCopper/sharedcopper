@@ -112,6 +112,13 @@ export interface KiCadCore {
   /** kicad-cli's `pcb export <command>` with its options (core-harness/src/pcb_exports.h): JSON {ok, exitCode, report,
    *  error?, files: [{name, data (base64)}]}. The job may change the board: run it on a copy. */
   pcbExportJob(h: number, command: string, optionsJson: string): string;
+  /** A job of a jobset on the board, or on the schematic: JSON {type, settings, libRoot?} / {..., symbolRoot?, footprintRoot?}
+   *  -> as pcbExportJob. */
+  pcbJobsetJob(h: number, sch: number, jobJson: string): string;
+  schJobsetJob(sch: number, jobJson: string): string;
+  /** An export's options as a jobset's job: JSON {ok, type, settings, error?}. */
+  pcbJobsetSettings(h: number, command: string, optionsJson: string): string;
+  schJobsetSettings(sch: number, kind: string, optionsJson: string): string;
   /** The models of a board's footprints as its 3D view finds them (core-harness/src/model_scenes.h): JSON {ok,
    *  error?, projectDir, models: [{reference, model, expanded, path, scene}]}. */
   pcbModels(h: number): string;
