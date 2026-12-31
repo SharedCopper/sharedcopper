@@ -366,13 +366,15 @@ try {
     await alice.page.locator(".plugin-layer button").first().click();
     // On the board in 3D
     await show(alice, "3d");
-    const lie = await until(() => sheets(alice), 60000);
+    // (Firefox in the gate's container has no WebGL 2: no board there to lie on)
+    const no3d = !(await ev(alice, () => !!document.createElement("canvas").getContext("webgl2")));
+    const lie = no3d ? "no WebGL 2" : await until(() => sheets(alice), 60000);
     const there = (await cards(alice))[0]?.stage;
     await sleep(1500);
     await alice.page.screenshot({ path: join(out, "layer-3d.png") });
     await alice.page.locator(".plugin-layer button").last().click();
     const ends = await until(async () => !(await alive(alice)), 5000);
-    const clear = await until(async () => (await sheets(alice)) === 0, 3000);
+    const clear = no3d || (await until(async () => (await sheets(alice)) === 0, 3000));
     // On a sheet
     await show(alice, "sch");
     await start(alice, "sheet");
@@ -401,7 +403,7 @@ try {
         "it stays": stays,
         "told of edits": !!mine.made && !!again && !!twice,
         hides: hidden[3] === 0,
-        "on the board in 3D": lie === 2 && !!there && there !== "stage",
+        "on the board in 3D": (no3d || lie === 2) && !!there && there !== "stage",
         "removed, it ends": !!ends && !!clear,
         "on a sheet": /Notes/.test(notes?.text) && !!notes.stage && notes.stage !== "stage" && !!back,
         "on that one only": !from || !!elsewhere,
