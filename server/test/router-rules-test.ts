@@ -153,8 +153,10 @@ const shape = got.padShapes.find((p) => p.part === "C1");
 check("C20 a pad's own shape", got.padShapes.length === 1 && shape?.pieces.length === 2 && shape.pieces.some((p) => p.width === 0.4 && p.points.length === 2), got.padShapes);
 check("C21 a zone's settings", got.zones.length === 2 && got.zones.some((z) => z.priority === 3 && z.thermalGap === 0.4 && z.thermalWidth === 0.6 && z.pads === "thermal" && JSON.stringify(z.bounds) === "[1,1,59,44]"), got.zones);
 check("C22 how deep the layers lie", got.layerDepths.length === 2 && got.layerDepths[0] === 0 && got.layerDepths[1] > 1.4 && got.layerDepths[1] < 1.65, got.layerDepths);
-// A pad whose middle is too close to a slot's edge, though its other end is not; a barcode of copper; and an arc
-const more = small.replace(/\)$/, `
+// A pad whose middle is too close to a slot's edge, though its other end is not; a barcode of copper; an arc; lines in the mask around a pad, and around two; and spokes as wide as their pad
+const frame = (x0: number, y0: number, x1: number, y1: number) => `(gr_rect (start ${x0} ${y0}) (end ${x1} ${y1}) (stroke (width 0.01) (type solid)) (fill no) (layer "F.Mask"))`;
+const more = small.replaceAll("(thermal_bridge_width 0.6)", "(thermal_bridge_width 2147.483637)").replace(/\)$/, `
+  ${frame(19, 29, 21, 31)} ${frame(29, 29, 33, 31)} ${part("W1", 55, 40, pad("1", 0, 0, "GND", "(thermal_bridge_width 2000)"))}
   ${part("E1", 55, 15, pad("1", 0, 0, "SIG"))} ${box("Edge.Cuts", 54, 15.6, 56, 17)}
   (barcode (at 10 40 0) (layer "F.Cu") (size 4 4) (text "x") (text_height 1) (type qr) (ecc_level L) (hide yes))
   (gr_arc (start 26 38) (mid 30 34) (end 34 38) (stroke (width 0.3) (type solid)) (layer "B.Cu")))`);
@@ -166,6 +168,14 @@ check("C31 no zone fills over a barcode of copper", over(extra.ruleAreas) > 0 &&
 const arc = extra.copper.filter((c) => c.width === 0.3);
 const sag = Math.max(...arc.map(({ points: [a, b] }) => 4 - Math.hypot((a[0] + b[0]) / 2 - 30, (a[1] + b[1]) / 2 - 38)));
 check("C32 an arc's pieces are no more than 0.004 mm from it", arc.length > 10 && sag <= 0.0041, { sag, n: arc.length });
+const framed = around(extra, [18.9, 28.9, 21.1, 31.1]).filter((k) => k.width === 0.01);
+check("C33 lines in the mask around a pad are for its net", framed.length === 4 && framed.every((k) => k.net === "SIG"), framed);
+check("C34 those around pads of two nets are left out", !around(extra, [28.9, 28.9, 33.1, 31.1]).some((k) => k.width === 0.01), around(extra, [28.9, 28.9, 33.1, 31.1]));
+check("C35 a pad's spokes are no wider than it is", its(extra, "W1", "1")?.spokes?.width === 1, its(extra, "W1", "1"));
+const silent = JSON.parse(project) as { board: { design_settings: { rules: Record<string, unknown> } } };
+silent.board.design_settings.rules = {};
+const left = (await side.exportDsn({ ...smallBoard(""), pro: new TextEncoder().encode(JSON.stringify(silent)) }, { keepExisting: true, boardMinimums: true })).rules as BoardRules;
+check("C36 limits that a project leaves out are KiCad's own", left.edgeClearance === 0.5 && left.holeClearance === 0.25 && left.holeToHole === 0.25 && left.leastSpokes === 2 && left.leastVia.diameter === 0.5 && left.leastVia.drill === 0.3 && left.leastVia.ring === 0.1, [left.edgeClearance, left.holeClearance, left.holeToHole, left.leastSpokes, left.leastVia]);
 const bad = '(version 1)\n(rule "good" (constraint clearance (min 1mm)))\n(rule "x"\n  (constraint lenght (max 1mm)))\n';
 const stopped = (await side.exportDsn(smallBoard(bad), { keepExisting: true })).rules as { error?: string };
 check("C23 rules that do not parse: which one, and where", /^rule "x", line 4: /.test(stopped.error ?? ""), stopped);
@@ -190,6 +200,8 @@ if (values["router-bin"]) {
     const errors = found.filter((v) => v.severity === "error" && v.type !== "creepage").map((v) => v.description);
     check("C29 and KiCad's DRC finds nothing wrong with the copper", !errors.length, errors);
   }
+  const wide = await autoroute(side, router, () => ({ ...smallBoard(""), pcb: new TextEncoder().encode(more) }), { timeLimit: 15 }, () => undefined, new AbortController().signal, { save: true }).catch((e: Error) => e);
+  check("C37 it takes spokes as wide as their pad, and routes", !(wide instanceof Error) && wide.imported.added > 0, wide instanceof Error ? wide.message : wide.imported.added);
   const b = await run(bad);
   check("C26 a broken rule stops the run", b instanceof Error && /error in custom rules \(rule "x", line 4/.test(b.message), b);
   const s = await run(bad, { skipBrokenRules: true });

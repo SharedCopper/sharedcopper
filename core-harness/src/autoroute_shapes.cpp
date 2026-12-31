@@ -1080,7 +1080,8 @@ private:
         if( !width.IsNull() && width.GetValue().Opt() > 0
             && width.GetValue().Opt() != zone->GetThermalReliefSpokeWidth() )
         {
-            spokes["width"] = DsnMm( width.GetValue().Opt() );
+            // No wider than the pad: a design can ask for 2147 mm to get that
+            spokes["width"] = DsnMm( std::min( { width.GetValue().Opt(), size.x, size.y } ) );
         }
 
         // No wider than the pad, which for one with its own shape is what that is built on
@@ -1117,8 +1118,8 @@ private:
     }
 
     /// Bare copper of two nets in one opening of the mask is an error, as solder may join it. So an opening, with those
-    /// that touch it, is only for the net whose pads it bares. One that bares none is for no net, and one that bares
-    /// pads of several is left out.
+    /// that touch it, is only for the net whose pads it bares. Lines around a pad are for its net, as its tracks have to
+    /// cross them. One that bares none is for no net, and one that bares pads of several is left out.
     void addOpenings()
     {
         std::vector<bool> seen( m_openings.size() );
@@ -1159,12 +1160,25 @@ private:
                 }
             }
 
+            const bool large = box.GetWidth() * (double) box.GetHeight() > LARGE * board;
+
+            if( nets.empty() && !large )
+            {
+                for( PAD* pad : m_pads.Near( box, 0, layer ) )
+                {
+                    const NETINFO_ITEM* its = m_design.Net( pad->GetNetCode() );
+
+                    if( its && box.Contains( pad->GetPosition() ) )
+                        nets.insert( its );
+                }
+            }
+
             const NETINFO_ITEM* net = nets.empty() ? nullptr : *nets.begin();
 
             if( nets.size() > 1 || ( nets.size() == 1 && !net ) )
                 continue;
 
-            if( nets.empty() && box.GetWidth() * (double) box.GetHeight() > LARGE * board )
+            if( nets.empty() && large )
                 continue;
 
             for( size_t i : group )
