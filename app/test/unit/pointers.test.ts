@@ -61,6 +61,7 @@ describe("which pointer", () => {
     expect(board({ tool: "draw", draw: "leader" })).toBe("measure");
     expect(board({ tool: "draw", draw: "viaStitch" })).toBe("zone");
     expect(board({ tool: "draw", draw: "via" })).toBe("cross");
+    expect(board({ tool: "draw", draw: "viaStack" })).toBe("cross");
     expect(board({ tool: "draw", draw: "tuneSkew" })).toBe("cross");
   });
 

@@ -24,6 +24,7 @@ import {
   PCB_POINT_TOOL,
   PCB_SHAPE_EDIT_TOOLS,
   PCB_TUNE_TOOLS,
+  PCB_VIA_STACK_TOOL,
   PCB_VIA_STITCH_TOOL,
   PCB_VIA_TOOL,
   type PcbDrawingTool,
@@ -66,6 +67,7 @@ const HINTS: Record<Exclude<PcbDrawToolName, "" | "arc" | "ellipseArc" | "bezier
   trim: ["Click the part of a shape to remove, up to where other shapes cross it", ""],
   extend: ["Click near the end of a line or an arc to extend it to the next shape", ""],
   via: ["Click to place a via; it takes the net of any track, pad, or zone it lands on", "Choose the via's net"],
+  viaStack: ["Click to place the stack; it takes the net of any track, pad, or zone it lands on", "Click to place the next via"],
   viaStitch: [
     "Click the first corner of the stitching area",
     "Click the next corner; double-click or click the first corner to close (opens Via Stitching Properties)",
@@ -97,6 +99,7 @@ export function toolMenuItems(active: PcbDrawToolName): MenuItem[] {
     ...PCB_TUNE_TOOLS.map(item),
     "separator",
     item(PCB_VIA_TOOL),
+    item(PCB_VIA_STACK_TOOL),
     item(PCB_VIA_STITCH_TOOL),
   ];
 }
@@ -124,6 +127,7 @@ export class DrawingHint {
   private readonly narrower: HTMLButtonElement;
   private readonly wider: HTMLButtonElement;
   private readonly arcModeBtn: HTMLButtonElement;
+  private readonly presetBtn: HTMLButtonElement;
   private readonly angles: HTMLElement;
   private readonly undoPoint: HTMLButtonElement;
   private readonly close: HTMLButtonElement;
@@ -203,12 +207,16 @@ export class DrawingHint {
     this.arcModeBtn = button("", () => this.openArcModes());
     this.arcModeBtn.setAttribute("aria-haspopup", "menu");
     this.arcModeBtn.className = "props-menu-btn";
+    // Place Microvia Stack's preset (pcbnew's toolbar)
+    this.presetBtn = button("", () => this.openPresets());
+    this.presetBtn.setAttribute("aria-haspopup", "menu");
+    this.presetBtn.className = "props-menu-btn";
     this.angles = drawing.angles.control();
     this.undoPoint = button("Delete Last Point", () => void drawing.action("deleteLastPoint"));
     this.close = button("Close Outline", () => void drawing.action("closeOutline"));
     this.finish = button("Finish", () => void drawing.action("finish"));
     this.cancel = button("Cancel", () => void drawing.action("cancel"));
-    actions.append(this.layerBtn, width, this.angles, this.arcModeBtn, this.tuneSteps, this.tuneSettings, this.arrows, this.turn, this.undoPoint, this.close, this.finish, this.cancel);
+    actions.append(this.layerBtn, this.presetBtn, width, this.angles, this.arcModeBtn, this.tuneSteps, this.tuneSettings, this.arrows, this.turn, this.undoPoint, this.close, this.finish, this.cancel);
     this.el.append(this.text, this.status, actions);
     host.append(this.el);
   }
@@ -223,16 +231,20 @@ export class DrawingHint {
     this.el.classList.toggle("compact", isShapeEditTool(s.tool));
     const busy = !!s.inProgress;
     const tuning = isTuneTool(s.tool);
-    const label = [...PCB_DRAW_TOOLS, ...PCB_DIMENSION_TOOLS, ...PCB_TUNE_TOOLS, PCB_VIA_TOOL, PCB_VIA_STITCH_TOOL, ...PCB_PAD_TOOLS, PCB_POINT_TOOL, PCB_ANCHOR_TOOL, ...PCB_SHAPE_EDIT_TOOLS].find((t) => t.tool === s.tool)?.label ?? "";
+    const label = [...PCB_DRAW_TOOLS, ...PCB_DIMENSION_TOOLS, ...PCB_TUNE_TOOLS, PCB_VIA_TOOL, PCB_VIA_STACK_TOOL, PCB_VIA_STITCH_TOOL, ...PCB_PAD_TOOLS, PCB_POINT_TOOL, PCB_ANCHOR_TOOL, ...PCB_SHAPE_EDIT_TOOLS].find((t) => t.tool === s.tool)?.label ?? "";
     const step = stepHint(s.tool, { busy, step: s.step, arcMode: s.arcMode });
-    const hint = step ? step + (busy && s.tool === "arc" ? `[; {${commandIn(this.drawing.editor, "arcPosture")!}} switches direction]` : "") : HINTS[s.tool as keyof typeof HINTS][busy ? 1 : 0];
+    const stairs = s.tool === "viaStack" && !!s.viaStack?.staggered;
+    const hint = stairs && !busy ? "Click to place the first via; it takes the net of any track, pad, or zone it lands on" : step ? step + (busy && s.tool === "arc" ? `[; {${commandIn(this.drawing.editor, "arcPosture")!}} switches direction]` : "") : HINTS[s.tool as keyof typeof HINTS][busy ? 1 : 0];
     this.text.textContent = tapText(`${label}: ${hint}`);
     const via = s.preview?.via;
     const pad = s.preview?.pad;
+    const hop = s.preview?.stack?.at(-1);
     this.status.textContent = tuning
       ? tuningStatus(s.tuning)
       : via
         ? `Via ${formatMm(via.size)}, drill ${formatMm(via.drill)}`
+        : hop
+          ? `${stairs ? `Via ${s.preview!.stack!.length}, ${hop.from} to ${hop.to}` : `${s.preview!.stack!.length} ${s.preview!.stack!.length === 1 ? "via" : "vias"}, ${s.preview!.stack![0].from} to ${hop.to}`}: ${formatMm(hop.size)}, drill ${formatMm(hop.drill)}`
         : pad
           ? [pad.number && `Pad ${pad.number}`, pad.back && "on the back"].filter(Boolean).join(", ")
           : "";
@@ -240,7 +252,7 @@ export class DrawingHint {
     this.status.dataset.status = s.tuning?.placing ? (s.tuning.status ?? "") : "";
     this.turn.hidden = !isPadTool(s.tool);
     // (a pattern goes on its track's layer, with its width; a via through every layer; a pad on its own)
-    this.layerBtn.hidden = tuning || isPadTool(s.tool) || s.tool === "via" || s.tool === "viaStitch" || s.tool === "anchor" || isShapeEditTool(s.tool);
+    this.layerBtn.hidden = tuning || isPadTool(s.tool) || s.tool === "via" || s.tool === "viaStack" || s.tool === "viaStitch" || s.tool === "anchor" || isShapeEditTool(s.tool);
     // (a text box's border is its dialog's; texts and tables have none)
     this.widthGroup.hidden = !LINE_TOOLS.has(s.tool) || s.tool === "textBox";
     this.tuneSteps.hidden = !(tuning && busy);
@@ -249,10 +261,14 @@ export class DrawingHint {
     this.arrows.hidden = !(busy && isDimensionTool(s.tool) && s.tool !== "centerDimension" && s.tool !== "leader");
     this.layerBtn.textContent = `Layer: ${s.layerName ?? ""}`;
     this.widthText.textContent = s.width !== undefined ? formatMm(s.width) : "";
-    this.angles.hidden = !LINE_ANGLE_TOOLS.has(s.tool);
+    this.angles.hidden = !LINE_ANGLE_TOOLS.has(s.tool) || (s.tool === "viaStack" && !stairs);
+    const stacks = s.tool === "viaStack" ? s.viaStack : undefined;
+    this.presetBtn.hidden = !stacks;
+    this.presetBtn.textContent = `Preset: ${stacks?.presets[stacks.preset]?.name ?? "None"}`;
     this.arcModeBtn.hidden = s.tool !== "arc";
     this.arcModeBtn.textContent = `Mode: ${ARC_MODES.find((m) => m.mode === s.arcMode)?.label ?? ""}`;
-    this.undoPoint.hidden = !busy || !(LINE_TOOLS.has(s.tool) || s.tool === "viaStitch");
+    this.undoPoint.hidden = !busy || !(LINE_TOOLS.has(s.tool) || s.tool === "viaStitch" || s.tool === "viaStack");
+    this.undoPoint.textContent = s.tool === "viaStack" ? "Remove Last Via" : "Delete Last Point";
     this.close.hidden = !(busy && (s.tool === "polygon" || s.tool === "viaStitch"));
     this.finish.hidden = !(busy && (s.tool === "arc" || s.tool === "ellipseArc" || s.tool === "bezier"));
     this.cancel.textContent = busy && s.tool !== "via" && !isPadTool(s.tool) ? "Cancel" : "Done";
@@ -268,6 +284,17 @@ export class DrawingHint {
       returnFocus: this.layerBtn,
       items: this.layers.map((l) => ({ id: String(l.id), label: l.name, checked: l.id === current })),
       onChoose: (id) => void this.drawing.setLayer(Number(id)),
+    });
+  }
+
+  private openPresets() {
+    const r = this.presetBtn.getBoundingClientRect();
+    this.menu.open({
+      at: { x: r.left, y: r.top },
+      label: "Microvia stack preset",
+      returnFocus: this.presetBtn,
+      items: this.drawing.stackPresetItems(),
+      onChoose: (id) => void this.drawing.chooseStackPreset(id),
     });
   }
 

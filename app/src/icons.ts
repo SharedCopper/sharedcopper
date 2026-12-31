@@ -69,6 +69,7 @@ export const ICONS = {
   tuneSkew: line("M1.5 9.5H5V2.8h6v6.7h3.5M1.5 13.2h13"),
 
   via: ring(8, 8, 5.3) + ring(8, 8, 2),
+  viaStack: ring(10.6, 5.2, 3.6) + ring(5.4, 10.8, 3.6) + dot(10.6, 5.2) + dot(5.4, 10.8),
   viaStitch: `<rect x="2.2" y="2.2" width="11.6" height="11.6" rx="1" ${TINT}/>` + dot(5.6, 5.6) + dot(10.4, 5.6) + dot(5.6, 10.4) + dot(10.4, 10.4),
   point: line("M8 1.8v3.6M8 10.6v3.6M1.8 8h3.6M10.6 8h3.6") + ring(8, 8, 2.6),
   anchor: ring(8, 3.6, 1.6) + line("M8 5.2V14M5.4 7.6h5.2M2.5 9.4C2.8 12.2 5 14 8 14s5.2-1.8 5.5-4.6"),

@@ -770,7 +770,7 @@ export class BoardSetupPanel extends SetupPanel<BoardSetupPage> {
       ]);
     });
     const empty = rows.length ? [] : [note("No microvia stack presets.")];
-    return [...rows, ...empty, this.actions(add), note("Placed microvia stacks use these presets.")];
+    return [...rows, ...empty, this.actions(add), note("Place Microvia Stacks places these. Stacks already placed keep their settings.")];
   }
 
   /** A segmented choice whose value is not a string (a boolean, an enum). */

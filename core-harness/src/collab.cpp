@@ -74,6 +74,7 @@
 #include <pcb_dimension.h>
 #include <pcb_field.h>
 #include <pcb_generator.h>
+#include <generators/pcb_via_stack.h>
 #include <generators/pcb_via_stitch.h>
 #include <pcb_group.h>
 #include <pcb_point.h>
@@ -3262,6 +3263,7 @@ std::string SHAREDCOPPER::ItemInfo( int aBoard, const std::string& aKiid )
     {
         j["diameter"] = via->GetWidth( PADSTACK::ALL_LAYERS );
         j["drill"] = via->GetDrillValue();
+        j["microvia"] = via->GetViaType() == VIATYPE::MICROVIA;
     }
     else if( PCB_TRACK* track = dynamic_cast<PCB_TRACK*>( item ) )
     {
@@ -3281,6 +3283,15 @@ std::string SHAREDCOPPER::ItemInfo( int aBoard, const std::string& aKiid )
                         { "member", stitch != item },
                         { "hasExclusions", stitch->HasExclusions() } };
     }
+
+    // A microvia stack, or one of its vias or tracks
+    PCB_VIA_STACK* stack = dynamic_cast<PCB_VIA_STACK*>( item );
+
+    if( !stack && group )
+        stack = dynamic_cast<PCB_VIA_STACK*>( group->AsEdaItem() );
+
+    if( stack )
+        j["viaStack"] = { { "kiid", kiidStr( stack->m_Uuid ) }, { "member", stack != item } };
 
     return j.dump();
 }

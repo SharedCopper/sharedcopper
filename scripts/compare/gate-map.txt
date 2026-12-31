@@ -16,7 +16,7 @@
 # Targets: step names, `@area`, `all`, `none`. Paths under `kicad:` are KiCad's files that the changed patches in
 # patches/kicad/ touch. A path no rule matches runs everything: when in doubt, run the step.
 
-area pcb: board-module-smoke asserts-smoke view3d-smoke view3d pcb-drawing-smoke import-graphics pcb-drawing item-properties-smoke item-properties track-edit-smoke track-via cleanup-edit-smoke bulk-edit-smoke cleanup-teardrops board-commands-smoke board-commands board-moves-smoke board-moves place-vias-smoke place-vias via-stitch-smoke via-stitch generator-edit-smoke generator-edit board-setup-smoke board-setup import-settings page-settings pcb-exports-smoke pcb-exports drc-smoke drc net-find-smoke net-find find-properties-smoke find-properties compare-file board-files-smoke board-files library-links-smoke library-links inspect-smoke inspect measure-smoke measure layer-pairs-smoke layer-pairs saved-views-smoke saved-views board-tables-smoke board-tables board-reannotate-smoke board-reannotate board-append-smoke board-append repeat-layout-smoke repeat-layout net-colors-smoke net-colors collab-smoke router-smoke router-rules zones-smoke zone-edits zone-manager constraints-smoke constraints basics-smoke selection-smoke placement-smoke collab collab-webgpu layout selection placement viewstate zoom gpu decoupling exchange app app-webgpu remote-fill
+area pcb: board-module-smoke asserts-smoke view3d-smoke view3d pcb-drawing-smoke import-graphics pcb-drawing item-properties-smoke item-properties track-edit-smoke track-via cleanup-edit-smoke bulk-edit-smoke cleanup-teardrops board-commands-smoke board-commands board-moves-smoke board-moves place-vias-smoke place-vias via-stitch-smoke via-stitch via-stack-smoke via-stack generator-edit-smoke generator-edit board-setup-smoke board-setup import-settings page-settings pcb-exports-smoke pcb-exports drc-smoke drc net-find-smoke net-find find-properties-smoke find-properties compare-file board-files-smoke board-files library-links-smoke library-links inspect-smoke inspect measure-smoke measure layer-pairs-smoke layer-pairs saved-views-smoke saved-views board-tables-smoke board-tables board-reannotate-smoke board-reannotate board-append-smoke board-append repeat-layout-smoke repeat-layout net-colors-smoke net-colors collab-smoke router-smoke router-rules zones-smoke zone-edits zone-manager constraints-smoke constraints basics-smoke selection-smoke placement-smoke collab collab-webgpu layout selection placement viewstate zoom gpu decoupling exchange app app-webgpu remote-fill
 area sch: library-tables-smoke library-tables library-editor-smoke library-editor footprint-editor-smoke footprint-editor browsers library-loop org-libraries project-files other-half sharing follow areas checks sch-history history merge-copy offline touch drawing-sheet-smoke drawing-sheet side-bar-keys tool-pointers guide sch-groups-smoke sch-shapes-smoke sch-commands-smoke sheet-drawing design-blocks-smoke design-blocks project-sync-smoke project-sync-oracle project-sync pin-swap-smoke pin-swap cvpcb-smoke cvpcb sch-decoupling-smoke sch-decoupling fields-table-smoke fields-table sch-symbols-smoke sch-symbols sch-setup-smoke sch-setup sch-find-smoke sch-find sch-exports-smoke sch-exports sch-collab-smoke sch-collab project schview
 area gerber: gerber-smoke gerbers
 area corpus: convert convert-test sch m0 plotrefs
@@ -160,6 +160,12 @@ app/test/unit/** -> app
 core-harness/src/courtyard_conflicts.* -> board-moves-smoke board-moves collab-smoke router-smoke
 core-harness/src/pcb_measure.cpp -> measure footprint-editor
 core-harness/src/via_stitch.cpp -> via-stitch
+core-harness/src/via_stack.* -> via-stack-smoke via-stack
+core-harness/test/via-stack-smoke.mjs -> via-stack-smoke
+scripts/via-stack/** -> via-stack-smoke
+scripts/via-stack-test.sh -> via-stack
+app/test/via-stack.mjs -> via-stack
+app/src/collab/via-stack-dialog.ts -> via-stack
 core-harness/src/track_edit.* -> track-via
 core-harness/src/board_commands.* -> board-commands footprint-editor
 core-harness/test/board-commands-* -> board-commands
@@ -210,7 +216,7 @@ scripts/sch-commands/** -> sch-commands-smoke
 scripts/page-settings-test.sh -> page-settings
 core-harness/src/pcb_drc.cpp -> drc board-setup inspect layer-pairs net-colors plugin-smoke plugins
 core-harness/src/drc_libraries.* -> drc board-setup
-core-harness/src/pcb_drawing.cpp -> pcb-drawing place-vias via-stitch import-graphics footprint-editor
+core-harness/src/pcb_drawing.cpp -> pcb-drawing place-vias via-stitch via-stack-smoke via-stack import-graphics footprint-editor
 core-harness/src/dimension_properties.cpp -> pcb-drawing footprint-editor
 core-harness/src/text_properties.cpp -> pcb-drawing footprint-editor
 core-harness/src/reference_image_properties.* -> pcb-drawing footprint-editor
@@ -378,12 +384,12 @@ app/src/collab/image-dialog.ts -> pcb-drawing footprint-editor
 app/src/collab/barcode-dialog.ts -> board-commands footprint-editor
 app/src/collab/corners-table.ts -> board-commands footprint-editor
 app/src/collab/line-angles.ts -> board-commands pcb-drawing layout footprint-editor
-app/src/collab/drawing.ts -> pcb-drawing place-vias via-stitch import-graphics footprint-editor
+app/src/collab/drawing.ts -> pcb-drawing place-vias via-stitch via-stack import-graphics footprint-editor
 app/src/collab/image-file.ts -> pcb-drawing sheet-drawing
 app/src/collab/shape-hints.ts -> library-editor sheet-drawing
 app/src/collab/tool-bar.ts -> library-editor footprint-editor drawing-sheet sheet-drawing
 app/src/schematic/context-menu.ts -> sheet-drawing
-app/src/collab/drawing-bar.ts -> pcb-drawing place-vias via-stitch import-graphics footprint-editor
+app/src/collab/drawing-bar.ts -> pcb-drawing place-vias via-stitch via-stack import-graphics footprint-editor
 app/src/collab/point-edit.ts -> pcb-drawing generator-edit
 app/src/collab/measure.ts -> measure
 app/src/collab/constraints-panel.ts -> constraints

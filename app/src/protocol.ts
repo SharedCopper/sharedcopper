@@ -1064,6 +1064,7 @@ export interface ItemInfo {
   /** Vias. */
   diameter?: number;
   drill?: number;
+  microvia?: boolean;
   /** Groups: the name ("" for none), and how many items are in it. */
   name?: string;
   members?: number;
@@ -1071,6 +1072,8 @@ export interface ItemInfo {
   block?: string;
   /** A via stitch, or one of its vias ("member"): the stitch, and whether it has exclusions. */
   stitch?: { kiid: string; member: boolean; hasExclusions: boolean };
+  /** A microvia stack, or one of its vias or tracks ("member"): the stack. */
+  viaStack?: { kiid: string; member: boolean };
 }
 
 export interface ListedItem {
@@ -2193,6 +2196,8 @@ export type PcbDrawToolName =
   | "via"
   /** pcbnew's Draw Via Stitch area: its outline, then its properties dialog. */
   | "viaStitch"
+  /** pcbnew's Place Microvia Stack: one microvia per layer step, on one spot or stepping away. */
+  | "viaStack"
   | PcbPadToolName
   /** KiCad's Place Point, and the footprint editor's Place the Footprint Anchor. */
   | "point"
@@ -2307,7 +2312,9 @@ export interface PcbDrawResult {
   width?: number;
   arcMode?: PcbArcMode;
   /** The shape or outline being drawn, as polylines (nm); Place Vias' via, or the pad to add, that follows the pointer (nm). */
-  preview?: { lines: Pt[][]; via?: { x: number; y: number; size: number; drill: number }; pad?: { x: number; y: number; number: string; back: boolean } };
+  preview?: { lines: Pt[][]; via?: { x: number; y: number; size: number; drill: number }; pad?: { x: number; y: number; number: string; back: boolean }; stack?: ViaStackHop[] };
+  /** Place Microvia Stack: Board Setup's presets, the one it places ("preset"), and whether its vias step away. */
+  viaStack?: { preset: number; presets: ViaStackChoice[]; staggered: boolean };
   /** Place Vias asks which net the via takes (pcbnew's "Select Net:" menu): the tool waits for a choose event. */
   choices?: { code: number; name: string }[];
   /** Place Reference Images asks for the image's file (pcbnew's file dialog): the tool waits for an image event. */
@@ -2320,8 +2327,8 @@ export interface PcbDrawResult {
   /** pcbnew's info bar warning (the tuning tools: a track inside another pattern, no meanders needed). */
   message?: string;
   tuning?: PcbTuningState;
-  /** The new text's, text box's, table's, leader's or via stitch's properties dialog the tool waits with (sharedcopper.pcbdraw.v1.Dialog). */
-  dialog?: TextDialog | ViaStitchDialog | DimensionDialog;
+  /** The new text's, text box's, table's, leader's, via stitch's or microvia stack's properties dialog the tool waits with (sharedcopper.pcbdraw.v1.Dialog). */
+  dialog?: TextDialog | ViaStitchDialog | ViaStackDialog | DimensionDialog;
   /** What the dialog showed and went on with. */
   warnings?: string[];
 }
@@ -2695,6 +2702,54 @@ export interface ViaStitchDialog {
   /** A placed stitch's (sharedcopper.edit.v1.ViaStitchProperties). */
   kiid?: string;
   controls: ViaStitchControls;
+}
+
+/** A microvia of the stack being placed (nm; layer names). */
+export interface ViaStackHop {
+  x: number;
+  y: number;
+  size: number;
+  drill: number;
+  from: string;
+  to: string;
+}
+
+/** A microvia stack preset as Place Microvia Stack offers it (layer names); available: its layers are on this board. */
+export interface ViaStackChoice {
+  name: string;
+  from: string;
+  to: string;
+  staggered: boolean;
+  available: boolean;
+}
+
+/** DIALOG_MICROVIA_STACK's controls (nm, layer ids; core-harness/src/via_stack.h). */
+export interface ViaStackControls {
+  startLayer: number;
+  endLayer: number;
+  staggered: boolean;
+  useNetclass: boolean;
+  viaSize: number;
+  viaDrill: number;
+  filled: boolean;
+  capped: boolean;
+  /** A staggered stack's distance from one via to the next. */
+  pitch: number;
+}
+
+/** pcbnew's Microvia Stack dialog. */
+export interface ViaStackDialog {
+  ok: boolean;
+  error?: string;
+  kind: "viaStack";
+  title: string;
+  /** A placed stack's (sharedcopper.edit.v1.ViaStackProperties). */
+  kiid?: string;
+  /** The preset the stack was placed from, or "". */
+  preset: string;
+  /** The diameter and hole its net class gives. */
+  netclassVia: [number, number];
+  controls: ViaStackControls;
 }
 
 /** The dialog's preview tile (nm, from 0 to extent). */
@@ -4501,6 +4556,10 @@ export interface Requests extends GerberRequests {
   /** The dialog of a via stitch (or of one of its vias). */
   "sharedcopper.edit.v1.ViaStitchProperties": [{ kiid: string }, ViaStitchDialog];
   "sharedcopper.edit.v1.SetViaStitchProperties": [{ kiid: string; controls: Partial<ViaStitchControls> }, EditResult];
+  /** pcbnew's Microvia Stack dialog on a placed stack (or a via or track of it), its OK, and Create Stack from Selection. */
+  "sharedcopper.edit.v1.ViaStackProperties": [{ kiid: string }, ViaStackDialog];
+  "sharedcopper.edit.v1.SetViaStackProperties": [{ kiid: string; controls: Partial<ViaStackControls> }, EditResult];
+  "sharedcopper.edit.v1.CreateViaStack": [{ kiids: string[] }, EditResult & { kiid?: string }];
   /** Exclude From Stitching (stitch vias). */
   "sharedcopper.edit.v1.ExcludeStitchVias": [{ kiids: string[] }, EditResult];
   /** Clear Via Stitching Exclusions (stitches). */
@@ -4685,7 +4744,7 @@ export interface Requests extends GerberRequests {
   "sharedcopper.zone.v1.Defaults": [{ layer: number }, { settings: ZoneSettings }];
   "sharedcopper.zone.v1.Info": [{ kiid: string }, { info: ZoneInfo | null }];
   "sharedcopper.pcbdraw.v1.Tool": [
-    { tool: PcbDrawToolName; arcMode?: PcbArcMode; at?: Pt; layerPair?: [number, number]; import?: ImportedGraphics },
+    { tool: PcbDrawToolName; arcMode?: PcbArcMode; at?: Pt; layerPair?: [number, number]; import?: ImportedGraphics; preset?: number },
     PcbDrawResult,
   ];
   "sharedcopper.pcbdraw.v1.Event": [PcbDrawEvent, PcbDrawResult];
@@ -4697,7 +4756,7 @@ export interface Requests extends GerberRequests {
     { ok: boolean; error?: string; origins: Record<"page" | "aux" | "grid", [number, number]>; layers: { id: number; name: string }[] },
   ];
   /** The dialog the drawing tool waits with: OK with its controls (an error keeps it open) or Cancel. */
-  "sharedcopper.pcbdraw.v1.Dialog": [{ ok: boolean; controls?: TextControls | TableControls | Partial<ViaStitchControls> | DimensionControls }, PcbDrawResult];
+  "sharedcopper.pcbdraw.v1.Dialog": [{ ok: boolean; controls?: TextControls | TableControls | Partial<ViaStitchControls> | Partial<ViaStackControls> | DimensionControls }, PcbDrawResult];
   "sharedcopper.pointedit.v1.Begin": [Record<string, never>, PointEditResult];
   "sharedcopper.pointedit.v1.Event": [PointEditEvent, PointEditResult];
   "sharedcopper.pointedit.v1.End": [Record<string, never>, Record<string, never>];

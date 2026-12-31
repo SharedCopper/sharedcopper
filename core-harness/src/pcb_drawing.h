@@ -17,7 +17,8 @@
  * GENERATOR_TOOL: hover a track, click where the pattern starts, click where it ends), "via"
  * (Place Vias, Ctrl+Shift+X: a via in the current via size follows the pointer, snapping to tracks,
  * pads and graphics; each click places one on the net of what it lands on, splitting a track
- * there; a place that violates DRC is refused with a "message"), or "" (none: the selection tool). Shapes go on the active layer (the viewer's, PcbDrawLayer()); a tuning
+ * there; a place that violates DRC is refused with a "message"), "viaStack" (Place Microvia Stack, via_stack.h: with the
+ * "preset" of Board Setup's asked for, or what its dialog says when there are none), or "" (none: the selection tool). Shapes go on the active layer (the viewer's, PcbDrawLayer()); a tuning
  * pattern's first click makes its track's layer the active one. Points are world coordinates in nm;
  * modifier bits (aMods): 1 Shift (no snapping to items), 2 Ctrl (off the grid, and pcbnew's angle
  * snap override), 4 Alt.
@@ -39,7 +40,8 @@
  * properties dialog, as text_properties.h describes it, or a new leader's, as dimension_properties.h: the tool
  * waits for PcbDrawDialog()). A dimension being drawn is "inProgress" too ("preview": its lines and text).
  * A text or table being placed is "inProgress" too ("preview": its strokes or cells). Place Vias'
- * via is "preview" too (with "via": {"x", "y", "size", "drill"}), and where pcbnew asks which net
+ * via is "preview" too (with "via": {"x", "y", "size", "drill"}), and so is a microvia stack ("stack": its vias, in
+ * order; "viaStack": {"preset", "presets", "staggered"} says what can be placed), and where pcbnew asks which net
  * a via takes (it lands on several nets' zone fills and nothing else) "choices": [{"code", "name"}]
  * is its "Select Net:" menu: the tool waits for a "choose" event. "image" (Place Reference Images,
  * PlaceReferenceImage()): a click asks for the image's file, "wantsImage": true, as pcbnew opens

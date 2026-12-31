@@ -84,6 +84,9 @@ Bugs a desktop user can hit, fixable on their own with no web code.
 - **0203** A netlist file that was cut off hangs Import Netlist when it ends inside a section: the parser's loops only stop
   at a closing parenthesis. Cut off between sections, part of a netlist is taken for all of it. The patch makes the end of
   the file inside a section an error. (With a check in `test_netlist_group_instances.cpp`.)
+- **0204** A microvia stack's API message loses its via size and hole on reading, and has no position at all: a stack read
+  back has vias of no size at 0, 0, which shows as soon as something rebuilds it. (With a check in
+  `test_via_stack_saveload.cpp`.)
 - **0192** `VisibilityLayerFromRenderLayer()`, `VisibilityLayerToString()` and `RenderLayerFromVisbilityString()`, the names
   of a layer preset's objects, aren't exported from kicommon, so only code inside it can call them.
 - **0193** How near an item has to be to a click, 5 pixels, is a constant in four places, and counts the screen's own
@@ -289,7 +292,9 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
   `m_Route_Layer_TOP` / `m_Route_Layer_BOTTOM` is the pair with one), 0140 (the geometric constraint tool: its pick
   loop as a run with a step per event, which the tool's own loop and a host drive alike; the value dialog's answer, the
   info bar's messages and the constraint panel are the host's without a frame, and its commits come from a factory the
-  host may set).
+  host may set), 0205 (Place Microvia Stack as a run like the other drawing tools', with `HostItems()` for what follows the
+  pointer; without a frame and without presets it waits for the host's dialog, and what that dialog changes on a stack is a
+  function on the caller's commit).
 - **Inspection reports without the frame:** 0123 (Clearance Resolution, Constraints Resolution and the DRC
   dialog's Inspect for a violation as functions in `tools/board_inspection_reports.cpp` taking the board, a units
   provider and the active layer, and adding the report's pages through a callback; `BOARD_INSPECTION_TOOL` keeps

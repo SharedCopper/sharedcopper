@@ -510,6 +510,28 @@ also clears exclusions. Selecting an area shows handles at each corner and edge 
 that corner, or an edge midpoint handle to move that edge. The vias regenerate for the new outline; press `Esc` to
 cancel. Each drag is one undo step.
 
+### Microvia stacks
+
+A microvia joins two neighboring copper layers. **Place Microvia Stacks** (below **Place Vias** in the **Draw** menu)
+places the microvias that join layers further apart, as one item: on top of each other (**Stacked**), or side by side
+with short tracks between them (**Staggered**).
+
+Make presets in **Board Setup** > **Microvia Stacks** first: each has a name, its layers, its type, and its vias. The
+card's **Preset** button chooses among them; a preset whose layers this board doesn't have can't be chosen. On a board
+without presets, **Microvia Stack Properties** asks for the settings when the tool starts.
+
+- **Stacked**: each click places a stack.
+- **Staggered**: each click places the next via, one **Pitch** from the last, at the angles the card allows (hold `Ctrl`
+  for any angle). `Backspace` or **Remove Last Via** takes one back; `Esc` drops an unfinished stack. The stack is done
+  when it reaches its end layer.
+
+A stack takes the net of the track, pad, or zone it starts on. If it would violate DRC, it is not placed, and the status
+bar says so. `Esc` ends the tool. Each stack is one undoable change.
+
+To change a placed stack, select it and press `E`, or right-click and choose **Properties…**. This changes that stack
+only, not its preset. To make one item of microvias you already have, select them, with the tracks between them,
+right-click, and choose **Create Microvia Stack**.
+
 ## Copper zones
 
 1. Click **Zone** in the toolbar or press `Z`.

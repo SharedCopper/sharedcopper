@@ -64,6 +64,7 @@ import type {
   TextDialog,
   DimensionDialog,
   ReferenceImageDialog,
+  ViaStackDialog,
   ViaStitchDialog,
   ViaStitchPreview,
   BoardPagesResult,
@@ -171,6 +172,9 @@ interface KiCadCore extends CanvasCore {
   boardViaStitchPreview(board: number, json: string): string;
   boardViaStitchProperties(board: number, json: string): string;
   boardSetViaStitchProperties(board: number, json: string): string;
+  boardViaStackProperties(board: number, json: string): string;
+  boardSetViaStackProperties(board: number, json: string): string;
+  boardCreateViaStack(board: number, json: string): string;
   boardExcludeStitchVias(board: number, json: string): string;
   boardClearStitchExclusions(board: number, json: string): string;
   pcbFind(board: number, json: string): string;
@@ -1984,6 +1988,15 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   },
   "sharedcopper.edit.v1.SetViaStitchProperties"(request) {
     return edit((c, b) => c.boardSetViaStitchProperties(b, JSON.stringify(request)));
+  },
+  "sharedcopper.edit.v1.ViaStackProperties"(request) {
+    return JSON.parse(need().boardViaStackProperties(needBoard(), JSON.stringify(request))) as ViaStackDialog;
+  },
+  "sharedcopper.edit.v1.SetViaStackProperties"(request) {
+    return edit((c, b) => c.boardSetViaStackProperties(b, JSON.stringify(request)));
+  },
+  "sharedcopper.edit.v1.CreateViaStack"(request) {
+    return edit((c, b) => c.boardCreateViaStack(b, JSON.stringify(request)));
   },
   "sharedcopper.edit.v1.ExcludeStitchVias"(request) {
     return edit((c, b) => c.boardExcludeStitchVias(b, JSON.stringify(request)));

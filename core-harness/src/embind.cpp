@@ -86,6 +86,8 @@
  *   the DRC panel (pcb_drc.h): drcLibraryNeeds(h, sch, libRoot) (the libraries to fetch first: drc_libraries.h),
  *   pcbDrcRun(h, sch, optsJson), pcbDrcReport(h), pcbDrcShow(h, reportJson), pcbDrcFindings(h, json),
  *   pcbDrcClear(h), pcbDrcExclude(h, json) -> the report and ops, pcbDrcSaveReport(h, json);
+ *   microvia stacks (via_stack.h): boardViaStackProperties(h, json), boardSetViaStackProperties(h, json),
+ *       boardCreateViaStack(h, json) -> op group; placing one is pcbDrawTool()'s "viaStack";
  *   via stitching (via_stitch.h): boardViaStitchPreview(h, json), boardViaStitchProperties(h, json),
  *   boardSetViaStitchProperties(h, json) -> ops, boardExcludeStitchVias(h, json) -> ops,
  *   boardClearStitchExclusions(h, json) -> ops;
@@ -242,6 +244,7 @@
 #include "cleanup_edit.h"
 #include "pcb_drc.h"
 #include "drc_libraries.h"
+#include "via_stack.h"
 #include "via_stitch.h"
 #include "pcb_find.h"
 #include "pcb_net_inspector.h"
@@ -779,6 +782,9 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "boardSetViaStitchProperties", &SHAREDCOPPER::BoardSetViaStitchProperties );
     emscripten::function( "boardExcludeStitchVias", &SHAREDCOPPER::BoardExcludeStitchVias );
     emscripten::function( "boardClearStitchExclusions", &SHAREDCOPPER::BoardClearStitchExclusions );
+    emscripten::function( "boardViaStackProperties", &SHAREDCOPPER::BoardViaStackProperties );
+    emscripten::function( "boardSetViaStackProperties", &SHAREDCOPPER::BoardSetViaStackProperties );
+    emscripten::function( "boardCreateViaStack", &SHAREDCOPPER::BoardCreateViaStack );
     emscripten::function( "pcbFind", &SHAREDCOPPER::PcbFind );
     emscripten::function( "pcbFindShow", &SHAREDCOPPER::PcbFindShow );
     emscripten::function( "boardFindByProperties", &SHAREDCOPPER::BoardFindByProperties );

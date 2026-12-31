@@ -15,6 +15,7 @@
 #include "selection.h"
 #include "text_controls.h"
 #include "text_properties.h"
+#include "via_stack.h"
 #include "via_stitch.h"
 #include "view_controls.h"
 #include "viewer.h"
@@ -28,6 +29,7 @@
 #include <footprint_editor_settings.h>
 #include <gal/painter.h>
 #include <generators/pcb_tuning_pattern.h>
+#include <generators/pcb_via_stack.h>
 #include <generators/pcb_via_stitch.h>
 #include <geometry/shape_arc.h>
 #include <geometry/shape_circle.h>
@@ -108,6 +110,7 @@ const std::map<std::string, const TOOL_ACTION*>& toolActions()
         { "importGraphics", &PCB_ACTIONS::placeImportedGraphics },
         { "via", &PCB_ACTIONS::drawVia },
         { "viaStitch", &PCB_ACTIONS::drawViaStitchArea },
+        { "viaStack", &PCB_ACTIONS::placeViaStack },
         // (the footprint editor's)
         { "pad", &PCB_ACTIONS::placePad },
         { "padTht", &PCB_ACTIONS::placeThtPad },
@@ -183,6 +186,7 @@ struct STATE
     json                     lastGroup;  ///< the last push (what the line tool's Backspace undoes)
     json                     retracted;  ///< this call's undo of the last push
     VECTOR2D                 pointer;
+    bool                     staggered = false; ///< the microvia stack its dialog asked for steps away
 };
 
 std::map<int, STATE> g_states;
@@ -756,6 +760,42 @@ json stateJson( int aBoard, STATE& st )
             }
         }
 
+        // Place Microvia Stack: the vias and tracks that follow the pointer, and the presets to choose from
+        if( st.name == "viaStack" && tool->HostRunning() && board )
+        {
+            json lines = json::array();
+            json vias = json::array();
+
+            for( const BOARD_ITEM* item : tool->HostItems() )
+            {
+                if( item->Type() == PCB_VIA_T )
+                {
+                    const PCB_VIA* via = static_cast<const PCB_VIA*>( item );
+
+                    addLines( via->GetEffectiveShape( via->TopLayer() ).get(), via->GetMaxError(), lines );
+                    vias.push_back( { { "x", via->GetPosition().x },
+                                      { "y", via->GetPosition().y },
+                                      { "size", via->GetWidth( via->TopLayer() ) },
+                                      { "drill", via->GetDrillValue() },
+                                      { "from", utf8( board->GetLayerName( via->TopLayer() ) ) },
+                                      { "to", utf8( board->GetLayerName( via->BottomLayer() ) ) } } );
+                }
+                else
+                {
+                    json line = linesOf( *item );
+                    lines.insert( lines.end(), line.begin(), line.end() );
+                }
+            }
+
+            if( !vias.empty() )
+                j["preview"] = { { "lines", lines }, { "stack", vias } };
+
+            j["viaStack"] = SHAREDCOPPER::ViaStackPresets( board );
+            const json& presets = j["viaStack"]["presets"];
+            j["viaStack"]["staggered"] =
+                    presets.empty() ? st.staggered : presets[j["viaStack"]["preset"].get<int>()]["staggered"].get<bool>();
+        }
+
         // Place Vias' "Select Net:" menu the tool waits for
         if( std::vector<int> nets = tool->HostChoices(); !nets.empty() && board )
         {
@@ -780,6 +820,8 @@ json stateJson( int aBoard, STATE& st )
         {
             if( PCB_VIA_STITCH* stitch = dynamic_cast<PCB_VIA_STITCH*>( item ) )
                 j["dialog"] = SHAREDCOPPER::ViaStitchDialogOf( board, stitch );
+            else if( PCB_VIA_STACK* stack = dynamic_cast<PCB_VIA_STACK*>( item ) )
+                j["dialog"] = SHAREDCOPPER::ViaStackDialogOf( board, stack );
             else if( BaseType( item->Type() ) == PCB_DIMENSION_T )
                 j["dialog"] = SHAREDCOPPER::DimensionDialogOf( board, static_cast<PCB_DIMENSION_BASE*>( item ) );
             else
@@ -791,11 +833,11 @@ json stateJson( int aBoard, STATE& st )
     {
         if( auto mode = tuningModes().find( st.name ); mode != tuningModes().end() )
             j["tuning"] = tuningJson( tools, *tool, mode->second );
-
-        // pcbnew's info bar
-        if( wxString message = tool->HostTakeMessage(); !message.IsEmpty() )
-            j["message"] = utf8( message );
     }
+
+    // pcbnew's info bar (a tool may end with its message: a microvia stack whose layers the board does not have)
+    if( wxString message = tool ? tool->HostTakeMessage() : wxString(); !message.IsEmpty() )
+        j["message"] = utf8( message );
 
     json sel = json::parse( SHAREDCOPPER::SelectionGet( aBoard ) );
     j["selection"] = sel.value( "selection", json::array() );
@@ -1001,6 +1043,10 @@ std::string SHAREDCOPPER::PcbDrawTool( int aBoard, const std::string& aJson )
             tool->SetHostLayerPair( ToLAYER_ID( pair[0].get<int>() ), ToLAYER_ID( pair[1].get<int>() ) );
         }
 
+        // Place Microvia Stack's preset (pcbnew's toolbar keeps its index in the board's settings)
+        if( name == "viaStack" && req.contains( "preset" ) && req["preset"].is_number_integer() )
+            SHAREDCOPPER::GetBoard( aBoard )->GetDesignSettings().SetViaStackIndex( std::max( 0, req["preset"].get<int>() ) );
+
         TOOL_EVENT evt = action->MakeEvent();
 
         // Import Graphics: the importer module's items (pcbnew's clipboard text) and the dialog's
@@ -1083,7 +1129,11 @@ std::string SHAREDCOPPER::PcbDrawTool( int aBoard, const std::string& aJson )
                 return j.dump();
             }
 
-            return json{ { "ok", false }, { "error", "the tool did not start" }, { "tool", "" } }.dump();
+            const wxString why = tool->HostTakeMessage();
+            return json{ { "ok", false },
+                         { "error", why.IsEmpty() ? std::string( "the tool did not start" ) : utf8( why ) },
+                         { "tool", "" } }
+                    .dump();
         }
 
         st.name = name;
@@ -1393,6 +1443,21 @@ std::string SHAREDCOPPER::PcbDrawDialog( int aBoard, const std::string& aJson )
         }
 
         ViaStitchDialogApply( GetBoard( aBoard ), stitch, controls );
+    }
+    else if( PCB_VIA_STACK* stack = dynamic_cast<PCB_VIA_STACK*>( item ) )
+    {
+        const json  controls = req.contains( "controls" ) ? req["controls"] : json::object();
+        std::string error = ok ? ViaStackDialogApply( GetBoard( aBoard ), stack, controls ) : std::string();
+
+        if( !error.empty() )
+        {
+            json j = stateJson( aBoard, st );
+            j["ok"] = false;
+            j["error"] = error;
+            return j.dump();
+        }
+
+        st.staggered = stack->GetStyle() == VIA_STACK_STYLE::STAGGERED;
     }
     else if( ok )
     {

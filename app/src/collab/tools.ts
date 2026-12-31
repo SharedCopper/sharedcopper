@@ -292,6 +292,8 @@ export class SelectMoveTool implements ToolHandler {
   private areaMoves: MoveQueue | null = null;
   /** The page's panels have the latest selection (setSelection() publishes asynchronously). */
   private published: Promise<void> = Promise.resolve();
+  /** The click (or command) the core is still answering, with a busy one after an edit. */
+  private stepping: Promise<unknown> = Promise.resolve();
   private readonly clipboard = new TextClipboard((text) => this.callbacks.onMessage?.(text));
   private readonly core: CoreClient;
   private readonly view: BoardView;
@@ -416,8 +418,9 @@ export class SelectMoveTool implements ToolHandler {
   }
 
   /** Wait for the current selection's ItemInfo to finish publishing to panels. */
-  settledSelection() {
-    return this.published;
+  async settledSelection() {
+    await this.stepping;
+    await this.published;
   }
 
   /** Open KiCad's selection clarification menu at a point (e.g. "Select Other…" from context menu). */
@@ -1140,7 +1143,9 @@ export class SelectMoveTool implements ToolHandler {
     css: Point | null,
     request: () => Promise<R>,
   ): Promise<R | null> {
-    const r = await request();
+    const answer = request();
+    this.stepping = answer.catch(() => undefined);
+    const r = await answer;
     if (!r.ok) {
       this.callbacks.onMessage?.(r.error ?? "selection failed");
       return null;
@@ -1279,7 +1284,7 @@ export class SelectMoveTool implements ToolHandler {
 
   /** What is selected, once its boxes are known. */
   async targets(): Promise<ItemInfo[]> {
-    await this.published;
+    await this.settledSelection();
     return this.selectedItems;
   }
 

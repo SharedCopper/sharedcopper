@@ -1,0 +1,1238 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Wed, 30 Dec 2026 17:47:40 -0800
+Subject: [PATCH] pcbnew: tools: place microvia stacks one event at a time,
+ without a frame
+
+PlaceMicroviaStack()'s loop becomes a run like the other drawing tools' (HostStart(),
+HostEvent()), which the frame's tool runs too. Without a frame and without presets the run
+waits for the host's properties dialog; HostItems() gives the vias and tracks that follow
+the pointer. Backspace (Delete Last Point) takes a hop back as Delete does.
+
+What ShowPropertiesDialog() does with the dialog's settings is a function of its own,
+ChangeSettings(), on the caller's commit.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ pcbnew/generators/pcb_via_stack.cpp | 817 ++++++++++++++++------------
+ pcbnew/generators/pcb_via_stack.h   |   6 +
+ pcbnew/tools/drawing_tool.cpp       |  63 +--
+ pcbnew/tools/drawing_tool.h         |   9 +-
+ pcbnew/tools/drawing_tool_run.h     |  85 +++
+ 5 files changed, 581 insertions(+), 399 deletions(-)
+ create mode 100644 pcbnew/tools/drawing_tool_run.h
+
+diff --git a/pcbnew/generators/pcb_via_stack.cpp b/pcbnew/generators/pcb_via_stack.cpp
+index fb721c13d9e068e1ae191f58746a93bcc31b10ec..2250ea7b6b127725445b9cd900782de1d69cb4ab 100644
+--- a/pcbnew/generators/pcb_via_stack.cpp
++++ b/pcbnew/generators/pcb_via_stack.cpp
+@@ -66,6 +66,7 @@
+ #include <router/pns_routing_settings.h>
+ #include <widgets/wx_infobar.h>
+ #include <tools/drawing_tool.h>
++#include <tools/drawing_tool_run.h>
+ #include <tools/generator_tool.h>
+ #include <tools/pcb_actions.h>
+ #include <tools/pcb_grid_helper.h>
+@@ -937,11 +938,17 @@ void PCB_VIA_STACK::ShowPropertiesDialog( PCB_BASE_EDIT_FRAME* aEditFrame )
+     if( dlg.ShowModal() != wxID_OK )
+         return;
+ 
+-    BOARD_COMMIT    commit( aEditFrame );
+-    GENERATOR_TOOL* tool = aEditFrame->GetToolManager()->GetTool<GENERATOR_TOOL>();
++    BOARD_COMMIT commit( aEditFrame );
+ 
+-    commit.Modify( this );
+-    ApplyPreset( temp.ToPreset() );
++    ChangeSettings( temp.ToPreset(), aEditFrame->GetToolManager()->GetTool<GENERATOR_TOOL>(), &commit );
++    commit.Push( GetCommitMessage() );
++}
++
++
++void PCB_VIA_STACK::ChangeSettings( const VIA_STACK_PRESET& aSettings, GENERATOR_TOOL* aTool, BOARD_COMMIT* aCommit )
++{
++    aCommit->Modify( this );
++    ApplyPreset( aSettings );
+ 
+     // A staggered stack stores explicit hop positions, so re-space them to the (possibly new)
+     // pitch while keeping each hop's direction. Without this, editing the pitch changes the
+@@ -964,7 +971,7 @@ void PCB_VIA_STACK::ShowPropertiesDialog( PCB_BASE_EDIT_FRAME* aEditFrame )
+         SetHops( rescaled );
+     }
+ 
+-    EditStart( tool, GetBoard(), &commit );
++    EditStart( aTool, GetBoard(), aCommit );
+ 
+     // If the stack has no net, inherit it from the copper it now sits on. This is the
+     // supported way to net a stack, the connecting traces are generator owned and locked.
+@@ -979,10 +986,8 @@ void PCB_VIA_STACK::ShowPropertiesDialog( PCB_BASE_EDIT_FRAME* aEditFrame )
+         SetNetCode( FindNetAtPosition( GetBoard(), GetPosition(), span ) );
+     }
+ 
+-    Update( tool, GetBoard(), &commit );
+-    EditFinish( tool, GetBoard(), &commit );
+-
+-    commit.Push( GetCommitMessage() );
++    Update( aTool, GetBoard(), aCommit );
++    EditFinish( aTool, GetBoard(), aCommit );
+ }
+ 
+ 
+@@ -1157,31 +1162,99 @@ bool PCB_VIA_STACK::Deserialize( const google::protobuf::Any& aContainer )
+ using SCOPED_DRAW_MODE = SCOPED_SET_RESET<DRAWING_TOOL::MODE>;
+ 
+ 
+-int DRAWING_TOOL::PlaceMicroviaStack( const TOOL_EVENT& aEvent )
++/// PlaceMicroviaStack(): stacks one after another. A stacked one is placed by a click; a staggered
++/// one hop by hop, each a pitch from the last in the direction of the pointer.
++class DRAWING_TOOL::VIASTACK_RUN : public DRAWING_TOOL::RUN
+ {
+-    // Consume any router handoff seed (a pre-anchored staggered stack).
+-    bool         seeded = m_viaStackSeeded;
+-    VECTOR2I     seedPos = m_viaStackSeedPos;
+-    PCB_LAYER_ID seedStart = m_viaStackSeedStart;
+-    PCB_LAYER_ID seedEnd = m_viaStackSeedEnd;
+-    m_viaStackSeeded = false;
+-
+-    if( m_isFootprintEditor )
+-        return 0;
++public:
++    VIASTACK_RUN( DRAWING_TOOL& aTool, const TOOL_EVENT& aEvent ) :
++            RUN( aTool, aEvent, MODE::VIA ),
++            m_settings( aTool.m_board, F_Cu ),
++            m_probe( aTool.m_board ),
++            m_grid( aTool.m_toolMgr, aTool.magneticSettings() )
++    {
++        // Consume any router handoff seed (a pre-anchored staggered stack).
++        m_seeded = m_tool.m_viaStackSeeded;
++        m_tool.m_viaStackSeeded = false;
++    }
+ 
+-    if( m_inDrawingTool )
+-        return 0;
++    ~VIASTACK_RUN() override
++    {
++        clearPreview();
++    }
+ 
+-    REENTRANCY_GUARD guard( &m_inDrawingTool );
++    bool Prepare() override;
++    void Start() override;
++    void Begin() override {}
++    bool Event( TOOL_EVENT& aEvent ) override;
++    bool End( bool aShutdown ) override;
+ 
+-    m_toolMgr->RunAction( ACTIONS::selectionClear );
+-    m_frame->PushTool( aEvent );
+-    Activate();
++    bool                           InProgress() const override { return !m_hops.empty(); }
++    int                            Step() const override { return (int) m_hops.size(); }
++    std::vector<const BOARD_ITEM*> Items() const override
++    {
++        return std::vector<const BOARD_ITEM*>( m_previewItems.begin(), m_previewItems.end() );
++    }
++    std::optional<VECTOR2D> Primed() const override { return std::nullopt; }
++
++    /// Without presets and a frame, the host's dialog gives the settings
++    BOARD_ITEM* DialogItem() const override { return m_dialog ? const_cast<PCB_VIA_STACK*>( &m_settings ) : nullptr; }
++    void        DialogDone( bool aOk ) override;
++    bool        Ended() const override { return m_ended; }
++
++    /// The last via of a stack the router handed off, once it is placed
++    const std::optional<VECTOR2I>& ResumeAt() const { return m_resumeAt; }
++    PCB_LAYER_ID                   EndLayer() const { return m_settings.GetEndLayer(); }
++
++private:
++    bool     setUp();
++    void     showError( const wxString& aMessage, bool aDrc );
++    void     clearPreview();
++    void     updatePreview( const VECTOR2I& aCursor );
++    bool     placeStack( const VECTOR2I& aCursor );
++    VECTOR2I snapToCopper( const VECTOR2I& aCursor, bool aItemSnap );
++
++    PCB_VIA_STACK             m_settings;
++    PCB_VIA                   m_probe;
++    PCB_GRID_HELPER           m_grid;
++    PCB_SELECTION             m_preview; // a VIEW_GROUP showing the hops
++    std::vector<BOARD_ITEM*>  m_previewItems;
++    std::vector<VECTOR2I>     m_hops;
++    std::vector<PCB_LAYER_ID> m_spanLayers;
++    LSET                      m_spanSet;
++    VECTOR2I                  m_lastDir = VECTOR2I( 1, 0 );
++    VECTOR2I                  m_lastViaPos;
++    std::optional<VECTOR2I>   m_resumeAt;
++    int                       m_worstClearance = 0;
++    int                       m_nHops = 0;
++    bool                      m_staggered = false;
++    bool                      m_seeded = false;
++    bool                      m_allowDRCViolations = false;
++    bool                      m_dialog = false;
++    bool                      m_ended = false;
++    bool                      m_shown = false;
++};
++
++
++void DRAWING_TOOL::VIASTACK_RUN::showError( const wxString& aMessage, bool aDrc )
++{
++    if( !m_tool.m_frame )
++        m_tool.m_hostMessage = aMessage;
++    else if( aDrc )
++        m_tool.m_frame->ShowInfoBarError( aMessage, true, WX_INFOBAR::MESSAGE_TYPE::DRC_VIOLATION );
++    else
++        m_tool.m_frame->ShowInfoBarError( aMessage );
++}
+ 
+-    BOARD*           board = m_frame->GetBoard();
+-    SCOPED_DRAW_MODE scopedDrawMode( m_mode, MODE::VIA );
+ 
+-    PCB_VIA_STACK settings( board, F_Cu );
++bool DRAWING_TOOL::VIASTACK_RUN::Prepare()
++{
++    if( m_tool.m_isFootprintEditor )
++        return false;
++
++    m_tool.clearSelection();
++
++    BOARD* board = m_tool.m_board;
+ 
+     // Place silently with the preset currently selected in the toolbar, matching how via
+     // placement uses the current via size. Only fall back to the properties dialog when no
+@@ -1191,430 +1264,482 @@ int DRAWING_TOOL::PlaceMicroviaStack( const TOOL_EVENT& aEvent )
+ 
+     if( !presets.empty() )
+     {
+-        settings.ApplyPreset( presets[std::clamp( idx, 0, (int) presets.size() - 1 )] );
++        m_settings.ApplyPreset( presets[std::clamp( idx, 0, (int) presets.size() - 1 )] );
+     }
+-    else if( !seeded )
++    else if( !m_seeded )
+     {
+-        DIALOG_MICROVIA_STACK dlg( m_frame, &settings );
+-
+-        if( dlg.ShowModal() != wxID_OK )
++        if( !m_tool.m_frame )
+         {
+-            m_frame->PopTool( aEvent );
+-            return 0;
++            m_dialog = true;
++            return true;
+         }
++
++#ifndef KICAD_WEB_CORE // no dialogs in the web core
++        DIALOG_MICROVIA_STACK dlg( m_tool.m_frame, &m_settings );
++
++        if( dlg.ShowModal() != wxID_OK )
++            return false;
++#endif
+     }
+ 
++    return setUp();
++}
++
++
++bool DRAWING_TOOL::VIASTACK_RUN::setUp()
++{
++    BOARD* board = m_tool.m_board;
++
+     // A router handoff anchors the span to the routed layers and is always a staggered walk.
+-    if( seeded )
++    if( m_seeded )
+     {
+-        settings.SetStartLayer( seedStart );
+-        settings.SetEndLayer( seedEnd );
+-        settings.SetStyle( VIA_STACK_STYLE::STAGGERED );
++        m_settings.SetStartLayer( m_tool.m_viaStackSeedStart );
++        m_settings.SetEndLayer( m_tool.m_viaStackSeedEnd );
++        m_settings.SetStyle( VIA_STACK_STYLE::STAGGERED );
+     }
+ 
+-    bool staggered = settings.GetStyle() == VIA_STACK_STYLE::STAGGERED;
++    m_staggered = m_settings.GetStyle() == VIA_STACK_STYLE::STAGGERED;
+ 
+-    if( !PCB_VIA_STACK::IsSpanValid( board, settings.GetStartLayer(), settings.GetEndLayer() ) )
++    if( !PCB_VIA_STACK::IsSpanValid( board, m_settings.GetStartLayer(), m_settings.GetEndLayer() ) )
+     {
+-        m_frame->ShowInfoBarError( _( "The microvia stack layers are not present on this board." ) );
+-        m_frame->PopTool( aEvent );
+-        return 0;
++        showError( _( "The microvia stack layers are not present on this board." ), false );
++        return false;
+     }
+ 
+-    std::vector<PCB_LAYER_ID> spanLayers;
+-
+     for( PCB_LAYER_ID layer :
+-         LAYER_RANGE( settings.GetStartLayer(), settings.GetEndLayer(), board->GetCopperLayerCount() ) )
+-        spanLayers.push_back( layer );
++         LAYER_RANGE( m_settings.GetStartLayer(), m_settings.GetEndLayer(), board->GetCopperLayerCount() ) )
++    {
++        m_spanLayers.push_back( layer );
++        m_spanSet.set( layer );
++    }
+ 
+-    LSET spanSet;
++    m_nHops = (int) m_spanLayers.size() - 1;
+ 
+-    for( PCB_LAYER_ID layer : spanLayers )
+-        spanSet.set( layer );
++    if( m_nHops < 1 )
++        return false;
+ 
+-    int nHops = (int) spanLayers.size() - 1;
++    int viaDia = m_settings.GetViaSize() > 0 ? m_settings.GetViaSize()
++                                             : board->GetDesignSettings().GetCurrentViaSize();
+ 
+     // A zero pitch would pin the steering circle onto a single point.
+-    if( staggered && settings.GetPitch() <= 0 )
+-    {
+-        int dia = settings.GetViaSize() > 0 ? settings.GetViaSize() : board->GetDesignSettings().GetCurrentViaSize();
+-        settings.SetPitch( dia * 2 );
+-    }
++    if( m_staggered && m_settings.GetPitch() <= 0 )
++        m_settings.SetPitch( viaDia * 2 );
+ 
+-    if( nHops < 1 )
+-    {
+-        m_frame->PopTool( aEvent );
+-        return 0;
+-    }
++    // Router handoff: the first hop is fixed at the routed head, the user steers the rest.
++    if( m_seeded )
++        m_hops.push_back( m_tool.m_viaStackSeedPos );
+ 
+-    PCB_GRID_HELPER          grid( m_toolMgr, m_frame->GetMagneticItemsSettings() );
+-    PCB_SELECTION            preview;
+-    std::vector<BOARD_ITEM*> previewItems;
+-    std::vector<VECTOR2I>    hops;
+-    VECTOR2I                 lastDir( 1, 0 );
+-    bool                     resumeRouting = false; // seeded handoff places one and routes on
+-    VECTOR2I                 resumePos;
+-    VECTOR2I                 lastViaPos;
++    // DRC context, shared with the plain via tool so a stack is refused over foreign copper the
++    // same way (unless "Allow DRC violations" is enabled in the router settings).
++    m_worstClearance = ComputeWorstViaClearance( board, board->GetDesignSettings().m_DRCEngine.get() );
+ 
+-    // Router handoff: the first hop is fixed at the routed head, the user steers the rest.
+-    if( seeded )
+-        hops.push_back( seedPos );
++    if( ROUTER_TOOL* router = m_tool.m_toolMgr->GetTool<ROUTER_TOOL>() )
++        m_allowDRCViolations = router->Router()->Settings().AllowDRCViolations();
+ 
+-    m_view->Add( &preview );
++    // Snap the anchor onto nearby copper, using the plain via tool's routines so tracks,
++    // arcs and pads all behave the same. A stack may land on any layer it spans, so the
++    // probe carries the whole span rather than a single layer.
++    m_probe.SetViaType( VIATYPE::MICROVIA );
++    m_probe.SetWidth( PADSTACK::ALL_LAYERS, viaDia );
++    m_probe.SetLayerPair( m_settings.GetStartLayer(), m_settings.GetEndLayer() );
++    return true;
++}
+ 
+-    auto clearPreview = [&]()
+-    {
+-        preview.Clear();
+ 
+-        for( BOARD_ITEM* item : previewItems )
+-            delete item;
++void DRAWING_TOOL::VIASTACK_RUN::DialogDone( bool aOk )
++{
++    if( !m_dialog )
++        return;
+ 
+-        previewItems.clear();
+-    };
++    m_dialog = false;
++    m_ended = !aOk || !setUp();
++}
+ 
+-    // DRC context, shared with the plain via tool so a stack is refused over foreign copper the
+-    // same way (unless "Allow DRC violations" is enabled in the router settings).
+-    DRC_ENGINE* drcEngine = board->GetDesignSettings().m_DRCEngine.get();
+-    int         drcEpsilon = board->GetDesignSettings().GetDRCEpsilon();
+-    int         worstClearance = ComputeWorstViaClearance( m_frame->GetBoard(), drcEngine );
+-    bool        allowDRCViolations = false;
+ 
+-    if( ROUTER_TOOL* router = m_toolMgr->GetTool<ROUTER_TOOL>() )
+-        allowDRCViolations = router->Router()->Settings().AllowDRCViolations();
++void DRAWING_TOOL::VIASTACK_RUN::Start()
++{
++    m_tool.m_view->Add( &m_preview );
++    m_shown = true;
++    m_tool.m_controls->ShowCursor( true );
++    m_tool.m_controls->SetAutoPan( true );
++    m_tool.setCursor( KICURSOR::BULLSEYE );
++}
+ 
+-    auto updatePreview =
+-            [&]( const VECTOR2I& aCursor )
+-            {
+-                clearPreview();
+ 
+-                if( staggered )
+-                {
+-                    SHAPE_LINE_CHAIN chain;
++void DRAWING_TOOL::VIASTACK_RUN::clearPreview()
++{
++    m_preview.Clear();
+ 
+-                    for( const VECTOR2I& p : hops )
+-                        chain.Append( p, true );
++    for( BOARD_ITEM* item : m_previewItems )
++        delete item;
+ 
+-                    chain.Append( aCursor, true );
+-                    settings.SetHops( chain );
+-                    settings.SetPosition( hops.empty() ? aCursor : hops.front() );
++    m_previewItems.clear();
++}
+ 
+-                    // Only preview the placed hops plus the one being steered, not the
+-                    // rest of the span extrapolated in a straight line.
+-                    int previewHops = std::min( (int) hops.size() + 1, nHops );
+-                    settings.SetEndLayer( spanLayers[previewHops] );
+-                }
+-                else
+-                {
+-                    settings.SetPosition( aCursor );
+-                }
+ 
+-                previewItems = settings.BuildMembers( board, 0 );
++void DRAWING_TOOL::VIASTACK_RUN::updatePreview( const VECTOR2I& aCursor )
++{
++    clearPreview();
+ 
+-                for( BOARD_ITEM* item : previewItems )
+-                    preview.Add( item );
++    if( m_staggered )
++    {
++        SHAPE_LINE_CHAIN chain;
+ 
+-                m_view->Update( &preview );
+-            };
++        for( const VECTOR2I& p : m_hops )
++            chain.Append( p, true );
+ 
+-    auto placeStack =
+-            [&]( const VECTOR2I& aCursor ) -> bool
+-            {
+-                BOARD_COMMIT    commit( m_frame );
+-                PCB_VIA_STACK*  stack = static_cast<PCB_VIA_STACK*>( settings.Clone() );
+-                GENERATOR_TOOL* genTool = m_toolMgr->GetTool<GENERATOR_TOOL>();
++        chain.Append( aCursor, true );
++        m_settings.SetHops( chain );
++        m_settings.SetPosition( m_hops.empty() ? aCursor : m_hops.front() );
+ 
+-                // Clone keeps the source uuid, each placed stack needs its own.
+-                stack->SetUuidDirect( KIID() );
+-                stack->SetParent( board );
++        // Only preview the placed hops plus the one being steered, not the
++        // rest of the span extrapolated in a straight line.
++        int previewHops = std::min( (int) m_hops.size() + 1, m_nHops );
++        m_settings.SetEndLayer( m_spanLayers[previewHops] );
++    }
++    else
++    {
++        m_settings.SetPosition( aCursor );
++    }
+ 
+-                // The preview may have truncated the span, place the full one.
+-                stack->SetEndLayer( spanLayers.back() );
++    m_previewItems = m_settings.BuildMembers( m_tool.m_board, 0 );
+ 
+-                if( staggered )
+-                {
+-                    SHAPE_LINE_CHAIN chain;
++    for( BOARD_ITEM* item : m_previewItems )
++        m_preview.Add( item );
+ 
+-                    for( const VECTOR2I& p : hops )
+-                        chain.Append( p, true );
++    m_tool.m_view->Update( &m_preview );
++}
+ 
+-                    stack->SetHops( chain );
+-                    stack->SetPosition( hops.front() );
+-                }
+-                else
+-                {
+-                    stack->ClearHops();
+-                    stack->SetPosition( aCursor );
+-                }
+ 
+-                // Inherit the net of whatever the first hop lands on.
+-                stack->SetNetCode( PCB_VIA_STACK::FindNetAtPosition( board, stack->GetPosition(), spanSet ) );
+-                stack->SetFlags( IS_NEW );
++bool DRAWING_TOOL::VIASTACK_RUN::placeStack( const VECTOR2I& aCursor )
++{
++    BOARD*                        board = m_tool.m_board;
++    std::unique_ptr<BOARD_COMMIT> commit = m_tool.makeCommit();
++    PCB_VIA_STACK*                stack = static_cast<PCB_VIA_STACK*>( m_settings.Clone() );
++    GENERATOR_TOOL*               genTool = m_tool.m_toolMgr->GetTool<GENERATOR_TOOL>();
++    DRC_ENGINE*                   drcEngine = board->GetDesignSettings().m_DRCEngine.get();
+ 
+-                // Refuse placement over foreign copper, matching the plain via tool. Build the
+-                // stack's vias off-board and check each before anything is committed.
+-                std::vector<BOARD_ITEM*> candidates = stack->BuildMembers( board, stack->GetNetCode() );
+-                bool                     violates = false;
++    // Clone keeps the source uuid, each placed stack needs its own.
++    stack->SetUuidDirect( KIID() );
++    stack->SetParent( board );
+ 
+-                for( BOARD_ITEM* item : candidates )
+-                {
+-                    if( BOARD_CONNECTED_ITEM* copper = dynamic_cast<BOARD_CONNECTED_ITEM*>( item ) )
+-                    {
+-                        // Candidates are freed below, so their pointers must not seed the rule caches
+-                        copper->SetFlags( ROUTER_TRANSIENT );
+-
+-                        if( CheckItemDRCViolation( copper, getView(), drcEngine, worstClearance, drcEpsilon ) )
+-                        {
+-                            violates = true;
+-                            break;
+-                        }
+-                    }
+-                }
++    // The preview may have truncated the span, place the full one.
++    stack->SetEndLayer( m_spanLayers.back() );
+ 
+-                for( BOARD_ITEM* item : candidates )
+-                    delete item;
++    if( m_staggered )
++    {
++        SHAPE_LINE_CHAIN chain;
+ 
+-                if( violates && !allowDRCViolations )
+-                {
+-                    m_frame->ShowInfoBarError( _( "Microvia stack location violates DRC." ), true,
+-                                               WX_INFOBAR::MESSAGE_TYPE::DRC_VIOLATION );
+-                    delete stack;
+-                    return false;
+-                }
++        for( const VECTOR2I& p : m_hops )
++            chain.Append( p, true );
+ 
+-                stack->EditStart( genTool, board, &commit );
+-                stack->Update( genTool, board, &commit );
+-                stack->EditFinish( genTool, board, &commit );
++        stack->SetHops( chain );
++        stack->SetPosition( m_hops.front() );
++    }
++    else
++    {
++        stack->ClearHops();
++        stack->SetPosition( aCursor );
++    }
+ 
+-                stack->ClearFlags( IS_NEW );
++    // Inherit the net of whatever the first hop lands on.
++    stack->SetNetCode( PCB_VIA_STACK::FindNetAtPosition( board, stack->GetPosition(), m_spanSet ) );
++    stack->SetFlags( IS_NEW );
+ 
+-                // Only the last hop reaches the end layer, and a staggered one is not at the cursor.
+-                for( BOARD_ITEM* item : stack->GetBoardItems() )
+-                {
+-                    PCB_VIA* via = dynamic_cast<PCB_VIA*>( item );
++    // Refuse placement over foreign copper, matching the plain via tool. Build the
++    // stack's vias off-board and check each before anything is committed.
++    std::vector<BOARD_ITEM*> candidates = stack->BuildMembers( board, stack->GetNetCode() );
++    bool                     violates = false;
+ 
+-                    if( via && via->IsOnLayer( stack->GetEndLayer() ) )
+-                    {
+-                        lastViaPos = via->GetPosition();
+-                        break;
+-                    }
+-                }
++    for( BOARD_ITEM* item : candidates )
++    {
++        if( BOARD_CONNECTED_ITEM* copper = dynamic_cast<BOARD_CONNECTED_ITEM*>( item ) )
++        {
++            // Candidates are freed below, so their pointers must not seed the rule caches
++            copper->SetFlags( ROUTER_TRANSIENT );
+ 
+-                commit.Push( _( "Place Microvia Stack" ) );
+-                return true;
+-            };
++            if( CheckItemDRCViolation( copper, m_tool.m_view, drcEngine, m_worstClearance,
++                                       board->GetDesignSettings().GetDRCEpsilon() ) )
++            {
++                violates = true;
++                break;
++            }
++        }
++    }
+ 
+-    // Snap the anchor onto nearby copper, using the plain via tool's routines so tracks,
+-    // arcs and pads all behave the same. A stack may land on any layer it spans, so the
+-    // probe carries the whole span rather than a single layer.
+-    int snapViaDia = settings.GetViaSize() > 0 ? settings.GetViaSize()
+-                                               : board->GetDesignSettings().GetCurrentViaSize();
++    for( BOARD_ITEM* item : candidates )
++        delete item;
+ 
+-    PCB_VIA probe( board );
+-    probe.SetViaType( VIATYPE::MICROVIA );
+-    probe.SetWidth( PADSTACK::ALL_LAYERS, snapViaDia );
+-    probe.SetLayerPair( settings.GetStartLayer(), settings.GetEndLayer() );
++    if( violates && !m_allowDRCViolations )
++    {
++        showError( _( "Microvia stack location violates DRC." ), true );
++        delete stack;
++        return false;
++    }
+ 
+-    auto snapToCopper =
+-            [&]( const VECTOR2I& aCursor, bool aItemSnap ) -> VECTOR2I
+-            {
+-                MAGNETIC_SETTINGS* mag = m_frame->GetMagneticItemsSettings();
++    stack->EditStart( genTool, board, commit.get() );
++    stack->Update( genTool, board, commit.get() );
++    stack->EditFinish( genTool, board, commit.get() );
+ 
+-                // The loop clears grid snap for the ResolveSnap base, re-enable it here so
+-                // AlignToSegment actually aligns, matching VIA_PLACER::SnapItem.
+-                grid.SetSnap( aItemSnap );
++    stack->ClearFlags( IS_NEW );
+ 
+-                if( aItemSnap && mag )
+-                {
+-                    if( mag->tracks != MAGNETIC_OPTIONS::NO_EFFECT )
+-                    {
+-                        if( PCB_TRACK* track = FindSnapTrack( getView(), &probe, aCursor, spanSet,
+-                                                              ViaSnapRange( getView() ) ) )
+-                        {
+-                            return grid.AlignToSegment( aCursor, SEG( track->GetStart(), track->GetEnd() ) );
+-                        }
+-                    }
+-
+-                    if( mag->pads != MAGNETIC_OPTIONS::NO_EFFECT )
+-                    {
+-                        if( PAD* pad = FindSnapPad( getView(), &probe, aCursor, spanSet, ViaSnapRange( getView() ) ) )
+-                            return pad->GetPosition();
+-                    }
+-                }
++    // Only the last hop reaches the end layer, and a staggered one is not at the cursor.
++    for( BOARD_ITEM* item : stack->GetBoardItems() )
++    {
++        PCB_VIA* via = dynamic_cast<PCB_VIA*>( item );
+ 
+-                return grid.ResolveSnap( aCursor, nullptr ).position;
+-            };
++        if( via && via->IsOnLayer( stack->GetEndLayer() ) )
++        {
++            m_lastViaPos = via->GetPosition();
++            break;
++        }
++    }
+ 
+-    auto setCursor =
+-            [&]()
+-            {
+-                m_frame->GetCanvas()->SetCurrentCursor( KICURSOR::BULLSEYE );
+-            };
++    commit->Push( _( "Place Microvia Stack" ) );
++    return true;
++}
+ 
+-    m_controls->ShowCursor( true );
+-    m_controls->SetAutoPan( true );
+-    setCursor();
+ 
+-    while( TOOL_EVENT* evt = Wait() )
+-    {
+-        setCursor();
++VECTOR2I DRAWING_TOOL::VIASTACK_RUN::snapToCopper( const VECTOR2I& aCursor, bool aItemSnap )
++{
++    MAGNETIC_SETTINGS* mag = m_tool.magneticSettings();
++    KIGFX::VIEW*       view = m_tool.m_view;
+ 
+-        // Match the via tool: item snaps are handled below, the grid helper only does
+-        // grid and anchor snapping against the GAL grid state.
+-        grid.SetSnap( false );
+-        grid.SetUseGrid( getView()->GetGAL()->GetGridSnapping() && !evt->DisableGridSnapping() );
++    // Event() clears grid snap for the ResolveSnap base, re-enable it here so
++    // AlignToSegment actually aligns, matching VIA_PLACER::SnapItem.
++    m_grid.SetSnap( aItemSnap );
+ 
+-        bool     allowItemSnap = !evt->Modifier( MD_SHIFT );
+-        VECTOR2I rawCursor = m_controls->GetMousePosition();
+-        VECTOR2I cursorPos;
++    if( aItemSnap && mag )
++    {
++        if( mag->tracks != MAGNETIC_OPTIONS::NO_EFFECT )
++        {
++            if( PCB_TRACK* track = FindSnapTrack( view, &m_probe, aCursor, m_spanSet, ViaSnapRange( view ) ) )
++                return m_grid.AlignToSegment( aCursor, SEG( track->GetStart(), track->GetEnd() ) );
++        }
+ 
+-        if( staggered && !hops.empty() )
++        if( mag->pads != MAGNETIC_OPTIONS::NO_EFFECT )
+         {
+-            // Cursor is locked onto a circle of radius = pitch around the previous hop.
+-            // It steers direction only, following the editor angle mode.
+-            VECTOR2I dir = rawCursor - hops.back();
++            if( PAD* pad = FindSnapPad( view, &m_probe, aCursor, m_spanSet, ViaSnapRange( view ) ) )
++                return pad->GetPosition();
++        }
++    }
+ 
+-            if( dir.EuclideanNorm() < 1 )
+-                dir = VECTOR2I( 1, 0 );
++    return m_grid.ResolveSnap( aCursor, nullptr ).position;
++}
+ 
+-            LEADER_MODE angleSnap = GetAngleSnapMode();
+ 
+-            if( evt->Modifier( MD_CTRL ) )
+-                angleSnap = LEADER_MODE::DIRECT;
++bool DRAWING_TOOL::VIASTACK_RUN::Event( TOOL_EVENT& aEvent )
++{
++    TOOL_EVENT*           evt = &aEvent;
++    KIGFX::VIEW_CONTROLS* controls = m_tool.m_controls;
+ 
+-            if( angleSnap != LEADER_MODE::DIRECT )
+-            {
+-                double step = ( angleSnap == LEADER_MODE::DEG90 ) ? M_PI / 2 : M_PI / 4;
+-                double ang = atan2( (double) dir.y, (double) dir.x );
+-                ang = round( ang / step ) * step;
++    // The host's dialog is open: nothing else happens until it closes (a cancel is the dialog's)
++    if( m_dialog )
++    {
++        if( evt->IsCancelInteractive() )
++            DialogDone( false );
+ 
+-                cursorPos = hops.back()
+-                            + VECTOR2I( KiROUND( cos( ang ) * settings.GetPitch() ),
+-                                        KiROUND( sin( ang ) * settings.GetPitch() ) );
+-            }
+-            else
+-            {
+-                cursorPos = hops.back() + dir.Resize( settings.GetPitch() );
+-            }
++        return !m_ended;
++    }
++
++    m_tool.setCursor( KICURSOR::BULLSEYE );
++
++    // Match the via tool: item snaps are handled below, the grid helper only does
++    // grid and anchor snapping against the GAL grid state.
++    m_grid.SetSnap( false );
++    m_grid.SetUseGrid( m_tool.m_view->GetGAL()->GetGridSnapping() && !evt->DisableGridSnapping() );
++
++    bool     allowItemSnap = !evt->Modifier( MD_SHIFT );
++    VECTOR2I rawCursor = controls->GetMousePosition();
++    VECTOR2I cursorPos;
++
++    if( m_staggered && !m_hops.empty() )
++    {
++        // Cursor is locked onto a circle of radius = pitch around the previous hop.
++        // It steers direction only, following the editor angle mode.
++        VECTOR2I dir = rawCursor - m_hops.back();
+ 
+-            lastDir = cursorPos - hops.back();
++        if( dir.EuclideanNorm() < 1 )
++            dir = VECTOR2I( 1, 0 );
++
++        LEADER_MODE angleSnap = m_tool.GetAngleSnapMode();
++
++        if( evt->Modifier( MD_CTRL ) )
++            angleSnap = LEADER_MODE::DIRECT;
++
++        if( angleSnap != LEADER_MODE::DIRECT )
++        {
++            double step = ( angleSnap == LEADER_MODE::DEG90 ) ? M_PI / 2 : M_PI / 4;
++            double ang = atan2( (double) dir.y, (double) dir.x );
++            ang = round( ang / step ) * step;
++
++            cursorPos = m_hops.back()
++                        + VECTOR2I( KiROUND( cos( ang ) * m_settings.GetPitch() ),
++                                    KiROUND( sin( ang ) * m_settings.GetPitch() ) );
+         }
+         else
+         {
+-            cursorPos = snapToCopper( rawCursor, allowItemSnap );
++            cursorPos = m_hops.back() + dir.Resize( m_settings.GetPitch() );
+         }
+ 
++        m_lastDir = cursorPos - m_hops.back();
++
+         // Only the staggered pitch circle locks the cursor. For the anchor and the
+         // stacked case let the cross follow the mouse and snap the preview item instead,
+         // exactly like plain via placement.
+-        if( staggered && !hops.empty() )
+-            m_controls->ForceCursorPosition( true, cursorPos );
+-        else
+-            m_controls->ForceCursorPosition( false );
++        controls->ForceCursorPosition( true, cursorPos );
++    }
++    else
++    {
++        cursorPos = snapToCopper( rawCursor, allowItemSnap );
++        controls->ForceCursorPosition( false );
++    }
+ 
+-        if( evt->IsCancelInteractive() || evt->IsActivate() )
+-        {
+-            break;
+-        }
+-        else if( evt->IsClick( BUT_LEFT ) || evt->IsDblClick( BUT_LEFT )
+-                || evt->IsAction( &ACTIONS::cursorClick ) || evt->IsAction( &ACTIONS::cursorDblClick ) )
++    if( evt->IsCancelInteractive() || evt->IsActivate() )
++    {
++        return false;
++    }
++    else if( evt->IsClick( BUT_LEFT ) || evt->IsDblClick( BUT_LEFT ) || evt->IsAction( &ACTIONS::cursorClick )
++             || evt->IsAction( &ACTIONS::cursorDblClick ) )
++    {
++        // The tool stays active for repeated placement, Esc leaves. Rapid clicks
++        // arrive as double clicks and must place hops too.
++        if( m_staggered )
+         {
+-            // The tool stays active for repeated placement, Esc leaves. Rapid clicks
+-            // arrive as double clicks and must place hops too.
+-            if( staggered )
+-            {
+-                hops.push_back( cursorPos );
++            m_hops.push_back( cursorPos );
+ 
+-                if( (int) hops.size() >= nHops )
+-                {
+-                    if( !placeStack( cursorPos ) )
+-                    {
+-                        // Blocked by DRC, let the user reposition the final hop and retry.
+-                        hops.pop_back();
+-                    }
+-                    else
+-                    {
+-                        hops.clear();
+-                        clearPreview();
+-
+-                        // A router handoff places exactly one stack, then returns to routing.
+-                        if( seeded )
+-                        {
+-                            resumeRouting = true;
+-                            resumePos = lastViaPos;
+-                            break;
+-                        }
+-                    }
+-                }
+-                else
+-                {
+-                    // Show the next hop right away, continuing in the last direction,
+-                    // instead of waiting for the mouse to move.
+-                    cursorPos = hops.back() + lastDir.Resize( settings.GetPitch() );
+-                    m_controls->ForceCursorPosition( true, cursorPos );
+-                    updatePreview( cursorPos );
+-                }
+-            }
+-            else
++            if( (int) m_hops.size() < m_nHops )
+             {
+-                if( placeStack( cursorPos ) )
+-                {
+-                    clearPreview();
+-
+-                    if( seeded )
+-                    {
+-                        resumeRouting = true;
+-                        resumePos = lastViaPos;
+-                        break;
+-                    }
+-                }
+-            }
+-        }
+-        else if( evt->IsAction( &ACTIONS::undo ) || evt->IsAction( &ACTIONS::doDelete ) )
+-        {
+-            // Swallowed for the whole loop like the router does, or it would undo the
+-            // route this placement was handed off from.
+-            if( staggered && hops.size() > ( seeded ? 1u : 0u ) )
+-            {
+-                hops.pop_back();
+-                lastDir = VECTOR2I( 1, 0 );
++                // Show the next hop right away, continuing in the last direction,
++                // instead of waiting for the mouse to move.
++                cursorPos = m_hops.back() + m_lastDir.Resize( m_settings.GetPitch() );
++                controls->ForceCursorPosition( true, cursorPos );
+                 updatePreview( cursorPos );
++                return true;
+             }
+         }
+-        else if( evt->IsClick( BUT_RIGHT ) )
++
++        if( !placeStack( cursorPos ) )
+         {
+-            m_toolMgr->VetoContextMenuMouseWarp();
+-            m_menu->ShowContextMenu( selection() );
++            // Blocked by DRC, let the user reposition the final hop and retry.
++            if( m_staggered )
++                m_hops.pop_back();
++
++            return true;
+         }
+-        else if( evt->IsMotion() || evt->IsAction( &ACTIONS::refreshPreview ) )
++
++        m_hops.clear();
++        clearPreview();
++
++        // A router handoff places exactly one stack, then returns to routing.
++        if( m_seeded )
+         {
+-            updatePreview( cursorPos );
++            m_resumeAt = m_lastViaPos;
++            return false;
+         }
+-        else
++    }
++    else if( evt->IsAction( &ACTIONS::undo ) || evt->IsAction( &ACTIONS::doDelete )
++             || evt->IsAction( &ACTIONS::deleteLastPoint ) )
++    {
++        // Swallowed for the whole loop like the router does, or it would undo the
++        // route this placement was handed off from.
++        if( m_staggered && m_hops.size() > ( m_seeded ? 1u : 0u ) )
+         {
+-            evt->SetPassEvent();
++            m_hops.pop_back();
++            m_lastDir = VECTOR2I( 1, 0 );
++            updatePreview( cursorPos );
+         }
+     }
++    else if( evt->IsClick( BUT_RIGHT ) && m_tool.m_frame )
++    {
++        m_tool.m_toolMgr->VetoContextMenuMouseWarp();
++        m_tool.m_menu->ShowContextMenu( m_tool.selection() );
++    }
++    else if( evt->IsMotion() || evt->IsAction( &ACTIONS::refreshPreview ) )
++    {
++        updatePreview( cursorPos );
++    }
++    else
++    {
++        evt->SetPassEvent();
++    }
++
++    return true;
++}
+ 
++
++bool DRAWING_TOOL::VIASTACK_RUN::End( bool aShutdown )
++{
++    // The preview may have truncated the span
++    if( !m_spanLayers.empty() )
++        m_settings.SetEndLayer( m_spanLayers.back() );
++
++    m_hops.clear();
+     clearPreview();
+-    m_view->Remove( &preview );
+-    m_controls->ForceCursorPosition( false );
+-    m_controls->SetAutoPan( false );
+-    m_frame->GetCanvas()->SetCurrentCursor( KICURSOR::ARROW );
++
++    if( m_shown )
++        m_tool.m_view->Remove( &m_preview );
++
++    m_shown = false;
++    m_tool.m_controls->ForceCursorPosition( false );
++    m_tool.m_controls->SetAutoPan( false );
++    m_tool.setCursor( KICURSOR::ARROW );
++    return false;
++}
++
++
++std::unique_ptr<DRAWING_TOOL::RUN> DRAWING_TOOL::makeViaStackRun( const TOOL_EVENT& aEvent )
++{
++    return std::make_unique<VIASTACK_RUN>( *this, aEvent );
++}
++
++
++int DRAWING_TOOL::PlaceMicroviaStack( const TOOL_EVENT& aEvent )
++{
++    if( m_isFootprintEditor || m_inDrawingTool )
++    {
++        m_viaStackSeeded = false;
++        return 0;
++    }
++
++    REENTRANCY_GUARD guard( &m_inDrawingTool );
++    VIASTACK_RUN     run( *this, aEvent );
++
++    m_frame->PushTool( aEvent );
++    Activate();
++
++    SCOPED_DRAW_MODE scopedDrawMode( m_mode, MODE::VIA );
++
++    if( !run.Prepare() )
++    {
++        m_frame->PopTool( aEvent );
++        return 0;
++    }
++
++    run.Start();
++
++    while( TOOL_EVENT* evt = Wait() )
++    {
++        if( !run.Event( *evt ) )
++            break;
++    }
++
++    run.End( false );
+     m_frame->PopTool( aEvent );
+ 
+     // Return to routing from the last placed via when handed off from the router. Do not warp
+     // the view (last arg false), recentering the canvas mid-workflow is jarring, unlike a via.
+     // Priming starts the route at the via itself, not at whatever the next click snaps to.
+-    if( resumeRouting )
++    if( run.ResumeAt() )
+     {
+-        m_frame->SetActiveLayer( settings.GetEndLayer() );
++        m_frame->SetActiveLayer( run.EndLayer() );
+ 
+         if( ROUTER_TOOL* router = m_toolMgr->GetTool<ROUTER_TOOL>() )
+-            router->SetViaStackResumeLayer( settings.GetEndLayer() );
++            router->SetViaStackResumeLayer( run.EndLayer() );
+ 
+-        m_controls->WarpMouseCursor( resumePos, true, false );
++        m_controls->WarpMouseCursor( *run.ResumeAt(), true, false );
+         m_toolMgr->RunAction( PCB_ACTIONS::routeSingleTrack );
+-        m_toolMgr->PrimeTool( resumePos );
++        m_toolMgr->PrimeTool( *run.ResumeAt() );
+     }
+ 
+     return 0;
+diff --git a/pcbnew/generators/pcb_via_stack.h b/pcbnew/generators/pcb_via_stack.h
+index 38a52317852c013550d5e3af3d7af217ade251cc..053bcd1c30986986d8940074a20d4b6dae577fc4 100644
+--- a/pcbnew/generators/pcb_via_stack.h
++++ b/pcbnew/generators/pcb_via_stack.h
+@@ -165,6 +165,12 @@ public:
+      */
+     bool IsSelectableAsConnected() const override { return true; }
+ 
++    /**
++     * Give a placed stack other settings (its properties dialog's) and rebuild it. A staggered
++     * stack keeps the direction of each hop. The caller pushes the commit.
++     */
++    void ChangeSettings( const VIA_STACK_PRESET& aSettings, GENERATOR_TOOL* aTool, BOARD_COMMIT* aCommit );
++
+     void             ApplyPreset( const VIA_STACK_PRESET& aPreset );
+     VIA_STACK_PRESET ToPreset() const;
+ 
+diff --git a/pcbnew/tools/drawing_tool.cpp b/pcbnew/tools/drawing_tool.cpp
+index c27781a4dd5ffae0bc97ac4de5f5df6a9a0daf6c..dde4f0c2dd337e345751730ae37b401fff262257 100644
+--- a/pcbnew/tools/drawing_tool.cpp
++++ b/pcbnew/tools/drawing_tool.cpp
+@@ -20,6 +20,7 @@
+  */
+ 
+ #include "drawing_tool.h"
++#include <tools/drawing_tool_run.h>
+ #include "dialog_table_properties.h"
+ 
+ #include <set>
+@@ -602,58 +603,6 @@ struct DRAWING_TOOL::ZONE_LOOP
+ };
+ 
+ 
+-/**
+- * A tool's run: its shapes one after another, as each Draw*() loop draws them.  Prepare() is the
+- * set-up before the tool is activated (false: nothing to draw), Start() the set-up after it.
+- * Begin() sets the next shape's loop up, Event() hands it one event (false when the shape's loop
+- * ended), End() finishes that loop and does what the Draw*() loop does with its result (commit the
+- * shape, chain the next one): false when the tool ends.
+- */
+-class DRAWING_TOOL::RUN
+-{
+-public:
+-    RUN( DRAWING_TOOL& aTool, const TOOL_EVENT& aEvent, MODE aMode ) :
+-            m_tool( aTool ),
+-            m_event( aEvent ),
+-            m_mode( aMode )
+-    {
+-    }
+-
+-    virtual ~RUN() = default;
+-
+-    virtual bool Prepare() = 0;
+-    virtual void Start() {}
+-    virtual void Begin() = 0;
+-    virtual bool Event( TOOL_EVENT& aEvent ) = 0;
+-    virtual bool End( bool aShutdown ) = 0;
+-
+-    virtual bool                        InProgress() const = 0;
+-    virtual int                         Step() const { return InProgress() ? 1 : 0; }
+-    virtual const PCB_SHAPE*            Shape() const { return nullptr; }
+-    virtual const POLYGON_GEOM_MANAGER* Polygon() const { return nullptr; }
+-    virtual const BOARD_ITEM*           Item() const { return nullptr; }
+-
+-    /// The new item whose properties dialog the run waits for (without a frame), or nullptr
+-    virtual BOARD_ITEM* DialogItem() const { return nullptr; }
+-
+-    /// That dialog closed: OK (@a aOk) or Cancel
+-    virtual void DialogDone( bool aOk ) {}
+-
+-    /// After DialogDone(): the run's loop ended with it (End() follows, as after Event()'s false)
+-    virtual bool Ended() const { return false; }
+-
+-    /// The point the shape's loop primed the tool with (without a frame, the host clicks it)
+-    virtual std::optional<VECTOR2D> Primed() const = 0;
+-
+-    MODE Mode() const { return m_mode; }
+-
+-protected:
+-    DRAWING_TOOL& m_tool;
+-    TOOL_EVENT    m_event;      // This can change out from under us when the event loop runs
+-    MODE          m_mode;
+-};
+-
+-
+ /// The tools drawShape*() draws for: lines, rectangles, circles and ellipses.
+ class DRAWING_TOOL::SHAPE_RUN : public DRAWING_TOOL::RUN
+ {
+@@ -1815,6 +1764,10 @@ std::unique_ptr<DRAWING_TOOL::RUN> DRAWING_TOOL::makeRun( const TOOL_EVENT& aEve
+     if( aEvent.IsAction( &PCB_ACTIONS::drawVia ) )
+         return makeViaRun( aEvent );
+ 
++    // (with a frame PlaceMicroviaStack() runs it itself)
++    if( aEvent.IsAction( &PCB_ACTIONS::placeViaStack ) )
++        return makeViaStackRun( aEvent );
++
+     // (with a frame PlacePoint() runs doInteractiveItemPlacement() itself)
+     if( aEvent.IsAction( &PCB_ACTIONS::placePoint ) )
+     {
+@@ -2073,6 +2026,12 @@ const BOARD_ITEM* DRAWING_TOOL::HostItem() const
+ }
+ 
+ 
++std::vector<const BOARD_ITEM*> DRAWING_TOOL::HostItems() const
++{
++    return m_hostRun ? m_hostRun->Items() : std::vector<const BOARD_ITEM*>();
++}
++
++
+ BOARD_ITEM* DRAWING_TOOL::HostDialogItem() const
+ {
+     return m_hostRun ? m_hostRun->DialogItem() : nullptr;
+diff --git a/pcbnew/tools/drawing_tool.h b/pcbnew/tools/drawing_tool.h
+index 672195c9fe59088c3f2339bb3ecc00257f4e4402..0913707f26184af165e2cd035350d78d65305471 100644
+--- a/pcbnew/tools/drawing_tool.h
++++ b/pcbnew/tools/drawing_tool.h
+@@ -376,8 +376,13 @@ public:
+     /// The text or table being placed (it follows the pointer), or nullptr.
+     const BOARD_ITEM* HostItem() const;
+ 
++    /// The items being placed when they are more than one: a microvia stack's vias and tracks
++    /// (they follow the pointer), or none.
++    std::vector<const BOARD_ITEM*> HostItems() const;
++
+     /// The new item whose properties dialog the run waits for (a PCB_TEXT, PCB_TEXTBOX or
+-    /// PCB_TABLE, or a committed PCB_DIM_LEADER), or nullptr.
++    /// PCB_TABLE, a committed PCB_DIM_LEADER, or the PCB_VIA_STACK that gives a new stack its
++    /// settings), or nullptr.
+     BOARD_ITEM* HostDialogItem() const;
+ 
+     /// The dialog of HostDialogItem() closed with OK (@a aOk) or Cancel.
+@@ -428,6 +433,7 @@ private:
+     class  VIA_PLACER;
+     class  PLACER_RUN;
+     class  VIA_RUN;
++    class  VIASTACK_RUN;
+ 
+     /// The tool's shapes one after another: what each Draw*() loop does, one event at a time.
+     void runShapes( RUN& aRun );
+@@ -435,6 +441,7 @@ private:
+     /// The run for a drawing action (setTransitions()'s tools), or nullptr.
+     std::unique_ptr<RUN> makeRun( const TOOL_EVENT& aEvent );
+     std::unique_ptr<RUN> makeViaRun( const TOOL_EVENT& aEvent );
++    std::unique_ptr<RUN> makeViaStackRun( const TOOL_EVENT& aEvent );
+     std::unique_ptr<INTERACTIVE_PLACER_BASE> makePointPlacer();
+ 
+     /// A Draw*() action: its run on the tool's event loop.
+diff --git a/pcbnew/tools/drawing_tool_run.h b/pcbnew/tools/drawing_tool_run.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..1aa594d6826752c78cf537028220b74e94d2d7ba
+--- /dev/null
++++ b/pcbnew/tools/drawing_tool_run.h
+@@ -0,0 +1,85 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software: you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License as published by the
++ * Free Software Foundation, either version 3 of the License, or (at your
++ * option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License along
++ * with this program.  If not, see <http://www.gnu.org/licenses/>.
++ */
++
++#ifndef DRAWING_TOOL_RUN_H
++#define DRAWING_TOOL_RUN_H
++
++#include <optional>
++#include <vector>
++
++#include <math/vector2d.h>
++#include <tool/tool_event.h>
++#include <tools/drawing_tool.h>
++
++
++/**
++ * A tool's run: its shapes one after another, as each Draw*() loop draws them.  Prepare() is the
++ * set-up before the tool is activated (false: nothing to draw), Start() the set-up after it.
++ * Begin() sets the next shape's loop up, Event() hands it one event (false when the shape's loop
++ * ended), End() finishes that loop and does what the Draw*() loop does with its result (commit the
++ * shape, chain the next one): false when the tool ends.
++ */
++class DRAWING_TOOL::RUN
++{
++public:
++    RUN( DRAWING_TOOL& aTool, const TOOL_EVENT& aEvent, MODE aMode ) :
++            m_tool( aTool ),
++            m_event( aEvent ),
++            m_mode( aMode )
++    {
++    }
++
++    virtual ~RUN() = default;
++
++    virtual bool Prepare() = 0;
++    virtual void Start() {}
++    virtual void Begin() = 0;
++    virtual bool Event( TOOL_EVENT& aEvent ) = 0;
++    virtual bool End( bool aShutdown ) = 0;
++
++    virtual bool                        InProgress() const = 0;
++    virtual int                         Step() const { return InProgress() ? 1 : 0; }
++    virtual const PCB_SHAPE*            Shape() const { return nullptr; }
++    virtual const POLYGON_GEOM_MANAGER* Polygon() const { return nullptr; }
++    virtual const BOARD_ITEM*           Item() const { return nullptr; }
++
++    /// The items being placed, when they are more than one (a microvia stack's hops and tracks)
++    virtual std::vector<const BOARD_ITEM*> Items() const { return {}; }
++
++    /// The new item whose properties dialog the run waits for (without a frame), or nullptr
++    virtual BOARD_ITEM* DialogItem() const { return nullptr; }
++
++    /// That dialog closed: OK (@a aOk) or Cancel
++    virtual void DialogDone( bool aOk ) {}
++
++    /// After DialogDone(): the run's loop ended with it (End() follows, as after Event()'s false)
++    virtual bool Ended() const { return false; }
++
++    /// The point the shape's loop primed the tool with (without a frame, the host clicks it)
++    virtual std::optional<VECTOR2D> Primed() const = 0;
++
++    MODE Mode() const { return m_mode; }
++
++protected:
++    DRAWING_TOOL& m_tool;
++    TOOL_EVENT    m_event;      // This can change out from under us when the event loop runs
++    MODE          m_mode;
++};
++
++#endif // DRAWING_TOOL_RUN_H

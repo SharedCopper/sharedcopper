@@ -68,7 +68,7 @@ export const GROUPS = [
     editor: "Board editor",
     name: "Selection and editing",
     commands: {
-      "board.properties": ["E", "Focus Inspector properties, or open the properties dialog of one selected pad, text, text box, table, dimension, barcode, reference image, via stitch area, or zone; with a geometric constraint's badge selected, change its value (if it has one)", "select"],
+      "board.properties": ["E", "Focus Inspector properties, or open the properties dialog of one selected pad, text, text box, table, dimension, barcode, reference image, via stitch area, microvia stack, or zone; with a geometric constraint's badge selected, change its value (if it has one)", "select"],
       "board.move": ["M", "Move selection or item under pointer: it follows the pointer until you click (Esc puts it back)", "select"],
       "board.moveShift": ["Shift", "Hold while moving to snap only to the grid", "fixed"],
       "board.moveCtrl": ["Ctrl", "Hold while moving to move off the grid", "fixed"],

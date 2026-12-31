@@ -1,0 +1,110 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Wed, 30 Dec 2026 17:47:39 -0800
+Subject: [PATCH] pcbnew: API: a microvia stack keeps its via size and its
+ place
+
+The message had the via's diameter and hole, but reading it left them out, and it had no
+position at all. A stack read back had vias of no size at 0, 0, which showed as soon as
+it was rebuilt.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ api/proto/board/board_types.proto           |  3 +++
+ pcbnew/generators/pcb_via_stack.cpp         |  8 ++++++
+ qa/tests/pcbnew/test_via_stack_saveload.cpp | 28 +++++++++++++++++++++
+ 3 files changed, 39 insertions(+)
+
+diff --git a/api/proto/board/board_types.proto b/api/proto/board/board_types.proto
+index e507de454c22ef9eec93dfc500de8a7b23c3409a..bbf65983b861a786c61a19bb08bf7f6b6120e623 100644
+--- a/api/proto/board/board_types.proto
++++ b/api/proto/board/board_types.proto
+@@ -2179,6 +2179,9 @@ message ViaStack
+ 
+   // Optional custom user properties for this via stack generator
+   repeated kiapi.common.types.CustomProperty custom_properties = 17;
++
++  // The center of the hops of a stacked stack, or of the first hop of a staggered one
++  optional kiapi.common.types.Vector2 position = 18;
+ }
+ 
+ // Since: 11.0
+diff --git a/pcbnew/generators/pcb_via_stack.cpp b/pcbnew/generators/pcb_via_stack.cpp
+index 9d4d2bd823eb5a1e42c4aa5685770c52497a6982..fb721c13d9e068e1ae191f58746a93bcc31b10ec 100644
+--- a/pcbnew/generators/pcb_via_stack.cpp
++++ b/pcbnew/generators/pcb_via_stack.cpp
+@@ -1051,6 +1051,7 @@ void PCB_VIA_STACK::Serialize( google::protobuf::Any& aContainer ) const
+     stack.set_start_layer( ToProtoEnum<PCB_LAYER_ID, BoardLayer>( m_startLayer ) );
+     stack.set_end_layer( ToProtoEnum<PCB_LAYER_ID, BoardLayer>( m_endLayer ) );
+     stack.set_style( ToProtoEnum<VIA_STACK_STYLE, ViaStackStyle>( m_style ) );
++    kiapi::common::PackVector2( *stack.mutable_position(), GetPosition() );
+     stack.mutable_pitch()->set_value_nm( pcbIUScale.IUToNm( m_pitch ) );
+     stack.set_filled( m_filled );
+     stack.set_capped( m_capped );
+@@ -1110,6 +1111,8 @@ bool PCB_VIA_STACK::Deserialize( const google::protobuf::Any& aContainer )
+     m_pitch = pcbIUScale.NmToIU( stack.pitch().value_nm() );
+     m_filled = stack.filled();
+     m_capped = stack.capped();
++    m_viaSize = pcbIUScale.NmToIU( stack.via_size().value_nm() );
++    m_viaDrill = pcbIUScale.NmToIU( stack.via_drill().value_nm() );
+     m_useNetclass = stack.use_netclass();
+ 
+     if( stack.has_preset_name() )
+@@ -1122,6 +1125,11 @@ bool PCB_VIA_STACK::Deserialize( const google::protobuf::Any& aContainer )
+     else
+         m_hops.reset();
+ 
++    if( stack.has_position() )
++        SetPosition( kiapi::common::UnpackVector2( stack.position() ) );
++    else if( m_hops && m_hops->PointCount() )
++        SetPosition( m_hops->CPoint( 0 ) );
++
+     if( stack.net().name().empty() )
+         m_netCode = 0;
+ 
+diff --git a/qa/tests/pcbnew/test_via_stack_saveload.cpp b/qa/tests/pcbnew/test_via_stack_saveload.cpp
+index 80322082ec7d452eaaef546179cc15e302cea0f7..896b1751e71e4897b8d8211cdfba356956743b28 100644
+--- a/qa/tests/pcbnew/test_via_stack_saveload.cpp
++++ b/qa/tests/pcbnew/test_via_stack_saveload.cpp
+@@ -45,6 +45,7 @@
+ #include <pcb_track.h>
+ #include <tool/tool_manager.h>
+ #include <generators/pcb_via_stack.h>
++#include <google/protobuf/any.pb.h>
+ #include <generators_mgr.h>
+ #include <router/router_tool.h>
+ #include <settings/settings_manager.h>
+@@ -141,6 +142,33 @@ BOOST_AUTO_TEST_CASE( PropertiesAndMembersRoundTrip )
+ }
+ 
+ 
++// The API's message carries all there is to rebuild a stack from
++BOOST_AUTO_TEST_CASE( ApiRoundTrip )
++{
++    BOARD board;
++    board.SetCopperLayerCount( 4 );
++
++    PCB_VIA_STACK stack( &board, F_Cu );
++    stack.SetEndLayer( In2_Cu );
++    stack.SetPosition( VECTOR2I( pcbIUScale.mmToIU( 12 ), pcbIUScale.mmToIU( 34 ) ) );
++    stack.SetViaSize( pcbIUScale.mmToIU( 0.3 ) );
++    stack.SetViaDrill( pcbIUScale.mmToIU( 0.1 ) );
++    stack.SetCapped( true );
++
++    google::protobuf::Any any;
++    stack.Serialize( any );
++
++    PCB_VIA_STACK copy( &board, F_Cu );
++    BOOST_REQUIRE( copy.Deserialize( any ) );
++
++    BOOST_CHECK( copy.GetPosition() == stack.GetPosition() );
++    BOOST_CHECK_EQUAL( copy.GetViaSize(), stack.GetViaSize() );
++    BOOST_CHECK_EQUAL( copy.GetViaDrill(), stack.GetViaDrill() );
++    BOOST_CHECK_EQUAL( copy.GetEndLayer(), stack.GetEndLayer() );
++    BOOST_CHECK( copy.IsCapped() );
++}
++
++
+ BOOST_AUTO_TEST_CASE( ViewLayersCoverTheWholeSpan )
+ {
+     auto board = std::make_unique<BOARD>();

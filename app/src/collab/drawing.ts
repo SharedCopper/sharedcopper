@@ -58,6 +58,8 @@ import type {
   TableControls,
   TextControls,
   TextDialog,
+  ViaStackControls,
+  ViaStackDialog,
   ViaStitchControls,
   ViaStitchDialog,
 } from "../protocol";
@@ -122,6 +124,13 @@ export const PCB_VIA_STITCH_TOOL = {
   icon: "viaStitch" as const,
 };
 
+/** pcbnew's Place Microvia Stack: with one of Board Setup's presets, or what its dialog says when there are none. */
+export const PCB_VIA_STACK_TOOL = {
+  tool: "viaStack" as const,
+  label: "Place Microvia Stacks",
+  icon: "viaStack" as const,
+};
+
 /** pcbnew's Place Vias (pcb_actions.cpp's drawVia). */
 export const PCB_VIA_TOOL = {
   tool: "via" as const,
@@ -138,8 +147,8 @@ export const PCB_PAD_TOOLS: { tool: PcbPadToolName; label: string; icon: IconNam
   { tool: "padPaste", label: "Add Paste Aperture Pad", icon: "padPaste" },
 ];
 
-/** The tools whose sides are lines: they are drawn at the angles of line-angles.ts. */
-export const LINE_ANGLE_TOOLS: ReadonlySet<PcbDrawToolName> = new Set(["line", "polygon"]);
+/** The tools whose sides are lines, and a microvia stack's steps: they are drawn at the angles of line-angles.ts. */
+export const LINE_ANGLE_TOOLS: ReadonlySet<PcbDrawToolName> = new Set(["line", "polygon", "viaStack"]);
 
 /** pcbnew's Trim Shape and Extend Line or Arc: they change the shape under the pointer, one click after another. */
 export const PCB_SHAPE_EDIT_TOOLS: { tool: "trim" | "extend"; label: string; icon: IconName }[] = [
@@ -167,6 +176,8 @@ export interface PcbDrawingEvents {
   onSelection?(kiids: string[]): void;
   /** Ctrl+L, or the context menu's Length Tuning Settings: the tuning tool's settings dialog. */
   onTuningSettings?(): void;
+  /** Edit Presets…, from Place Microvia Stack: Board Setup's page. */
+  onStackPresets?(): void;
   /** The board is seen from the back. */
   flippedView?(): boolean;
   /**
@@ -174,8 +185,8 @@ export interface PcbDrawingEvents {
    * the error to show) or it is cancelled (false).
    */
   onDialog?(
-    dialog: TextDialog | ViaStitchDialog | DimensionDialog,
-    submit: (controls: TextControls | TableControls | Partial<ViaStitchControls> | DimensionControls) => Promise<string>,
+    dialog: TextDialog | ViaStitchDialog | ViaStackDialog | DimensionDialog,
+    submit: (controls: TextControls | TableControls | Partial<ViaStitchControls> | Partial<ViaStackControls> | DimensionControls) => Promise<string>,
   ): Promise<boolean>;
 }
 
@@ -238,7 +249,7 @@ export class PcbDrawingTool implements ToolHandler {
    * Start @a tool (""; none): from the toolbar, or with @a at from its hotkey with the pointer there
    * (pcbnew takes that as the first point). What was in progress is dropped.
    */
-  setTool(tool: PcbDrawToolName, opts: { arcMode?: PcbArcMode; at?: Point; import?: ImportedGraphics } = {}) {
+  setTool(tool: PcbDrawToolName, opts: { arcMode?: PcbArcMode; at?: Point; import?: ImportedGraphics; preset?: number } = {}) {
     this.starting = tool;
     return this.serial(async () => {
       this.motions.clear();
@@ -250,6 +261,7 @@ export class PcbDrawingTool implements ToolHandler {
           layerPair: tool === "via" ? this.layerPair : undefined,
           at: opts.at ? [opts.at.x, opts.at.y] : undefined,
           import: opts.import,
+          preset: opts.preset,
         }),
       );
       if (this.starting === tool) this.starting = "";
@@ -343,6 +355,19 @@ export class PcbDrawingTool implements ToolHandler {
       this.menu.open({ at: css, label: "Place Vias", items: [items[0]], onChoose: () => void this.action("cancel") });
       return;
     }
+    if (s.tool === "viaStack") {
+      items.push(...this.stackPresetItems(), "separator");
+      if (s.viaStack?.staggered) items.push(...this.angles.menuItems(), "separator", { id: "deleteLastPoint", label: "Remove Last Via", cmd: `${editor}.drawUndo`, disabled: !s.inProgress });
+      this.menu.open({
+        at: css,
+        label: "Microvia Stack",
+        items,
+        onChoose: (id) => {
+          if (!this.angles.choose(id) && !this.chooseStackPreset(id)) void this.action(id as PcbDrawAction);
+        },
+      });
+      return;
+    }
     if (s.tool === "point" || s.tool === "anchor" || isShapeEditTool(s.tool)) {
       this.menu.open({ at: css, label: "Tool", items: [items[0]], onChoose: () => void this.action("cancel") });
       return;
@@ -382,6 +407,26 @@ export class PcbDrawingTool implements ToolHandler {
         else void this.action(id as PcbDrawAction);
       },
     });
+  }
+
+  /** Place Microvia Stack's presets, to choose from. */
+  stackPresetItems(): MenuItem[] {
+    const s = this.state.viaStack;
+    const items: MenuItem[] = (s?.presets ?? []).map((p, i) => ({
+      id: `preset:${i}`,
+      label: `${p.name} (${p.from} to ${p.to}, ${p.staggered ? "staggered" : "stacked"})`,
+      checked: i === s!.preset,
+      disabled: !p.available,
+    }));
+    return [...items, { id: "presets", label: "Edit Presets…" }];
+  }
+
+  /** One of stackPresetItems(): the tool goes on with that preset. False if @a id is not one. */
+  chooseStackPreset(id: string) {
+    if (id === "presets") this.events.onStackPresets?.();
+    else if (id.startsWith("preset:")) void this.setTool("viaStack", { preset: Number(id.slice(7)) }).then(() => this.motions.push({ ...this.pointer, mods: 0 }));
+    else return false;
+    return true;
   }
 
   /** pcbnew's keys while a drawing tool runs; true if the key was the tool's. */
@@ -530,7 +575,7 @@ export class PcbDrawingTool implements ToolHandler {
   }
 
   /** The dialog the tool waits with: its OK goes to the tool (an error keeps it open), or Cancel. */
-  private async showDialog(dialog: TextDialog | ViaStitchDialog | DimensionDialog) {
+  private async showDialog(dialog: TextDialog | ViaStitchDialog | ViaStackDialog | DimensionDialog) {
     this.dialogOpen = true;
     try {
       const done = this.events.onDialog
@@ -554,8 +599,8 @@ export class PcbDrawingTool implements ToolHandler {
   private publish(r: PcbDrawResult) {
     if (r.tool !== undefined) this.state = r;
     this.events.onState?.(this.state);
-    // (Place Vias' via and a pad to add follow the pointer before any click)
-    const shape = (r.inProgress || r.preview?.via || r.preview?.pad) && r.preview ? { layerName: r.layerName ?? "", lines: r.preview.lines } : null;
+    // (Place Vias' via, a microvia stack, and a pad to add follow the pointer before any click)
+    const shape = (r.inProgress || r.preview?.via || r.preview?.stack || r.preview?.pad) && r.preview ? { layerName: r.layerName ?? "", lines: r.preview.lines } : null;
     // A tuning pattern being placed: its tuned path, as a route in progress
     const tuned = r.inProgress && r.tuning?.tracks?.length ? r.tuning : null;
     const route = tuned ? { net: tuned.net ?? "", layerName: r.layerName ?? "", tracks: tuned.tracks!, vias: [] } : null;

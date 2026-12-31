@@ -3039,6 +3039,11 @@ body.showing-3d:not(.only-3d) .view3d-panel ~ .dock-section:not(.layers-section)
   gap: 8px;
 }
 
+/* A dialog's other button, away from its Cancel and OK */
+.dlg-start-btn {
+  margin-right: auto;
+}
+
 /* (A long one: OK, and what it refused, stay in view) */
 :is(.symbol-properties-dialog, .board-models-dialog, .page-settings-dialog, .import-gfx-dialog, .zone-dialog, .board-table-dialog, .append-board-dialog, .import-settings-dialog, .side-dialog) .dlg-actions,
 :is(.symbol-properties-dialog, .board-models-dialog, .page-settings-dialog, .import-gfx-dialog, .zone-dialog, .board-table-dialog, .append-board-dialog, .import-settings-dialog, .side-dialog) .dlg-error:not(:empty) {

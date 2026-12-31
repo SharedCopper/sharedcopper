@@ -69,6 +69,7 @@ import { SavedViews } from "./saved-views";
 import type { LayerPreset } from "../layer-presets";
 import { escape as escapePointer, NO_COLOR } from "../setup/panel";
 import { TextPropertiesDialog } from "./text-dialog";
+import { ViaStackPropertiesDialog } from "./via-stack-dialog";
 import { ViaStitchPropertiesDialog } from "./via-stitch-dialog";
 import { PointEditor } from "./point-edit";
 import type { CommandId } from "../keys/commands";
@@ -284,6 +285,8 @@ const TOOL_HINTS: Record<"select" | "route" | "zone" | "draw" | "place" | "measu
 };
 
 /** The draw tools that change the shape under the pointer have none of the drawing keys. */
+/** Vias are placed, not drawn. */
+const VIA_HINTS = `${shownChord("Ctrl")} off grid · Shift no snap to items · Esc cancel`;
 const SHAPE_EDIT_HINTS = "Click shapes to edit · Esc done";
 
 /** pcbnew's Ctrl+Shift keys of its drawing tools. */
@@ -1231,18 +1234,21 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     onState(s) {
       drawHint.sync(s);
       pointer?.refresh();
-      if (s.tool && toolName === "draw") keyHints(hintsEl, isShapeEditTool(s.tool) ? SHAPE_EDIT_HINTS : TOOL_HINTS.draw);
+      if (s.tool && toolName === "draw") keyHints(hintsEl, isShapeEditTool(s.tool) ? SHAPE_EDIT_HINTS : s.tool === "via" || (s.tool === "viaStack" && !s.viaStack?.staggered) ? VIA_HINTS : TOOL_HINTS.draw);
       // Esc with nothing in progress ends pcbnew's tool: back to selecting
       if (!s.tool && toolName === "draw") setTool("select");
     },
     onMessage: (text) => page.status(text),
     onSelection: () => void tool.refresh(),
     onTuningSettings: () => tuningDialog.open(drawing.state.tuning),
+    onStackPresets: () => editStackPresets(),
     flippedView: () => view.mirrored,
     // pcbnew's dialog of the new text, text box or table, before it is placed (a new leader's, after)
     onDialog: (d, submit) =>
       d.kind === "viaStitch"
         ? viaStitchDialog.ask(d, submit)
+        : d.kind === "viaStack"
+          ? viaStackDialog.ask(d, submit)
         : d.kind === "dimension"
           ? dimensionDialog.ask(d, submit)
           : textDialog.ask(d, submit),
@@ -1295,6 +1301,23 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   };
   const outlinesDialog = new OutlinesDialog("board", { client: page.client, session, status: page.status, select: (kiids) => tool.select(kiids) });
   const viaStitchDialog = new ViaStitchPropertiesDialog({ client: page.client, session, status: page.status });
+  /** Place Microvia Stack ends: what it places changes. */
+  const editStackPresets = () => {
+    if (toolName === "draw") setTool("select");
+    void boardSetup.show("board-via-stacks");
+  };
+  const viaStackDialog = new ViaStackPropertiesDialog({ client: page.client, session, status: page.status, layers: () => view.layers, presets: editStackPresets });
+  /** pcbnew's Create Stack from Selection: the microvias and tracks become one item. */
+  const createViaStack = async (kiids: string[]) => {
+    let made = "";
+    const r = await session.edit(async () => {
+      const x = await page.client.request("sharedcopper.edit.v1.CreateViaStack", { kiids });
+      made = (x.ok && x.kiid) || "";
+      return x;
+    });
+    if (!r.ok) page.status(r.error ?? "Could not create the microvia stack.");
+    else if (made) await tool.select([made]);
+  };
   /** pcbnew's Exclude From Stitching (stitch vias) and Clear Via Stitching Exclusions (stitches): one op group each. */
   const stitchEdit = async (what: "sharedcopper.edit.v1.ExcludeStitchVias" | "sharedcopper.edit.v1.ClearStitchExclusions", kiids: string[]) => {
     if (!kiids.length) return;
@@ -1628,6 +1651,10 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       open: (kiid) => void viaStitchDialog.open(kiid),
       exclude: (vias) => void stitchEdit("sharedcopper.edit.v1.ExcludeStitchVias", vias),
       clear: (stitches) => void stitchEdit("sharedcopper.edit.v1.ClearStitchExclusions", stitches),
+    },
+    viaStack: {
+      open: (kiid) => void viaStackDialog.open(kiid),
+      create: (kiids) => void createViaStack(kiids),
     },
     pads: {
       open: (kiid) => void padDialog.open(kiid),
@@ -2376,6 +2403,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
         else if (only && BOARD_TABLE_CLASSES.has(only.class)) void boardTableDialog.open(only.kiid);
         // a via stitch's, or one of its vias': Via Stitching Properties
         else if (only?.stitch) void viaStitchDialog.open(only.stitch.kiid);
+        else if (only?.viaStack) void viaStackDialog.open(only.viaStack.kiid);
         else if (only?.class === "ZONE") void openZoneProperties(only.kiid);
         else inspector.focusPrimary();
       });
@@ -2571,6 +2599,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     drillSymbolsDialog,
     importDialog,
     viaStitchDialog,
+    viaStackDialog,
     padActions,
     boardSetup,
     pageSettings,

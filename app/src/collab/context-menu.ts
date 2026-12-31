@@ -65,6 +65,11 @@ export interface ContextMenuDeps {
   imageToOutlines(kiid: string): void;
   /** Copy Courtyard to Edge.Cuts: the footprints' courtyard shapes copied onto Edge.Cuts (a board outline) */
   outlineFromCourtyards(kiids: string[]): void;
+  /** pcbnew's microvia stacks (via-stack-dialog.ts): a stack's Properties, Create Stack from Selection. */
+  viaStack: {
+    open(kiid: string): void;
+    create(kiids: string[]): void;
+  };
   /** pcbnew's via stitch actions (via-stitch-dialog.ts): its Properties, Exclude From Stitching, Clear Via Stitching Exclusions. */
   stitch: {
     open(kiid: string): void;
@@ -437,6 +442,7 @@ export class BoardContextMenu {
       ...commands.shape,
     );
     if (commands.tracks.length) items.push("separator", ...commands.tracks);
+    if (selected.filter((i) => i.microvia && !i.viaStack).length > 1) items.push("separator", { id: "stack-create", label: "Create Microvia Stack", icon: "viaStack" });
     if (selected.some((i) => i.stitch?.member)) items.push("separator", { id: "stitch-exclude-multi", label: "Exclude From Stitching", icon: "trash" });
     if (selected.some((i) => !i.stitch?.member && i.stitch?.hasExclusions))
       items.push("separator", { id: "stitch-clear-multi", label: "Clear Via Stitching Exclusions", icon: "refresh" });
@@ -710,6 +716,7 @@ export class BoardContextMenu {
         else if (target && !Array.isArray(target) && BOARD_TABLE_CLASSES.has(target.class)) this.deps.openBoardTableProperties(target.kiid);
         // A via stitch's (or one of its vias'): Via Stitching Properties
         else if (target && !Array.isArray(target) && target.stitch) this.deps.stitch.open(target.stitch.kiid);
+        else if (target && !Array.isArray(target) && target.viaStack) this.deps.viaStack.open(target.viaStack.kiid);
         else if (target && !Array.isArray(target) && target.class === "ZONE") this.deps.zones.properties(target.kiid);
         else this.deps.focusProperties();
         return;
@@ -718,6 +725,9 @@ export class BoardContextMenu {
         return;
       case "image-outlines":
         if (target && !Array.isArray(target)) this.deps.imageToOutlines(target.kiid);
+        return;
+      case "stack-create":
+        if (Array.isArray(target)) this.deps.viaStack.create(target.map((i) => i.kiid));
         return;
       case "stitch-exclude":
       case "stitch-exclude-multi":

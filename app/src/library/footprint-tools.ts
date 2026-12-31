@@ -53,7 +53,7 @@ export const GRIDS: { label: string; nm: number }[] = [
 ];
 
 /** The drawing tool's (collab/drawing.ts), and the ones that are tools of their own. */
-export type FootprintTool = Exclude<PcbDrawToolName, "via" | "viaStitch" | PcbTuneToolName> | "ruleArea" | "renumber" | "measure" | "barcode";
+export type FootprintTool = Exclude<PcbDrawToolName, "via" | "viaStitch" | "viaStack" | PcbTuneToolName> | "ruleArea" | "renumber" | "measure" | "barcode";
 /** The one in use: adding a barcode is one click and a dialog, not a tool that stays. */
 type ToolInUse = Exclude<FootprintTool, "barcode">;
 
