@@ -91,6 +91,8 @@ try {
   const open = async (name) => {
     const ctx = await browser.newContext(signedIn({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: 1 }, name));
     const page = await ctx.newPage();
+    // (a refill that takes long is left to the server, as a change of its own: these steps count the changes)
+    await page.addInitScript(() => localStorage.setItem("sharedcopper.autoRefillZones", "0"));
     page.on("pageerror", (e) => logs.push(`${name} pageerror: ${e.message}`));
     await page.goto(`${base}${meta.url}?name=${name}&renderer=${renderer}`);
     await page.waitForFunction(() => window.sharedcopper?.project?.pane?.view?.camera && window.sharedcopper.collab?.session?.schematic, null, { timeout: 180000 });
@@ -122,6 +124,7 @@ try {
     }
     return null;
   };
+  const brief = (c) => c && { schSeq: c.schSeq, boardSeq: c.boardSeq, board: c.board };
   const same = (a, b) => !!a && !!b && a.sch === b.sch && a.board === b.board;
   const notices = (p) => ev(p, () => window.notices.splice(0));
   const history = (p, doc, what) => ev(p, ([d, w]) => window.sharedcopper[d].session[w](), [doc, what]);
@@ -235,7 +238,7 @@ try {
     const now = await converged();
     const said = await status(alice);
     const left = await toUpdate();
-    step("N5 the board alone: the schematic keeps its references, and it is said", { note: /Update Schematic from PCB/.test(note), board: now.boardSeq === s0.boardSeq + 1, schematic: now.sch === s0.sch, said: /Run Update Schematic from PCB/.test(said), left: left.length > 5 }, { note, said, left: left.slice(0, 3) });
+    step("N5 the board alone: the schematic keeps its references, and it is said", { note: /Update Schematic from PCB/.test(note), board: now.boardSeq === s0.boardSeq + 1, schematic: now.sch === s0.sch, said: /Run Update Schematic from PCB/.test(said), left: left.length > 5 }, { note, said, left: left.slice(0, 3), before: brief(s0), now: brief(now) });
     await history(alice, board, "undo");
     await show();
     await d.getByRole("switch", { name: "Update the schematic too" }).click();
@@ -287,7 +290,7 @@ try {
     await alice.waitForFunction(() => window.notices.length, null, { timeout: 20000 }).catch(() => {});
     const now = await converged();
     const said = await notices(alice);
-    step("N7 the server refuses the schematic's half: the board's is taken back", { back: same(now, s0), said: said.some((t) => /rejected the new references on the schematic, so the board changes were reverted/.test(t)) }, { said });
+    step("N7 the server refuses the schematic's half: the board's is taken back", { back: same(now, s0), said: said.some((t) => /rejected the new references on the schematic, so the board changes were reverted/.test(t)) }, { said, before: brief(s0), now: brief(now) });
   }
   step("no page error", { none: !logs.length }, { logs });
 } catch (e) {
