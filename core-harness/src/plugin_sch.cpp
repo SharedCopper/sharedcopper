@@ -11,9 +11,11 @@
 #include "sch_netlist.h"
 #include "schematic.h"
 
+#include <algorithm>
 #include <optional>
 
 #include <api/api_handler_sch.h>
+#include <api/api_utils.h>
 #include <api/common/commands/editor_commands.pb.h>
 #include <api/common/commands/project_commands.pb.h>
 #include <api/schematic/schematic_commands.pb.h>
@@ -140,7 +142,43 @@ public:
 
     bool IsDefault() const override { return false; }
 
-    API_RESULT Read( ApiRequest& aRequest ) override { return m_handler.Handle( aRequest ); }
+    API_RESULT Read( ApiRequest& aRequest ) override
+    {
+        API_RESULT            result = m_handler.Handle( aRequest );
+        SavedDocumentResponse saved;
+
+        if( !result || !result->message().UnpackTo( &saved ) )
+            return result;
+
+        const json older = json::parse( SchExportOlder( m_handle, TEXT_FORMAT, false, true, "" ) );
+
+        if( !older.value( "ok", false ) )
+            return Text( std::move( *result ), tl::unexpected( older.value( "error", "the sheet could not be read" ) ) );
+
+        // The sheet that was asked for, by the end of its file's path
+        SCH_SHEET* sheet = m_sch->GetTopLevelSheet( 0 );
+
+        if( saved.document().has_sheet_path() )
+        {
+            if( auto path = m_sch->Hierarchy().GetSheetPathByKIIDPath( UnpackSheetPath( saved.document().sheet_path() ) ) )
+                sheet = path->Last();
+        }
+
+        std::string file = std::string( sheet->GetScreen()->GetFileName().utf8_str() );
+        std::replace( file.begin(), file.end(), '\\', '/' );
+        std::string best;
+
+        for( const auto& [name, _] : older["files"].items() )
+        {
+            if( ( file == name || file.ends_with( "/" + name ) ) && name.size() > best.size() )
+                best = name;
+        }
+
+        if( best.empty() )
+            return Text( std::move( *result ), tl::unexpected( std::string( "the sheet's file wasn't written" ) ) );
+
+        return Text( std::move( *result ), older["files"][best].get<std::string>() );
+    }
 
     API_RESULT Write( ApiRequest& aRequest, json& aOps ) override
     {

@@ -115,7 +115,9 @@ function kind({ name, copies, run, take, save, apply, stateOf, documentType, hea
   const had = getAll({ write: false }).length;
   read?.(a);
   r = a(editor.SaveDocumentToStringSchema, { document: header.document }, { answer: editor.SavedDocumentResponseSchema, write: false });
-  check(`${name}: its text`, r.status === OK, { ...r, message: undefined });
+  // (As KiCad 10 writes it, whose versions are of 2025 and 2026's first months)
+  const version = Number(/^\(kicad_\w+\s+\(version (\d+)\)/.exec(r.message?.contents ?? "")?.[1]);
+  check(`${name}: its text, in KiCad 10's format`, r.status === OK && version > 20250000 && version < 20260700 && !r.message.contents.includes("(transform"), { ...r, message: undefined, version });
   check(`${name}: reads change nothing`, saves()[0] === start);
 
   // One write at a time
@@ -259,6 +261,15 @@ function kind({ name, copies, run, take, save, apply, stateOf, documentType, hea
   check(`${name}: taken from`, r.status === OK && r.select?.join() === y, r);
   r = a(editor.ClearSelectionSchema, { header }, { selection: [x, y] });
   check(`${name}: cleared`, r.status === OK && r.select?.length === 0, r);
+  if (documentType === types.DocumentType.DOCTYPE_PCB) {
+    const move = (o, items = [{ value: x }]) => a(boardCommands.InteractiveMoveItemsSchema, { board: header.document, items }, o);
+    r = move({});
+    check(`${name}: moved with the pointer`, r.status === OK && r.move && r.select?.join() === x && !r.ops.length, r);
+    r = move({ write: false });
+    check(`${name}: not without leave to change it`, r.status !== OK && !r.move && !r.select, r);
+    r = move({}, [{ value: "00000000-0000-0000-0000-0000000000ff" }]);
+    check(`${name}: nothing to move`, r.status !== OK && /none of these items/.test(r.error), r);
+  }
 
   // (With the project as the open documents name it)
   r = a(projectCommands.GetTextVariablesSchema, { document: { type: types.DocumentType.DOCTYPE_PROJECT, project: header.document.project } }, { answer: projectSettings.TextVariablesSchema, write: false });

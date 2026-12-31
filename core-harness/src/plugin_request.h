@@ -38,6 +38,7 @@ enum class PLUGIN_COMMAND
     WRITE,
     FINDING,      ///< a violation for the rules checker's list, which changes nothing of the document
     SELECTION,    ///< what is selected, which the page knows (PluginRequest() answers these)
+    MOVE,         ///< by the person, with the pointer, which is the page's
     LAYERS        ///< the layer that is worked on, and those shown, which the page changes as well
 };
 
@@ -61,6 +62,13 @@ public:
     /// What it changed is in @a aOps (one op group); nothing is, when it fails.
     virtual API_RESULT Write( ApiRequest& aRequest, nlohmann::json& aOps ) = 0;
 
+protected:
+    /// The answer to SaveDocumentToString in the format of the KiCad that plugins are written for: they read it by
+    /// themselves, and the format of the version in development changes. @a aText: it, or what is wrong.
+    static API_RESULT Text( ApiResponse aResponse, const tl::expected<std::string, std::string>& aText );
+    static constexpr const char* TEXT_FORMAT = "10.0";
+
+public:
     /// Put a FINDING beside those of @a aFindings ({"plugin", "name", "add"}: as PcbDrcFindings(), without its list).
     virtual API_RESULT Finding( ApiRequest& aRequest, nlohmann::json aFindings );
 

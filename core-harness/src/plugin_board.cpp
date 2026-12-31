@@ -13,7 +13,9 @@
 #include "pcb_drc.h"
 #include "zones.h"
 
+#include <fstream>
 #include <optional>
+#include <sstream>
 
 #include <api/api_enums.h>
 #include <api/api_handler_pcb.h>
@@ -22,6 +24,7 @@
 #include <api/common/commands/project_commands.pb.h>
 #include <board.h>
 #include <board_commit.h>
+#include <downgrade/board_downgrade.h>
 #include <footprint.h>
 #include <netlist_reader/board_netlist_updater.h>
 #include <pcb_painter.h>
@@ -137,6 +140,7 @@ public:
             AddPluginCommands<InjectDrcError>( all, PLUGIN_COMMAND::FINDING );
             AddPluginCommands<GetSelection, ClearSelection, AddToSelection, RemoveFromSelection>(
                     all, PLUGIN_COMMAND::SELECTION );
+            AddPluginCommands<InteractiveMoveItems>( all, PLUGIN_COMMAND::MOVE );
             AddPluginCommands<GetVisibleLayers, SetVisibleLayers, GetActiveLayer, SetActiveLayer>(
                     all, PLUGIN_COMMAND::LAYERS );
             return all;
@@ -158,7 +162,46 @@ public:
 
     bool IsDefault() const override { return true; }
 
-    API_RESULT Read( ApiRequest& aRequest ) override { return m_handler.Handle( aRequest ); }
+    API_RESULT Read( ApiRequest& aRequest ) override
+    {
+        API_RESULT            result = m_handler.Handle( aRequest );
+        SavedDocumentResponse saved;
+
+        if( !result || !result->message().UnpackTo( &saved ) )
+            return result;
+
+        const DOWNGRADE_TARGET* target = FindDowngradeTarget( wxString::FromUTF8( TEXT_FORMAT ) );
+        COMPATIBILITY_REPORT    report = ClassifyBoardForDowngrade( m_board, *target );
+        const std::string       cannot = "this board uses what " + std::string( target->m_name.utf8_str() ) + "'s format can't hold";
+
+        if( report.IsBlocked() )
+            return Text( std::move( *result ), tl::unexpected( cannot ) );
+
+        const wxString dir = wxFileName::GetTempDir() + wxS( "/sharedcopper-plugin-text" );
+        const wxString from = dir + wxS( "/from.kicad_pcb" ), to = dir + wxS( "/to.kicad_pcb" );
+        wxFileName::Mkdir( dir, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL );
+        std::ofstream( from.utf8_string(), std::ios::binary ) << saved.contents();
+
+        tl::expected<std::string, std::string> text = tl::unexpected( cannot );
+        wxString                               bad;
+
+        try
+        {
+            if( ExportBoardToOlderVersion( from, to, *target, report, &bad ) )
+            {
+                std::ostringstream all;
+                all << std::ifstream( to.utf8_string(), std::ios::binary ).rdbuf();
+                text = all.str();
+            }
+        }
+        catch( const IO_ERROR& e )
+        {
+            text = tl::unexpected( std::string( e.What().utf8_str() ) );
+        }
+
+        wxFileName::Rmdir( dir, wxPATH_RMDIR_RECURSIVE );
+        return Text( std::move( *result ), text );
+    }
 
     API_RESULT Write( ApiRequest& aRequest, json& aOps ) override
     {

@@ -15,6 +15,7 @@
 
 #include <api/api_handler_common.h>
 #include <api/api_utils.h>
+#include <api/board/board_commands.pb.h>
 #include <api/common/commands/base_commands.pb.h>
 #include <api/common/commands/editor_commands.pb.h>
 #include <api/common/commands/project_commands.pb.h>
@@ -642,6 +643,34 @@ API_RESULT selection( PLUGIN_DOCUMENT& aDocument, const std::string& aType, cons
 }
 
 
+/// Its items follow the person's pointer until they put them down, once the command is answered, as in KiCad.
+API_RESULT moveWithPointer( PLUGIN_DOCUMENT& aDocument, const ApiRequest& aRequest, json& aResult )
+{
+    kiapi::board::commands::InteractiveMoveItems ask;
+
+    if( !aRequest.message().UnpackTo( &ask ) )
+        return refuse( ApiStatusCode::AS_BAD_REQUEST, "could not unpack the message" );
+
+    if( auto valid = aDocument.Validate( ask.board() ); !valid )
+        return tl::unexpected( valid.error() );
+
+    KIIDS items;
+
+    for( const auto& id : ask.items() )
+    {
+        if( aDocument.Has( id.value() ) )
+            items.push_back( id.value() );
+    }
+
+    if( items.empty() )
+        return refuse( ApiStatusCode::AS_BAD_REQUEST, "none of these items are on the board" );
+
+    aResult["select"] = items;
+    aResult["move"] = true;
+    return answer( google::protobuf::Empty() );
+}
+
+
 /// Those that name no document, or only the project
 bool isCommon( const std::string& aType )
 {
@@ -742,6 +771,21 @@ API_RESULT handle( PLUGIN_DOCUMENT& aDocument, const std::string& aKey, const st
     if( command->second == PLUGIN_COMMAND::SELECTION )
         return selection( aDocument, type, request, aAsk, aResult );
 
+    if( command->second == PLUGIN_COMMAND::MOVE )
+    {
+        if( !write )
+            return refuse( ApiStatusCode::AS_BAD_REQUEST, mayNot );
+
+        if( busy() )
+            return refuse( ApiStatusCode::AS_BUSY, isBusy );
+
+        // (In KiCad the move ends the plugin's commit; here it's an edit of the person's own)
+        if( g_commits.contains( key ) )
+            return refuse( ApiStatusCode::AS_BAD_REQUEST, "end the commit before its items are moved with the pointer" );
+
+        return moveWithPointer( aDocument, request, aResult );
+    }
+
     if( command->second == PLUGIN_COMMAND::LAYERS )
     {
         json       layers = json::object();
@@ -788,6 +832,19 @@ API_RESULT handle( PLUGIN_DOCUMENT& aDocument, const std::string& aKey, const st
     return run( aDocument, command->second, request, aResult["ops"] );
 }
 } // namespace
+
+
+API_RESULT SHAREDCOPPER::PLUGIN_DOCUMENT::Text( ApiResponse aResponse, const tl::expected<std::string, std::string>& aText )
+{
+    if( !aText )
+        return refuse( ApiStatusCode::AS_BAD_REQUEST, aText.error() );
+
+    kiapi::common::commands::SavedDocumentResponse saved;
+    aResponse.message().UnpackTo( &saved );
+    saved.set_contents( *aText );
+    aResponse.mutable_message()->PackFrom( saved );
+    return aResponse;
+}
 
 
 API_RESULT SHAREDCOPPER::PLUGIN_DOCUMENT::Finding( ApiRequest&, json )
