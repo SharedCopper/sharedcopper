@@ -1,0 +1,227 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Wed, 30 Dec 2026 19:45:36 -0800
+Subject: [PATCH] pcbnew: netinfo: look up a net chain's end pads by their UUID
+
+NETINFO_ITEM kept a PAD* beside each end's UUID. NETINFO_LIST::buildListOfNets() restores only the UUIDs, so a board that
+the editor loaded had no end pads, and saving it lost them from the file. The pointer also outlived the pad: a footprint
+that is deleted, updated, or restored by an undo has new pads. Set Terminal Pad left the old UUID behind.
+
+GetTerminalPad() now asks the board for the pad that has the UUID.
+---
+ pcbnew/netinfo.h                              | 28 ++++++-------------
+ pcbnew/netinfo_item.cpp                       | 24 ++++------------
+ .../netlist_reader/board_netlist_updater.cpp  |  2 +-
+ .../kicad_sexpr/pcb_io_kicad_sexpr_parser.cpp |  9 +-----
+ pcbnew/pcb_painter.cpp                        |  4 +--
+ .../test_net_chain_terminal_pads.cpp          | 15 ++++++++--
+ 6 files changed, 31 insertions(+), 51 deletions(-)
+
+diff --git a/pcbnew/netinfo.h b/pcbnew/netinfo.h
+index af621df6cf65ce9f20870200ebea19be1190d73a..ec29d459e660e37eaed12543eb6a2c39a950c260 100644
+--- a/pcbnew/netinfo.h
++++ b/pcbnew/netinfo.h
+@@ -122,28 +122,19 @@ public:
+     const wxString& GetNetChain() const { return m_netChain; }
+     void SetNetChain( const wxString& aNetChain ) { m_netChain = aNetChain; }
+ 
+-    PAD* GetTerminalPad( int aIndex ) const { return m_terminalPads[aIndex]; }
+-    void SetTerminalPad( int aIndex, PAD* aPad ) { m_terminalPads[aIndex] = aPad; }
+-    void SetTerminalPadUuid( int aIndex, const KIID& aUuid ) { m_terminalPadUuids[aIndex] = aUuid; }
+-    const KIID& GetTerminalPadUuid( int aIndex ) const { return m_terminalPadUuids[aIndex]; }
+-
+     /**
+-     * Reset the terminal-pad pointer and UUID at @p aIndex to their empty state so the
+-     * pair stays in lockstep.
++     * The pad at an end of the net chain, looked up on the board by its UUID each time: a footprint's pads are
++     * deleted and made again when it is edited, updated, or restored by an undo, so a pointer kept here would dangle.
++     *
++     * @return nullptr when there is none, or the board no longer has it.
+      */
+-    void ClearTerminalPad( int aIndex )
+-    {
+-        m_terminalPads[aIndex] = nullptr;
+-        m_terminalPadUuids[aIndex] = niluuid;
+-    }
++    PAD* GetTerminalPad( int aIndex ) const;
++    void SetTerminalPad( int aIndex, const PAD* aPad );
+ 
+-    /**
+-     * Set the terminal-pad pointer and the persisted UUID at @p aIndex from a single pad,
+-     * keeping the two views consistent.
+-     */
+-    void SetTerminal( int aIndex, PAD* aPad );
++    void SetTerminalPadUuid( int aIndex, const KIID& aUuid ) { m_terminalPadUuids[aIndex] = aUuid; }
++    const KIID& GetTerminalPadUuid( int aIndex ) const { return m_terminalPadUuids[aIndex]; }
+ 
+-    void ResolveTerminalPads( BOARD* aBoard );
++    void ClearTerminalPad( int aIndex ) { m_terminalPadUuids[aIndex] = niluuid; }
+ 
+     /**
+      * @return true if the net was not labelled by the user.
+@@ -209,7 +200,6 @@ private:
+ 
+     wxString    m_netChain;
+ 
+-    PAD*        m_terminalPads[2];
+     KIID        m_terminalPadUuids[2];
+ 
+     std::shared_ptr<NETCLASS> m_netClass;
+diff --git a/pcbnew/netinfo_item.cpp b/pcbnew/netinfo_item.cpp
+index fd760ff423f9c3f0e3053e56c59c9c96f300c37b..d0073f0af5d343ede16e60ba7ae98ae982c8c9de 100644
+--- a/pcbnew/netinfo_item.cpp
++++ b/pcbnew/netinfo_item.cpp
+@@ -51,8 +51,6 @@ NETINFO_ITEM::NETINFO_ITEM( BOARD* aParent, const wxString& aNetName, int aNetCo
+ {
+     m_parent = aParent;
+ 
+-    m_terminalPads[0] = nullptr;
+-    m_terminalPads[1] = nullptr;
+     m_terminalPadUuids[0] = niluuid;
+     m_terminalPadUuids[1] = niluuid;
+ 
+@@ -74,8 +72,6 @@ void NETINFO_ITEM::Clear()
+     wxCHECK( m_parent, /* void */ );
+     m_netClass = m_parent->GetDesignSettings().m_NetSettings->GetDefaultNetclass();
+     m_netChain.clear();
+-    m_terminalPads[0] = nullptr;
+-    m_terminalPads[1] = nullptr;
+     m_terminalPadUuids[0] = niluuid;
+     m_terminalPadUuids[1] = niluuid;
+ }
+@@ -92,26 +88,18 @@ void NETINFO_ITEM::SetNetClass( const std::shared_ptr<NETCLASS>& aNetClass )
+ }
+ 
+ 
+-void NETINFO_ITEM::ResolveTerminalPads( BOARD* aBoard )
++PAD* NETINFO_ITEM::GetTerminalPad( int aIndex ) const
+ {
+-    for( int i = 0; i < 2; ++i )
+-    {
+-        if( m_terminalPads[i] )
+-            continue;
+-
+-        // A nil UUID names no pad, so the whole board scan can only fail.
+-        if( m_terminalPadUuids[i] == niluuid )
+-            continue;
++    // A nil UUID names no pad, so the whole board scan can only fail.
++    if( !m_parent || m_terminalPadUuids[aIndex] == niluuid )
++        return nullptr;
+ 
+-        if( aBoard )
+-            m_terminalPads[i] = aBoard->FindPadByUuid( m_terminalPadUuids[i] );
+-    }
++    return m_parent->FindPadByUuid( m_terminalPadUuids[aIndex] );
+ }
+ 
+ 
+-void NETINFO_ITEM::SetTerminal( int aIndex, PAD* aPad )
++void NETINFO_ITEM::SetTerminalPad( int aIndex, const PAD* aPad )
+ {
+-    m_terminalPads[aIndex] = aPad;
+     m_terminalPadUuids[aIndex] = aPad ? aPad->m_Uuid : niluuid;
+ }
+ 
+diff --git a/pcbnew/netlist_reader/board_netlist_updater.cpp b/pcbnew/netlist_reader/board_netlist_updater.cpp
+index e2bfa899363c17717f5587f2993ad9dcbb4df962..e05169fb685dfe8a9b7b85910174d0abdccc9d8f 100644
+--- a/pcbnew/netlist_reader/board_netlist_updater.cpp
++++ b/pcbnew/netlist_reader/board_netlist_updater.cpp
+@@ -2864,7 +2864,7 @@ bool BOARD_NETLIST_UPDATER::UpdateNetlist( NETLIST& aNetlist )
+                         net->ClearTerminalPad( i );
+                 }
+ 
+-                termNet->SetTerminal( i, pads[i] );
++                termNet->SetTerminalPad( i, pads[i] );
+             }
+         }
+ 
+diff --git a/pcbnew/pcb_io/kicad_sexpr/pcb_io_kicad_sexpr_parser.cpp b/pcbnew/pcb_io/kicad_sexpr/pcb_io_kicad_sexpr_parser.cpp
+index b31fa43b4c0203e79d743c6dd47c6935921c99da..e620205f34ac27bf187d167a927b54bceb8591ab 100644
+--- a/pcbnew/pcb_io/kicad_sexpr/pcb_io_kicad_sexpr_parser.cpp
++++ b/pcbnew/pcb_io/kicad_sexpr/pcb_io_kicad_sexpr_parser.cpp
+@@ -1770,7 +1770,7 @@ BOARD* PCB_IO_KICAD_SEXPR_PARSER::parseBOARD_unchecked()
+ 
+     for( NETINFO_ITEM* net : m_board->GetNetInfo() )
+     {
+-        // Remap terminal pad UUIDs through reset map if needed before resolving
++        // Remap terminal pad UUIDs through reset map if needed
+         for( int i = 0; i < 2; ++i )
+         {
+             const KIID& original = net->GetTerminalPadUuid( i );
+@@ -1784,8 +1784,6 @@ BOARD* PCB_IO_KICAD_SEXPR_PARSER::parseBOARD_unchecked()
+                 }
+             }
+         }
+-
+-        net->ResolveTerminalPads( m_board );
+     }
+ 
+     // Pads and vias read this from ViewGetLayers(), so a loaded map draws nothing until it
+@@ -3776,12 +3774,7 @@ void PCB_IO_KICAD_SEXPR_PARSER::parseNET_CHAINS_SECTION()
+             net->SetNetChain( name );
+ 
+             for( int i = 0; i < padCount && i < 2; ++i )
+-            {
+                 net->SetTerminalPadUuid( i, padUuids[i] );
+-
+-                if( PAD* pad = m_board->FindPadByUuid( padUuids[i] ) )
+-                    net->SetTerminalPad( i, pad );
+-            }
+         }
+     }
+ }
+diff --git a/pcbnew/pcb_painter.cpp b/pcbnew/pcb_painter.cpp
+index 807762859bc55723207846a7dd9f8ce5ef6f9e2e..dc1f953689edb271167798e198d935b000e7225d 100644
+--- a/pcbnew/pcb_painter.cpp
++++ b/pcbnew/pcb_painter.cpp
+@@ -1328,7 +1328,7 @@ bool PCB_PAINTER::HasUniformColor( const VIEW_ITEM* aItem, int aLayer ) const
+         const NETINFO_ITEM* net = pad->GetNet();
+ 
+         // A net's terminal pads gain and lose their emphasis box with the net highlight
+-        if( net && ( net->GetTerminalPad( 0 ) == pad || net->GetTerminalPad( 1 ) == pad ) )
++        if( net && ( net->GetTerminalPadUuid( 0 ) == pad->m_Uuid || net->GetTerminalPadUuid( 1 ) == pad->m_Uuid ) )
+             return false;
+ 
+         if( aLayer != LAYER_PAD_HOLEWALLS )
+@@ -2606,7 +2606,7 @@ void PCB_PAINTER::draw( const PAD* aPad, int aLayer )
+             && m_pcbSettings.GetHighlightNetCodes().contains( aPad->GetNetCode() ) )
+     {
+         NETINFO_ITEM* net = aPad->GetNet();
+-        if( net && ( net->GetTerminalPad( 0 ) == aPad || net->GetTerminalPad( 1 ) == aPad ) )
++        if( net && ( net->GetTerminalPadUuid( 0 ) == aPad->m_Uuid || net->GetTerminalPadUuid( 1 ) == aPad->m_Uuid ) )
+         {
+             BOX2I box = aPad->GetBoundingBox();
+             m_gal->SetIsFill( false );
+diff --git a/qa/tests/pcbnew/net_chains/test_net_chain_terminal_pads.cpp b/qa/tests/pcbnew/net_chains/test_net_chain_terminal_pads.cpp
+index 9f2b1187e1600db892d4845135a7fd31b51c2c6b..ee1ad6108b6078ed9091f3bc72496a8a5895a9d0 100644
+--- a/qa/tests/pcbnew/net_chains/test_net_chain_terminal_pads.cpp
++++ b/qa/tests/pcbnew/net_chains/test_net_chain_terminal_pads.cpp
+@@ -84,9 +84,8 @@ BOOST_AUTO_TEST_CASE( SignalTerminalPadsRoundTrip )
+     NETINFO_ITEM* ln1 = loaded->FindNet( 1 );
+     NETINFO_ITEM* ln2 = loaded->FindNet( 2 );
+ 
+-    // Ensure terminal pads resolved (parser should do this but call defensively for test stability)
+-    for( NETINFO_ITEM* n : loaded->GetNetInfo() )
+-        n->ResolveTerminalPads( loaded.get() );
++    // The editor rebuilds the net list after loading
++    loaded->BuildListOfNets();
+ 
+     BOOST_REQUIRE( ln1 );
+     BOOST_REQUIRE( ln2 );
+@@ -121,6 +120,16 @@ BOOST_AUTO_TEST_CASE( SignalTerminalPadsRoundTrip )
+     }
+     BOOST_CHECK( foundA );
+     BOOST_CHECK( foundB );
++
++    // A deleted footprint takes its end with it, and an undo brings both back
++    FOOTPRINT* fp = termA1->GetParentFootprint();
++    const KIID uuid = termA1->m_Uuid;
++    loaded->Remove( fp );
++    BOOST_CHECK( !ln1->GetTerminalPad( 0 ) );
++    BOOST_CHECK( ln1->GetTerminalPad( 1 ) == termB1 );
++    loaded->Add( fp );
++    BOOST_REQUIRE( ln1->GetTerminalPad( 0 ) );
++    BOOST_CHECK( ln1->GetTerminalPad( 0 )->m_Uuid == uuid );
+ }
+ 
+ BOOST_AUTO_TEST_CASE( SingleNetSignalNamePersists )

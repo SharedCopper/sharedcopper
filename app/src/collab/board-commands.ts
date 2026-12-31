@@ -35,6 +35,8 @@ export interface BoardCommandDeps extends MoveCommandDeps {
   repeat?: RepeatLayoutCommands;
   /** Trim Shape, and Extend Line or Arc: drawing tools, which stay on. */
   startTool(name: "trim" | "extend"): void;
+  /** Light all the nets of the selection's net chain (not in the footprint editor). */
+  highlightNetChain?(): Promise<void>;
   /** Find by Properties, for the selection (not in the footprint editor). */
   findSimilar?(): Promise<void>;
 }
@@ -96,6 +98,8 @@ export interface CommandMenus {
   layout: MenuItem[];
   /** Select and Routing. */
   tracks: MenuItem[];
+  /** Net Chain: beside Highlight Net. */
+  chain: MenuItem[];
   /** Delete Full Track: beside Delete. */
   remove: MenuItem[];
 }
@@ -207,6 +211,12 @@ export class BoardCommands {
           ),
         ),
       ],
+      chain: menu(
+        "net-chain",
+        "Net Chain",
+        "netChain",
+        some([entry("highlightNetChain", "Highlight Net Chain")], [entry("netChainStart", "Start at This Pad"), entry("netChainEnd", "End at This Pad")]),
+      ),
       remove: some([entry("deleteFull", "Delete Full Track", { cmd: "board.deleteFull", icon: "trash", danger: true })]),
     };
   }
@@ -236,6 +246,8 @@ export class BoardCommands {
     else if (name === "matchProperties") await this.match.start();
     else if (name === "increment" || name === "decrement") await this.apply({ command: "increment", delta: name === "increment" ? 1 : -1 });
     else if (name === "trim" || name === "extend") this.d.startTool(name);
+    else if (name === "highlightNetChain") await this.d.highlightNetChain?.();
+    else if (name === "netChainStart" || name === "netChainEnd") await this.chainEnd(name === "netChainStart" ? 0 : 1);
     else if (name === "convertToZone" || name === "convertToRuleArea") await this.zones(name === "convertToRuleArea");
     else if (name === "unrouteSegment" || name === "unrouteSelected") await this.unroute(name);
     else if (name in SELECTS) await this.select(name as SelectionCommand);
@@ -251,6 +263,13 @@ export class BoardCommands {
     if (!r || r.pending) return;
     if (!r.selection.length || (command === "selectUnconnected" && r.selection.join() === before)) status(SELECTS[command] ?? "Nothing to select.");
     else status(`Selected ${r.selection.length} item${r.selection.length === 1 ? "" : "s"}`);
+  }
+
+  /** The selected pad is where its net chain starts or ends. */
+  private async chainEnd(end: 0 | 1) {
+    const { session, tool, client, status } = this.d;
+    const r = await session.edit(() => client.request("sharedcopper.edit.v1.NetChainEnd", { kiid: tool.selection[0], end }));
+    status(r.ok ? `The net chain ${end ? "ends" : "starts"} at this pad now` : (r.error ?? "Could not change the net chain."));
   }
 
   /** Unroute Segment (Backspace on tracks): it goes, and the next one is selected. Unroute Selected: up to the pads. */

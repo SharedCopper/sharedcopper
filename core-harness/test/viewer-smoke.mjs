@@ -68,7 +68,7 @@ for (const boardPath of boards) {
 
     r.hit = JSON.parse(core.viewerHitTest(v, W / 2, H / 2));
     if (r.hit?.net > 0) {
-      core.viewerHighlightNet(v, r.hit.net);
+      core.viewerHighlightNet(v, JSON.stringify({ nets: [r.hit.net] }));
       core.viewerRender(v, false);
       writeFileSync(join(outDir, `${name}-highlight.png`), png(W, H, core.viewerPixels(v)));
     }

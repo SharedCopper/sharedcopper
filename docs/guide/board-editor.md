@@ -51,6 +51,10 @@ either horizontal and vertical (**Full**) or diagonal (**45°**). It's on every 
 - **Local origin and coordinates**: press `Space` to set the local coordinate origin at the pointer (snapped to the
   active grid in live sessions). The status bar shows X/Y and dx/dy/dist from the local origin; click **r·θ** in the
   status bar to add polar coordinates (θ measured counterclockwise).
+- **Drill/place and grid origins**: choose **Draw** > **Origins** > **Set Drill/Place Origin** or **Set Grid Origin**,
+  then click the point. Drill, position, and Gerber files can start at the drill/place origin
+  (**Use drill/place file origin** in **Fabrication Outputs…**), and the grid lines up with the grid origin. Both are
+  saved with the board and shown on it: red for drill/place, blue for the grid. The same menu resets them.
 - **Layers**: in the **Layers** panel (right dock), check or uncheck layers under **Copper**, **Technical**, **User**,
   and **Objects**, or click **All**, **Front**, or **Back**. **Back** also turns the view over. Click the `▸` button on
   any copper layer row to make it the active routing layer (or the active drawing layer while a drawing tool is open).
@@ -237,6 +241,13 @@ KiCad's own pcbnew selection tool runs in your browser:
 - **Undo and redo**: `Ctrl+Z` undoes your last edit and `Ctrl+Shift+Z` (or `Ctrl+Y`) redoes it. Each collaborator has
   their own undo stack.
 
+### Net chains
+
+[Net chains](schematic-editor.md#net-chains) come from the schematic with **Update PCB from Schematic**. To highlight all
+the nets of one, press `` ` `` twice on one of its tracks or pads, or right-click it and choose **Net Chain** > **Highlight
+Net Chain**. To measure the chain from another pad, right-click the pad and choose **Start at This Pad** or **End at This
+Pad**. The next update from the schematic sets the ends again.
+
 ### Select more from what is selected
 
 Right-click an item and open **Select**:
@@ -356,7 +367,8 @@ push-and-shove router (PNS) directly in your browser.
    Other End**, **Attempt Finish**, **Place Through Via**, **Flip Track Posture**, **Switch Layer**, and **Cancel
    Route**):
    - `V`: place a through via (when not routing, switches between the top and bottom layers of the active pair).
-   - `Ctrl+V`: place a microvia; `Alt+Shift+V`: place a blind/buried via.
+   - `Ctrl+V`: place a microvia; `Alt+Shift+V`: place a blind/buried via; `Ctrl+Shift+V`: place a
+     [microvia stack](#microvia-stacks).
    - `/`: flip track posture.
    - `W` / `Shift+W`: next or previous track width (in diff pair mode, the pair's size); `'` / `\`: next or previous
      via size; `Q`: open **Custom Track & Via Size**.
@@ -527,6 +539,11 @@ without presets, **Microvia Stack Properties** asks for the settings when the to
 
 A stack takes the net of the track, pad, or zone it starts on. If it would violate DRC, it is not placed, and the status
 bar says so. `Esc` ends the tool. Each stack is one undoable change.
+
+To change layers with a stack while you route a track, press `Ctrl+Shift+V`, or right-click and choose **Place Microvia
+Stack** to pick a preset. The track must be on the preset's start or end layer. A stacked preset goes in with your next
+click; a staggered one starts at the end of the track, and you click to place its other vias. You then go on routing on
+the other layer.
 
 To change a placed stack, select it and press `E`, or right-click and choose **Properties…**. This changes that stack
 only, not its preset. To make one item of microvias you already have, select them, with the tracks between them,
@@ -1211,6 +1228,7 @@ Click **DRC** in the top toolbar to open the **Design Rules Checker** panel. It 
 - Results are listed under **Violations**, **Unconnected Items**, **Schematic Parity**, and **Ignored Tests**, with
   markers on the board. Filter them with the **Errors**, **Warnings**, and **Exclusions** chips. Click a violation to
   center on its marker and select its items.
+- Press `F4` to go to the next violation in the list, and `Shift+F4` for the previous one.
 - Open a violation's `⋯` menu to exclude it (with an optional comment), edit its comment, or remove its exclusion,
   or to exclude (or include again) every violation of a custom rule. Exclusions are saved in the `.kicad_pro`, as in
   desktop KiCad.

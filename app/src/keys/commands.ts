@@ -104,6 +104,7 @@ export const GROUPS = [
       "board.throughVia": ["V", "Place through via while routing; with the Route tool idle, switch to the other layer of the active pair", "route"],
       "board.microvia": ["Ctrl+V", "Place microvia while routing; with the Route tool idle, switch the layer pair instead of pasting", "route"],
       "board.blindVia": ["Alt+Shift+V", "Place blind or buried via while routing; with the Route tool idle, switch the layer pair", "route"],
+      "board.viaStack": ["Ctrl+Shift+V", "Place microvia stack at the end of the track while routing", "route"],
       "board.cycleLayerPair": ["Shift+V", "Cycle Layer Pair Presets: switch your layer pair to the next enabled preset (any tool)", "any"],
       "board.posture": ["/", "Flip track posture while routing", "route"],
       "board.widthNext": ["W", "Next track width: of the selected tracks, or the router's", "select route"],
@@ -187,7 +188,8 @@ export const GROUPS = [
     name: "View and coordinates",
     commands: {
       "board.show3d": ["Alt+3", "Show the board in 3D, or go back to the previous view", "any"],
-      "board.highlightNet": ["`", "Highlight net under pointer", "select"],
+      "board.highlightNet": ["`", "Highlight net under pointer; again, its net chain", "select"],
+      "board.highlightLast": ["~", "Highlight the last net again, or the one before it", "any"],
       "board.localOrigin": ["Space", "Set local coordinate origin at pointer", "any"],
       "board.polar": ["", "Show the pointer's distance and angle from the local origin, or X and Y", "any"],
       "board.gridNext": ["N", "Switch to the next grid", "any"],
@@ -195,6 +197,8 @@ export const GROUPS = [
       "board.find": ["Ctrl+F", "Find footprints, text, and nets", "any"],
       "board.findNext": ["F3", "Find next match", "any"],
       "board.findPrevious": ["Shift+F3", "Find previous match", "any"],
+      "board.nextViolation": ["F4", "Go to the next DRC violation", "any"],
+      "board.previousViolation": ["Shift+F4", "Go to the previous DRC violation", "any"],
     },
   },
   {
@@ -423,6 +427,9 @@ export const GROUPS = [
     commands: {
       "sch.find": ["Ctrl+F", "Open Find and Replace", "any"],
       "sch.findNext": ["F3", "Find next match", "any"],
+      "sch.nextViolation": ["F4", "Go to the next ERC violation", "any"],
+      "sch.previousViolation": ["Shift+F4", "Go to the previous ERC violation", "any"],
+      "sch.highlightLast": ["~", "Highlight the last net again, or the one before it", "any"],
       "sch.updatePcb": ["F8", "Open Update PCB from Schematic", "any"],
     },
   },

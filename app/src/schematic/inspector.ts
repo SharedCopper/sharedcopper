@@ -18,7 +18,7 @@ import { PopupMenu } from "../collab/menu";
 import type { CollabSession } from "../collab/session";
 import type { CommandId } from "../keys/commands";
 import { commandOn } from "../keys/controls";
-import type { EditResult, SchAttribute, SchCommandName, SchLink, SchProperties, SchSelectionActions, SchSwapKind } from "../protocol";
+import type { DesignBlockRef, EditResult, SchAttribute, SchCommandName, SchLink, SchProperties, SchSelectionActions, SchSwapKind } from "../protocol";
 import { iconSvg, type IconName } from "../icons";
 import { attachTooltip } from "../tooltip";
 import { PropertyRows, addChooseButton, entry, labelled } from "./property-rows";
@@ -48,8 +48,9 @@ export interface InspectorActions {
   openDatasheet(): unknown;
   /** eeschema's Assign Netclass…, for the selection's nets. */
   assignNetClass(): unknown;
-  /** Save the selection as a design block (collab/design-block-dialogs.ts). */
-  saveDesignBlock(): void;
+  /** Save the selection as a design block (collab/design-block-dialogs.ts), or over @a into. */
+  saveDesignBlock(into?: DesignBlockRef): void;
+  placeDesignBlock(block: DesignBlockRef): void;
   /** What the plugins do with one selected symbol. */
   plugins(): { id: string; label: string; run(): void }[];
   /** A symbol's footprint, picked in the chooser. */
@@ -128,6 +129,11 @@ export function selectionActions(a: SchSelectionActions, kiids: string[], run: I
   }
   if (a.symbols === 1 && kiids.length === 1) out.push(...run.plugins().map((p) => ({ ...p, icon: "plugin" as const })));
   for (const { id, label, cmd, icon } of groupingActions(run.grouping, "sch")) out.push({ id, label, cmd, icon: icon ?? "group", run: () => runGrouping(run.grouping, id) });
+  if (a.block) {
+    const { block } = a;
+    out.push({ id: "placeLinkedBlock", label: `Place Another “${block.name}”`, icon: "designBlock", run: () => run.placeDesignBlock(block) });
+    out.push({ id: "updateLinkedBlock", label: `Update “${block.name}”…`, icon: "designBlock", run: () => run.saveDesignBlock(block) });
+  }
   if (run.grouping.groups + run.grouping.loose > 0) out.push({ id: "saveDesignBlock", label: "Save as Design Block…", icon: "designBlock", run: () => run.saveDesignBlock() });
   return out;
 }

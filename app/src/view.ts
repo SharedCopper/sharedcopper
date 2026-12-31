@@ -53,7 +53,7 @@ export interface ViewCallbacks {
   /** Right click (without dragging) on the canvas when no editing tool is active. */
   onContextMenu?(world: { x: number; y: number }, css: { x: number; y: number }, e: PointerEvent): void;
   /** The net highlight changed (a net code; 0: none), whoever asked for it. */
-  onHighlight?(net: number): void;
+  onHighlight?(net: number, chain: string): void;
 }
 
 export interface RendererInfo {
@@ -125,6 +125,10 @@ export class BoardView {
   /** The camera the frame on screen was drawn with (before the pending ops). */
   camera: Camera | null = null;
   highlightedNet = 0;
+  /** The net chain that is highlighted with it (""): only the net. */
+  highlightedChain = "";
+  /** The nets highlighted last, the latest first (highlightLast()). */
+  private lit: { net: number; chain?: { nets?: number[]; color?: string } }[] = [];
   tool: ToolHandler | null = null;
   /** A drag moves the view; onPanning is told when that begins and ends. */
   panning = false;
@@ -358,11 +362,23 @@ export class BoardView {
     await this.client.request("sharedcopper.viewer.v1.PreviewLayer", { layer, surface: this.surface });
   }
 
-  async highlightNet(net: number) {
-    const changed = net !== this.highlightedNet;
+  /** @a chain: with all the nets of its net chain, as many as the board has of it, in `color`; `nets`: these too. */
+  async highlightNet(net: number, chain?: { nets?: number[]; color?: string }) {
+    const { highlightedNet, highlightedChain } = this;
+    if (net) this.lit = [{ net, chain }, ...this.lit.filter((l) => l.net !== net)].slice(0, 2);
     this.highlightedNet = net;
-    await this.client.request("sharedcopper.viewer.v1.HighlightNet", { net });
-    if (changed) this.callbacks.onHighlight?.(net);
+    this.highlightedChain = "";
+    const nets = [...new Set([net, ...(chain?.nets ?? [])])].filter((n) => n > 0);
+    const r = await this.client.request("sharedcopper.viewer.v1.HighlightNet", { nets, ...(chain ? { chain: true, color: chain.color } : {}) });
+    if (this.highlightedNet !== net) return;
+    if (chain) this.highlightedChain = r.chain;
+    if (net !== highlightedNet || this.highlightedChain !== highlightedChain) this.callbacks.onHighlight?.(net, this.highlightedChain);
+  }
+
+  /** pcbnew's Toggle Last Net Highlight: the last net again, or the one before while it is highlighted. */
+  async highlightLast() {
+    const last = this.lit.find((l) => l.net !== this.highlightedNet);
+    if (last) await this.highlightNet(last.net, last.chain);
   }
 
   /** Hit test at a CSS-pixel point; highlights the item's net (or clears the highlight). */

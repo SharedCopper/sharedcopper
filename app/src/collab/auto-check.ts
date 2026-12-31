@@ -91,3 +91,39 @@ export class CommentEditor {
     return this.el;
   }
 }
+
+/** Going through a check's violations in the order they are listed (KiCad's Next Marker and Previous Marker). */
+export class RowWalk {
+  /** The key of the one shown last. */
+  private at = "";
+
+  constructor(
+    private readonly list: HTMLElement,
+    private readonly say: (text: string) => void,
+  ) {}
+
+  private rows() {
+    return [...this.list.querySelectorAll<HTMLElement>(".erc-row[data-key]")];
+  }
+
+  /** Mark the row of the one shown last, now that the list is drawn again; or of @a key. */
+  mark(key = this.at) {
+    this.at = key;
+    for (const row of this.rows()) {
+      if (row.dataset.key === key) row.setAttribute("aria-current", "true");
+      else row.removeAttribute("aria-current");
+    }
+  }
+
+  /** Show the next one (1) or the one before (-1), around the ends. @a none: what to say when there is none. */
+  step(by: 1 | -1, none: string) {
+    const rows = this.rows();
+    if (!rows.length) return this.say(none);
+    const now = rows.findIndex((r) => r.dataset.key === this.at);
+    const next = now < 0 ? (by > 0 ? 0 : rows.length - 1) : (now + by + rows.length) % rows.length;
+    const row = rows[next];
+    row.querySelector<HTMLElement>(".erc-go")!.click();
+    row.scrollIntoView({ block: "nearest" });
+    this.say(`${next + 1} of ${rows.length}: ${row.querySelector(".erc-title")!.textContent}`);
+  }
+}

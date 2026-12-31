@@ -12,9 +12,11 @@
  */
 
 #include "sch_selection.h"
+#include "design_blocks.h"
 #include "sch_collab.h"
 #include "sch_commands.h"
 #include "sch_drawing.h"
+#include "sch_net_chains.h"
 #include "sch_points.h"
 #include "sch_tool_state.h"
 #include "sch_viewer.h"
@@ -1064,6 +1066,18 @@ std::string SHAREDCOPPER::SchSelectionActions( int aSch )
                                { "libId", own && own->m_SymbolOverride
                                                   ? UnescapeString( own->m_SymbolOverride->Format() ).utf8_string()
                                                   : std::string() } };
+    }
+
+    if( json chain = SchNetChainOffer( *sch, sel ); !chain.is_null() )
+        j["netChain"] = chain;
+
+    if( sel.GetSize() == 1 && sel.Front()->Type() == SCH_GROUP_T )
+    {
+        json about = json::object();
+        DescribeBlockGroup( *static_cast<SCH_GROUP*>( sel.Front() ), &about );
+
+        if( about.contains( "block" ) )
+            j["block"] = about["block"];
     }
 
     SchCommandsOffered( aSch, j );

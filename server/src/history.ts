@@ -138,6 +138,8 @@ const SETTINGS: Record<string, string> = {
   "board-viewports": "viewports",
   "board-embedded-files": "embedded files",
   "board-page": "page settings",
+  "board-net-chains": "net chains",
+  "board-origins": "origins",
 };
 
 /** Setting @a kiid's name in a list ("Net classes"); undefined: it's an item of the design. */

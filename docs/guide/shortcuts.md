@@ -99,6 +99,7 @@ Your keys are saved with your account, or in this browser when you're signed out
 | `V` | Place through via while routing; with the Route tool idle, switch to the other layer of the active pair |
 | `Ctrl+V` | Place microvia while routing; with the Route tool idle, switch the layer pair instead of pasting |
 | `Alt+Shift+V` | Place blind or buried via while routing; with the Route tool idle, switch the layer pair |
+| `Ctrl+Shift+V` | Place microvia stack at the end of the track while routing |
 | `Shift+V` | Cycle Layer Pair Presets: switch your layer pair to the next enabled preset (any tool) |
 | `/` | Flip track posture while routing |
 | `W` | Next track width: of the selected tracks, or the router's |
@@ -173,13 +174,16 @@ Your keys are saved with your account, or in this browser when you're signed out
 | Keys | Action |
 |---|---|
 | `Alt+3` | Show the board in 3D, or go back to the previous view |
-| `` ` `` | Highlight net under pointer |
+| `` ` `` | Highlight net under pointer; again, its net chain |
+| `~` | Highlight the last net again, or the one before it |
 | `Space` | Set local coordinate origin at pointer |
 | `N` | Switch to the next grid |
 | `Shift+N` | Switch to the previous grid |
 | `Ctrl+F` | Find footprints, text, and nets |
 | `F3` | Find next match |
 | `Shift+F3` | Find previous match |
+| `F4` | Go to the next DRC violation |
+| `Shift+F4` | Go to the previous DRC violation |
 
 ### Layers and display
 
@@ -358,6 +362,9 @@ Pressing the active tool's key again while drawing or placing clicks at the poin
 |---|---|
 | `Ctrl+F` | Open Find and Replace |
 | `F3` | Find next match |
+| `F4` | Go to the next ERC violation |
+| `Shift+F4` | Go to the previous ERC violation |
+| `~` | Highlight the last net again, or the one before it |
 | `F8` | Open Update PCB from Schematic |
 
 ## Symbol editor

@@ -102,8 +102,12 @@ std::string SchViewerSheet( int aViewer );
 std::string SchViewerHitTest( int aViewer, double aSx, double aSy );
 
 /// Highlight a net by name on the sheet shown (and on any sheet shown later), as eeschema's
-/// net highlight; "" clears it.
-void SchViewerHighlightNet( int aViewer, const std::string& aNet );
+/// net highlight; "" clears it. {"chain": the net chain it is in, or ""}.
+std::string SchViewerHighlightNet( int aViewer, const std::string& aNet );
+
+/// Highlight the net chain that @a aJson names (SchNetChainOf()) instead: all of its nets, its two ends ringed.
+/// {"ok", "nets": [names], "color"?, "ends": [{"sheet", "bbox"} of each end's pin]}.
+std::string SchViewerHighlightChain( int aViewer, const std::string& aJson );
 
 /// {"net": the highlighted net or ""}.
 std::string SchViewerHighlight( int aViewer );

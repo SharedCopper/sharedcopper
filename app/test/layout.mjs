@@ -424,7 +424,9 @@ try {
     await B.page.waitForFunction(() => window.sharedcopper?.collab, null, { timeout: 120000 });
     await B.page.evaluate(() => document.activeElement?.blur());
     const tracks = (await ev(B, () => window.sharedcopper.collab.list("PCB_TRACK")))
-      .filter((t) => Math.max(t.bbox[2], t.bbox[3]) > 800_000 && Math.max(t.bbox[2], t.bbox[3]) > 3 * Math.min(t.bbox[2], t.bbox[3]));
+      // (the routes come out a little different each time: enough of them, so one is free of pads and parts)
+      .filter((t) => Math.max(t.bbox[2], t.bbox[3]) > 500_000 && Math.max(t.bbox[2], t.bbox[3]) > 3 * Math.min(t.bbox[2], t.bbox[3]))
+      .sort((p, q) => Math.max(q.bbox[2], q.bbox[3]) - Math.max(p.bbox[2], p.bbox[3]));
     let checked = null;
     for (const key of ["PageUp", "PageDown"]) {
       await B.page.keyboard.press(key);
@@ -462,7 +464,7 @@ try {
     await A.page.keyboard.press("Escape"); // back to the select tool
     const tracks = (await ev(A, () => window.sharedcopper.collab.list("PCB_TRACK")))
       // Horizontal or vertical ones, so the box of where the track was is the track
-      .filter((t) => !t.locked && Math.max(t.bbox[2], t.bbox[3]) > 800_000 && Math.max(t.bbox[2], t.bbox[3]) > 3 * Math.min(t.bbox[2], t.bbox[3]))
+      .filter((t) => !t.locked && Math.max(t.bbox[2], t.bbox[3]) > 500_000 && Math.max(t.bbox[2], t.bbox[3]) > 3 * Math.min(t.bbox[2], t.bbox[3]))
       .sort((p, q) => Math.max(q.bbox[2], q.bbox[3]) - Math.max(p.bbox[2], p.bbox[3]));
     let done = false;
     const misses = [];
@@ -513,7 +515,12 @@ try {
       await A.page.mouse.up();
       await settle();
       await A.page.waitForTimeout(300);
-      const shotAfter = await stageShot(A.page);
+      let shotAfter = await stageShot(A.page);
+      // (a busy computer draws the drop a little later)
+      for (let i = 0; i < 10 && preview?.tracks?.length && !shown(await drawnOver(A.page, under, shotAfter, preview.tracks), 0.4); i++) {
+        await A.page.waitForTimeout(300);
+        shotAfter = await stageShot(A.page);
+      }
       await setViewLayer(A.page, "Zones", true);
       const after = await converged("R6");
       draggedTrack = t.kiid;

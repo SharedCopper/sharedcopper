@@ -19,6 +19,8 @@
 //   B13 lines at 45°, 90°, or any angle: one setting for lines and zones
 //   B14 Add Barcode, and Barcode Properties (E)
 //   B15 Edit Corners, Copy as Text, and Increase and Decrease Number
+//   B16 Draw > Origins: the drill/place origin and the grid origin, set with a click and reset; the grid follows
+//   B17 ~: the net highlighted last again, and the one before it
 //
 //   node board-commands.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist> --out <dir>
 //                           [--renderer cairo|webgpu] [--only B4]
@@ -672,6 +674,80 @@ try {
     await change("B15 Decrease Number: TP9 is TP8", () => menu(alice, 171, 50, "cmd:decrement"), async () => ({ down: (await words()) === "TP8" }));
     await ev(alice, () => window.sharedcopper.collab.session.undo());
     await settled([alice, bob]);
+  }
+
+  if (wanted("B16")) {
+    const origins = (p) => ev(p, () => window.sharedcopper.client.request("sharedcopper.board.v1.Origins", {}));
+    const draw = async (...ids) => {
+      await alice.page.click("#tool-draw");
+      for (const i of ids) await entry(alice, i).first().click();
+    };
+    await zoomTo(alice, 60, 70, 60);
+    await draw("origins");
+    const none = await entry(alice, "origin-reset:drill").getAttribute("aria-disabled");
+    await shot(alice, "b16-menu");
+    await entry(alice, "origin:drill").click();
+    await alice.page.waitForSelector(".step-hint:not([hidden])");
+    const says = await alice.page.locator(".step-hint:not([hidden]) .draw-hint-text").textContent();
+    const to = await pointAt(alice, 80, 90);
+    const s0 = await seqOf(alice);
+    await alice.page.mouse.click(to.x, to.y);
+    await alice.page.waitForFunction((s) => window.sharedcopper.collab.session.serverSeq > s, s0, { timeout: 15000 });
+    await settled([alice, bob]);
+    const [hers, his] = [await origins(alice), await origins(bob)];
+    await draw("origins", "origin:grid");
+    await alice.page.waitForSelector(".step-hint:not([hidden])");
+    const start = await pointAt(alice, 90.03, 95);
+    await alice.page.keyboard.down("Control");
+    await alice.page.mouse.click(start.x, start.y);
+    await alice.page.keyboard.up("Control");
+    await alice.page.waitForFunction((s) => window.sharedcopper.collab.session.serverSeq > s, s0 + 1, { timeout: 15000 });
+    await settled([alice, bob]);
+    const grid = (await origins(bob)).grid;
+    await shot(alice, "b16-origins");
+    // (the local origin goes to the grid's nearest point)
+    await pointAt(alice, 85, 85);
+    await alice.page.keyboard.press("Space");
+    const local = await ev(alice, () => /Local origin set \(([\d.]+), ([\d.]+) mm\)/.exec(document.querySelector("#status").textContent)?.slice(1).map(Number));
+    const off = local?.map((v, i) => Math.abs(((v * 1e6 - grid[i]) / 1e5) % 1));
+    const file = await ev(bob, () => window.sharedcopper.collab.boardText());
+    await draw("origins", "origin-reset:drill");
+    await alice.page.waitForFunction((s) => window.sharedcopper.collab.session.serverSeq > s, s0 + 2, { timeout: 15000 });
+    const reset = (await origins(alice)).drill;
+    await ev(alice, () => window.sharedcopper.collab.session.undo());
+    await settled([alice, bob]);
+    const undone = (await origins(bob)).drill;
+    step("B16 the drill/place and grid origins: set, on the grid, reset, and undone", {
+      nothingToReset: none === "true",
+      says: /drill and position files/.test(says),
+      set: hers.drill.join() === "80000000,90000000" && his.drill.join() === hers.drill.join(),
+      grid: grid.some((v) => v !== 0),
+      snaps: !!off && off.every((v) => v < 0.01 || v > 0.99),
+      file: file.includes("(aux_axis_origin 80 90)") && file.includes("(grid_origin "),
+      reset: reset.join() === "0,0",
+      undone: undone.join() === "80000000,90000000",
+    }, { says, hers, his, grid, local, off });
+    for (let i = 0; i < 2; i++) await ev(alice, () => window.sharedcopper.collab.session.undo());
+    await settled([alice, bob]);
+  }
+
+  if (wanted("B17")) {
+    const lit = () => ev(alice, () => window.sharedcopper.collab.view.highlightedNet);
+    await zoomTo(alice, 10, 10, 80);
+    // (Esc clears a selection first)
+    await ev(alice, () => window.sharedcopper.collab.select([]));
+    const press = async (key) => {
+      await alice.page.keyboard.press(key);
+      await alice.page.waitForTimeout(200);
+      return lit();
+    };
+    await pointAt(alice, 25, 20);
+    const b = await press("`");
+    await pointAt(alice, 30, 60);
+    const a = await press("`");
+    const seen = [await press("~"), await press("~"), await press("Escape"), await press("~")];
+    step("B17 ~ goes between the last two nets, and brings the last one back", { two: a > 0 && b > 0 && a !== b, seen: seen.join() === [b, a, 0, a].join() }, { a, b, seen });
+    await press("Escape");
   }
 
   if (wanted("B10")) {

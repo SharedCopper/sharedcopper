@@ -361,6 +361,22 @@ let sticker;
   check("barcode: and the board without it", sha(A) === start);
 }
 
+// ---- The drill/place file origin and the grid origin
+{
+  const at = () => { const o = J(core.boardOrigins(A)); return [...o.drill, ...o.grid].map((v) => v / MM).join(); };
+  check("origins: both start at the page's corner", at() === "0,0,0,0", at());
+  const drill = J(core.editBoardOrigin(A, "drill", 20 * MM, 30 * MM));
+  check("origins: the drill/place origin moves alone", drill.ok && drill.ops.length === 1 && at() === "20,30,0,0", { drill, at: at() });
+  check("origins: the same place again changes nothing", J(core.editBoardOrigin(A, "drill", 20 * MM, 30 * MM)).ops.length === 0);
+  undone("origins: drill/place", drill);
+  check("origins: and undo takes it back", at() === "0,0,0,0", at());
+  const grid = J(core.editBoardOrigin(A, "grid", 1.27 * MM, -2.54 * MM));
+  check("origins: the grid origin moves alone", grid.ok && grid.ops.length === 1 && at() === "0,0,1.27,-2.54", { grid, at: at() });
+  check("origins: the file has it", new TextDecoder().decode(core.collabSave(A)).includes("(grid_origin 1.27 -2.54)"));
+  undone("origins: grid", grid);
+  check("origins: no other origin, and none off the sheet", !J(core.editBoardOrigin(A, "page", 0, 0)).ok && !J(core.editBoardOrigin(A, "grid", 1e12, 0)).ok);
+}
+
 // ---- A board with what the commands make, for KiCad to read
 {
   sticker();

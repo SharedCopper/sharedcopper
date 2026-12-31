@@ -74,6 +74,11 @@ std::string RouterSwitchLayer( int aBoard, int aLayer );
 /// toward the nearest unrouted connection.
 std::string RouterPlaceVia( int aBoard, int aViaType );
 
+/// Place a microvia stack at the track's end, with Board Setup's preset @a aPreset (-1: the current one). Vias on top of
+/// each other: the next click places them and the route goes on. A stepped stack: the route ends here ("ops"), and
+/// "stack" ({x, y, from, to}: board layer ids) is pcbDrawTool()'s "handover" for "viaStack".
+std::string RouterPlaceViaStack( int aBoard, int aPreset );
+
 /// Swap the posture of the head's corner (/).
 std::string RouterFlipPosture( int aBoard );
 

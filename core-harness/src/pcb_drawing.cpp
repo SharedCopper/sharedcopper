@@ -187,6 +187,7 @@ struct STATE
     json                     retracted;  ///< this call's undo of the last push
     VECTOR2D                 pointer;
     bool                     staggered = false; ///< the microvia stack its dialog asked for steps away
+    PCB_LAYER_ID             resumeOn = UNDEFINED_LAYER; ///< the router waits for this stack: the layer it goes on
 };
 
 std::map<int, STATE> g_states;
@@ -904,6 +905,22 @@ void collect( int aBoard, STATE& st, json& aOut )
             aOut["ops"] = ops;
             st.lastGroup = ops;
         }
+
+        // A stack the router handed over is placed: the route goes on at its last via
+        if( const PCB_LAYER_ID on = std::exchange( st.resumeOn, UNDEFINED_LAYER ); on != UNDEFINED_LAYER )
+        {
+            for( const json& op : ops )
+            {
+                if( op.value( "kind", "" ) != "add" )
+                    continue;
+
+                BOARD_ITEM*    item = SHAREDCOPPER::GetBoard( aBoard )->ResolveItem( KIID( op.value( "kiid", "" ) ), true );
+                const PCB_VIA* via = dynamic_cast<const PCB_VIA*>( item );
+
+                if( via && ( via->TopLayer() == on || via->BottomLayer() == on ) )
+                    aOut["resume"] = { { "x", via->GetPosition().x }, { "y", via->GetPosition().y }, { "layer", (int) on } };
+            }
+        }
     }
 }
 
@@ -1046,6 +1063,27 @@ std::string SHAREDCOPPER::PcbDrawTool( int aBoard, const std::string& aJson )
         // Place Microvia Stack's preset (pcbnew's toolbar keeps its index in the board's settings)
         if( name == "viaStack" && req.contains( "preset" ) && req["preset"].is_number_integer() )
             SHAREDCOPPER::GetBoard( aBoard )->GetDesignSettings().SetViaStackIndex( std::max( 0, req["preset"].get<int>() ) );
+
+        // A stepped stack at the end of a track (the router's "stack"): its first via is fixed there
+        st.resumeOn = UNDEFINED_LAYER;
+
+        if( name == "viaStack" && req.contains( "handover" ) )
+        {
+            const json& h = req["handover"];
+            BOARD*      board = SHAREDCOPPER::GetBoard( aBoard );
+            const int   from = h.is_object() ? h.value( "from", -1 ) : -1;
+            const int   to = h.is_object() ? h.value( "to", -1 ) : -1;
+
+            if( from < 0 || to < 0 || from >= PCB_LAYER_ID_COUNT || to >= PCB_LAYER_ID_COUNT
+                || !PCB_VIA_STACK::IsSpanValid( board, ToLAYER_ID( from ), ToLAYER_ID( to ) ) )
+            {
+                return json{ { "ok", false }, { "error", "handover needs two copper layers of the board" }, { "tool", "" } }.dump();
+            }
+
+            tool->SeedViaStackStart( VECTOR2I( KiROUND( h.value( "x", 0.0 ) ), KiROUND( h.value( "y", 0.0 ) ) ),
+                                     ToLAYER_ID( from ), ToLAYER_ID( to ) );
+            st.resumeOn = ToLAYER_ID( to );
+        }
 
         TOOL_EVENT evt = action->MakeEvent();
 

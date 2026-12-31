@@ -11,7 +11,7 @@
 // (collab/auto-check.ts).
 
 import type { CoreClient } from "../client";
-import { type CheckSource, CommentEditor, checkStatus, refill, replaces } from "../collab/auto-check";
+import { type CheckSource, CommentEditor, checkStatus, refill, replaces, RowWalk } from "../collab/auto-check";
 import type { CollabSession } from "../collab/session";
 import { foundBy } from "../collab/drc-panel";
 import type { ErcViolation } from "../collab/protocol";
@@ -53,6 +53,7 @@ export class ErcPanel {
   private readonly serverButton: HTMLButtonElement;
   private readonly shown = new Set<Group>(["error", "warning", "excluded"]);
   private readonly filters: HTMLDivElement;
+  private readonly walk: RowWalk;
   /** The violation whose exclusion comment is being written (its key). */
   private commenting: CommentEditor | null = null;
   /** This page asked the server for ERC and waits for the report. */
@@ -120,6 +121,7 @@ export class ErcPanel {
 
     this.list = document.createElement("div");
     this.list.className = "erc-list";
+    this.walk = new RowWalk(this.list, ui.onMessage);
     host.append(head, actions, this.status, this.filters, this.list);
     host.hidden = true;
 
@@ -149,6 +151,12 @@ export class ErcPanel {
     if (!this.report && this.session.erc) await this.showServer();
     this.render();
     reveal(this.host);
+  }
+
+  /** KiCad's Next Marker (1) and Previous Marker (-1), in the order of the list. */
+  async step(by: 1 | -1) {
+    if (!this.visible) await this.show();
+    this.walk.step(by, this.report ? "No violations to go to." : "Run ERC first.");
   }
 
   hide() {
@@ -310,6 +318,7 @@ export class ErcPanel {
       sections.push(none);
     }
     refill(this.list, ...sections);
+    this.walk.mark();
   }
 
   private row(v: ErcViolation) {
@@ -330,7 +339,10 @@ export class ErcPanel {
     where.textContent = `${v.sheetName}${v.page ? ` (page ${v.page})` : ""}${v.items[0]?.description ? ` · ${v.items[0].description}` : ""}`;
     go.append(t, d, where);
     if (v.by) go.append(foundBy(v.by));
-    go.addEventListener("click", () => void this.ui.goTo(v));
+    go.addEventListener("click", () => {
+      this.walk.mark(v.key);
+      void this.ui.goTo(v);
+    });
     li.append(go);
     if (v.excluded && v.comment) {
       const c = document.createElement("span");

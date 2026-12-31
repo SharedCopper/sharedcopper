@@ -12,6 +12,7 @@
 //   K7  the schematic: its ERC, the same way; and the board is compared with the changed schematic
 //   K8  a viewer alone doesn't make the server work, but sees what editors' checks find
 //   K9  Repository settings turn it off, and on
+//   K10 F4 and Shift+F4 go through the violations of the check looked at last, in Split too
 // And what the server makes by itself for a version that gets a name (server/src/fabrication.ts):
 //   F1  the version's fabrication files are there: Gerbers, drill files, placement, and BOM, from History's menu too
 //   F2  the board changes, and they stay that version's; the Gerber viewer opens them
@@ -192,6 +193,22 @@ try {
     step("K4 a run of one's own", { "finds the same": found(own) === found(servers) && own.differences > 0, "says where": !!own && /run in the browser/.test(own.status), "the next change's check comes in": !!after && turned(after) > turned(own) }, { servers, own, after });
     await severity(bob, most, was);
     await upToDate(alice);
+  }
+
+  if (runs("K10")) {
+    const shown = () => ev(alice, () => [...document.querySelectorAll("#drc-panel .erc-row")].findIndex((r) => r.getAttribute("aria-current") === "true"));
+    const rows = await alice.page.locator("#drc-panel .erc-row").count();
+    const said = [];
+    const at = [];
+    for (const key of ["F4", "F4", "Shift+F4", "Shift+F4"]) {
+      await ev(alice, () => document.activeElement?.blur());
+      await alice.page.keyboard.press(key);
+      await sleep(250);
+      at.push(await shown());
+      said.push(await alice.page.locator("#status").textContent());
+    }
+    await shot(alice, "k10");
+    step("K10 F4 and Shift+F4 go through the violations", { there: rows > 1, order: at.join() === [0, 1, 0, rows - 1].join(), says: said[1].startsWith(`2 of ${rows}: `) }, { rows, at, said });
   }
 
   if (runs("K5")) {

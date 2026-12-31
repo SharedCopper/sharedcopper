@@ -7,6 +7,7 @@
  */
 
 #include "board_commands.h"
+#include "board_net_chains.h"
 #include "capture.h"
 #include "harness.h"
 #include "selection.h"
@@ -33,6 +34,7 @@
 
 #include <geometry/shape_poly_set.h>
 
+#include <algorithm>
 #include <cmath>
 #include <functional>
 #include <optional>
@@ -224,7 +226,16 @@ json commandsFor( BOARD* aBoard, const SELECTION& aSelection )
     add( count == 1 && tracks == 1, { "breakTrack" } );
     add( straight > 1 && only( trackTypes ), { "filletTracks" } );
     add( net, { "selectNet" } );
-    add( chain, { "selectNetChain" } );
+    add( chain, { "selectNetChain", "highlightNetChain" } );
+
+    if( const PAD* pad = count == 1 && chain ? dynamic_cast<const PAD*>( aSelection.Front() ) : nullptr )
+    {
+        const std::vector<KIID> ends = SHAREDCOPPER::NetChainEnds( *aBoard, pad->GetNet()->GetNetChain() );
+        const bool              isEnd = std::ranges::find( ends, pad->m_Uuid ) != ends.end();
+        add( !isEnd, { "netChainStart" } );
+        add( !isEnd && !ends.empty(), { "netChainEnd" } );
+    }
+
     add( has( { PCB_PAD_T, PCB_FOOTPRINT_T } ), { "selectUnconnected" } );
 
     if( count == 1 && aSelection.Front()->Type() == PCB_FOOTPRINT_T )

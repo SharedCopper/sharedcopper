@@ -638,11 +638,16 @@ export class SelectMoveTool implements ToolHandler {
     return r.grew;
   }
 
-  /** ` (pcbnew's Highlight Net): the net of the item under the pointer, or clear. */
+  /** ` (pcbnew's Highlight Net): the net of the item under the pointer; again, its net chain if it has one; then nothing. */
   async highlightNetAtPointer() {
     const { items } = await this.core.request("sharedcopper.select.v1.Candidates", { x: this.pointer.x, y: this.pointer.y });
-    const hit = items.find((i: HitItem) => i.net > 0);
-    await this.view.highlightNet(hit && hit.net !== this.view.highlightedNet ? hit.net : 0);
+    const net = items.find((i: HitItem) => i.net > 0)?.net ?? 0;
+    const again = net > 0 && net === this.view.highlightedNet;
+    if (again && !this.view.highlightedChain) {
+      await this.view.highlightNet(net, {});
+      if (this.view.highlightedChain) return;
+    }
+    await this.view.highlightNet(again ? 0 : net);
   }
 
   private get drag() {

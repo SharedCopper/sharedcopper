@@ -11,6 +11,7 @@ import type { IconName } from "../icons";
 import type { CommandId } from "../keys/commands";
 import type { PasteAnnotations, SchBusMember, SchCommandName, SchOfferName } from "../protocol";
 import { ALIGN_COMMANDS, linkActions, selectionActions, type InspectorActions } from "./inspector";
+import type { NetChainQuery } from "./net-chains-panel";
 import { PASTE_CHOICES, READING_COMMANDS, type SchematicTools } from "./tools";
 
 type Point = { x: number; y: number };
@@ -105,6 +106,8 @@ export interface SheetMenuDeps {
   downloadSheet(): void;
   /** Put a picture of the sheet shown on the clipboard (eeschema's Drawing to Clipboard). */
   copyImage(): void;
+  /** Net chains: light one, make one (the Net Chains panel), or change its name and classes (Schematic Setup). */
+  netChains: { highlight(name: string): void; create(query: NetChainQuery): void; edit(): void };
   /** Pick a version in the History panel, and restore these items to it. */
   restoreToVersion(kiids: string[]): void;
   /** List the versions that changed these items in the History panel. */
@@ -211,6 +214,22 @@ export class SheetContextMenu {
       line();
     }
     offer("selectConnection", "Select Connection", "net", "sch.selectConnection");
+    if (a.netChain) {
+      const { chain, take, end, net, from, to } = a.netChain, { netChains } = this.d;
+      const group = (...entries: (MenuEntry | false)[]) => entries.filter((e) => !!e);
+      const groups = chain
+        ? [
+            group(entry("chain:highlight", `Highlight “${chain}”`, () => netChains.highlight(chain))),
+            group(
+              editable && end && entry("chain:start", "Start at This Pin", () => tools.setNetChainEnd(0, chain)),
+              editable && end && entry("chain:end", "End at This Pin", () => tools.setNetChainEnd(1, chain)),
+              editable && take && entry("chain:take", "Remove from Net Chain", () => tools.leaveNetChain(chain)),
+              editable && entry("chain:edit", "Edit Name and Class…", () => netChains.edit()),
+            ),
+          ]
+        : [group(editable && entry("chain:create", "Create Net Chain…", () => netChains.create(net ? { net } : { from, to })))];
+      submenu("netChain", "Net Chain", "netChain", groups.filter((g) => g.length).flatMap((g, i) => (i ? ["separator" as const, ...g] : g)));
+    }
     if (!some) add("selectAll", "Select All", "sch.selectAll", () => tools.command("selectAll"), "select");
     if (!some && offers("repeat")) add("repeat", "Repeat Last Item", "sch.repeat", () => tools.repeat(), "repeat");
     line();

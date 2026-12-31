@@ -14,6 +14,7 @@
 #include "sch_properties.h"
 #include "sch_selection.h"
 #include "sch_find.h"
+#include "sch_net_chains.h"
 #include "sch_setup.h"
 #include "sch_symbol_edits.h"
 #include "sch_symbols.h"
@@ -1368,7 +1369,7 @@ std::string SHAREDCOPPER::RunSchEditScript( int aA, int aS, int aB, const std::s
         {
             // M10 d2: commit a potential net chain (the n-th, in terminal order) under a name
             stage = "netChain";
-            json potentials = json::parse( SchNetChainPotentials( me ) )["potentials"];
+            json potentials = json::parse( SchNetChains( me, R"({"all":true})" ) )["potentials"];
             size_t n = step.value( "potential", 0 );
             out["potentials"] = potentials.size();
 

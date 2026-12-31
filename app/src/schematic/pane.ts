@@ -13,7 +13,7 @@ import type { CoreClient } from "../client";
 import type { CollabSession } from "../collab/session";
 import { pressControl } from "../keys/controls";
 import { keys } from "../keys/keys";
-import type { CanvasColors, CanvasTheme, Renderer, SchDrawResult, SchHit, SchSelectionResult, SheetInfo, SymbolPlace } from "../protocol";
+import type { CanvasColors, CanvasTheme, Renderer, SchDrawResult, SchHit, SchNetChainRef, SchSelectionResult, SheetInfo, SymbolPlace } from "../protocol";
 import { BoardView, type RendererInfo, type ToolHandler, type Viewport } from "../view";
 import { ToolPointer } from "../pointers/pointer";
 import { schematicPointer } from "../pointers/when";
@@ -24,13 +24,21 @@ import { tapText } from "../fingers";
 
 type Point = { x: number; y: number };
 
+/** The net chain that is highlighted: one of the schematic's, or ("" for a name) one that could be made. */
+export interface LitNetChain {
+  name: string;
+  ref: SchNetChainRef;
+  nets: string[];
+  color?: string;
+}
+
 export interface SchematicPaneEvents {
   /** The user picked a symbol (by its reference, unit letter left out), or nothing ([]). */
   onSymbols?(refs: string[]): void;
-  /** The net highlight changed on the schematic ("" cleared). */
-  onNet?(net: string): void;
-  /** Another sheet is shown. */
-  onSheet?(sheet: SheetInfo): void;
+  /** The net highlight changed on the schematic ("" cleared), or a net chain's did: all of its nets. */
+  onNet?(net: string, chain: LitNetChain | null): void;
+  /** Another sheet is shown. `quiet`: for an item on it, which the status bar is about. */
+  onSheet?(sheet: SheetInfo, quiet?: boolean): void;
   /** The view moved (a frame landed): the page saves the sheet's viewport. */
   onViewChange?(): void;
   /** eeschema's selection changed (editing on). */
@@ -80,6 +88,11 @@ export class SchematicPane {
   current: SheetInfo | null = null;
   /** The highlighted net ("" none). */
   net = "";
+  /** The net chain it is in (""), and the one that is highlighted instead of a net. */
+  netChain = "";
+  chain: LitNetChain | null = null;
+  /** What was highlighted last, the latest first. */
+  private lit: ({ net: string } | { chain: SchNetChainRef })[] = [];
   /** The symbols drawn selected (UUIDs on the sheet shown) and the last thing clicked. */
   selected: string[] = [];
   picked: SchHit | null = null;
@@ -319,7 +332,7 @@ export class SchematicPane {
    * Show a sheet (zoomed to fit, or at @a viewport): eeschema's Enter/Leave Sheet and the hierarchy
    * navigator. @a remember: Back (Alt+Left) returns to the sheet shown before.
    */
-  async showSheet(path: string, opts: { viewport?: Viewport; remember?: boolean } = {}) {
+  async showSheet(path: string, opts: { viewport?: Viewport; remember?: boolean; quiet?: boolean } = {}) {
     if (!this.sheet(path)) throw new Error(`no sheet ${path}`);
     const from = this.current?.path;
     if (path !== from) {
@@ -335,7 +348,7 @@ export class SchematicPane {
       this.renderTree();
       this.renderCrumbs();
       this.renderInfo();
-      this.events.onSheet?.(sheet);
+      this.events.onSheet?.(sheet, opts.quiet);
       // eeschema clears the selection on another sheet
       if (!this.looking) await this.tools?.refresh();
     }
@@ -377,17 +390,48 @@ export class SchematicPane {
     await this.showSheet(path, { remember: false });
   }
 
+  private remember(it: (typeof this.lit)[number]) {
+    const same = JSON.stringify(it);
+    this.lit = [it, ...this.lit.filter((l) => JSON.stringify(l) !== same)].slice(0, 2);
+  }
+
+  /** The net or chain highlighted last again, or the one before while it is highlighted (as the board's). */
+  async highlightLast() {
+    const [last, before] = this.lit;
+    const it = this.net || this.chain ? before : last;
+    if (!it) return;
+    if ("net" in it) await this.highlightNet(it.net);
+    else await this.highlightChain(it.chain);
+  }
+
   /** Highlight a net by name ("" clears), as eeschema's highlight; @a quiet: no onNet (a cross-probe). */
   async highlightNet(net: string, quiet = false) {
+    if (net) this.remember({ net });
     this.net = net;
-    await this.client.request("sharedcopper.sch.v1.HighlightNet", { net });
+    this.chain = null;
+    const { chain } = await this.client.request("sharedcopper.sch.v1.HighlightNet", { net });
+    if (this.net === net) this.netChain = chain;
     this.renderInfo();
-    if (!quiet) this.events.onNet?.(net);
+    if (!quiet) this.events.onNet?.(net, null);
+  }
+
+  /** Highlight a net chain, or one that could be made, instead of a net; `go`: show an end if none is in sight. */
+  async highlightChain(ref: SchNetChainRef, { quiet = false, go = false } = {}): Promise<boolean> {
+    const r = await this.client.request("sharedcopper.sch.v1.HighlightChain", ref);
+    if (!r.ok) return false;
+    this.remember({ chain: ref });
+    this.net = this.netChain = "";
+    this.chain = { name: "chain" in ref ? ref.chain : "", ref, nets: r.nets, color: r.color };
+    this.renderInfo();
+    if (!quiet) this.events.onNet?.("", this.chain);
+    if (go && r.ends.length && !r.ends.some((e) => e.sheet === this.current?.path)) await this.showSheet(r.ends[0].sheet);
+    return true;
   }
 
   /** Light up @a net while the pointer is on it ("": what is highlighted, again). */
   async lightNet(net: string) {
-    await this.client.request("sharedcopper.sch.v1.HighlightNet", { net: net || this.net });
+    if (!net && this.chain) await this.client.request("sharedcopper.sch.v1.HighlightChain", this.chain.ref);
+    else await this.client.request("sharedcopper.sch.v1.HighlightNet", { net: net || this.net });
   }
 
   /** Select these items (UUIDs on the sheet shown) with eeschema's selection tool. */
@@ -411,12 +455,19 @@ export class SchematicPane {
     if (!symbols.length) return symbols;
     const onCurrent = symbols.filter((s) => s.path === this.current?.path);
     const here = onCurrent.length ? onCurrent : symbols.filter((s) => s.path === symbols[0].path);
-    await this.showSheet(here[0].path);
+    await this.showSheet(here[0].path, { quiet: true });
     await this.select(here.map((s) => s.uuid));
     this.picked = null;
     this.renderInfo(here);
     if (focus) await this.focus(here.map((s) => s.bbox));
     return symbols;
+  }
+
+  /** A marker's place: its sheet, with the marker in the middle, at the zoom there was if that is close enough to read. */
+  async goToPoint({ sheet, x, y }: { sheet?: string; x: number; y: number }) {
+    const zoom = this.viewport()?.nmPerCssPixel;
+    if (sheet && this.sheet(sheet) && this.current?.path !== sheet) await this.showSheet(sheet, { quiet: true });
+    await this.focus([[x, y, 0, 0]], zoom);
   }
 
   /** Centre and zoom on boxes (nm), as eeschema's cross-probe zoom: they fill about a third of the view, but for small
@@ -486,7 +537,7 @@ export class SchematicPane {
     const symbol = hit?.symbol && !hit.symbol.power ? hit.symbol : null;
     if (select) await this.select(symbol ? [symbol.uuid] : []);
     const net = hit?.net ?? "";
-    if (net !== this.net) await this.highlightNet(net);
+    if (net !== this.net || this.chain) await this.highlightNet(net);
     this.renderInfo();
     this.events.describe?.(describeHit(hit));
     // (A version's R5 may be another part than the board's)
@@ -521,7 +572,7 @@ export class SchematicPane {
     else if (keys.is(e, "view.fit")) this.fit();
     // (with the focus on a button, Tab goes on through the page)
     else if (this.net && e.target === document.body && (keys.is(e, "sch.nextNetItem") || keys.is(e, "sch.previousNetItem"))) this.events.onNetStep?.(e.shiftKey ? -1 : 1);
-    else if (e.key === "Escape" && (this.net || this.selected.length)) {
+    else if (e.key === "Escape" && (this.net || this.chain || this.selected.length)) {
       void this.select([]);
       void this.highlightNet("");
       this.picked = null;
@@ -669,6 +720,11 @@ export class SchematicPane {
       row("Board selection", `${probed.length} unit${probed.length === 1 ? "" : "s"} on this sheet`);
     }
     if (this.net) row("Net", this.net, true);
+    if (this.net && this.netChain) row("Net chain", this.netChain);
+    if (this.chain?.name) {
+      row("Net chain", this.chain.name);
+      row("Nets", this.chain.nets.join(", "), true);
+    }
     const actions = Object.assign(document.createElement("div"), { className: "sch-info-actions" });
     if (hit?.sheet && this.sheet(hit.sheet.path)) actions.append(action("Enter Sheet", () => void this.showSheet(hit.sheet!.path)));
     if (hit?.sheet && this.sheet(hit.sheet.path) && this.events.onSheetEdit && !this.looking) {
@@ -683,8 +739,9 @@ export class SchematicPane {
       actions.append(action("Show on Board", () => this.events.onSymbols?.([hit.symbol!.reference])));
     if (this.net) {
       if (this.events.onNetStep) actions.append(action("Previous Item", () => this.events.onNetStep!(-1)), action("Next Item", () => this.events.onNetStep!(1)));
-      actions.append(action("Clear Highlight", () => void this.highlightNet("")));
+      if (this.netChain) actions.append(action("Highlight Net Chain", () => void this.highlightChain({ chain: this.netChain })));
     }
+    if (this.net || this.chain) actions.append(action("Clear Highlight", () => void this.highlightNet("")));
     if (actions.childElementCount) card.push(actions);
     // (The Properties panel says what is selected)
     if (!card.length && !(this.tools && this.selected.length))

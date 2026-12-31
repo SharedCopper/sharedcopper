@@ -118,7 +118,7 @@ interface KiCadCore extends CanvasCore {
   viewerSetLayerVisible(viewer: number, layer: number, visible: boolean): void;
   viewerPreviewLayer(viewer: number, layer: number): void;
   viewerHitTest(viewer: number, x: number, y: number): string;
-  viewerHighlightNet(viewer: number, net: number): void;
+  viewerHighlightNet(viewer: number, json: string): string;
   viewerShowDiff(viewer: number, before: number, json: string): string;
   viewerHighlight(viewer: number): string;
   viewerConfigure(viewer: number, json: string): void;
@@ -250,6 +250,7 @@ interface KiCadCore extends CanvasCore {
   routerRouteSelectedSkip(board: number): string;
   routerSwitchLayer(board: number, layer: number): string;
   routerPlaceVia(board: number, type: number): string;
+  routerPlaceViaStack(board: number, preset: number): string;
   routerFlipPosture(board: number): string;
   routerConfigure(board: number, json: string): string;
   routerInfo(board: number): string;
@@ -354,6 +355,9 @@ interface KiCadCore extends CanvasCore {
   editMirror(board: number, kiidsJson: string, vertical: boolean): string;
   boardCorners(board: number, kiid: string): string;
   boardItemsText(board: number, kiidsJson: string): string;
+  boardNetChainEnd(board: number, kiid: string, end: number): string;
+  boardOrigins(board: number): string;
+  editBoardOrigin(board: number, which: string, x: number, y: number): string;
   boardCommandState(board: number): string;
   boardCommand(board: number, json: string): string;
   editLock(board: number, kiidsJson: string, mode: string): string;
@@ -405,7 +409,8 @@ interface KiCadCore extends CanvasCore {
   schViewerGpuError(): string;
   schViewerShowSheet(viewer: number, path: string): boolean;
   schViewerSheet(viewer: number): string;
-  schViewerHighlightNet(viewer: number, net: string): void;
+  schViewerHighlightNet(viewer: number, net: string): string;
+  schViewerHighlightChain(viewer: number, json: string): string;
   schCollabApply(sch: number, opsJson: string, capture: boolean): string;
   schCollabStateOf(sch: number, kiid: string): string;
   schCollabSave(sch: number): string;
@@ -498,7 +503,7 @@ interface KiCadCore extends CanvasCore {
   schSetupSet(sch: number, json: string): string;
   schEmbeddedFileAdd(sch: number, json: string): string;
   schEmbeddedFileData(sch: number, name: string): string;
-  schNetChainPotentials(sch: number): string;
+  schNetChains(sch: number, json: string): string;
   schFind(sch: number, json: string): string;
   schReplace(sch: number, json: string): string;
   schReplaceAll(sch: number, json: string): string;
@@ -507,6 +512,8 @@ interface KiCadCore extends CanvasCore {
   schSheetRename(sch: number, json: string): string;
   schSheetSetPage(sch: number, json: string): string;
   schNetChainCreate(sch: number, json: string): string;
+  schNetChainTake(sch: number): string;
+  schNetChainEnd(sch: number, end: number): string;
   boardProjectPieces(board: number): string;
   boardProjectPieceSet(board: number, json: string): string;
   boardProjectPiecesSet(board: number, json: string): string;
@@ -649,12 +656,14 @@ interface SurfaceState extends CanvasState {
   state: {
     layers: Map<number, boolean>;
     preview: number;
-    net: number;
+    /** Board: the nets highlighted (viewerHighlightNet()'s request). */
+    lit?: string;
     /** The theme by the name that the core has for it. */
     options: Omit<ViewerOptions, "theme"> & { theme?: string };
-    /** Schematic: the sheet shown, the highlighted net and the selected symbols. */
+    /** Schematic: the sheet shown, the highlighted net or net chain (schViewerHighlightChain()'s request), and the selected symbols. */
     sheet?: string;
     schNet?: string;
+    schChain?: string;
     selected?: string[];
     /** The history's visual diff on the document shown (ShowDiff), for a new viewer of the same one. */
     diff?: { shown: number; before: number; json: string };
@@ -673,7 +682,7 @@ interface SurfaceState extends CanvasState {
 function newSurface(id: Surface): SurfaceState {
   return {
     ...newCanvas(id),
-    state: { layers: new Map(), preview: -1, net: 0, options: {} },
+    state: { layers: new Map(), preview: -1, options: {} },
   };
 }
 
@@ -851,7 +860,7 @@ function restoreViewer(c: KiCadCore, s: SurfaceState, previous: Camera | null, w
   if (Object.keys(st.options).length) c.viewerConfigure(s.viewer, JSON.stringify(st.options));
   for (const [layer, visible] of st.layers) c.viewerSetLayerVisible(s.viewer, layer, visible);
   if (st.preview >= 0) c.viewerPreviewLayer(s.viewer, st.preview);
-  if (s.id === "board" && st.net > 0) c.viewerHighlightNet(s.viewer, st.net);
+  if (s.id === "board" && st.lit) c.viewerHighlightNet(s.viewer, st.lit);
   if (st.diff) {
     if (st.diff.shown === (s.id === "sch" ? shownSch() : boardShown)) drawDiff(s, st.diff.before, st.diff.json);
     else delete st.diff;
@@ -1004,6 +1013,9 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
     return { data: data.slice().buffer };
   },
 
+  "sharedcopper.board.v1.Origins"() {
+    return JSON.parse(need().boardOrigins(needBoard()));
+  },
   "sharedcopper.board.v1.List"({ class: cls, limit }) {
     return { items: JSON.parse(need().listItems(needBoard(), cls, limit ?? 0)) };
   },
@@ -1415,11 +1427,17 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   "sharedcopper.schfind.v1.Net"({ net }) {
     return JSON.parse(need().schNetNavigatorNet(needSch(), net));
   },
-  "sharedcopper.schsetup.v1.NetChainPotentials"() {
-    return JSON.parse(need().schNetChainPotentials(needSch()));
+  "sharedcopper.schchains.v1.List"(request) {
+    return JSON.parse(need().schNetChains(needSch(), JSON.stringify(request)));
   },
-  "sharedcopper.schsetup.v1.NetChainCreate"(request) {
+  "sharedcopper.schchains.v1.Create"(request) {
     return schEdit((c, s) => c.schNetChainCreate(s, JSON.stringify(request)));
+  },
+  "sharedcopper.schchains.v1.Take"() {
+    return schEdit((c, s) => c.schNetChainTake(s));
+  },
+  "sharedcopper.schchains.v1.SetEnd"({ end }) {
+    return schEdit((c, s) => c.schNetChainEnd(s, end));
   },
   "sharedcopper.boardsetup.v1.Get"() {
     return board ? boardSetupOf(board) : { ok: false, error: "no board open", pages: {} as BoardSetup["pages"], defaults: {} };
@@ -1767,6 +1785,12 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   },
   "sharedcopper.edit.v1.CommandState"() {
     return JSON.parse(need().boardCommandState(needBoard()));
+  },
+  "sharedcopper.edit.v1.Origin"({ which, x, y }) {
+    return edit((c, b) => c.editBoardOrigin(b, which, x, y));
+  },
+  "sharedcopper.edit.v1.NetChainEnd"({ kiid, end }) {
+    return edit((c, b) => c.boardNetChainEnd(b, kiid, end));
   },
   "sharedcopper.edit.v1.Command"(request) {
     return edit((c, b) => c.boardCommand(b, JSON.stringify(request)));
@@ -2169,6 +2193,9 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   "sharedcopper.router.v1.PlaceVia"({ type }) {
     return edit((c, b) => c.routerPlaceVia(b, type));
   },
+  "sharedcopper.router.v1.PlaceViaStack"({ preset }) {
+    return edit((c, b) => c.routerPlaceViaStack(b, preset ?? -1));
+  },
   "sharedcopper.router.v1.FlipPosture"() {
     return edit((c, b) => c.routerFlipPosture(b));
   },
@@ -2540,6 +2567,7 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
       const st = s.state;
       if (st.sheet) c.schViewerShowSheet(s.viewer, st.sheet);
       if (st.schNet) c.schViewerHighlightNet(s.viewer, st.schNet);
+      if (st.schChain) c.schViewerHighlightChain(s.viewer, st.schChain);
       if (st.selected?.length) c.schSelectionSet(doc, JSON.stringify(st.selected));
     }
     if (p.theme) s.state.options = { ...s.state.options, theme: themeName(c, p.theme) };
@@ -2586,11 +2614,12 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
     return { item };
   },
 
-  "sharedcopper.viewer.v1.HighlightNet"({ net }) {
-    need().viewerHighlightNet(needViewer(), net);
-    surfaces.board.state.net = net;
-    scheduleFrame(surfaces.board);
-    return {};
+  "sharedcopper.viewer.v1.HighlightNet"(request) {
+    const s = surfaces.board, json = JSON.stringify(request);
+    const r = JSON.parse(need().viewerHighlightNet(needViewer(), json));
+    s.state.lit = request.nets.length ? json : undefined;
+    scheduleFrame(s);
+    return r;
   },
 
   "sharedcopper.viewer.v1.ShowDiff"(p) {
@@ -2694,10 +2723,22 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
 
   "sharedcopper.sch.v1.HighlightNet"({ net }) {
     const s = surfaces.sch;
-    need().schViewerHighlightNet(needViewer(s), net);
+    const r = JSON.parse(need().schViewerHighlightNet(needViewer(s), net));
     s.state.schNet = net;
+    s.state.schChain = undefined;
     scheduleFrame(s);
-    return {};
+    return r;
+  },
+
+  "sharedcopper.sch.v1.HighlightChain"(chain) {
+    const s = surfaces.sch, json = JSON.stringify(chain);
+    const r = JSON.parse(need().schViewerHighlightChain(needViewer(s), json));
+    if (r.ok) {
+      s.state.schNet = "";
+      s.state.schChain = json;
+      scheduleFrame(s);
+    }
+    return r;
   },
 
   "sharedcopper.sch.v1.Select"({ uuids }) {

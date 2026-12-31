@@ -1228,17 +1228,52 @@ std::string SHAREDCOPPER::ViewerHitTest( int aViewer, double aSx, double aSy )
 }
 
 
-void SHAREDCOPPER::ViewerHighlightNet( int aViewer, int aNetCode )
+std::string SHAREDCOPPER::ViewerHighlightNet( int aViewer, const std::string& aJson )
 {
-    VIEWER* v = viewer( aViewer );
+    VIEWER*              v = viewer( aViewer );
+    const nlohmann::json in = nlohmann::json::parse( aJson, nullptr, false );
 
-    if( !v )
-        return;
+    if( !v || !v->board || !in.is_object() )
+        return "{}";
 
-    // As BOARD_INSPECTION_TOOL::highlightNet does for the canvas
-    v->painter->GetSettings()->SetHighlight( aNetCode > 0, aNetCode );
+    // As BOARD_INSPECTION_TOOL::highlightNet() and HighlightNetChain() do for the canvas
+    PCB_RENDER_SETTINGS* rs = static_cast<PCB_RENDER_SETTINGS*>( v->painter->GetSettings() );
+    std::set<int>        codes;
+    wxString             chain;
+
+    for( const nlohmann::json& code : in.value( "nets", nlohmann::json::array() ) )
+    {
+        const NETINFO_ITEM* net = v->board->FindNet( code.get<int>() );
+
+        if( !net || net->GetNetCode() <= 0 )
+            continue;
+
+        if( codes.empty() )
+            chain = net->GetNetChain();
+
+        codes.insert( net->GetNetCode() );
+    }
+
+    const bool all = in.value( "chain", false ) && !chain.IsEmpty();
+
+    if( all )
+    {
+        for( const NETINFO_ITEM* net : v->board->GetNetInfo() )
+        {
+            if( net->GetNetChain() == chain )
+                codes.insert( net->GetNetCode() );
+        }
+
+        // (the schematic's: the board file has none)
+        if( const std::string color = in.value( "color", "" ); !color.empty() )
+            v->board->SetNetChainColor( chain, KIGFX::COLOR4D( wxString::FromUTF8( color ) ) );
+    }
+
+    rs->SetHighlightedNetChain( all ? chain : wxString() );
+    rs->SetHighlight( codes, !codes.empty() );
     v->view->UpdateAllLayersColor();
     v->view->MarkDirty();
+    return nlohmann::json( { { "chain", chain.utf8_string() }, { "nets", codes } } ).dump();
 }
 
 

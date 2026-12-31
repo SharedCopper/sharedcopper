@@ -80,6 +80,7 @@ export const HELP = {
   "schematic-setup": "schematic-editor#schematic-setup",
   textMarkup: "schematic-editor#bus-names-markup-and-variables",
   find: "schematic-editor#find-and-replace-and-net-navigator",
+  "net-chains": "schematic-editor#net-chains",
   plots: "schematic-editor#plots-and-netlists",
   "update-pcb": "sync#update-pcb-from-schematic",
   "update-schematic": "sync#update-schematic-from-pcb",

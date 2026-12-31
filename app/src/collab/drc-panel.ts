@@ -16,7 +16,7 @@ import { helpLink } from "../help";
 import { iconSvg } from "../icons";
 import type { PluginFindings } from "../protocol";
 import type { DrcViolation, PcbDrcReport } from "./protocol";
-import { type CheckSource, CommentEditor, checkStatus, refill, replaces } from "./auto-check";
+import { type CheckSource, CommentEditor, checkStatus, refill, replaces, RowWalk } from "./auto-check";
 import { Switch } from "./controls";
 import { PopupMenu, type MenuItem } from "./menu";
 import type { CollabSession } from "./session";
@@ -79,6 +79,7 @@ export class DrcPanel {
   private readonly status: HTMLDivElement;
   private readonly tabs = new Map<Tab, HTMLButtonElement>();
   private readonly chips: HTMLDivElement;
+  private readonly walk: RowWalk;
   private readonly list: HTMLDivElement;
   private readonly runButton: HTMLButtonElement;
   private readonly serverButton: HTMLButtonElement;
@@ -191,6 +192,7 @@ export class DrcPanel {
     this.list = document.createElement("div");
     this.list.className = "erc-list drc-list";
     this.list.setAttribute("role", "tabpanel");
+    this.walk = new RowWalk(this.list, ui.onMessage);
 
     const footer = document.createElement("div");
     footer.className = "dlg-actions drc-footer";
@@ -252,6 +254,12 @@ export class DrcPanel {
     if (!this.report && this.session.drc?.report) await this.showServer();
     this.render();
     reveal(this.host);
+  }
+
+  /** KiCad's Next Marker (1) and Previous Marker (-1), in the order of the list. */
+  async step(by: 1 | -1) {
+    if (!this.visible) await this.show();
+    this.walk.step(by, this.report ? "No violations to go to." : "Run DRC first.");
   }
 
   hide() {
@@ -500,6 +508,7 @@ export class DrcPanel {
       return;
     }
     refill(this.list, ul);
+    this.walk.mark();
   }
 
   private ignoredList(r: PcbDrcReport) {
@@ -641,7 +650,10 @@ export class DrcPanel {
       go.append(w);
     }
     if (v.by) go.append(foundBy(v.by));
-    go.addEventListener("click", () => void this.ui.goTo(v));
+    go.addEventListener("click", () => {
+      this.walk.mark(v.key);
+      void this.ui.goTo(v);
+    });
     const more = this.menuButton(`Actions for ${v.title}`, (at, button) =>
       this.menu.open({
         at,

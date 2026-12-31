@@ -76,11 +76,6 @@ std::string SchEmbeddedFileAdd( int aSch, const std::string& aJson );
 /// An embedded file's contents (Export): {"ok", "name", "data" (base64)}.
 std::string SchEmbeddedFileData( int aSch, const std::string& aName );
 
-/// The schematic's potential net chains (the ones Create Net Chain offers): {"ok", "potentials": [{"from",
-/// "to", "nets"}]}, and committing one: {"name", "from", "to"} -> ops (a net-chains op).
-std::string SchNetChainPotentials( int aSch );
-std::string SchNetChainCreate( int aSch, const std::string& aJson );
-
 /// Whether @a aKiid is one of Setup's pieces (the annotation item included).
 bool SchSetupIsPiece( const std::string& aKiid );
 

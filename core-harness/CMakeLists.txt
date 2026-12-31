@@ -224,6 +224,7 @@ add_library( core_harness_sch STATIC
     src/sch_properties.cpp
     src/sch_selection.cpp
     src/sch_setup.cpp
+    src/sch_net_chains.cpp
     src/sch_simulation.cpp
     src/sch_simulation_model.cpp
     src/sch_find.cpp
@@ -325,6 +326,8 @@ add_library( core_harness_common STATIC
     src/board_file_setup.cpp
     src/board_netlist.cpp
     src/board_page.cpp
+    src/board_net_chains.cpp
+    src/board_origins.cpp
     src/board_setup.cpp
     src/saved_views.cpp
     src/bulk_edit.cpp

@@ -210,7 +210,17 @@ export class DesignBlockChooser {
     const tell = (...more: string[]) => this.info.replaceChildren(...[...notes, ...more].filter(Boolean).map((text) => h("div", { text })));
     tell();
     this.actions.replaceChildren();
-    if (b && library.placeOf(b)) this.actions.append(button("Edit Details…", () => void this.describe(b)), button("Delete…", () => this.askDelete(b)));
+    if (b && library.placeOf(b)) {
+      // KiCad's Update Design Block from Selection, Sheet, or Board
+      if (this.deps.sources().length)
+        this.actions.append(
+          button(`${b[half] ? "Replace" : "Add"} ${half === "sheet" ? "Schematic" : "Layout"}…`, () => {
+            this.dialog.close();
+            void saveDesignBlock(this.deps, b);
+          }),
+        );
+      this.actions.append(button("Edit Details…", () => void this.describe(b)), button("Delete…", () => this.askDelete(b)));
+    }
     const loading: Promise<void> = (has ? this.preview(b!) : Promise.resolve([])).then(
       (more) => {
         if (this.loading !== loading) return; // another one picked meanwhile
@@ -395,8 +405,9 @@ async function describeDesignBlock({ library, status }: BlockDialogDeps, block: 
   return name;
 }
 
-/** Save as Design Block: what there is to save, under a name of its choice, in a library. The block, or null. */
-export async function saveDesignBlock({ library, half, sources, status }: BlockDialogDeps): Promise<DesignBlockRef | null> {
+/** Save as Design Block: what there is to save, under a name of its choice, in a library. @a into: the block it starts at
+ *  (KiCad's Update Design Block and Save to Linked Design Block). The block, or null. */
+export async function saveDesignBlock({ library, half, sources, status }: BlockDialogDeps, into?: DesignBlockRef): Promise<DesignBlockRef | null> {
   const all = sources();
   if (!all.length) return null;
   try {
@@ -437,7 +448,7 @@ export async function saveDesignBlock({ library, half, sources, status }: BlockD
   };
 
   const picker = new LibraryPicker("block-library", owners, library.places(), "sharedcopper.saveDesignBlock", () => look());
-  const shell = new DialogShell("block-save", "Save as Design Block", "Save", async () => {
+  const shell = new DialogShell("block-save", into ? "Update Design Block" : "Save as Design Block", "Save", async () => {
     const refuse = (at: HTMLInputElement, why: string) => refuseEntry(shell.error, at, why);
     const to = picker.picked;
     const info = details.get();
@@ -476,7 +487,7 @@ export async function saveDesignBlock({ library, half, sources, status }: BlockD
     if (!named && r.block) picker.start((p) => p.name === r.block!.lib);
     look(true);
   };
-  let named = false;
+  let named = !!into;
   details.name.addEventListener("input", () => {
     named = true;
     look();
@@ -494,7 +505,8 @@ export async function saveDesignBlock({ library, half, sources, status }: BlockD
   } else shell.body.append(h("p", { className: "dlg-note", text: HALF[half].whole }));
   shell.body.append(...details.el, ...picker.el, note);
   shell.open();
-  picker.start();
+  if (into) details.name.value = into.name;
+  picker.start((p) => p.name === into?.lib);
   await use(source);
   details.name.focus();
   details.name.select();

@@ -32,6 +32,7 @@ import { CompareLibraryDialog } from "../collab/compare-library";
 import { VariantsPanel } from "./variants-panel";
 import { SchematicNetlistPanel, SchematicPlotPanel, sheetPng } from "./export-panel";
 import { NetNavigatorPanel, SchematicFindPanel } from "./find-panel";
+import { NetChainsPanel } from "./net-chains-panel";
 import { schematicSubject } from "./history";
 import { SchematicSetupPanel, type SetupDeps } from "./setup-panel";
 import { NetClassDialog } from "./net-class-dialog";
@@ -66,7 +67,7 @@ import { isDrawingSheet, isLibraryFile, isModelFile, isSimulationFile, isWorkboo
 import { offerPlaced, openedFrom } from "../placed";
 import { SymbolChooser, SymbolLibrary } from "./symbol-chooser";
 import { symbolsPlaced } from "./symbols-placed";
-import { describeHit, SchematicPane } from "./pane";
+import { describeHit, SchematicPane, type LitNetChain } from "./pane";
 import type { Viewport } from "../view";
 
 /** A project as the server lists it (server/src/projects.ts ProjectMeta). */
@@ -97,7 +98,7 @@ export interface BoardSide {
   /** Nets by name, for highlighting a schematic net on the board. */
   nets(): Promise<Map<string, number>>;
   /** Called with the board's selection (its items) and net highlight (a net code) as they change. */
-  listen(onSelection: (items: ItemInfo[]) => void, onHighlight: (net: number) => void): void;
+  listen(onSelection: (items: ItemInfo[]) => void, onHighlight: (net: number, chain: string) => void): void;
   /** The board's collaboration session (Update PCB from Schematic is one of its edits). */
   session: CollabSession;
   /** What belongs next to what on the board: its suggestions come from the schematic. */
@@ -268,20 +269,25 @@ export async function openProject(opts: {
   let drawingBar: DrawingBar | null = null;
   let groupHint: GroupHint | null = null;
   let inspector: SchematicInspector | null = null;
+  let netChains: NetChainsPanel;
   const pane = new SchematicPane(
     client,
     $("sch-canvas"),
     { crumbs: $("sch-crumbs"), tree: $("sheet-tree"), info: $("sch-info"), up: $<HTMLButtonElement>("sch-up") },
     {
       onSymbols: (refs) => void toBoard(refs),
-      onNet: (net) => void netToBoard(net),
+      onNet: (net, chain) => {
+        void netToBoard(net, chain);
+        netChains?.render();
+      },
       onNetStep: (by) => void netNav.step(by),
-      onSheet: (sheet) => {
+      onSheet: (sheet, quiet) => {
         if (pane.liveSheet) patch({ sheet: sheet.path });
         presence({ selection: [], boxes: [], drag: null, cursor: null });
         drawOverlay();
         opts.onViewChange?.();
-        opts.status(`Sheet ${pane.sheetLabel(sheet)} (page ${sheet.page})`);
+        // (not over what the status says of the item it was shown for)
+        if (!quiet) opts.status(`Sheet ${pane.sheetLabel(sheet)} (page ${sheet.page})`);
       },
       onViewChange: () => {
         saveViewport();
@@ -361,7 +367,7 @@ export async function openProject(opts: {
       else opts.status(`Couldn't open ${file}: it isn't embedded in the schematic or symbol.`);
     } else if (message) opts.status(message);
   };
-  const setupDeps: SetupDeps = { core: client, schematic: session, board: board?.session ?? null, onMessage: opts.status };
+  const setupDeps: SetupDeps = { core: client, schematic: session, board: board?.session ?? null, onMessage: opts.status, createNetChain: () => void netChains.show() };
   const netClassDialog = new NetClassDialog(setupDeps, () => void setup.show("net-settings"));
   // eeschema's Show Hidden Pins and the other choices of its View menu, as this browser left them
   const shown: SheetView = { ...DEFAULT_VIEW };
@@ -432,7 +438,8 @@ export async function openProject(opts: {
       const patterns = await tools.netPatterns();
       if (patterns?.length) await netClassDialog.open(patterns);
     },
-    saveDesignBlock: () => void saveDesignBlock(blockDialogs),
+    saveDesignBlock: (into) => void saveDesignBlock(blockDialogs, into),
+    placeDesignBlock: (block) => void tools.placeBlock({ ...block, group: true }, false),
     chooseFootprint: footprintFieldChooser(footprintLibrary, () => opts.libraryEditor.footprint),
     symbolPage: async ({ lib, name }, kiid) => {
       const href = await symbols.pageOf(opts.libraryEditor.symbol, lib, name);
@@ -473,7 +480,7 @@ export async function openProject(opts: {
       opts.status("The browser blocked copying the image. Try again, and keep this tab in front until it is copied.");
     }
   };
-  const contextMenu = new SheetContextMenu($("sch-canvas"), { core: client, tools, readOnly: () => session.locked, selection: selectionRuns, view, downloadSheet: () => void downloadSheet(), copyImage: () => void copyImage(), restoreToVersion: (kiids) => void history.pickVersion({ kiids }), showHistory: (kiids) => void history.showItems(kiids) });
+  const contextMenu = new SheetContextMenu($("sch-canvas"), { core: client, tools, readOnly: () => session.locked, selection: selectionRuns, view, downloadSheet: () => void downloadSheet(), copyImage: () => void copyImage(), netChains: { highlight: (chain) => void pane.highlightChain({ chain }), create: (query) => void netChains.show(query), edit: () => void setup.show("net-chains") }, restoreToVersion: (kiids) => void history.pickVersion({ kiids }), showHistory: (kiids) => void history.showItems(kiids) });
   // eeschema's pin swap preference as this browser left it
   try {
     if (localStorage.getItem(PIN_SWAPS_KEY) === "1") await client.request("sharedcopper.schselect.v1.Configure", { allowPinSwaps: true });
@@ -509,10 +516,7 @@ export async function openProject(opts: {
   });
   // eeschema's ERC: on this page's copy or as a server job; its markers on the sheets
   const ercPanel = new ErcPanel(client, session, panelHost("sch-erc"), {
-    goTo: async (v) => {
-      if (v.sheet && pane.sheet(v.sheet) && pane.current?.path !== v.sheet) await pane.showSheet(v.sheet);
-      await pane.setViewport({ cx: v.x, cy: v.y, nmPerCssPixel: 12700 });
-    },
+    goTo: (v) => pane.goToPoint(v),
     checks: opts.checks,
     compare: (kiid) => void compareSymbol.open(kiid),
     libraries: async () => {
@@ -701,6 +705,7 @@ export async function openProject(opts: {
   const findDeps = { core: client, schematic: session, pane, tools, onMessage: opts.status };
   const findPanel = new SchematicFindPanel(findDeps, panelHost("sch-find"));
   const netNav = new NetNavigatorPanel(findDeps, panelHost("sch-netnav"));
+  netChains = new NetChainsPanel({ ...findDeps, setup: () => void setup.show("net-chains") }, panelHost("sch-netchains"));
   // eeschema's Plot and Export Netlist: kicad-cli's jobs on the server
   const plotPanel = new SchematicPlotPanel(exportDeps, panelHost("sch-plot"));
   const netlistPanel = new SchematicNetlistPanel(exportDeps, panelHost("sch-netlist"));
@@ -856,6 +861,7 @@ export async function openProject(opts: {
     void setup.refresh();
     // (anyone's edit may add, rename or remove a net: the navigator follows)
     void netNav.refresh();
+    void netChains.refresh();
   });
 
   // ERC's count on its button
@@ -917,6 +923,18 @@ export async function openProject(opts: {
         e.stopImmediatePropagation();
         if (findPanel.find) void findPanel.next();
         else findPanel.show();
+        return;
+      }
+      if (keys.is(e, "sch.nextViolation") || keys.is(e, "sch.previousViolation")) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        void ercPanel.step(keys.is(e, "sch.nextViolation") ? 1 : -1);
+        return;
+      }
+      if (keys.is(e, "sch.highlightLast")) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        void pane.highlightLast();
         return;
       }
       if (keys.is(e, "sch.importGraphics")) {
@@ -1018,12 +1036,14 @@ export async function openProject(opts: {
     }
   };
 
-  const netToBoard = async (net: string) => {
+  const netToBoard = async (net: string, chain: LitNetChain | null) => {
     if (!board) return;
     toBoardDepth++;
     try {
-      const code = net ? (await nets()).get(net) ?? 0 : 0;
-      if (board.view.highlightedNet !== code) await board.view.highlightNet(code);
+      const codes = await nets();
+      const lit = (chain ? chain.nets : [net]).map((n) => codes.get(n) ?? 0).filter((n) => n > 0);
+      if (chain) await board.view.highlightNet(lit[0] ?? 0, { nets: lit, color: chain.color });
+      else if (board.view.highlightedNet !== (lit[0] ?? 0) || board.view.highlightedChain) await board.view.highlightNet(lit[0] ?? 0);
     } finally {
       toBoardDepth--;
     }
@@ -1038,9 +1058,13 @@ export async function openProject(opts: {
         if (!found.length) opts.status(`${refs.join(", ")}: not on the schematic`);
       });
     },
-    (code) => {
+    (code, chain) => {
       if (toBoardDepth) return;
-      void nets().then(() => pane.highlightNet(code ? (boardNetNames?.get(code) ?? "") : "", true));
+      // (the board's chains are from its last update: the schematic may not have this one any more)
+      void nets().then(async () => {
+        if (chain && (await pane.highlightChain({ chain }, { quiet: true }))) return;
+        await pane.highlightNet(code ? (boardNetNames?.get(code) ?? "") : "", true);
+      }).then(() => netChains.render());
     },
   );
 
@@ -1153,16 +1177,16 @@ export async function openProject(opts: {
     annotate: (options: Partial<SchAnnotateOptions>) => session.edit(() => client.request("sharedcopper.schannotate.v1.Annotate", options)),
     undo: () => session.undo(),
     redo: () => session.redo(),
-    /** Commit a potential net chain under a name (desktop KiCad's Create Net Chain; the page has no tool for it yet). */
-    createNetChain: async (name: string, index = 0) => {
-      const { potentials } = await client.request("sharedcopper.schsetup.v1.NetChainPotentials", {});
-      const p = potentials[index];
+    /** Make the first net chain that can be made, under a name. */
+    createNetChain: async (name: string) => {
+      const p = (await client.request("sharedcopper.schchains.v1.List", {})).potentials[0];
       if (!p) return { ok: false, ops: [], error: "no potential net chain" };
-      return session.edit(() => client.request("sharedcopper.schsetup.v1.NetChainCreate", { name, from: p.from, to: p.to }));
+      return session.edit(() => client.request("sharedcopper.schchains.v1.Create", { name, from: p.from, to: p.to }));
     },
     /** eeschema's Find and Replace and net navigator. */
     findPanel,
     netNav,
+    netChains,
     /** eeschema's Plot and Export Netlist (the server's kicad-cli jobs). */
     plotPanel,
     netlistPanel,

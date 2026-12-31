@@ -6,7 +6,8 @@
 //   S3  the block placed as a sheet of its own, its dialog filled in
 //   B1  part of the board saved under the same name: it is the block's layout, and its schematic stays
 //   B2  the layout placed twice in a row, then Esc
-//   B3  a placed layout with a part moved: Apply Design Block Layout puts it back; one undo
+//   B3  a placed layout with a part moved: Design Block > Apply Layout puts it back; one undo
+//   B4  a linked group updates its block, and places another of it; Replace Layout… in the dialog
 //   U1  Update PCB from Schematic: its option for layouts, only with the one for groups
 //   D1  its details changed, its name too; then deleted, asked first
 //   D2  a block of Alice's own is not Bob's
@@ -206,7 +207,7 @@ try {
   };
   let layout; // B1's two footprints, and their group
   // B1 (B2 and B3 need its layout)
-  if (runs("B1|B2|B3")) {
+  if (runs("B1|B2|B3|B4")) {
     await mode(alice, "board");
     const two = await ev(alice, () => window.sharedcopper.client.request("sharedcopper.board.v1.List", { class: "FOOTPRINT" }).then((r) => r.items.slice(0, 2).map((i) => i.kiid)));
     await ev(alice, (k) => window.sharedcopper.collab.select(k), two);
@@ -272,6 +273,7 @@ try {
     const moved = await apart(alice);
     await ev(alice, (k) => window.sharedcopper.collab.select([k]), group);
     await rightClick(parts[0]);
+    await alice.page.click('[role=menuitem][data-id="block-menu"]');
     await alice.page.waitForSelector('[role=menuitem][data-id="apply-block"]');
     await shot(alice, "b3-menu");
     const sent = await change(alice, "layout", () => alice.page.click('[role=menuitem][data-id="apply-block"]'));
@@ -286,6 +288,57 @@ try {
       converged: both,
       undone: same(undone, moved),
     }, { was, moved, hers, his, undone });
+  }
+
+  // B4 the block a group is linked to: updated from the group, and placed again; the dialog's Replace Layout…
+  if (runs("B4")) {
+    const { group, parts } = layout;
+    const count = () => ev(alice, () => window.sharedcopper.client.request("sharedcopper.board.v1.List", { class: "FOOTPRINT" }).then((r) => r.items.length));
+    const menu = async (id) => {
+      await ev(alice, (k) => window.sharedcopper.collab.select([k]), group);
+      await rightClick(parts[0]);
+      await alice.page.click('[role=menuitem][data-id="block-menu"]');
+      const item = alice.page.locator(`[role=menuitem][data-id="${id}"]`);
+      const label = (await item.innerText()).trim();
+      await shot(alice, `b4-${id}`);
+      await item.click();
+      return label;
+    };
+    const update = await menu("update-block");
+    await opened(alice, SAVE);
+    const filled = {
+      title: await alice.page.locator(`${SAVE} h3`).textContent(),
+      name: await field(alice, SAVE, "Name").first().inputValue(),
+      ok: await alice.page.locator(`${SAVE} button[type=submit]`).textContent(),
+      says: await alice.page.locator(`${SAVE} .dlg-note[role=status]`).textContent(),
+    };
+    await field(alice, SAVE, "Description").fill("a quieter input filter");
+    await shot(alice, "b4-update");
+    await alice.page.click(`${SAVE} button[type=submit]`);
+    await gone(alice, SAVE);
+    const his = await until(async () => (await blocks(bob))["Blocks:Filter"]?.[0] === "a quieter input filter" && (await blocks(bob))["Blocks:Filter"]);
+    const n = await count();
+    const again = await menu("place-block");
+    await alice.page.waitForFunction(() => window.sharedcopper.collab.tool.holding, null, { timeout: 30000 });
+    await change(alice, "layout", () => clickAt(alice, "#stage", 0.3, 0.7));
+    const placed = (await until(async () => (await count()) === n + 2)) === true;
+    const both = await converged(alice, bob);
+    await change(alice, "layout", () => alice.page.keyboard.press("Control+z"));
+    await openBoardChooser(alice);
+    await chooser(alice, "layout");
+    await button(alice, CHOOSER.layout, "Replace Layout…");
+    await opened(alice, SAVE);
+    const fromDialog = await field(alice, SAVE, "Name").first().inputValue();
+    await button(alice, SAVE, "Cancel");
+    await gone(alice, SAVE);
+    step("B4 a linked group updates its block, and places another; the dialog replaces a block's layout", {
+      menu: update === "Update “Filter”…" && again === "Place Another “Filter”",
+      filled: filled.title === "Update Design Block" && filled.name === "Filter" && filled.ok === "Replace" && /replaces its layout and keeps its schematic/.test(filled.says),
+      his: same(his, ["a quieter input filter", true, true]),
+      placed,
+      converged: both,
+      fromDialog: fromDialog === "Filter",
+    }, { update, again, filled, his, fromDialog });
   }
 
   if (runs("U1")) {

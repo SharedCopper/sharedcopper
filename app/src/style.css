@@ -2548,6 +2548,11 @@ body.project:not(.showing-board):not(.showing-sch) .right-dock {
   .sheets-panel {
     min-height: 116px;
   }
+
+  /* (A panel that was opened gets room to work in, also in Split: the dock scrolls for the rest) */
+  .sheets-panel:has(> .sheets-part > .sch-panel:not([hidden])) {
+    min-height: min(440px, 55vh);
+  }
 }
 
 /* (The panel scrolls: its parts keep their height) */
@@ -3751,10 +3756,6 @@ dialog > .popup-menu {
   margin-bottom: 4px;
 }
 
-.popup-menu-back .popup-menu-icon {
-  transform: scaleX(-1);
-}
-
 .popup-menu button[aria-expanded="true"] {
   background: var(--accent-soft);
 }
@@ -4506,6 +4507,11 @@ body:has(.popup-menu:not([hidden])) .touch-bar {
 
 .erc-go:hover {
   background: var(--hover);
+}
+
+/* (the one shown last) */
+.erc-row[aria-current] .erc-go {
+  background: var(--accent-soft);
 }
 
 .erc-go:focus-visible {
@@ -6070,6 +6076,64 @@ body:has(.popup-menu:not([hidden])) .touch-bar {
 .netnav-detail {
   display: grid;
   gap: 6px;
+}
+
+/* The Net Chains panel: the chains there are, and the ones that could be made */
+.netchain-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 4px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.netchain {
+  width: 100%;
+  display: grid;
+  justify-content: stretch;
+  gap: 1px;
+  text-align: left;
+}
+
+.netchain-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+
+.netchain-detail {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.netchain[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.netchain-color {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+.netchain-ends {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.netchain-naming {
+  display: grid;
+  gap: 8px;
+}
+
+.netchain-naming[hidden] {
+  display: none;
 }
 
 .sch-info-edit {

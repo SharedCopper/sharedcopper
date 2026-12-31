@@ -1475,7 +1475,7 @@ json netColorViewStep( int aBoard, const json& aStep, std::string& aNet )
 
     const double nmpp = std::max( bb.GetWidth() / 1200.0, bb.GetHeight() / 900.0 );
     ViewerSetViewport( v, bb.Centre().x - 600 * nmpp, bb.Centre().y - 450 * nmpp, nmpp );
-    ViewerHighlightNet( v, 0 );
+    ViewerHighlightNet( v, "{}" );
 
     PCBNEW_SETTINGS* cfg = GetAppSettings<PCBNEW_SETTINGS>( "pcbnew" );
     const double     thickness = cfg ? cfg->m_Display.m_RatsnestThickness : 0.5;

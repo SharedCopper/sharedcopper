@@ -1923,6 +1923,16 @@ export interface RouterResult {
   /** Set when the call committed: the captured ops of the whole route or drag. */
   ops?: CapturedOp[];
   commits?: number;
+  /** A staggered microvia stack was asked for: the route ended here, for the drawing tool's "viaStack" to go on. */
+  stack?: ViaStackHandover;
+}
+
+/** Where a staggered microvia stack starts at a track's end (nm), and its layers (board layer ids). */
+export interface ViaStackHandover {
+  x: number;
+  y: number;
+  from: number;
+  to: number;
 }
 
 export interface RouterInfo extends RouterResult {
@@ -1930,6 +1940,8 @@ export interface RouterInfo extends RouterResult {
   trackWidthIndex: number;
   viaSizes: { diameter: number; drill: number }[];
   viaSizeIndex: number;
+  /** Board Setup's microvia stack presets, and the current one. */
+  viaStacks: { preset: number; presets: ViaStackChoice[] };
   layerPair: [number, number];
   copperLayers: { id: number; name: string }[];
   activeLayer: number;
@@ -1960,6 +1972,12 @@ export interface RouterConfig {
   custom?: { track: number; via: number; drill: number };
   /** W / Shift+W and ' / \ with nothing selected: the next or previous size (a pair's in diff pair mode). */
   step?: { what: "trackWidth" | "viaSize"; increase: boolean };
+}
+
+/** Where a board's drill, position, and Gerber files can have 0, 0, and where its grid starts, nm. */
+export interface BoardOrigins {
+  drill: [number, number];
+  grid: [number, number];
 }
 
 /** An unrouted connection (a ratsnest edge), nm. */
@@ -2336,6 +2354,8 @@ export interface PcbDrawResult {
   preview?: { lines: Pt[][]; via?: { x: number; y: number; size: number; drill: number }; pad?: { x: number; y: number; number: string; back: boolean }; stack?: ViaStackHop[] };
   /** Place Microvia Stack: Board Setup's presets, the one it places ("preset"), and whether its vias step away. */
   viaStack?: { preset: number; presets: ViaStackChoice[]; staggered: boolean };
+  /** The stack the router handed over is placed: the route goes on here. */
+  resume?: { x: number; y: number; layer: number };
   /** Place Vias asks which net the via takes (pcbnew's "Select Net:" menu): the tool waits for a choose event. */
   choices?: { code: number; name: string }[];
   /** Place Reference Images asks for the image's file (pcbnew's file dialog): the tool waits for an image event. */
@@ -2910,9 +2930,42 @@ export interface SchSelectionActions {
   datasheet?: boolean;
   /** One symbol, while a design variant is shown: the library symbol it has there ("": its own). */
   variantSymbol?: { variant: string; libId: string };
+  /** An item whose net is in a net chain ("chain") or could be; `take`: the net can be taken out of it, `end`: this pin
+   *  can be one of its ends. Pins or parts: `from` and `to`, what a new one could join. */
+  netChain?: { chain: string; take: boolean; end: boolean; net?: string; from?: string; to?: string };
+  /** One group that is linked to a design block. */
+  block?: DesignBlockRef;
 }
 
 export type SchOfferName = SchCommandName | "break" | "slice" | "placeSheetPin" | "assignNetClass";
+
+/** A pin at the end of a net chain: its symbol's reference and its number. */
+export type SchNetChainEnd = [string, string];
+
+export interface SchNetChain {
+  name: string;
+  from: SchNetChainEnd;
+  to: SchNetChainEnd;
+  /** How many nets it has. */
+  nets: number;
+  color?: string;
+}
+
+/** A net chain that could be made. */
+export interface SchPotentialNetChain {
+  /** To begin with. */
+  name: string;
+  from: SchNetChainEnd;
+  to: SchNetChainEnd;
+  /** Its nets that have names of their own; count: with the others. */
+  nets: string[];
+  count: number;
+  /** Between two pins that no part joins. */
+  manual?: true;
+}
+
+/** A net chain by its name, or one that could be made by its ends. */
+export type SchNetChainRef = { chain: string } | { from: SchNetChainEnd; to: SchNetChainEnd };
 
 /** A net of a bus, or a bus within it. */
 export type SchBusMember = { label: string; net: string } | { label: string; members: { label: string; net: string }[] };
@@ -4118,7 +4171,9 @@ export interface Requests extends GerberRequests {
    */
   "sharedcopper.viewer.v1.PreviewLayer": [{ layer: number } & OnSurface, Record<string, never>];
   "sharedcopper.viewer.v1.HitTest": [{ x: number; y: number }, { item: HitItem | null }];
-  "sharedcopper.viewer.v1.HighlightNet": [{ net: number }, Record<string, never>];
+  /** pcbnew's net highlight (no nets: none). `chain`: with all the nets of the first one's net chain, in `color` (the
+   *  schematic's: a board file has none). The reply's chain: the first net's ("": it is in none). */
+  "sharedcopper.viewer.v1.HighlightNet": [{ nets: number[]; chain?: boolean; color?: string }, { chain: string; nets: number[] }];
   /**
    * History (B1b): the visual diff on the board canvas, as KiCad's diff viewer draws one (core viewer.h
    * ViewerShowDiff): the board shown is the board after, `before` the board before (removed items are
@@ -4164,7 +4219,9 @@ export interface Requests extends GerberRequests {
   /** What is under a canvas point (device pixels) of the schematic canvas. */
   "sharedcopper.sch.v1.HitTest": [{ x: number; y: number }, { item: SchHit | null }];
   /** Highlight a net by name on the schematic ("" clears), as eeschema's net highlight. */
-  "sharedcopper.sch.v1.HighlightNet": [{ net: string }, Record<string, never>];
+  "sharedcopper.sch.v1.HighlightNet": [{ net: string }, { chain: string }];
+  /** All the nets of a net chain at once, the pins at its ends ringed: `ends` says where they are. */
+  "sharedcopper.sch.v1.HighlightChain": [SchNetChainRef, { ok: boolean; error?: string; nets: string[]; color?: string; ends: { sheet: string; bbox: [number, number, number, number] }[] }];
   /** Draw these symbols (UUIDs on the sheet shown) as selected: the cross-probe target. */
   "sharedcopper.sch.v1.Select": [{ uuids: string[] }, Record<string, never>];
   /** Where symbols with these references are placed, one entry per unit, in hierarchy order. */
@@ -4178,6 +4235,7 @@ export interface Requests extends GerberRequests {
    *  order (what every copy of a shared document saves). `board`: another board the core has loaded
    *  (a version from the history), instead of the live one. */
   "sharedcopper.board.v1.Save": [{ board?: number }, { data: ArrayBuffer }];
+  "sharedcopper.board.v1.Origins": [Record<string, never>, BoardOrigins];
   "sharedcopper.board.v1.List": [{ class: string; limit?: number }, { items: ListedItem[] }];
 
   /** Apply ops through a commit (remote ops: capture false; undo/redo: capture true). */
@@ -4391,9 +4449,14 @@ export interface Requests extends GerberRequests {
   /** The hierarchy navigator's Rename and Edit Page Number on a sub-sheet (one edit each). */
   "sharedcopper.schfind.v1.SheetRename": [{ path: string; name: string }, EditResult];
   "sharedcopper.schfind.v1.SheetPage": [{ path: string; page: string }, EditResult];
-  /** The potential net chains (Create Net Chain's list) and committing one under a name (a net-chains op). */
-  "sharedcopper.schsetup.v1.NetChainPotentials": [Record<string, never>, { ok: boolean; potentials: { from: [string, string]; to: [string, string]; nets: string[] }[] }];
-  "sharedcopper.schsetup.v1.NetChainCreate": [{ name: string; from: [string, string]; to: [string, string] }, EditResult];
+  /** Net chains (core-harness/src/sch_net_chains.h): the schematic's, and the ones that could be made: at a part or a net, or
+   *  between two parts or pins ("R1", "R1.2"; `problem`: why there is none). Making one; the selected item's net out of
+   *  its chain (the parts that join it block); the selected pin as the chain's first (0) or other (1) end. */
+  "sharedcopper.schchains.v1.List": [{ from?: string; to?: string; net?: string }, { ok: boolean; error?: string; chains: SchNetChain[]; potentials: SchPotentialNetChain[]; problem?: string }];
+  "sharedcopper.schchains.v1.Create": [{ name: string; from: SchNetChainEnd; to: SchNetChainEnd; manual?: boolean }, EditResult];
+  // (left: whether there is still a chain without the net)
+  "sharedcopper.schchains.v1.Take": [Record<string, never>, EditResult & { count?: number; left?: boolean }];
+  "sharedcopper.schchains.v1.SetEnd": [{ end: 0 | 1 }, EditResult];
   /** Board Setup: every page of the board's (the pieces it shares with the schematic, KiCad's defaults), and a
    *  page's changes (one op group on the board; `invalid`: the pointer refused). */
   "sharedcopper.boardsetup.v1.Get": [Record<string, never>, BoardSetup];
@@ -4670,6 +4733,8 @@ export interface Requests extends GerberRequests {
   "sharedcopper.edit.v1.MatchApply": [{ source: string; targets: string[]; keys: string[] }, EditResult & { changed?: number; message?: string }];
   "sharedcopper.edit.v1.CommandState": [Record<string, never>, { ok: boolean; error?: string; commands?: string[] }];
   "sharedcopper.edit.v1.Command": [BoardCommandRequest, BoardCommandResult];
+  /** pcbnew's Set Terminal Pad: a pad becomes its net chain's first end (0) or its other one (1). */
+  "sharedcopper.edit.v1.NetChainEnd": [{ kiid: string; end: 0 | 1 }, EditResult];
   /** pcbnew's Toggle Lock, Lock and Unlock (BOARD_EDITOR_CONTROL::modifyLockSelected): one commit. Toggle
    *  unlocks when any item is locked; locked and count say what it did. */
   "sharedcopper.edit.v1.Lock": [{ kiids: string[]; mode: "toggle" | "lock" | "unlock" }, EditResult & { locked?: boolean; count?: number }];
@@ -4694,6 +4759,7 @@ export interface Requests extends GerberRequests {
   "sharedcopper.edit.v1.PasteDrag": [{ text: string; x: number; y: number; mode?: PasteMode }, { ok: boolean; error?: string; kiids?: string[]; notice?: string }];
   /** A design block's layout placed as PasteDrag places a copy (core-harness/src/pcb_design_blocks.h). */
   /** Give the groups among @a kiids the layouts of the design blocks they are linked to. */
+  "sharedcopper.edit.v1.Origin": [{ which: keyof BoardOrigins; x: number; y: number }, EditResult];
   "sharedcopper.edit.v1.ApplyBlockLayout": [{ kiids: string[] }, EditResult & { kiids?: string[] }];
   /** Append Board: @a text is another board's file. */
   "sharedcopper.board.v1.AppendPreview": [{ text: string }, AppendPreview];
@@ -4803,6 +4869,8 @@ export interface Requests extends GerberRequests {
   "sharedcopper.router.v1.SwitchLayer": [{ layer: number }, RouterResult];
   /** type: 0 through, 1 blind/buried, 2 micro. */
   "sharedcopper.router.v1.PlaceVia": [{ type: number }, RouterResult];
+  /** A microvia stack at the track's end; preset: one of RouterInfo's viaStacks (without: the current one). */
+  "sharedcopper.router.v1.PlaceViaStack": [{ preset?: number }, RouterResult];
   "sharedcopper.router.v1.FlipPosture": [Record<string, never>, RouterResult];
   "sharedcopper.router.v1.Configure": [RouterConfig, RouterResult];
   "sharedcopper.router.v1.Info": [Record<string, never>, RouterInfo];
@@ -4819,7 +4887,7 @@ export interface Requests extends GerberRequests {
   "sharedcopper.zone.v1.Defaults": [{ layer: number }, { settings: ZoneSettings }];
   "sharedcopper.zone.v1.Info": [{ kiid: string }, { info: ZoneInfo | null }];
   "sharedcopper.pcbdraw.v1.Tool": [
-    { tool: PcbDrawToolName; arcMode?: PcbArcMode; at?: Pt; layerPair?: [number, number]; import?: ImportedGraphics; preset?: number },
+    { tool: PcbDrawToolName; arcMode?: PcbArcMode; at?: Pt; layerPair?: [number, number]; import?: ImportedGraphics; preset?: number; handover?: ViaStackHandover },
     PcbDrawResult,
   ];
   "sharedcopper.pcbdraw.v1.Event": [PcbDrawEvent, PcbDrawResult];

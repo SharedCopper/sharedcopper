@@ -5,7 +5,7 @@
 // stay inside the canvas bounds and work with keyboard navigation.
 
 import type { CoreClient } from "../client";
-import type { HitItem, ItemInfo, PointEditCorner } from "../protocol";
+import type { DesignBlockRef, HitItem, ItemInfo, PointEditCorner } from "../protocol";
 import type { BoardView } from "../view";
 import { BARCODE_CLASS } from "./barcode-dialog";
 import { BOARD_TABLE_CLASSES, DRILL_SYMBOL_CLASSES } from "./board-table-dialogs";
@@ -13,7 +13,8 @@ import type { BoardCommands, CommandMenus } from "./board-commands";
 import { constraintMenu, type ConstraintTool } from "./constraints";
 import { HISTORY_ITEMS } from "./history-panel";
 import type { PlaceTool } from "./footprints";
-import { PopupMenu, type MenuItem } from "./menu";
+import { viaStackItems } from "./drawing";
+import { PopupMenu, type MenuEntry, type MenuItem } from "./menu";
 import { rotationAngle } from "./rotation";
 import { groupingMenu, runGrouping } from "./groups";
 import { alignMenuItems, type PlacementActions, positionMenuItems } from "./placement";
@@ -86,7 +87,9 @@ export interface ContextMenuDeps {
   };
   openAddFootprint(): void;
   /** Save the selection as a design block (design-block-dialogs.ts). */
-  saveDesignBlock(): void;
+  /** @a into: the block to update. */
+  saveDesignBlock(into?: DesignBlockRef): void;
+  placeDesignBlock(block: DesignBlockRef): void;
   openChangeFootprint(target: ItemInfo | ItemInfo[]): void;
   openFootprintModels(kiid: string): void;
   updateFootprint(kiid: string): void;
@@ -121,13 +124,31 @@ export interface ContextMenuDeps {
   showHistory(kiids: string[]): void;
 }
 
-const SAVE_BLOCK: MenuItem = { id: "save-block", label: "Save as Design Block…", icon: "designBlock" };
+const SAVE_BLOCK = { id: "save-block", label: "Save as Design Block…", icon: "designBlock" } satisfies MenuItem;
 
 /** What a design block's group, or a selection, has to do with blocks. */
-const blockItems = (selected: ItemInfo[]): MenuItem[] => [
-  ...(selected.some((i) => i.block) ? [{ id: "apply-block", label: "Apply Design Block Layout", icon: "designBlock" } satisfies MenuItem] : []),
-  SAVE_BLOCK,
-];
+function blockItems(selected: ItemInfo[]): MenuItem[] {
+  if (!selected.some((i) => i.block)) return [SAVE_BLOCK];
+  const one = selected.length === 1 ? linkedBlock(selected[0]) : null;
+  return [
+    {
+      id: "block-menu",
+      label: "Design Block",
+      icon: "designBlock",
+      submenu: [
+        { id: "apply-block", label: "Apply Layout" },
+        ...(one ? [{ id: "place-block", label: `Place Another “${one.name}”` }, { id: "update-block", label: `Update “${one.name}”…` }] : []),
+        { id: "save-block", label: SAVE_BLOCK.label },
+      ],
+    },
+  ];
+}
+
+/** The block a group is linked to. */
+function linkedBlock({ block }: ItemInfo): DesignBlockRef | null {
+  const at = block?.indexOf(":") ?? -1;
+  return at < 0 ? null : { lib: block!.slice(0, at), name: block!.slice(at + 1) };
+}
 
 /** The top-level items of a selection: a pad or a field selected on its own is its footprint. */
 const topsOf = (selected: ItemInfo[]) => [...new Set(selected.map((i) => i.parent ?? i.kiid))];
@@ -206,10 +227,11 @@ export class BoardContextMenu {
     // under a filled zone, the click lands on the zone).
     const inside = ([x, y, w, h]: [number, number, number, number]) => world.x >= x && world.x <= x + w && world.y >= y && world.y <= y + h;
     const inArea = tool.lastArea && inside(tool.lastArea) ? tool.lastArea : null;
-    // (a track under a selected part, or a text over a selected image, is the candidate: the selection stays anyway)
+    // (a track under a selected part or over a selected pad, or a text over a selected image, is the candidate: the
+    // selection stays anyway)
     const hitInSelection =
       candidates.some((c: HitItem) => [c.uuid, c.top, c.group].some((id) => id && tool.selection.includes(id))) ||
-      tool.selectedItems.some((i) => (i.class === "FOOTPRINT" || i.class === "PCB_GROUP" || i.class === REFERENCE_IMAGE_CLASS) && inside(i.bbox));
+      tool.selectedItems.some((i) => (i.class === "FOOTPRINT" || i.class === "PAD" || i.class === "PCB_GROUP" || i.class === REFERENCE_IMAGE_CLASS) && inside(i.bbox));
     if (candidates.length > 0 && !hitInSelection && !ofSelection) {
       await tool.select([candidates[0].group ?? candidates[0].uuid]);
       await tool.settledSelection();
@@ -332,6 +354,7 @@ export class BoardContextMenu {
           cmd: "board.highlightNet",
           icon: "net",
         },
+        ...commands.chain,
         { id: hidden ? "show-net" : "hide-net", label: `${hidden ? "Show" : "Hide"} Net in Ratsnest`, icon: "net" },
       );
     } else if (view.highlightedNet) {
@@ -583,6 +606,7 @@ export class BoardContextMenu {
     const { route, view } = this.deps;
     const active = route.routing;
     const sizes = this.sizesSubmenu();
+    const stacks = viaStackItems(route.info?.viaStacks) as MenuEntry[];
     const items: MenuItem[] = active
       ? [
           { id: "finish", label: "Finish Route", cmd: "board.finishRoute", icon: "check" },
@@ -592,6 +616,11 @@ export class BoardContextMenu {
           ...(route.state?.routeSelected ? [{ id: "skip", label: "Cancel Current Item", icon: "close" as const }] : []),
           "separator",
           { id: "via", label: "Place Through Via", cmd: "board.throughVia", icon: "via" },
+          ...(stacks.length > 1
+            ? [{ id: "via-stack", label: "Place Microvia Stack", icon: "viaStack" as const, submenu: stacks }]
+            : stacks.length
+              ? [{ id: "preset:0", label: "Place Microvia Stack", cmd: "board.viaStack" as const, icon: "viaStack" as const, disabled: stacks[0].disabled }]
+              : []),
           { id: "posture", label: "Flip Track Posture", cmd: "board.posture", icon: "swap" },
           { id: "next-layer", label: "Switch Layer", cmd: "board.layerNext", icon: "layers" },
           { id: "layer-pair", label: "Set Layer Pair…", icon: "layers" },
@@ -622,6 +651,7 @@ export class BoardContextMenu {
         else if (id === "attempt-finish") void route.attemptFinish();
         else if (id === "skip") void route.skipCurrent();
         else if (id === "via") void route.placeVia(0);
+        else if (id.startsWith("preset:")) void route.placeViaStack(Number(id.slice(7)));
         else if (id === "posture") void route.flipPosture();
         else if (id === "next-layer") void route.switchLayer(-2);
         else if (id === "layer-pair") this.deps.setLayerPair();
@@ -706,6 +736,12 @@ export class BoardContextMenu {
       case "save-block":
         this.deps.saveDesignBlock();
         return;
+      case "place-block":
+      case "update-block": {
+        const block = tool.selectedItems.map(linkedBlock).find((b) => b);
+        if (block) this.deps[id === "place-block" ? "placeDesignBlock" : "saveDesignBlock"](block);
+        return;
+      }
       case "props":
         // pcbnew: a pad's Properties is its Pad Properties dialog
         if (target && !Array.isArray(target) && target.class === "PAD") this.deps.pads.open(target.kiid);

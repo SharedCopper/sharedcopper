@@ -96,8 +96,9 @@ void ViewerPreviewLayer( int aViewer, int aLayer );
 /// the footprint of a pad or field, else the item).
 std::string ViewerHitTest( int aViewer, double aSx, double aSy );
 
-/// Highlight one net (net code > 0) or clear the highlight (<= 0), as pcbnew's highlight tool does.
-void ViewerHighlightNet( int aViewer, int aNetCode );
+/// pcbnew's net highlight: {"nets": [net codes], "chain"?: with every net of the first one's net chain, "color"?: the
+/// chain's}; none clears it. {"chain": the first one's net chain, or "", "nets"}.
+std::string ViewerHighlightNet( int aViewer, const std::string& aJson );
 
 /// The net highlight as drawn, and the nets left out of the ratsnest: {"enabled": bool,
 /// "nets": [net codes], "hidden": [net codes]}.

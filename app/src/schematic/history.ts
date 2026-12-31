@@ -97,10 +97,7 @@ export function schematicSubject(d: {
         return on.length > 1 ? `${label} and ${on.length - 1} more sheet${on.length > 2 ? "s" : ""} using this file` : `${label}, page ${on[0].page}`;
       },
       goTo,
-      async goToMarker(m) {
-        if (m.sheet && pane.sheet(m.sheet) && pane.current?.path !== m.sheet) await pane.showSheet(m.sheet);
-        await pane.setViewport({ cx: m.x, cy: m.y, nmPerCssPixel: 12700 });
-      },
+      goToMarker: (m) => pane.goToPoint(m),
     },
     async planned(plan) {
       const first = plan && !planned;

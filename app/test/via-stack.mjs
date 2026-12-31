@@ -13,6 +13,10 @@
 //       starts without asking, names the preset, and goes via by via; Backspace takes one back
 //   K5  the card's Preset menu: the other preset is what is placed then
 //   K6  two loose microvias selected: Create Microvia Stack makes one item of them, selected
+//   K7  while routing, Ctrl+Shift+V: the next click places the stacked preset, the track goes on at the other end's layer,
+//       and the finished route is one group with one stack
+//   K8  the right-click menu's Place Microvia Stack > a staggered preset: the track ends, the stack goes on from there via
+//       by via, and then a new track starts at its last via
 //   P1  phone width (390 px): the card and the dialog fit, and a tap places the stack
 // Usage: as library-editor.mjs
 import { readFile } from "node:fs/promises";
@@ -258,8 +262,10 @@ try {
     }
     await set("0/staggered").locator("[role=radio]", { hasText: "Staggered" }).click();
     await set("0/pitch").locator("input").fill("0.5");
-    await setup.locator('button[data-ptr="/via_stack_presets/0/end_layer"]').click();
-    await alice.page.locator('.popup-menu:visible [role^="menuitem"]', { hasText: /^B\.Cu/ }).click();
+    for (const i of [0, 1]) {
+      await setup.locator(`button[data-ptr="/via_stack_presets/${i}/end_layer"]`).click();
+      await alice.page.locator('.popup-menu:visible [role^="menuitem"]', { hasText: /^B\.Cu/ }).click();
+    }
     await alice.page.screenshot({ path: join(out, "k4-setup.png") });
     const from = await seqOf(alice);
     await setup.locator("button", { hasText: /^(Apply|OK)$/ }).first().click();
@@ -333,6 +339,94 @@ try {
       one: (await edits(bob, from)) === 1,
       same: await same([alice, bob]),
     }, { s });
+  }
+
+  const routing = (p) => ev(p, () => window.sharedcopper.collab.route.state);
+  /** The board's GND tracks that end at @a w, by layer. */
+  const tracksAt = (p, w) =>
+    ev(
+      p,
+      async ({ x, y }) => {
+        const text = await window.sharedcopper.collab.boardText();
+        const at = `(?:start|end) ${+(x / 1e6).toFixed(6)} ${+(y / 1e6).toFixed(6)}\\)`;
+        return [...text.matchAll(/^\t\(segment\b[\s\S]*?^\t\)/gm)].filter((m) => new RegExp(at).test(m[0])).map((m) => /\(layer "([^"]+)"/.exec(m[0])[1]).sort();
+      },
+      w,
+    );
+  if (runs("K7") || runs("K8")) {
+    const from = await seqOf(alice);
+    const were = (await stacks(alice)).map((s) => s.kiid);
+    const a = bp(138, 16);
+    await zoomTo(alice, a, 14);
+    await alice.page.locator("#tool-route").click();
+    await ev(alice, () => window.sharedcopper.collab.route.switchLayer(0));
+    await clickAt(alice, a);
+    await until(async () => (await routing(alice))?.routing, 5000);
+    await moveTo(alice, { x: a.x - 3 * MM, y: a.y });
+    await alice.page.keyboard.press("Control+Shift+V");
+    await until(async () => (await routing(alice))?.placingVia, 5000);
+    const armed = await routing(alice);
+    await alice.page.screenshot({ path: join(out, "k7.png") });
+    await clickAt(alice, { x: a.x - 3 * MM, y: a.y });
+    await until(async () => (await routing(alice))?.layer === 2, 5000);
+    const after = await routing(alice);
+    await moveTo(alice, { x: a.x - 3 * MM, y: a.y - 2 * MM });
+    await alice.page.keyboard.press("End");
+    await until(async () => (await stacks(alice)).length === were.length + 1, 8000);
+    const s = (await stacks(alice)).find((s) => !were.includes(s.kiid));
+    const w = s && { x: s.vias[0].at[0], y: s.vias[0].at[1] };
+    const ends = w ? await tracksAt(alice, w) : [];
+    step("K7 Ctrl+Shift+V while routing: a stack at the track's end, and on at its other layer", {
+      armed: armed?.placingVia === true && armed.layer === 0,
+      on: after?.routing === true && after.layer === 2,
+      stack: s?.vias.map((v) => v.layers).join(" ") === "F.Cu,In1.Cu In1.Cu,In2.Cu In2.Cu,B.Cu" && s.vias.every((v) => v.micro && v.net === "GND" && apart(v, s.vias[0]) === 0),
+      tracks: ends.join() === "B.Cu,F.Cu",
+      one: (await edits(alice, from)) === 1,
+      same: await same([alice, bob]),
+    }, { armed, after, s, ends });
+  }
+
+  if (runs("K8")) {
+    const from = await seqOf(alice);
+    const were = (await stacks(alice)).map((s) => s.kiid);
+    const a = bp(138, 16);
+    const end = { x: a.x + 3 * MM, y: a.y };
+    await ev(alice, () => window.sharedcopper.collab.route.switchLayer(0));
+    await clickAt(alice, a);
+    await until(async () => (await routing(alice))?.routing, 5000);
+    await moveTo(alice, end);
+    await clickAt(alice, end, { button: "right" });
+    await alice.page.locator('[role="menu"] [data-id="via-stack"]').click();
+    const choice = alice.page.locator('.popup-menu:visible [role^="menuitem"]', { hasText: "Stairs" });
+    await choice.waitFor({ timeout: 5000 });
+    await alice.page.screenshot({ path: join(out, "k8-menu.png") });
+    await choice.click();
+    await toolIs(alice, "viaStack");
+    await idle(alice);
+    const taken = await drawing(alice);
+    await moveTo(alice, { x: end.x + 0.6 * MM, y: end.y });
+    await alice.page.screenshot({ path: join(out, "k8.png") });
+    await clickAt(alice, { x: end.x + 0.5 * MM, y: end.y });
+    await clickAt(alice, { x: end.x + 1 * MM, y: end.y });
+    const goesOn = await until(async () => (await routing(alice))?.routing, 8000);
+    const again = await routing(alice);
+    const s = (await stacks(alice)).find((s) => !were.includes(s.kiid));
+    const last = s && { x: s.vias[2].at[0], y: s.vias[2].at[1] };
+    await moveTo(alice, { x: end.x + 1 * MM, y: end.y - 2 * MM });
+    await alice.page.screenshot({ path: join(out, "k8-on.png") });
+    await alice.page.keyboard.press("End");
+    await until(async () => !(await routing(alice))?.routing, 5000);
+    const ends = last ? await tracksAt(alice, last) : [];
+    const first = s ? await tracksAt(alice, { x: s.vias[0].at[0], y: s.vias[0].at[1] }) : [];
+    step("K8 a staggered preset from the menu: via by via from the track's end, then on with the track", {
+      taken: taken.tool === "viaStack" && taken.inProgress === true && taken.step === 1,
+      stack: s?.vias.length === 3 && s.tracks === 2 && s.vias.every((v) => v.net === "GND") && Math.abs(apart(s.vias[0], s.vias[2]) - 1 * MM) < 3,
+      goesOn: !!goesOn && again.layer === 2 && !!last && Math.hypot(again.start[0] - last.x, again.start[1] - last.y) < 3,
+      tracks: first.includes("F.Cu") && ends.includes("B.Cu"),
+      edits: (await edits(alice, from)) === 3,
+      same: await same([alice, bob]),
+    }, { taken, again, s, ends, first });
+    await alice.page.keyboard.press("Escape");
   }
 
   if (runs("P1")) {

@@ -255,7 +255,8 @@ Click **Electrical Rules Checker** in the schematic toolbar to open the ERC pane
 - ERC checks each symbol against its library and verifies that its footprint exists, searching the project's libraries,
   the organization's libraries, and KiCad's official libraries. **Run ERC** also searches your own libraries; the server
   check doesn't, because only you have them.
-- Filter results by severity chips. Click any violation to jump to its sheet and center on its marker.
+- Filter results by severity chips. Click any violation to jump to its sheet and center on its marker. Press `F4` for
+  the next violation, and `Shift+F4` for the previous one.
 - Click **Exclude…** on a violation, enter an optional comment, and click **Exclude** (or click **Remove Exclusion**
   on an excluded item). Exclusions are saved in `.kicad_pro` and shared with everyone, matching desktop KiCad.
 
@@ -376,6 +377,38 @@ Click **Design Variants** in the schematic toolbar to manage KiCad 10 design var
 
 BOM exports respect variants just as `kicad-cli sch export bom --variant` does.
 
+## Net chains
+
+A net chain is one signal that runs through several nets, such as a clock with a series resistor in it. Parts with two
+pins join the nets on their two sides, and you can then highlight those nets, check their length, and give them a net
+class together.
+
+To create one, right-click a part, a pin, or a wire and choose **Net Chain** > **Create Net Chain…**. The **Net Chains**
+panel lists the chains that could be made there:
+
+1. To look elsewhere, enter a part (`R1`) or a pin (`R1.2`) under **From**, and another under **To** to see only what is
+   between them. With both empty, the list has every chain that could be made.
+2. Click a chain to highlight all of its nets. The pins at its two ends are boxed.
+3. Change its name if you like, and press `Enter` or click **Create Net Chain**.
+
+If no part joins the two pins you entered, you can still make a chain of their two nets. It is marked **By hand**.
+
+With a chain in place:
+
+- **Highlight it**: click it in the panel, or click one of its wires and then **Highlight Net Chain** in the right sidebar.
+  Its nets are highlighted on the board too.
+- **Change where it starts or ends**: right-click another pin on it and choose **Net Chain** > **Start at This Pin** or
+  **End at This Pin**.
+- **Take a net out**: right-click its wire or pin and choose **Net Chain** > **Remove from Net Chain**. The parts that
+  joined that net to the chain no longer join nets. If only one net is left, the chain is deleted.
+- **Choose which parts join nets**: select a symbol with two pins and set **Passthrough** in the Properties panel.
+  **Default** joins its nets when the wires at both pins are in one line and neither is a power pin. **Force** always
+  joins them, and **Block** never does.
+- **Rename or delete it, or set its class and color**: click **Edit Names and Classes…** in the panel.
+
+[Update PCB from Schematic](sync.md#update-pcb-from-schematic) brings net chains to the board, where
+[the same menu](board-editor.md#net-chains) highlights them.
+
 ## Schematic Setup
 
 Click **Schematic Setup** in the schematic toolbar to edit schematic and project settings across KiCad's pages:
@@ -384,7 +417,7 @@ Click **Schematic Setup** in the schematic toolbar to edit schematic and project
   Symbol with Library**, and **Pin Conflicts Map**.
 - **Project pages**: **Net Classes** (wire and bus thickness in mils, color as `#rrggbb` or `rgb(r, g, b)`, line
   style, priority order via **Move Up** / **Move Down**, and net assignment patterns), **Bus Alias Definitions**,
-  **Net Chains** (rename, delete, or set chain class, net class, or color for chains created in desktop KiCad), **Text
+  **Net Chains** (rename, delete, or set the chain class, net class, or color; see [Net chains](#net-chains)), **Text
   Variables** (`${NAME}` substitutions), and **Embedded Files** (added files save immediately; removals and **Embed
   fonts** apply on **Apply**).
 

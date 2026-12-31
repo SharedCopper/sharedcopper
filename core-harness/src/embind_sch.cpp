@@ -77,8 +77,8 @@
  *
  * Schematic Setup (sch_setup.h): schSetup(sch) -> every page's settings, schSetupSet(sch, json) -> ops,
  *   schPageSettings(sch, sheetPath), schPageApply(sch, json) -> ops, schPagePreview(sch, json) (sch_page.h),
- *   schEmbeddedFileAdd(sch, json) -> ops, schEmbeddedFileData(sch, name), schNetChainPotentials(sch),
- *   schNetChainCreate(sch, json) -> ops;
+ *   schEmbeddedFileAdd(sch, json) -> ops, schEmbeddedFileData(sch, name), schNetChains(sch, json),
+ *   schNetChainCreate(sch, json), schNetChainTake(sch), schNetChainEnd(sch, end) -> ops;
  *
  * Find / Replace and the net navigator (sch_find.h): schFind(sch, json) -> matches, schReplace(sch, json),
  *   schReplaceAll(sch, json) -> ops, schNetNavigatorNets(sch), schNetNavigatorNet(sch, net),
@@ -138,6 +138,7 @@
 #include "sch_points.h"
 #include "sch_properties.h"
 #include "sch_selection.h"
+#include "sch_net_chains.h"
 #include "sch_setup.h"
 #include "sch_simulation.h"
 #include "sch_symbol_edits.h"
@@ -429,8 +430,10 @@ EMSCRIPTEN_BINDINGS( kicad_web_sch )
     emscripten::function( "schPageApply", &SHAREDCOPPER::SchPageApply );
     emscripten::function( "schPagePreview", &SHAREDCOPPER::SchPagePreview );
     emscripten::function( "schEmbeddedFileData", &SHAREDCOPPER::SchEmbeddedFileData );
-    emscripten::function( "schNetChainPotentials", &SHAREDCOPPER::SchNetChainPotentials );
+    emscripten::function( "schNetChains", &SHAREDCOPPER::SchNetChains );
     emscripten::function( "schNetChainCreate", &SHAREDCOPPER::SchNetChainCreate );
+    emscripten::function( "schNetChainTake", &SHAREDCOPPER::SchNetChainTake );
+    emscripten::function( "schNetChainEnd", &SHAREDCOPPER::SchNetChainEnd );
     emscripten::function( "schDrawTool", &SHAREDCOPPER::SchDrawTool );
     emscripten::function( "schDrawConfigure", &SHAREDCOPPER::SchDrawConfigure );
     emscripten::function( "schDrawState", &SHAREDCOPPER::SchDrawState );
@@ -477,6 +480,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_sch )
     emscripten::function( "schViewerShowSheet", &SHAREDCOPPER::SchViewerShowSheet );
     emscripten::function( "schViewerSheet", &SHAREDCOPPER::SchViewerSheet );
     emscripten::function( "schViewerHighlightNet", &SHAREDCOPPER::SchViewerHighlightNet );
+    emscripten::function( "schViewerHighlightChain", &SHAREDCOPPER::SchViewerHighlightChain );
     // Update PCB from Schematic / Update Schematic from PCB (project_sync.h)
     emscripten::function( "projectUpdatePcbDefaults", &SHAREDCOPPER::ProjectUpdatePcbDefaults );
     emscripten::function( "projectFootprintLibs", &SHAREDCOPPER::ProjectFootprintLibs );

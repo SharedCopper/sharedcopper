@@ -36,6 +36,8 @@ export interface SetupDeps {
   /** The project's board session, if it has a board: the net classes and text variables are its too. */
   board: CollabSession | null;
   onMessage(text: string): void;
+  /** The Net Chains panel. */
+  createNetChain(): void;
 }
 
 /** (The simulator has its settings itself) */
@@ -260,7 +262,7 @@ export class SchematicSetupPanel extends SetupPanel<SchSetupPage> {
 
   private netChains() {
     // PANEL_SETUP_NET_CHAINS: each committed chain's name, member nets, chain class, net class override and
-    // colour; deleting a chain. (Net chains are made with Create Net Chain, which is not in the page yet.)
+    // colour; deleting a chain. (They are made in the Net Chains panel.)
     const chains = () => (this.get("/chains") ?? {}) as Record<string, { net_class?: string; color?: string; [k: string]: Json }>;
     const classesOf = () => (this.get("/net_chain_classes") ?? {}) as Record<string, string>;
     const netClassNames = Object.keys((this.setup!.pages["net-settings"].classes ?? {}) as Record<string, unknown>);
@@ -322,8 +324,8 @@ export class SchematicSetupPanel extends SetupPanel<SchSetupPage> {
       list.append(li);
     });
     const n = Object.keys(chains()).length;
-    if (!n) list.append(Object.assign(document.createElement("li"), { className: "dlg-note", textContent: "No net chains. Create net chains in desktop KiCad." }));
-    return [group(`${n} net ${n === 1 ? "chain" : "chains"}`, list, note("A chain class groups chains for the board's design rules; the net class applies to every net in the chain."))];
+    if (!n) list.append(Object.assign(document.createElement("li"), { className: "dlg-note", textContent: "No net chains yet." }));
+    return [group(`${n} net ${n === 1 ? "chain" : "chains"}`, list, this.actions(button("Create Net Chain…", () => this.deps.createNetChain())), note("A chain class groups chains for the board's design rules; the net class applies to every net in the chain."))];
   }
 
   /** Add files to the schematic: one edit each (setup/panel.ts embed()). */

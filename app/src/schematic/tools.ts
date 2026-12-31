@@ -844,6 +844,24 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
     return (await this.ask("netPatterns", OFF_SHEET)).patterns ?? null;
   }
 
+  /** Take the selected item's net out of its net chain: the parts that join it no longer do. */
+  async leaveNetChain(chain: string) {
+    let left: boolean | undefined;
+    const r = await this.session.edit(async () => {
+      const r = await this.core.request("sharedcopper.schchains.v1.Take", {});
+      left = r.left;
+      return r;
+    });
+    if (!r.ok) this.events.onMessage?.(r.error ?? "Could not change the net chain.");
+    else this.events.onMessage?.(left ? `Removed from net chain ${chain}` : `Deleted net chain ${chain}: only one net was left in it`);
+  }
+
+  /** The selected pin is where its net chain starts (0) or ends (1). */
+  async setNetChainEnd(end: 0 | 1, chain: string) {
+    const r = await this.session.edit(() => this.core.request("sharedcopper.schchains.v1.SetEnd", { end }));
+    this.events.onMessage?.(r.ok ? `Net chain ${chain} ${end ? "ends" : "starts"} at this pin now` : (r.error ?? "Could not change the net chain."));
+  }
+
   /** The datasheet of the selected symbol, or of the one under the pointer. */
   async datasheet() {
     return (await this.ask("datasheet", this.pointer)).link ?? null;

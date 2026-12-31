@@ -21,6 +21,7 @@
 #include "color_themes.h"
 #include "sch_collab.h"
 #include "sch_decoupling.h"
+#include "sch_net_chains.h"
 #include "sch_selection.h"
 #include "gpu_canvas.h"
 #include "schematic.h"
@@ -29,6 +30,7 @@
 #include "sym_viewer.h"
 
 #include <connectivity/conn_navigation.h>
+#include <connectivity/conn_netchain_manager.h>
 #include <convert_basic_shapes_to_polygon.h>
 #include <diff_merge/diff_renderer_gal.h>
 #include <diff_merge/diff_scene.h>
@@ -47,6 +49,7 @@
 #include <sch_junction.h>
 #include <sch_label.h>
 #include <sch_line.h>
+#include <sch_netchain.h>
 #include <sch_painter.h>
 #include <sch_pin.h>
 #include <sch_screen.h>
@@ -142,6 +145,7 @@ struct SCH_VIEWER
 
     SCH_SHEET_PATH sheet;          ///< the sheet shown (eeschema's current sheet)
     wxString       highlightNet;   ///< eeschema's highlighted connection
+    nlohmann::json highlightChain; ///< or the net chain, as SchNetChainOf() takes it (null: none)
 
     // The symbol editor's canvas (sym_viewer.h)
     int  symLib = 0;               ///< the library document (sym_library.h)
@@ -372,6 +376,23 @@ void applyHighlight( SCH_VIEWER& aViewer )
         const SCH_CONNECTIVITY::NAVIGATION_QUERY query( *aViewer.sch );
         query.CollectNetItems( aViewer.highlightNet, aViewer.sheet, highlighted, true, false );
     }
+
+    // (the painter rings the ends of the chain by this name, and gives its wires its color)
+    wxString chainName;
+
+    if( aViewer.highlightChain.is_object() )
+    {
+        if( const SCH_NETCHAIN* chain = SHAREDCOPPER::SchNetChainOf( *aViewer.sch, aViewer.highlightChain ) )
+        {
+            const SCH_CONNECTIVITY::NAVIGATION_QUERY query( *aViewer.sch );
+            chainName = chain->GetName();
+
+            for( const wxString& net : chain->GetNets() )
+                query.CollectNetItems( net, aViewer.sheet, highlighted );
+        }
+    }
+
+    aViewer.sch->SetHighlightedNetChain( chainName );
 
     auto set = []( SCH_ITEM* aItem, bool aOn )
     {
@@ -1483,15 +1504,59 @@ std::string SHAREDCOPPER::SchViewerHitTest( int aViewer, double aSx, double aSy 
 }
 
 
-void SHAREDCOPPER::SchViewerHighlightNet( int aViewer, const std::string& aNet )
+std::string SHAREDCOPPER::SchViewerHighlightNet( int aViewer, const std::string& aNet )
 {
     SCH_VIEWER* v = viewer( aViewer );
 
     if( !v )
-        return;
+        return "{}";
 
     v->highlightNet = wxString::FromUTF8( aNet );
+    v->highlightChain = nlohmann::json();
     applyHighlight( *v );
+
+    const SCH_NETCHAIN* chain = aNet.empty() ? nullptr : v->sch->NetChains().GetNetChainForNet( v->highlightNet );
+    return nlohmann::json( { { "chain", chain ? utf8( chain->GetName() ) : std::string() } } ).dump();
+}
+
+
+std::string SHAREDCOPPER::SchViewerHighlightChain( int aViewer, const std::string& aJson )
+{
+    SCH_VIEWER*          v = viewer( aViewer );
+    const nlohmann::json in = nlohmann::json::parse( aJson, nullptr, false );
+    const SCH_NETCHAIN*  chain = v && in.is_object() ? SchNetChainOf( *v->sch, in ) : nullptr;
+
+    if( !chain )
+        return R"({"ok":false,"error":"There is no such net chain anymore."})";
+
+    v->highlightNet.clear();
+    v->highlightChain = in;
+    applyHighlight( *v );
+
+    nlohmann::json nets = nlohmann::json::array(), ends = nlohmann::json::array();
+
+    for( const wxString& net : chain->GetNets() )
+    {
+        if( SCH_NETCHAIN::IsPersistableNet( net ) )
+            nets.push_back( utf8( net ) );
+    }
+
+    for( const auto& [i, uuid] : { std::pair( 0, chain->GetTerminalPinA() ), std::pair( 1, chain->GetTerminalPinB() ) } )
+    {
+        const std::optional<SCH_SHEET_PATH> path =
+                v->sch->Hierarchy().GetSheetPathByKIIDPath( chain->GetTerminalPath( i ) );
+        const SCH_ITEM* pin = path && path->LastScreen() ? path->LastScreen()->GetConnectivityItem( uuid ) : nullptr;
+
+        if( pin )
+            ends.push_back( { { "sheet", utf8( path->Path().AsString() ) }, { "bbox", bboxJson( pin->GetBoundingBox() ) } } );
+    }
+
+    nlohmann::json reply = { { "ok", true }, { "nets", nets }, { "ends", ends } };
+
+    if( chain->GetColor() != KIGFX::COLOR4D::UNSPECIFIED )
+        reply["color"] = utf8( chain->GetColor().ToCSSString() );
+
+    return reply.dump();
 }
 
 

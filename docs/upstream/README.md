@@ -92,6 +92,9 @@ Bugs a desktop user can hit, fixable on their own with no web code.
   both, so other callers of `SetPolyPoints()` are worth a look). The Size fields of its dialog do nothing. An arc stub
   whose angle isn't a multiple of 5° stops short of it (20° for 22°). An inductor and a polygon join two pads with copper
   but aren't net ties, so DRC reports a short between their nets. (With `test_microwave_shapes.cpp`; needs 0206.)
+- **0208** Opening a board with net chains and saving it loses the pads at their ends (`terminal_pad`): loading keeps their
+  UUIDs, but `buildListOfNets()` clears the pointers that saving goes by. The pointers also outlive the pads of a
+  footprint that is deleted or updated. (With checks in `test_net_chain_terminal_pads.cpp`.)
 - **0192** `VisibilityLayerFromRenderLayer()`, `VisibilityLayerToString()` and `RenderLayerFromVisbilityString()`, the names
   of a layer preset's objects, aren't exported from kicommon, so only code inside it can call them.
 - **0193** How near an item has to be to a click, 5 pixels, is a constant in four places, and counts the screen's own

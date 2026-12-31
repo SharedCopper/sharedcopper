@@ -62,6 +62,8 @@ import type {
   ViaStackDialog,
   ViaStitchControls,
   ViaStitchDialog,
+  ViaStackChoice,
+  ViaStackHandover,
 } from "../protocol";
 import type { ToolHandler } from "../view";
 import { ARC_MODES } from "./arc-modes";
@@ -148,6 +150,16 @@ export const PCB_PAD_TOOLS: { tool: PcbPadToolName; label: string; icon: IconNam
 ];
 
 /** The tools whose sides are lines, and a microvia stack's steps: they are drawn at the angles of line-angles.ts. */
+/** The microvia stack presets as menu choices, "preset:<index>". */
+export function viaStackItems(stacks: { preset: number; presets: ViaStackChoice[] } | undefined): MenuItem[] {
+  return (stacks?.presets ?? []).map((p, i) => ({
+    id: `preset:${i}`,
+    label: `${p.name} (${p.from} to ${p.to}, ${p.staggered ? "staggered" : "stacked"})`,
+    checked: i === stacks!.preset,
+    disabled: !p.available,
+  }));
+}
+
 export const LINE_ANGLE_TOOLS: ReadonlySet<PcbDrawToolName> = new Set(["line", "polygon", "viaStack"]);
 
 /** pcbnew's Trim Shape and Extend Line or Arc: they change the shape under the pointer, one click after another. */
@@ -178,6 +190,8 @@ export interface PcbDrawingEvents {
   onTuningSettings?(): void;
   /** Edit Presets…, from Place Microvia Stack: Board Setup's page. */
   onStackPresets?(): void;
+  /** The microvia stack at a track's end is placed: the route goes on at its last via. */
+  onResumeRoute?(at: { x: number; y: number; layer: number }): void;
   /** The board is seen from the back. */
   flippedView?(): boolean;
   /**
@@ -249,7 +263,7 @@ export class PcbDrawingTool implements ToolHandler {
    * Start @a tool (""; none): from the toolbar, or with @a at from its hotkey with the pointer there
    * (pcbnew takes that as the first point). What was in progress is dropped.
    */
-  setTool(tool: PcbDrawToolName, opts: { arcMode?: PcbArcMode; at?: Point; import?: ImportedGraphics; preset?: number } = {}) {
+  setTool(tool: PcbDrawToolName, opts: { arcMode?: PcbArcMode; at?: Point; import?: ImportedGraphics; preset?: number; handover?: ViaStackHandover } = {}) {
     this.starting = tool;
     return this.serial(async () => {
       this.motions.clear();
@@ -262,6 +276,7 @@ export class PcbDrawingTool implements ToolHandler {
           at: opts.at ? [opts.at.x, opts.at.y] : undefined,
           import: opts.import,
           preset: opts.preset,
+          handover: opts.handover,
         }),
       );
       if (this.starting === tool) this.starting = "";
@@ -411,14 +426,7 @@ export class PcbDrawingTool implements ToolHandler {
 
   /** Place Microvia Stack's presets, to choose from. */
   stackPresetItems(): MenuItem[] {
-    const s = this.state.viaStack;
-    const items: MenuItem[] = (s?.presets ?? []).map((p, i) => ({
-      id: `preset:${i}`,
-      label: `${p.name} (${p.from} to ${p.to}, ${p.staggered ? "staggered" : "stacked"})`,
-      checked: i === s!.preset,
-      disabled: !p.available,
-    }));
-    return [...items, { id: "presets", label: "Edit Presets…" }];
+    return [...viaStackItems(this.state.viaStack), { id: "presets", label: "Edit Presets…" }];
   }
 
   /** One of stackPresetItems(): the tool goes on with that preset. False if @a id is not one. */
@@ -527,6 +535,7 @@ export class PcbDrawingTool implements ToolHandler {
     if (r.selection && r.ops?.length) this.events.onSelection?.(r.selection);
     if (!r.ok && r.error && r.tool && !this.dialogOpen) this.events.onMessage?.(r.error);
     if (r.message) this.events.onMessage?.(r.message);
+    if (r.resume) this.events.onResumeRoute?.(r.resume);
     // (outside this call's turn: the dialog's answer is a call of its own)
     if (r.dialog && !this.dialogOpen) void this.showDialog(r.dialog);
     if (r.choices?.length && !this.menu.isOpen) this.showNetChoice(r.choices);

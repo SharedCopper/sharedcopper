@@ -49,7 +49,7 @@
  *   builtinLayerPresets() -> JSON (saved_views.h)
  *   viewerPreviewLayer(v, layer | -1) (a hidden layer drawn faintly)
  *   viewerHitTest(v, sx, sy) -> JSON | "null" (what a click there selects first, selection.h);
- *   viewerHighlightNet(v, net); viewerHighlight(v) -> JSON; viewerConfigure(v, json)
+ *   viewerHighlightNet(v, json) -> JSON; viewerHighlight(v) -> JSON; viewerConfigure(v, json)
  *   viewerShowDiff(v, beforeBoard, json) -> JSON (the history's visual diff, viewer.h; beforeBoard 0 clears)
  *
  * Plugins (plugin_request.h): boardPluginRequest(h, request, askJson) -> {response: Uint8Array, result: JSON}, and a
@@ -131,7 +131,7 @@
  *   routerFinish(h), routerCancel(h), routerUndoSegment(h), routerContinueFromEnd(h),
  *   routerAttemptFinish(h), routerRouteSelected(h, kiidsJson, kind), routerRouteSelectedNext(h),
  *   routerRouteSelectedSkip(h), routerSwitchLayer(h, layer),
- *   routerPlaceVia(h, type), routerFlipPosture(h), routerConfigure(h, json), routerInfo(h),
+ *   routerPlaceVia(h, type), routerPlaceViaStack(h, preset), routerFlipPosture(h), routerConfigure(h, json), routerInfo(h),
  *   routerDragBegin(h, x, y, freeAngle, mods, kiidsJson), routerDragMove(h, x, y, mods),
  *   routerDragEnd(h, x, y, mods), routerDragCancel(h), routerBreakTrack(h, kiid, x, y, mods) -> ops
  *
@@ -222,6 +222,8 @@
  */
 
 #include "autoroute.h"
+#include "board_net_chains.h"
+#include "board_origins.h"
 #include "board_netlist.h"
 #include "color_themes.h"
 #include "mcad.h"
@@ -762,6 +764,9 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "boardCorners", &SHAREDCOPPER::BoardCorners );
     emscripten::function( "boardItemsText", &SHAREDCOPPER::BoardItemsText );
     emscripten::function( "boardCommandState", &SHAREDCOPPER::BoardCommandState );
+    emscripten::function( "boardNetChainEnd", &SHAREDCOPPER::BoardNetChainEnd );
+    emscripten::function( "boardOrigins", &SHAREDCOPPER::BoardOrigins );
+    emscripten::function( "editBoardOrigin", &SHAREDCOPPER::EditBoardOrigin );
     emscripten::function( "boardCommand", &SHAREDCOPPER::BoardCommand );
     emscripten::function( "zonesFromItems", &SHAREDCOPPER::ZonesFromItems );
     emscripten::function( "routerBreakTrack", &SHAREDCOPPER::RouterBreakTrack );
@@ -892,6 +897,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "routerRouteSelectedSkip", &SHAREDCOPPER::RouterRouteSelectedSkip );
     emscripten::function( "routerSwitchLayer", &SHAREDCOPPER::RouterSwitchLayer );
     emscripten::function( "routerPlaceVia", &SHAREDCOPPER::RouterPlaceVia );
+    emscripten::function( "routerPlaceViaStack", &SHAREDCOPPER::RouterPlaceViaStack );
     emscripten::function( "routerFlipPosture", &SHAREDCOPPER::RouterFlipPosture );
     emscripten::function( "routerConfigure", &SHAREDCOPPER::RouterConfigure );
     emscripten::function( "routerInfo", &SHAREDCOPPER::RouterInfo );

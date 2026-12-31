@@ -101,6 +101,16 @@ SCH_ITEM* inspected( SCH_ITEM* aItem )
 }
 
 
+/// Whether a symbol joins the nets of its pins into a net chain (a two-pin part does by itself).
+const char* const PASSTHROUGH = "Passthrough";
+
+const std::vector<std::pair<SCH_SYMBOL::PASSTHROUGH_MODE, std::string>> PASSTHROUGH_MODES = {
+    { SCH_SYMBOL::PASSTHROUGH_MODE::DEFAULT, "Default" },
+    { SCH_SYMBOL::PASSTHROUGH_MODE::BLOCK, "Block" },
+    { SCH_SYMBOL::PASSTHROUGH_MODE::FORCE, "Force" }
+};
+
+
 json propertyJson( SCH_ITEM* aItem, PROPERTY_BASE* aProp )
 {
     json  p;
@@ -252,6 +262,22 @@ json SHAREDCOPPER::SchPropertiesOf( SCH_ITEM* aItem, bool aInLibrary )
             j["properties"].push_back( p );
     }
 
+    // DIALOG_SYMBOL_PROPERTIES' choice, which KiCad's own properties leave out
+    if( const SCH_SYMBOL* symbol = aInLibrary ? nullptr : dynamic_cast<const SCH_SYMBOL*>( aItem ) )
+    {
+        json p = { { "name", PASSTHROUGH }, { "group", "Attributes" }, { "writeable", true }, { "type", "enum" } };
+
+        for( const auto& [mode, label] : PASSTHROUGH_MODES )
+        {
+            p["choices"].push_back( { { "label", label }, { "value", label } } );
+
+            if( mode == symbol->GetPassthroughMode() )
+                p["value"] = label;
+        }
+
+        j["properties"].push_back( p );
+    }
+
     return j;
 }
 
@@ -262,6 +288,17 @@ std::string SHAREDCOPPER::SchSetProperties( SCH_ITEM* aItem, const json& aValues
 
     for( const auto& [name, value] : aValues.items() )
     {
+        if( SCH_SYMBOL* symbol = name == PASSTHROUGH ? dynamic_cast<SCH_SYMBOL*>( aItem ) : nullptr )
+        {
+            const auto mode = std::ranges::find_if( PASSTHROUGH_MODES, [&]( const auto& m ) { return value == m.second; } );
+
+            if( mode == PASSTHROUGH_MODES.end() )
+                return "property '" + name + "' rejected the value";
+
+            symbol->SetPassthroughMode( mode->first );
+            continue;
+        }
+
         PROPERTY_BASE* prop = pm.GetProperty( aItem, wxString::FromUTF8( name ) );
 
         if( !prop || !prop->Writeable( aItem ) )

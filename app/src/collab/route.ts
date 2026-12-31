@@ -14,7 +14,7 @@
 // out on the presence channel so they see it being drawn.
 
 import type { CoreClient } from "../client";
-import type { EditResult, RequestOf, RouterConfig, RouterInfo, RouterPoint, RouterResult, RouterState } from "../protocol";
+import type { EditResult, RequestOf, RouterConfig, RouterInfo, RouterPoint, RouterResult, RouterState, ViaStackHandover } from "../protocol";
 
 /** Router requests that answer with a RouterResult. */
 type RouterCall =
@@ -30,6 +30,7 @@ type RouterCall =
   | "sharedcopper.router.v1.RouteSelectedNext"
   | "sharedcopper.router.v1.RouteSelectedSkip"
   | "sharedcopper.router.v1.SwitchLayer"
+  | "sharedcopper.router.v1.PlaceViaStack"
   | "sharedcopper.router.v1.PlaceVia"
   | "sharedcopper.router.v1.FlipPosture"
   | "sharedcopper.router.v1.Configure";
@@ -116,6 +117,9 @@ export interface RouteCallbacks {
   onRouteSelectedEnd?(): void;
   /** Custom Track/Via Size (Q): the page's dialog. */
   onCustomSizes?(): void;
+  onMessage?(text: string): void;
+  /** A staggered microvia stack at the track's end: the route is over, the drawing tool places the vias from here. */
+  onStack?(at: ViaStackHandover): void;
   /** The current sizes changed (the page's width and via choices follow). */
   onSizesChanged?(info: RouterInfo): Promise<void>;
 }
@@ -320,6 +324,29 @@ export class RouteTool implements ToolHandler {
     return this.step("sharedcopper.router.v1.PlaceVia", { type });
   }
 
+  /**
+   * pcbnew's Place Microvia Stack at Track End (Ctrl+Shift+V), with the current preset or @a preset. Stacked: the next
+   * click places the vias, and the route goes on at the other end. Staggered: the drawing tool takes over (onStack), and
+   * resumeAt() goes on with the track.
+   */
+  placeViaStack(preset?: number) {
+    return this.serial(async () => {
+      if (!this.routing) return null;
+      await this.moves.flush();
+      const r = await this.afterStep(await this.call("sharedcopper.router.v1.PlaceViaStack", { preset }));
+      if (r.ok && this.info && preset !== undefined) this.info.viaStacks.preset = preset;
+      if (!r.ok && r.error) this.callbacks.onMessage?.(r.error);
+      if (r.ok && r.stack) this.callbacks.onStack?.(r.stack);
+      return r;
+    });
+  }
+
+  /** A new track from here, on @a at's layer (the last via of a microvia stack). */
+  resumeAt(at: { x: number; y: number; layer: number }) {
+    if (this.info) this.info.activeLayer = at.layer;
+    return this.clickAt({ x: at.x, y: at.y, mods: 0 });
+  }
+
   flipPosture() {
     return this.step("sharedcopper.router.v1.FlipPosture", {});
   }
@@ -368,6 +395,8 @@ export class RouteTool implements ToolHandler {
       void this.placeVia(1);
     } else if (keys.is(e, "board.microvia")) {
       void this.placeVia(2);
+    } else if (this.routing && keys.is(e, "board.viaStack")) {
+      void this.placeViaStack();
     } else if (keys.is(e, "board.throughVia")) {
       void this.placeVia(0);
     } else if (keys.is(e, "board.posture")) {

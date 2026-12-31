@@ -11,6 +11,7 @@
 #include "capture.h"
 #include "courtyard_conflicts.h"
 #include "harness.h"
+#include "via_stack.h"
 #include "view_controls.h"
 #include "viewer.h"
 
@@ -60,6 +61,7 @@
 #include <optional>
 #include <set>
 #include <tuple>
+#include <utility>
 
 using json = nlohmann::json;
 
@@ -166,6 +168,8 @@ public:
         if( m_router && m_router->RoutingInProgress() )
             m_router->StopRouting();
 
+        m_stacks.clear();
+        m_viasBefore.clear();
         unwatch();
         TOOL_BASE::Reset( aReason );
         freeOrphans();
@@ -310,9 +314,13 @@ public:
         TOOL_EVENT evt = Motion( aX, aY, aMods );
         updateEndItem( evt );
         bool needLayerSwitch = m_router->IsPlacingVia();
+        recordStackVia();
 
         if( m_router->FixRoute( m_endSnapPoint, m_endItem, false, false ) )
             return finishRoute( true );
+
+        if( !m_router->IsPlacingVia() )
+            m_stackAwaitsVia = false;
 
         if( needLayerSwitch )
             switchLayerOnViaPlacement();
@@ -644,6 +652,95 @@ public:
         return placeVia( viaType, current, UNDEFINED_LAYER );
     }
 
+    /// Place Microvia Stack at Track End (ROUTER_TOOL::onViaStackCommand), with the chosen preset (@a aPreset; -1: the
+    /// current one). Vias on top of each other: one via for the router, which the end of the route makes a stack. A
+    /// stepped stack: the track ends here, and the answer's "stack" is where Place Microvia Stack takes over.
+    json PlaceViaStack( int aPreset )
+    {
+        BOARD_DESIGN_SETTINGS&               bds = board()->GetDesignSettings();
+        const std::vector<VIA_STACK_PRESET>& presets = bds.m_ViaStackPresets;
+
+        if( !m_router->RoutingInProgress() || !m_router->Placer() )
+            return error( "not routing" );
+
+        if( presets.empty() )
+            return error( "There are no microvia stack presets. Add one in Board Setup, under Microvia Stacks." );
+
+        if( m_routeMode == PNS::PNS_MODE_ROUTE_DIFF_PAIR )
+            return error( "A microvia stack goes at the end of a single track, not of a differential pair." );
+
+        if( aPreset >= 0 )
+            bds.SetViaStackIndex( aPreset );
+
+        // A copy: the board's list may change before the route ends
+        const VIA_STACK_PRESET preset = presets[std::clamp( bds.GetViaStackIndex(), 0, (int) presets.size() - 1 )];
+        const PCB_LAYER_ID     current = m_iface->GetBoardLayerFromPNSLayer( m_router->GetCurrentLayer() );
+
+        if( !PCB_VIA_STACK::IsSpanValid( board(), preset.m_StartLayer, preset.m_EndLayer ) )
+            return error( "The microvia stack preset's layers are not on this board." );
+
+        // From the end layer the stack goes back the way it came
+        const PCB_LAYER_ID target = current == preset.m_StartLayer ? preset.m_EndLayer
+                                    : current == preset.m_EndLayer ? preset.m_StartLayer
+                                                                   : UNDEFINED_LAYER;
+
+        if( target == UNDEFINED_LAYER )
+        {
+            return error( "This microvia stack runs between " + utf8( board()->GetLayerName( preset.m_StartLayer ) )
+                          + " and " + utf8( board()->GetLayerName( preset.m_EndLayer ) )
+                          + ". Route on one of them to place it." );
+        }
+
+        if( preset.m_Staggered )
+            return handOverStack( current, target );
+
+        NETINFO_ITEM* net = m_router->GetCurrentNets().empty()
+                                    ? nullptr
+                                    : static_cast<NETINFO_ITEM*>( m_router->GetCurrentNets()[0] );
+        const int     netCode = net ? net->GetNetCode() : (int) NETINFO_LIST::UNCONNECTED;
+        int           size = preset.m_ViaSize > 0 ? preset.m_ViaSize : bds.GetCurrentViaSize();
+        int           drill = preset.m_ViaDrill > 0 ? preset.m_ViaDrill : bds.GetCurrentViaDrill();
+
+        if( preset.m_UseNetclass )
+        {
+            const NETCLASS* nc = net ? net->GetNetClass() : nullptr;
+
+            // The size the stack's own vias will get from the rules
+            PCB_VIA dummy( board() );
+            dummy.SetFlags( ROUTER_TRANSIENT );
+            dummy.SetViaType( VIATYPE::MICROVIA );
+            dummy.SetLayerPair( current, target );
+            dummy.SetNetCode( netCode );
+            dummy.SetPosition( m_endSnapPoint );
+            dummy.SetSizeFromRules( nc && nc->HasuViaDiameter() ? nc->GetuViaDiameter() : bds.GetCurrentViaSize(),
+                                    nc && nc->HasuViaDrill() ? nc->GetuViaDrill() : bds.GetCurrentViaDrill() );
+            size = dummy.GetWidth( PADSTACK::ALL_LAYERS );
+            drill = dummy.GetDrillValue();
+        }
+
+        if( m_stacks.empty() )
+            m_viasBefore = PCB_VIA_STACK::CollectExpandableMicrovias( board() );
+
+        m_stacks.push_back( { current, target, netCode, preset, std::nullopt } );
+        m_stackAwaitsVia = true;
+
+        PNS::SIZES_SETTINGS sizes = m_router->Sizes();
+        sizes.ClearLayerPairs();
+        sizes.SetViaDiameter( size );
+        sizes.SetViaDrill( drill );
+        sizes.SetViaType( VIATYPE::MICROVIA );
+        sizes.AddLayerPair( pns( current ), pns( target ) );
+        m_router->UpdateSizes( sizes );
+
+        if( !m_router->IsPlacingVia() )
+            m_router->ToggleViaPlacement();
+
+        TOOL_EVENT evt = Motion( m_endSnapPoint.x, m_endSnapPoint.y, 0 );
+        updateEndItem( evt );
+        m_router->Move( m_endSnapPoint, m_endItem );
+        return result();
+    }
+
     json Configure( const json& aCfg )
     {
         PNS::ROUTING_SETTINGS& rs = m_router->Settings();
@@ -908,6 +1005,7 @@ public:
         j["custom"] = { { "track", bds.GetCustomTrackWidth() },
                         { "via", bds.GetCustomViaSize() },
                         { "drill", bds.GetCustomViaDrill() } };
+        j["viaStacks"] = SHAREDCOPPER::ViaStackPresets( board() );
         j["layerPair"] = { (int) m_pairTop, (int) m_pairBottom };
         j["copperLayers"] = layers;
         j["activeLayer"] = (int) m_activeLayer;
@@ -1583,6 +1681,84 @@ private:
         return result();
     }
 
+    /// ROUTER_TOOL::recordPendingStackViaPos: where the click now coming leaves the newest stack's via.
+    void recordStackVia()
+    {
+        if( !m_stackAwaitsVia || m_stacks.empty() || !m_router->IsPlacingVia() )
+            return;
+
+        const PNS::ITEM_SET traces = m_router->Placer() ? m_router->Placer()->Traces() : PNS::ITEM_SET();
+
+        if( PNS::LINE* line = traces.Size() > 0 ? dynamic_cast<PNS::LINE*>( traces[0] ) : nullptr; line && line->EndsWithVia() )
+            m_stacks.back().at = line->Via().Pos();
+    }
+
+    /// A stepped stack: the track is fixed up to here and the route ends; the drawing tool places the vias, and the page
+    /// starts the next route at the last one.
+    json handOverStack( PCB_LAYER_ID aFrom, PCB_LAYER_ID aTo )
+    {
+        if( m_router->IsPlacingVia() )
+            m_router->ToggleViaPlacement();
+
+        VECTOR2I head = m_endSnapPoint;
+
+        {
+            const PNS::ITEM_SET traces = m_router->Placer()->Traces();
+
+            if( PNS::LINE* line = traces.Size() > 0 ? dynamic_cast<PNS::LINE*>( traces[0] ) : nullptr; line && line->PointCount() > 0 )
+                head = line->CLine().CLastPoint();
+        }
+
+        if( !m_router->FixRoute( head, m_endItem, true, false ) )
+            return error( "The track can't end here for a microvia stack." );
+
+        m_routeSelected.reset();
+
+        json r = finishRoute( true );
+        r["stack"] = { { "x", head.x }, { "y", head.y }, { "from", (int) aFrom }, { "to", (int) aTo } };
+        return r;
+    }
+
+    /// ROUTER_TOOL::finishInteractive's end: the vias this route placed for stacks become stacks of one-layer microvias.
+    void expandStacks()
+    {
+        m_stackAwaitsVia = false;
+
+        if( m_stacks.empty() )
+            return;
+
+        const std::vector<PENDING_STACK> stacks = std::exchange( m_stacks, {} );
+        const std::set<KIID>             before = std::exchange( m_viasBefore, {} );
+
+        auto presetOf = [&]( PCB_VIA* aVia ) -> const VIA_STACK_PRESET*
+        {
+            if( before.count( aVia->m_Uuid ) )
+                return nullptr;
+
+            for( const PENDING_STACK& s : stacks )
+            {
+                if( s.at && *s.at == aVia->GetPosition() && s.net == aVia->GetNetCode()
+                    && ( ( aVia->TopLayer() == s.from && aVia->BottomLayer() == s.to )
+                         || ( aVia->TopLayer() == s.to && aVia->BottomLayer() == s.from ) ) )
+                {
+                    return &s.preset;
+                }
+            }
+
+            return nullptr;
+        };
+
+        WEB_PNS_IFACE*                iface = static_cast<WEB_PNS_IFACE*>( m_iface );
+        std::unique_ptr<BOARD_COMMIT> commit =
+                SHAREDCOPPER::MakeCaptureCommit( GetManager(), &iface->m_groups, &iface->m_orphans );
+
+        if( PCB_VIA_STACK::ExpandMultiHopMicrovias( board(), commit.get(), presetOf ) > 0 )
+        {
+            commit->Push( wxS( "Expand Microvia Stacks" ), APPEND_UNDO );
+            m_dirty = true; // the router's own world still has the one via
+        }
+    }
+
     /// After the loop of performRouting: commit what was fixed, tear down.
     json finishRoute( bool aCommit )
     {
@@ -1607,6 +1783,7 @@ private:
         m_gridHelper->SetAuxAxes( false );
         controls()->ForceCursorPosition( false );
         highlightNets( false );
+        expandStacks();
 
         WEB_PNS_IFACE* iface = static_cast<WEB_PNS_IFACE*>( m_iface );
         json           ops = SHAREDCOPPER::MergeOpGroups( m_boardHandle, iface->m_groups );
@@ -1835,6 +2012,20 @@ private:
     std::unique_ptr<CONNECTIVITY_DATA> m_dragDynamic;
     bool         m_ready = false;
     bool         m_dirty = false;
+
+    /// A stack asked for during this route (PENDING_STACK_EXPANSION); "at" once its via is placed.
+    struct PENDING_STACK
+    {
+        PCB_LAYER_ID            from;
+        PCB_LAYER_ID            to;
+        int                     net;
+        VIA_STACK_PRESET        preset;
+        std::optional<VECTOR2I> at;
+    };
+
+    std::vector<PENDING_STACK> m_stacks;
+    std::set<KIID>             m_viasBefore; ///< microvias through more than one layer that were there before the route
+    bool                       m_stackAwaitsVia = false;
     BOARD*       m_watched = nullptr;
     BOARD_WATCH  m_watch;
 };
@@ -1983,6 +2174,12 @@ std::string SHAREDCOPPER::RouterSwitchLayer( int aBoard, int aLayer )
 std::string SHAREDCOPPER::RouterPlaceVia( int aBoard, int aViaType )
 {
     return call( aBoard, 0, 0, [&]( WEB_ROUTER_TOOL& t ) { return t.PlaceVia( aViaType ); } );
+}
+
+
+std::string SHAREDCOPPER::RouterPlaceViaStack( int aBoard, int aPreset )
+{
+    return call( aBoard, 0, 0, [&]( WEB_ROUTER_TOOL& t ) { return t.PlaceViaStack( aPreset ); } );
 }
 
 

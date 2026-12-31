@@ -762,7 +762,7 @@ async function openBoard(name: string, pcb: ArrayBuffer, pro?: ArrayBuffer) {
         coords.show(p);
       },
       onViewChange: () => viewHooks.onViewChange?.(),
-      onHighlight: (net) => viewHooks.onHighlight?.(net),
+      onHighlight: (net, chain) => viewHooks.onHighlight?.(net, chain),
       onContextMenu: (_world, css) => {
         if (!view || collabMode) return;
         const v = view;

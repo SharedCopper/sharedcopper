@@ -541,6 +541,16 @@ To give a block both a schematic and a layout, save one, then save the other in 
 **Add to Block**.
 Saving the same half again replaces it (**Replace**); blocks you already placed don't change.
 
+### Update a design block
+
+A group placed from a block, or saved as one, stays linked to it. To save your changes to the group back to its block,
+right-click the group and choose **Update “Name”…**. On a board, it is under **Design Block**. Check the details and
+click **Replace**.
+
+To update a block from any selection, a whole sheet, or a whole board, pick it in
+[**Place Design Block**](#place-a-design-block) and click **Replace Schematic…** or **Replace Layout…**. If the block
+doesn't have that half yet, the button is **Add Schematic…** or **Add Layout…**.
+
 ### Place a design block
 
 1. On a schematic, click **Place Design Block** in the toolbar. On a board, choose **Design Block…** in the **Draw**
@@ -553,12 +563,14 @@ Saving the same half again replaces it (**Replace**); blocks you already placed 
 
 On a schematic, symbols get new reference designators unless **Keep reference designators** is on.
 
+To place the block of a linked group again, right-click the group and choose **Place Another “Name”** (on a board, under
+**Design Block**).
+
 ### Use a block's layout for parts already on the board
 
-A group placed from a block stays linked to it. To arrange the group as in the block again, right-click it on the board
-and choose **Apply Design Block Layout**. The group's first footprint stays where it is, the others are arranged around it,
-and the block's tracks and graphics replace the group's. The parts and connections must match the block's, and nothing in
-the group can be locked.
+To arrange a linked group as in its block again, right-click it on the board and choose **Design Block** > **Apply
+Layout**. The group's first footprint stays where it is, the others are arranged around it, and the block's tracks and
+graphics replace the group's. The parts and connections must match the block's, and nothing in the group can be locked.
 
 To give new parts their block's layout as they arrive from the schematic, turn on **Group footprints based on symbol
 group** and **Apply design block layouts to new groups** in

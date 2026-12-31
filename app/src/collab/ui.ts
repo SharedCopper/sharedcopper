@@ -102,6 +102,7 @@ import { Overlay } from "./overlay";
 import { CollapsiblePanels } from "./panels";
 import { alignMenuItems, PlacementActions, positionMenuItems } from "./placement";
 import { CreateArrayDialog, MoveExactDialog, PositionRelativeDialog, SetOffsetDialog } from "./placement-dialogs";
+import { OriginTool } from "./origins";
 import { PointPicker, StepHint } from "./point-picker";
 import { RouteTool } from "./route";
 import { mountRotationAngle, rotationAngle } from "./rotation";
@@ -434,6 +435,11 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       if (toolName === "route") setTool("select");
     },
     onCustomSizes: () => void trackSize.open(),
+    onMessage: (text) => page.status(text),
+    onStack: (at) => {
+      setTool("draw");
+      void drawing.setTool("viaStack", { handover: at });
+    },
     onSizesChanged: () => fillRouterChoices(),
   });
   // pcbnew's Custom Track/Via Size (Q while routing, the card's Custom…, the route menu's Use Custom Values…)
@@ -512,14 +518,26 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   dpSelect.addEventListener("change", () => void route.configure({ diffPairIndex: Number(dpSelect.value) }));
 
   const setGrid = async (nmVal: number) => {
-    await page.client.request("sharedcopper.viewer.v1.SetGrid", { size: [nmVal, nmVal], origin: [0, 0], snap: true, visible: false });
+    await page.client.request("sharedcopper.viewer.v1.SetGrid", { size: [nmVal, nmVal], origin: origins.now.grid, snap: true, visible: false });
   };
+  const origins = new OriginTool({
+    client: page.client,
+    session,
+    picker,
+    status: page.status,
+    onChange: () => {
+      void setGrid(Number(gridSelect.value) || 100_000);
+      overlay.draw();
+    },
+  });
   gridSelect.replaceChildren(
     ...GRIDS.map(([label, nmVal]) => Object.assign(document.createElement("option"), { value: String(nmVal), textContent: label })),
   );
   const gridNm = GRIDS.some(([, g]) => g === saved.grid) ? saved.grid! : 100_000;
   gridSelect.value = String(gridNm);
+  await origins.refresh();
   await setGrid(gridNm);
+  session.onProjectFile(() => void origins.refresh());
   gridSelect.addEventListener("change", () => {
     viewState.patch({ grid: Number(gridSelect.value) });
     void setGrid(Number(gridSelect.value));
@@ -754,10 +772,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   showZoneSettings(zoneDefaults);
   clearNewZone();
 
-  const snapToGrid = (p: { x: number; y: number }) => {
-    const g = Number(gridSelect.value) || 100_000;
-    return { x: Math.round(p.x / g) * g, y: Math.round(p.y / g) * g };
-  };
+  const snapToGrid = (p: { x: number; y: number }) => origins.snap(p, Number(gridSelect.value) || 100_000);
   // pcbnew's point editor on selected graphic shapes and zones: the core draws the handles
   const pointEditor = new PointEditor(page.client, session, () => pointer?.refresh());
   tool.pointEditor = pointEditor;
@@ -1021,6 +1036,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     (world, css) => contextMenu.openPlace(world, css),
   );
   overlay.painters.push((ctx) => placeTool.paint(ctx));
+  overlay.painters.push((ctx) => origins.paint(ctx, (x, y) => view.worldToCss(x, y)));
   // The local coordinates origin once Space has set it (a small target, as pcbnew's origin markers)
   let originSet = false;
   let lastOrigin = { ...page.coords.localOrigin };
@@ -1211,6 +1227,10 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     onSelection: () => void tool.refresh(),
     onTuningSettings: () => tuningDialog.open(drawing.state.tuning),
     onStackPresets: () => editStackPresets(),
+    onResumeRoute: (at) => {
+      setTool("route");
+      void route.resumeAt(at);
+    },
     flippedView: () => view.mirrored,
     // pcbnew's dialog of the new text, text box or table, before it is placed (a new leader's, after)
     onDialog: (d, submit) =>
@@ -1357,10 +1377,14 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
         microwaveMenu(),
         boardTableMenu(),
         constraintMenu(constraints.state, false),
+        origins.menu(),
       ],
       onChoose: (id) => {
         done();
-        if (id.startsWith("constraint")) {
+        if (id.startsWith("origin")) {
+          setTool("select");
+          origins.choose(id);
+        } else if (id.startsWith("constraint")) {
           if (id.startsWith("constraint:") && toolName !== "select") setTool("select");
           constraints.choose(id);
         } else if (id === "importGraphics") void importDialog.open();
@@ -1572,6 +1596,12 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     routeSelected: (otherEnd) => routeSelection(otherEnd ? "otherEnd" : "route"),
     startTool: (name) => startDrawing(name),
     findSimilar: () => findPanel.open("properties"),
+    highlightNetChain: async () => {
+      const code = netCodeByName.get(tool.selectedItems.find((i) => i.net)?.net ?? "");
+      if (!code) return;
+      await view.highlightNet(code, {});
+      page.status(view.highlightedChain ? `Highlighted net chain ${view.highlightedChain}` : "This net is not in a net chain");
+    },
     editCorners: () => void itemProperties.editCorners(),
     dialogs: new BoardCommandDialogs({
       zoneDialog,
@@ -1645,7 +1675,11 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
       push: (kiid) => padActions.openPush(kiid),
     },
     openAddFootprint: () => void openChooser(),
-    saveDesignBlock: () => void saveDesignBlock(blockDialogs),
+    saveDesignBlock: (into) => void saveDesignBlock(blockDialogs, into),
+    placeDesignBlock: (block) => {
+      setTool("select");
+      void tool.placeBlock({ ...block, group: true }, false, page.coords.last ?? tool.pointer);
+    },
     openChangeFootprint: (target) => void exchangeDialog.open(target),
     openFootprintModels: (kiid) => void openFootprintModels(kiid),
     updateFootprint: (kiid) => void updateFootprintById(kiid),
@@ -2418,6 +2452,12 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     } else if (keys.is(e, "board.duplicate") && toolName === "select") {
       e.preventDefault();
       void tool.duplicateSelection();
+    } else if (keys.is(e, "board.highlightLast")) {
+      e.preventDefault();
+      void view.highlightLast();
+    } else if (keys.is(e, "board.nextViolation") || keys.is(e, "board.previousViolation")) {
+      e.preventDefault();
+      void drcPanel.step(keys.is(e, "board.nextViolation") ? 1 : -1);
     } else if (keys.is(e, "board.highlightNet") && toolName === "select") {
       e.preventDefault();
       void tool.highlightNetAtPointer();
