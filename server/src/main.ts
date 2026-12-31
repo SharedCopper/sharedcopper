@@ -1645,7 +1645,7 @@ async function withThemeColors<T extends PcbExportOptions>(req: IncomingMessage,
   if (!viewer) throw bad(401, "Sign in to plot with your own color themes.");
   const saved = (await accounts!.viewState(viewer.userId, THEMES_VIEW_KEY)) as { colorThemes?: ColorTheme[] } | null;
   const theme = Array.isArray(saved?.colorThemes) ? saved.colorThemes.find((t) => t?.id === id && t[kind]) : null;
-  if (!theme) throw bad(404, "This color theme isn't in your account any more.");
+  if (!theme) throw bad(404, "This color theme isn't in your account anymore.");
   return { ...options, theme: "", "theme-colors": JSON.stringify(theme.colors) };
 }
 

@@ -29,4 +29,4 @@ export function plotThemeSelect(kind: CanvasKind, themes: ThemeController, theme
 }
 
 /** Why a jobset, which desktop KiCad runs too, can't have @a theme; null: it can. */
-export const notInJobset = (theme: string) => (theme && !theme.startsWith("_builtin") ? "A jobset can use only KiCad's color themes. Choose KiCad Default or KiCad Classic." : null);
+export const notInJobset = (theme: string) => (theme && !theme.startsWith("_builtin") ? "A jobset can use only KiCad Default or KiCad Classic." : null);

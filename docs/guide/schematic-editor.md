@@ -266,7 +266,7 @@ Click **Electrical Rules Checker** in the schematic toolbar to open the ERC pane
   check doesn't, because only you have them.
 - Filter results by severity chips. Click any violation to jump to its sheet and center on its marker. Press `F4` for
   the next violation, and `Shift+F4` for the previous one.
-- A violation that has a usual fix has a button for it, such as **Annotate…**, **Edit Footprint…**, or **Update Symbol…**.
+- A violation with a direct fix has a button for it, such as **Annotate…**, **Edit Footprint…**, or **Update Symbol…**.
 - Click **Exclude…** on a violation, enter an optional comment, and click **Exclude** (or click **Remove Exclusion**
   on an excluded item). Exclusions are saved in `.kicad_pro` and shared with everyone, matching desktop KiCad.
 
@@ -504,9 +504,9 @@ the whole page with its drawing sheet, at 300 DPI.
 Both exports run KiCad's exporters on the server against the live schematic (including your latest synced edits):
 
 - **Plot**: click **Plot** in the schematic toolbar, choose **PDF**, **SVG**, **DXF**, **Postscript**, or **PNG**, set
-  options (**Plot drawing sheet**, **Color** or **Black and White**, a **Color theme**, which can be one of your own,
-  **Draw hop-overs**, **Plot background color**, and PDF or PNG options), and click **Plot Current Page** or **Plot All Pages** (multi-file plots download as a
-  `.zip`).
+  options (**Plot drawing sheet**, **Color** or **Black and White**, **Color theme** (including your own), **Draw
+  hop-overs**, **Plot background color**, and PDF or PNG options), and click **Plot Current Page** or **Plot All Pages**
+  (multi-file plots download as a `.zip`).
 - **Export Netlist**: click **Export Netlist** in the schematic toolbar, choose **KiCad**, **KiCad XML**, **OrcadPCB2**,
   **Allegro**, **PADS**, **CadStar**, **SPICE**, or **SPICE Model**, and click **Export Netlist**.
 

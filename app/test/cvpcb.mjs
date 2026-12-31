@@ -388,8 +388,8 @@ try {
     step({
       name: "C9 an .equ file's footprints by value go to symbols without one, past the filters' choice",
       ok: mine?.[1] === "Resistor_SMD:R_0603_1608Metric" && pending.every(([ref]) => free.some((s) => s.ref === ref)) &&
-        said === `Staged footprints for ${pending.length === 1 ? "1 symbol" : `${pending.length} symbols`} from parts.equ. Check the list, then click Apply. Not in any library: Nowhere:R_1.` &&
-        /^No symbol without a footprint matches a value in other\.equ\.$/.test(none) && empty === "empty.equ has no footprints for values." && (await schServer()).seq === seq0,
+        said === `Staged ${pending.length === 1 ? "a footprint for 1 symbol" : `footprints for ${pending.length} symbols`} from parts.equ. Check the list, then click Apply. Not in any library: Nowhere:R_1.` &&
+        /^No symbol without a footprint matches a value in other\.equ\.$/.test(none) && empty === "empty.equ has no footprint equivalences." && (await schServer()).seq === seq0,
       said,
       none,
       empty,

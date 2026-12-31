@@ -599,7 +599,7 @@ export class FootprintsPanel {
   async importEquivalences(file: File) {
     const values = readEquivalences(await file.text());
     if (!values.size) {
-      this.status.textContent = `${file.name} has no footprints for values.`;
+      this.status.textContent = `${file.name} has no footprint equivalences.`;
       return;
     }
     this.status.textContent = "Loading…";
@@ -643,8 +643,10 @@ export class FootprintsPanel {
     this.renderSymbols();
     this.status.textContent = [
       picks.length
-        ? `Staged footprints for ${picks.length === 1 ? "1 symbol" : `${picks.length} symbols`} from ${file.name}. Check the list, then click Apply.`
-        : `No symbol without a footprint matches a value in ${file.name}.`,
+        ? `Staged ${picks.length === 1 ? "a footprint for 1 symbol" : `footprints for ${picks.length} symbols`} from ${file.name}. Check the list, then click Apply.`
+        : missing.size
+          ? `No footprints staged from ${file.name}.`
+          : `No symbol without a footprint matches a value in ${file.name}.`,
       missing.size ? `Not in any library: ${[...missing].join(", ")}.` : "",
     ]
       .filter(Boolean)

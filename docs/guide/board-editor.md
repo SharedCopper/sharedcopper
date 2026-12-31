@@ -1346,9 +1346,9 @@ Click **DRC** in the top toolbar to open the **Design Rules Checker** panel. It 
   markers on the board. Filter them with the **Errors**, **Warnings**, and **Exclusions** chips. Click a violation to
   center on its marker and select its items.
 - Press `F4` to go to the next violation in the list, and `Shift+F4` for the previous one.
-- The first item in a violation's `⋯` menu opens what can fix it, if there is something: **Update PCB from Schematic…**
-  for a part that isn't as on its sheet, **Cleanup Tracks & Vias…** for a loose track end, or **Edit Properties…** for text
-  that is too small.
+- When a violation has a fix, the first item in its `⋯` menu offers it: **Update PCB from Schematic…** for a part that
+  doesn't match the schematic, **Cleanup Tracks & Vias…** for a dangling track, or **Edit Properties…** for text that is
+  too small.
 - Open a violation's `⋯` menu to exclude it (with an optional comment), edit its comment, or remove its exclusion,
   or to exclude (or include again) every violation of a custom rule. Exclusions are saved in the `.kicad_pro`, as in
   desktop KiCad.
@@ -1529,8 +1529,8 @@ using KiCad's exporters (`kicad-cli pcb export`) against the live board:
 Adjust options and click **Generate**. Multi-file outputs download as a `.zip`. Your dialog options are remembered in
 your browser.
 
-A plot in color can use KiCad's default or classic theme, SharedCopper's light one, or one of your own [color
-themes](#colors): choose it under **Color theme**.
+Color plots can use KiCad Default, KiCad Classic, SharedCopper Light, or one of your own [color themes](#colors): choose
+one under **Color theme**.
 
 In a project, click **Add to Jobset** to make these files again with one click, along with a BOM or a PDF of the
 schematic. See [Jobsets](projects.md#jobsets).
