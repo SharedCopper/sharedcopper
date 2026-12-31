@@ -108,7 +108,8 @@ the right of the same toolbar; hover one to see its name.
   Junctions are added and wires break or merge automatically as in eeschema.
 - **Label** (`L`), **Global Label** (`Ctrl+L`), **Hierarchical Label** (`H`), **Net Class Directive**, and **Text**
   (`T`): a small dialog prompts for the text (and label shape where applicable), then the item follows the pointer
-  (`R` rotates, `X` and `Y` mirror) until you click to place it.
+  (`R` rotates, `X` and `Y` mirror) until you click to place it. To place several net labels one after another, enter
+  one per line (`Shift+Enter` starts a new line) or paste a list. Each click places the next one, and `Esc` cancels the rest.
 - **No Connect** (`Q`): click a pin to place a no-connect flag (click again to remove).
 - **Junction** (`J`) and **Bus Entry** (`Z`): click to place (`R`, `X`, and `Y` orient a bus entry before placing).
 - **Unfold Bus**: right-click a bus, choose **Unfold Bus**, and pick the net to bring out. Click to place its label (`R`

@@ -620,6 +620,47 @@ try {
       step({ name: "D3 L opens the label dialog; the label follows, R turns it, a click places it", ok: placing === true && r.converged && count(text, /\(label "D3_NET"/g) === before + 1 && angle !== null && angle !== "0", angle, ...r });
     }
 
+    // D3b several labels at once: Shift+Enter or a pasted list, then a click for each; Esc drops the rest
+    {
+      const at = (i) => ({ x: freeX + 36 * G, y: freeY + 2 * i * G });
+      const seq0 = await seqNow();
+      await hover(at(0).x, at(0).y);
+      await alice.page.keyboard.press("l");
+      await alice.page.waitForSelector("#sch-label-dialog[open]", { timeout: 5000 });
+      await alice.page.keyboard.type("D3B_0");
+      const one = await alice.page.textContent("#sch-label-note");
+      await alice.page.keyboard.press("Shift+Enter");
+      await alice.page.keyboard.type("D3B_1");
+      await alice.page.keyboard.press("Shift+Enter");
+      await alice.page.keyboard.press("Shift+Enter");
+      await alice.page.keyboard.type(" D3B_2 ");
+      await alice.page.keyboard.press("Shift+Enter");
+      await alice.page.keyboard.type("D3B_3");
+      const four = await alice.page.textContent("#sch-label-note");
+      await alice.page.screenshot({ path: join(out, "several-labels.png") });
+      await alice.page.keyboard.press("Enter");
+      const nth = () => /\((\d) of 4\)/.exec(document.querySelector("#sch-draw-hint")?.textContent ?? "")?.[1] ?? null;
+      const hint = async (n) => {
+        await alice.page.waitForFunction((want) => document.querySelector("#sch-draw-hint")?.textContent.includes(`(${want} of 4)`), n, { timeout: 10000 }).catch(() => {});
+        return alice.page.evaluate(nth);
+      };
+      const hints = [];
+      for (let i = 0; i < 3; i++) {
+        hints.push(await hint(i + 1));
+        await hover(at(i).x, at(i).y);
+        await clickAt(at(i).x, at(i).y);
+      }
+      hints.push(await hint(4));
+      await alice.page.keyboard.press("Escape");
+      const r = await settleEdit();
+      const text = await fileNow();
+      const placed = [0, 1, 2, 3].map((i) => count(text, new RegExp(`\\(label "D3B_${i}"`, "g")));
+      const st = await drawState();
+      const seq = await seqNow();
+      step({ name: "D3b several labels entered at once follow one after another, each its own edit; Esc drops the rest", ok: r.converged && placed.join() === "1,1,1,0" && hints.join() === "1,2,3,4" && !/\d/.test(one) && /^4 labels/.test(four) && !st.placing && st.tool === "label" && seq === seq0 + 3, placed, hints, one, four, tool: st.tool, edits: seq - seq0 });
+      await alice.page.keyboard.press("Escape");
+    }
+
     // D4 Ctrl+L: a global label with the Output shape
     {
       // Off the wire: on it, the wire's driving label (D3) would name it without the dialog
@@ -736,10 +777,15 @@ try {
       const at = { x: freeX + 30 * G, y: freeY + 10 * G };
       await hover(at.x, at.y);
       await alice.page.keyboard.press("t");
-      await label("D10 note", null);
+      await alice.page.waitForSelector("#symbol-text[open]", { timeout: 5000 });
+      await alice.page.keyboard.type("D10 note");
+      await alice.page.keyboard.press("Enter");
+      await alice.page.keyboard.type("on two lines");
+      await alice.page.keyboard.press("Control+Enter");
+      await alice.page.waitForTimeout(300);
       await clickAt(at.x, at.y);
       const r = await settleEdit();
-      step({ name: "D10 T places text", ok: r.converged && /\(text "D10 note"/.test(await fileNow()), ...r });
+      step({ name: "D10 T places text, on two lines", ok: r.converged && /\(text "D10 note\\non two lines"/.test(await fileNow()), ...r });
       await alice.page.keyboard.press("Escape");
       await alice.page.keyboard.press("Escape");
     }

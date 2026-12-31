@@ -304,7 +304,9 @@ export class DrawingBar {
     const [idle, busy] = HINTS[s.tool] ?? ["", ""];
     const click = stepHint(s.tool, { busy: s.drawing, step: s.step, arcMode: s.arcMode }) ?? ((s.drawing || s.placing) && busy ? busy : idle);
     const name = DRAW_TOOLS.find((t) => t.tool === s.tool)?.label ?? "";
-    this.hintText.textContent = s.tool ? tapText(`${name}: ${click}`) : "";
+    const { list } = this.drawing;
+    const which = list && s.placing ? ` (${list.at + 1} of ${list.all.length})` : "";
+    this.hintText.textContent = s.tool ? tapText(`${name}${which}: ${click}`) : "";
     this.lineMode.el.hidden = !lines;
     this.arcMode.hidden = !arc;
     this.arcMode.textContent = `Mode: ${ARC_MODES.find((m) => m.mode === s.arcMode)?.label ?? ""}`;

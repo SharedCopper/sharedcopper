@@ -768,7 +768,8 @@ button:disabled {
 select,
 input[type="text"],
 input[type="number"],
-input[type="search"] {
+input[type="search"],
+textarea {
   font: inherit;
   padding: 4px 7px;
   border: 1px solid var(--border);
@@ -786,7 +787,8 @@ summary:focus-visible {
 }
 
 select:focus,
-input:focus {
+input:focus,
+textarea:focus {
   outline: 2px solid var(--accent);
   outline-offset: -1px;
   border-color: var(--accent);
@@ -3625,9 +3627,21 @@ body.showing-3d:not(.only-3d) .view3d-panel ~ .dock-section:not(.layers-section)
   min-width: 0;
 }
 
-.entry-box input {
+.entry-box input,
+.entry-box textarea {
   flex: 1 1 auto;
   min-width: 0;
+}
+
+/* (As high as its lines: the labels entered together) */
+#sch-label-text {
+  max-height: 40vh;
+  field-sizing: content;
+  resize: none;
+}
+
+#sch-label-note {
+  margin: 0;
 }
 
 .entry:has(input:disabled) {

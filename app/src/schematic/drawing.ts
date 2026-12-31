@@ -28,6 +28,7 @@ import type { CommandId } from "../keys/commands";
 import { keys } from "../keys/keys";
 import { helpLink } from "../help";
 import { askText } from "../library/text-dialog";
+import { h } from "../pages/ui";
 import type {
   DesignBlockPlacement,
   PcbArcMode,
@@ -125,6 +126,8 @@ export class SchematicDrawing {
   chooseSymbol: ((power: boolean) => Promise<SchSymbolPick | null>) | null = null;
   /** The design block the next sheet starts as (placeBlockSheet()). */
   private block: { block: DesignBlockPlacement; keep: boolean } | null = null;
+  /** Labels entered together: they follow the pointer one after another, and this one does now. */
+  list: { at: number; all: SchLabelProps[] } | null = null;
   /** The session holds back others' edits while a line chain or a label is in progress. */
   private held = false;
   private readonly motions: MoveQueue;
@@ -156,6 +159,7 @@ export class SchematicDrawing {
       const r = await this.core.request("sharedcopper.schdraw.v1.Tool", { tool });
       await this.release();
       this.block = null;
+      this.list = null;
       this.once = false;
       this.publish(r);
       if (tool) this.core.notify("sharedcopper.schdraw.v1.Motion", { x: this.pointer.x, y: this.pointer.y, snap: true });
@@ -310,6 +314,7 @@ export class SchematicDrawing {
       await this.motions.flush();
       const r = await this.core.request("sharedcopper.schdraw.v1.Cancel", {});
       await this.release();
+      this.list = null;
       this.publish(r);
       // (A pasted image ends the tool with it)
       if (this.once && r.tool) await this.leave();
@@ -425,12 +430,15 @@ export class SchematicDrawing {
       r = await start(at, pick);
     } else if (r.needProps) {
       // eeschema's label (or text) dialog first; then the label follows the pointer
-      const entered = await this.dialog.ask(tool, r.defaults ?? {});
+      const text = tool === "text" ? await askText("Add Text") : null;
+      const entered = tool === "text" ? (text === null ? null : [{ text }]) : await this.dialog.ask(tool, r.defaults ?? {});
       if (!entered) {
         this.publish(r);
         return;
       }
-      r = await start(at, { ...entered, source: props && "source" in props ? props.source : undefined });
+      this.list = entered.length > 1 ? { at: 0, all: entered } : null;
+      r = await start(at, { ...entered[0], source: props && "source" in props ? props.source : undefined });
+      if (!r.placing) this.list = null;
       if (r.message && !r.placing) this.events.onMessage?.(r.message);
     }
     this.publish(r);
@@ -456,6 +464,10 @@ export class SchematicDrawing {
       await this.session.endDrag(async () => ({ ok: r.ok, error: r.error, ops: r.ops ?? [] }));
     }
     if (this.once) await this.leave();
+    const { list } = this;
+    if (!list) return;
+    if (r.ok && ++list.at < list.all.length) await this.begin(this.pointer, this.snap, list.all[list.at]);
+    else this.list = null;
   }
 
   private async release() {
@@ -498,20 +510,20 @@ const TITLES: Partial<Record<SchDrawToolName, string>> = {
   globalLabel: "Add Global Label",
   hierLabel: "Add Hierarchical Label",
   classLabel: "Add Net Class Directive",
-  text: "Add Text",
 };
 
 /**
  * eeschema's label dialog for a new label, cut to what a placement needs: the text (a label's net
  * name), the shape of a global or hierarchical label or a directive's flag, a directive's net class.
+ * Several labels are entered one on each line, or pasted so.
  * Everything else (font, size, fields) is the label's properties afterwards.
  */
 export class LabelDialog {
   readonly dialog: HTMLDialogElement;
   private readonly title: HTMLHeadingElement;
   private readonly textRow: HTMLDivElement;
-  readonly text: HTMLInputElement;
-  private readonly textLabel: HTMLLabelElement;
+  readonly text: HTMLTextAreaElement;
+  private readonly note: HTMLParagraphElement;
   private readonly shapeRow: HTMLDivElement;
   private readonly classRow: HTMLDivElement;
   readonly netclass: HTMLInputElement;
@@ -533,10 +545,16 @@ export class LabelDialog {
     head.append(this.title, helpLink("textMarkup", "bus names, markup, and variables"));
     const body = document.createElement("div");
     body.className = "dlg-stack";
-    const textEntry = labelledInput("sch-label-text");
-    this.textRow = textEntry.row;
-    this.text = textEntry.input;
-    this.textLabel = textEntry.label;
+    this.text = h("textarea", { id: "sch-label-text", rows: "1", autocomplete: "off", spellcheck: "false", "aria-describedby": "sch-label-note" });
+    this.note = h("p", { className: "dlg-note", id: "sch-label-note", role: "status" });
+    this.textRow = h("div", { className: "entry" }, h("label", { htmlFor: "sch-label-text", text: "Label" }), h("div", { className: "entry-box" }, this.text), this.note);
+    this.text.addEventListener("input", () => this.count());
+    // Enter is OK here, as in a field of one line
+    this.text.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
+      e.preventDefault();
+      form.requestSubmit();
+    });
     this.shapeRow = document.createElement("div");
     this.shapeRow.className = "dlg-row";
     const classEntry = labelledInput("sch-label-netclass");
@@ -561,8 +579,8 @@ export class LabelDialog {
     form.append(head, body, this.error, actions);
     form.addEventListener("submit", (e) => {
       e.preventDefault();
-      if (this.tool !== "classLabel" && !this.text.value.trim()) {
-        this.error.textContent = this.tool === "text" ? "Text cannot be empty." : "Label cannot be empty.";
+      if (this.tool !== "classLabel" && !this.names().length) {
+        this.error.textContent = "Enter a label.";
         this.text.focus();
         return;
       }
@@ -581,14 +599,26 @@ export class LabelDialog {
     document.body.append(d);
   }
 
-  /** Show it for a new item of @a tool with eeschema's defaults; what was entered, or null (cancelled). */
-  ask(tool: SchDrawToolName, defaults: SchLabelProps): Promise<SchLabelProps | null> {
+  private names() {
+    return this.text.value
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean);
+  }
+
+  private count() {
+    const n = this.names().length;
+    this.note.textContent = n > 1 ? `${n.toLocaleString("en-US")} labels. Each click places the next one.` : "For several labels, enter one per line (Shift+Enter), or paste a list.";
+  }
+
+  /** Show it for a new item of @a tool with eeschema's defaults; the labels entered, or null (cancelled). */
+  ask(tool: SchDrawToolName, defaults: SchLabelProps): Promise<SchLabelProps[] | null> {
     this.tool = tool;
     this.title.textContent = TITLES[tool] ?? "Add Label";
-    this.textLabel.textContent = tool === "text" ? "Text" : "Label";
     this.textRow.hidden = tool === "classLabel";
     this.classRow.hidden = tool !== "classLabel";
     this.text.value = defaults.text ?? "";
+    this.count();
     this.netclass.value = defaults.netclass ?? "";
     this.error.textContent = "";
     const options = tool === "classLabel" ? FLAG_SHAPES : tool === "globalLabel" || tool === "hierLabel" ? GLOBAL_SHAPES : null;
@@ -605,11 +635,8 @@ export class LabelDialog {
         "close",
         () => {
           if (this.dialog.returnValue !== "ok") return resolve(null);
-          const out: SchLabelProps = {};
-          if (tool !== "classLabel") out.text = this.text.value;
-          if (this.shapes) out.shape = this.shapes.get();
-          if (tool === "classLabel") out.netclass = this.netclass.value.trim();
-          resolve(out);
+          const shape = this.shapes ? { shape: this.shapes.get() } : {};
+          resolve(tool === "classLabel" ? [{ ...shape, netclass: this.netclass.value.trim() }] : this.names().map((text) => ({ ...shape, text })));
         },
         { once: true },
       ),

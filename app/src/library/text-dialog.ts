@@ -13,7 +13,7 @@ export async function askText(title: string): Promise<string | null> {
   const shell = new DialogShell("symbol-text", title, "OK", async () => {
     if (!input.value.trim()) shell.error.textContent = "Enter some text.";
     return !!input.value.trim();
-  });
+  }, "textMarkup");
   shell.body.append(
     h("label", { className: "field" }, h("span", { text: "Text" }), input),
     h("p", { className: "dlg-note", id: "symbol-text-note", text: `Press Enter for a new line, or ${shownChord("Ctrl+Enter")} to finish.` }),
