@@ -1247,6 +1247,7 @@ async function showProject(info: ProjectInfo, user: string, board: BoardSide | n
     host: $("sch-canvas"),
     viewport: () => pane.viewport(),
     setViewport: (vp) => pane.setViewport(vp),
+    turns: () => pane.view.turns,
     sheet: () => ({ sheet: pane.liveSheet?.path }),
     // (A version from the history may not have it)
     showSheet: async (path) => void (pane.sheet(path) && (await pane.showSheet(path, { remember: false }))),
@@ -1406,6 +1407,7 @@ async function startBoard(projectInfo: ProjectInfo | null) {
     host: stage,
     viewport: () => api.view.viewport(),
     setViewport: (vp) => api.view.showViewport(vp),
+    turns: () => api.view.turns,
   });
   areas.add({
     id: "board",

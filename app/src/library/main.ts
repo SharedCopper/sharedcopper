@@ -315,6 +315,7 @@ async function openLibrary<Row extends PartRow>(lib: LibraryPage<Row>, own: Retu
     follow = people(s, {
       viewport: () => view.viewport(),
       setViewport: (vp) => view.showViewport(vp),
+      turns: () => view.turns,
       sheet: () => ({ sheet: editor.current?.kiid ?? "", drawing: kind.drawing }),
       showSheet: (part, drawing) => editor.showPart(part, drawing),
     });

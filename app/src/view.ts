@@ -144,6 +144,8 @@ export class BoardView {
   private dpr = Math.max(1, window.devicePixelRatio || 1);
   private size = { w: 0, h: 0 };
   private resizeQueued = false;
+  /** How often this person has zoomed, panned, or fitted the view (Follow counts it). */
+  turns = 0;
   private board = 0;
   private switching: Promise<RendererInfo> | null = null;
   /** The tool's work on the last pointer gesture that ended (a click's, a drag's or a box's end). */
@@ -394,6 +396,7 @@ export class BoardView {
   }
 
   private cameraOp(op: CameraOp, t: Affine): number {
+    this.turns++;
     op.seq = ++cameraSeq;
     op.surface = this.surface;
     this.client.notify("sharedcopper.viewer.v1.Camera", op);

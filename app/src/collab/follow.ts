@@ -20,6 +20,8 @@ export interface FollowPlace {
   host: HTMLElement;
   viewport(): Viewport | null;
   setViewport(vp: Viewport): Promise<void>;
+  /** How often this person has moved it themselves. */
+  turns(): number;
   /** A schematic: the sheet shown, and showing another. A library: the part, and which of its drawings. */
   sheet?(): { sheet?: string; drawing?: string };
   showSheet?(sheet: string, drawing?: string): Promise<void>;
@@ -272,16 +274,25 @@ export class Follow {
     this.targets.set(place, { vp: viewportFor(seen.view, w, h), sheet: seen.sheet, drawing: seen.drawing });
     if (this.moving.has(place)) return;
     this.moving.add(place);
+    // What this person does on the way takes the view back: Fit, for one, or another sheet or part (not a press on the canvas)
+    const turns = place.turns();
+    const on = () => place.sheet?.().sheet;
+    let mine = this.left.get(place)?.sheet ?? on();
     const arrived = (vp: Viewport) => this.left.set(place, { vp, w, h, sheet: place.sheet?.().sheet });
     try {
       for (let then = performance.now(); ; ) {
         const target = this.targets.get(place);
         if (!target || !this.tab_) break;
+        if (place.turns() !== turns || on() !== mine) {
+          this.stop();
+          break;
+        }
         const { vp: to, sheet, drawing } = target;
         // (They may turn to another sheet while this canvas is on its way. It isn't a place to glide from)
         const here = place.sheet?.();
         if (sheet && place.showSheet && here && (sheet !== here.sheet || drawing !== here.drawing)) {
           await place.showSheet(sheet, drawing);
+          mine = on();
           const last = this.targets.get(place);
           if (!last || (last === target && place.sheet?.().sheet !== sheet)) break;
           await place.setViewport(last.vp);

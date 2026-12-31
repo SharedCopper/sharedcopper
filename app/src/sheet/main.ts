@@ -274,6 +274,7 @@ async function open() {
   const overlay = new Overlay(host, view, session);
   const following = people(session, {
     viewport: () => (view.drawing ? view.viewport() : null),
+    turns: () => view.turns,
     setViewport: async (vp) => {
       view.showViewport(vp);
       await new Promise(requestAnimationFrame);

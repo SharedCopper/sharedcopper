@@ -153,13 +153,16 @@ try {
       button: () => alice.page.click(".follow-stop"),
       "his face": () => face(alice, "Bob").click(),
       fit: () => alice.page.click("#fit"),
+      "fit on the way": () => ev(alice, () => document.getElementById("fit").click()),
     };
     const checks = {};
     for (const [name, end] of Object.entries(ends)) {
       await follow(alice, "Bob");
       await goTo(bob, at.x + 5e6, at.y, at.nm / 3);
-      const on = (await caughtUp(alice, bob)) && (await chip(alice)) === "Following Bob";
-      await sleep(150);
+      const way = name.endsWith("on the way");
+      const from = await seen(alice);
+      const on = (way ? await until(async () => (await seen(alice)).nm !== from.nm, 4000) : await caughtUp(alice, bob)) && (await chip(alice)) === "Following Bob";
+      if (!way) await sleep(150);
       await end();
       const off = await until(async () => !(await chip(alice)), 3000);
       await goTo(bob, at.x - 20e6, at.y + 4e6, at.nm / 2);

@@ -148,8 +148,12 @@ export class SheetView {
     this.apply();
   }
 
+  /** How often this person has fitted the view (Follow counts it). */
+  turns = 0;
+
   /** @a box: mm; the page without it. */
   fit(box?: Box) {
+    this.turns++;
     const page = this.drawing?.page;
     if (!page) return;
     const [x, y, w, h] = box ?? [0, 0, page.width, page.height];
