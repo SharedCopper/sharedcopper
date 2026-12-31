@@ -4,12 +4,18 @@
 
 /** In every Python plugin's box. */
 const ALWAYS = ["kicad-python", "protobuf", "typing-extensions"];
-/** (Our own stands in for it) */
-const STANDS_IN = ["pynng"];
+/** (Our own stand in for them) */
+const STANDS_IN = ["pynng", "wxpython"];
 /** Those that a plugin's requirements.txt can name besides, and what each needs. */
-const MORE: Record<string, string[]> = { numpy: [], scipy: ["numpy"], shapely: ["numpy"] };
+const MORE: Record<string, string[]> = {
+  numpy: [],
+  scipy: ["numpy"],
+  shapely: ["numpy"],
+  pillow: [],
+  matplotlib: ["numpy", "pillow", "contourpy", "cycler", "fonttools", "kiwisolver", "packaging", "pyparsing", "six", "python-dateutil", "pytz"],
+};
 /** They open windows on a desktop. */
-const WINDOWS = ["wxpython", "pyqt5", "pyqt6", "pyside2", "pyside6"];
+const WINDOWS = ["pyqt5", "pyqt6", "pyside2", "pyside6"];
 const list = new Intl.ListFormat("en-US");
 
 /** The file in a plugin's folder that names what it needs. */

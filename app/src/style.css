@@ -2512,7 +2512,15 @@ body.project:not(.showing-board):not(.showing-sch) .right-dock {
   white-space: nowrap;
 }
 
-.tooltip[hidden] {
+.tooltip.is-long {
+  width: max-content;
+  max-width: min(36em, calc(100vw - 8px));
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.tooltip[hidden],
+.tooltip:empty {
   display: none;
 }
 

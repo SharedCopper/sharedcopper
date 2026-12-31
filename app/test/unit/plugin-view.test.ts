@@ -39,6 +39,18 @@ describe("a panel", () => {
     refused(panel(drawing({ circle: [0, 0, 1], fill: "url(https://a.example)" })), /fill must be one of/);
     refused(panel(drawing({ toString: 1 })), /must have one of/);
   });
+  test("a picture is one, and not from elsewhere", () => {
+    const png = "data:image/png;base64,iVBORw0KGgo=";
+    const items = [
+      { ...drawing({ image: png, rect: [0, 0, 1, 1] }), id: "d", natural: true, tip: "Press it" },
+      { type: "button", id: "b", label: "Turn", picture: png, small: true },
+    ];
+    expect(readPanel(panel(...items)).items as unknown).toEqual(items);
+    for (const url of ["https://example.com/a.png", "data:image/svg+xml;base64,PHN2Zz4=", 'data:image/png;base64,"onload'])
+      refused(panel({ type: "button", id: "b", label: "Turn", picture: url }), /picture must be a PNG, JPEG, or GIF/);
+    const large = `data:image/png;base64,${"A".repeat(5e6)}`;
+    refused(panel({ type: "button", id: "b", label: "Turn", picture: large }, drawing({ image: large, rect: [0, 0, 1, 1] })), /more than 8 MB of pictures/);
+  });
   test("is no larger than a page can bear", () => {
     const text = { type: "text", text: "x" };
     refused(panel(...Array(2001).fill(text)), /more than 2000/);

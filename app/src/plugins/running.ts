@@ -231,6 +231,7 @@ export class Running {
     return {
       "python.list": { needs: free, run: async () => ({ body: JSON.stringify(await python.list()) }) },
       "python.read": { needs: free, run: async (body) => ({ data: await python.read(wanted(body, "path", 200)) }) },
+      "project.files": { needs: read, run: (body) => this.design.projectFiles(fields(body).have) },
     };
   }
 

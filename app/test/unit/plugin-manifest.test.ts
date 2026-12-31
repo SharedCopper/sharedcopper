@@ -67,7 +67,7 @@ describe("plugin.json", () => {
         ...o,
       });
     const r = readManifest(python("./src/main.py"));
-    expect(r.ok && r.manifest).toMatchObject({ runtime: "python", scripts: ["src/main.py"], permissions: ["design:read", "design:write", "files"] });
+    expect(r.ok && r.manifest).toMatchObject({ runtime: "python", scripts: ["src/main.py"], permissions: ["design:read", "design:write", "files", "clipboard"] });
     const less = readManifest(python("main.py", { sharedcopper: { permissions: ["design:read"] } }));
     expect(less.ok && less.manifest.permissions).toEqual(["design:read"]);
     for (const path of ["../main.py", "/main.py", "a/../../b.py", "main.sh", "a//b.py"]) expect(error(python(path))).toContain('action 1: "entrypoint" must be the path of a .py file');

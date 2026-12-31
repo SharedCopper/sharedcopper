@@ -15,6 +15,7 @@ import type { Circuit, CircuitOptions, ModelEdit, PartModel, PartOf } from "../.
 import type { LayersWanted, PluginAnswer, PluginFindings, WantedFile } from "../protocol";
 import { bool, isObject, may, object, one, orNull, text, wrong, type Check } from "./check";
 import { Refusal } from "./host";
+import type { OnDisk } from "./disk";
 import type { LayerPlace, PaintSheets } from "./layers";
 import { isSimulationFile } from "../project-files";
 import { LIMITS } from "./limits";
@@ -25,7 +26,8 @@ export interface OpenDesign extends LayerPlace {
   session: CollabSession;
   selection(): string[];
   select(kiids: string[]): Promise<unknown>;
-  /** (Only a board has them) */
+  /** (Only a board has these) */
+  move?(kiids: string[]): void;
   visible?(): number[];
   showLayers?(wanted: LayersWanted): Promise<void>;
   /** What a plugin found goes into the rules checker's list (null: it's there already). @a show: open that. */
@@ -50,6 +52,8 @@ export interface Designs {
   addModelFile(name: string, data: Uint8Array<ArrayBuffer>): Promise<void>;
   /** Save the simulator's workbook, where it still is @a was; gives its name (@a name "": it had none). */
   saveWorkbook(name: string, text: string, was: string): Promise<string>;
+  /** All of the project's files (of a board without one: the board's) as the server has them now, in KiCad 10's format. */
+  filesOnDisk(): Promise<{ parts: OnDisk[]; data: Uint8Array<ArrayBuffer> }>;
   /** Hears when the canvases on screen are others. */
   onView(heard: () => void): void;
   say(text: string): void;
@@ -247,6 +251,26 @@ export class DesignAccess {
     return this.withModels((absent, files) => this.page.core.request("sharedcopper.sim.v1.Model", { options: { ...part, edit, absent }, files }, Object.values(files)));
   }
 
+  /** The project's files, for a program that reads them itself. Without them if @a have is still their version. */
+  async projectFiles(have: unknown) {
+    const open = this.page.open();
+    if (!open.length) throw new Refusal("failed", "No design is open");
+    // (They come from the server, which has to have what was just changed)
+    const saved = await Promise.all(open.map((d) => d.session.settled()));
+    if (saved.includes(false)) throw new Refusal("busy", "recent changes are still being saved. Try again in a moment");
+    const version = open
+      .map(({ session }) => `${session.doc}@${session.serverSeq}`)
+      .sort()
+      .join(" ");
+    if (version === have) return { body: JSON.stringify({ version }) };
+    try {
+      const { parts, data } = await this.page.filesOnDisk();
+      return { body: JSON.stringify({ version, parts }), data };
+    } catch (e) {
+      throw new Refusal("failed", (e as Error).message);
+    }
+  }
+
   /** The project's model files. */
   modelFiles = () => this.page.modelFiles();
 
@@ -367,6 +391,7 @@ export class DesignAccess {
       if (answer.held && !answer.open) this.quiet = setTimeout(() => void this.propose(), PROPOSE_AFTER_MS);
     }
     if (answer.select) await design.select(answer.select);
+    if (answer.move) design.move?.(answer.select!);
     if (answer.layers) await design.showLayers?.(answer.layers);
     if (answer.findings) {
       await design.found(null, this.asked);

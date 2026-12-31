@@ -49,9 +49,23 @@ const KICAD = [10, 0];
 
 export type CatalogTheme = ColorTheme & { package: string; url?: string };
 
-/** The catalog's plugins that were tried here and work (plans/m18-plugins.md, step f). Most of the others open windows of
- *  their own, and nothing in the list tells them apart. */
-const RUN_HERE = new Set(["com.github.michaelgaylor.tracklayer", "com.github.miniprojectdiy.kicad-auto-silkscreen"]);
+/** The catalog's plugins that were tried here and work (plans/m18-plugins.md, "The catalog's plugins"). What the others
+ *  need and a browser doesn't have, nothing in the list tells. */
+const RUN_HERE = new Set([
+  "ch.ethz.atuzlak.splitplane",
+  "com.github.adamws.kicad-via-patterns",
+  "com.github.jOaSbA.via-stitching",
+  "com.github.mey-26.kicad-blind-via-stitching",
+  "com.github.michaelgaylor.tracklayer",
+  "com.github.miniprojectdiy.kicad-auto-silkscreen",
+  "com.github.mrcpuddington.kobeestudio",
+  "com.github.ozzysv.footprinttexttools",
+  "com.github.ozzysv.holefinder",
+  "com.github.ozzysv.viafence",
+  "com.github.riehlies.kisi",
+  "com.github.sijah.center-silk-ref",
+  "com.gitlab.egloff-studio.z0-wavelab",
+]);
 
 type Kind = "colortheme" | "library" | "plugin";
 

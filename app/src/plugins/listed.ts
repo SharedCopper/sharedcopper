@@ -40,12 +40,19 @@ export class Listed implements Drawn<ListView> {
       if (row && (e.target as Element).closest(".pv-remove")) this.remove(row.dataset.value!);
       else if (row) this.pick(row.dataset.value!);
     });
+    this.box.addEventListener("dblclick", (e) => {
+      const row = (e.target as Element).closest<HTMLElement>("[data-value]");
+      if (row) this.open(row.dataset.value!);
+    });
     this.box.addEventListener("keydown", (e) => {
       const { shown } = this;
       const at = shown.indexOf(document.activeElement as HTMLElement);
       if (at < 0) return;
       const to = { ArrowDown: at + 1, ArrowUp: at - 1, PageDown: at + 10, PageUp: at - 10, Home: 0, End: shown.length - 1 }[e.key];
-      if (e.key === " " || e.key === "Enter") this.pick(shown[at].dataset.value!);
+      if (e.key === " " || e.key === "Enter") {
+        this.pick(shown[at].dataset.value!);
+        if (e.key === "Enter") this.open(shown[at].dataset.value!);
+      }
       else if (e.key === "Delete") this.remove(shown[at].dataset.value!);
       else if (to === -1 && !this.field.hidden) this.find.focus();
       else if (to !== undefined) this.focus(shown[Math.min(shown.length - 1, Math.max(0, to))]);
@@ -80,6 +87,11 @@ export class Listed implements Drawn<ListView> {
     el.setAttribute("aria-selected", String(picked));
   }
 
+  /** (Where any number are picked, a press only turns one on or off) */
+  private open(value: string) {
+    if (this.v!.one) this.room.input(this.v!.id, "done", value);
+  }
+
   private remove(value: string) {
     if (this.rows.get(value)!.item.removable) this.room.input(this.v!.id, "remove", value);
   }
@@ -104,6 +116,8 @@ export class Listed implements Drawn<ListView> {
     this.box.setAttribute("aria-label", v.label);
     this.box.setAttribute("aria-multiselectable", String(!v.one));
     this.el.classList.toggle("is-one", !!v.one);
+    this.box.inert = !!v.disabled;
+    this.el.classList.toggle("is-disabled", !!v.disabled);
     this.find.setAttribute("aria-label", `Find in ${v.label}`);
     const what = (l: ListView) => JSON.stringify(l.groups.map((g) => [g.label, g.items.map((i) => [i.value, i.label, i.note, i.removable])]));
     if (!was || what(was) !== what(v)) this.build(v);

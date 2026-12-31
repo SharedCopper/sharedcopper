@@ -1607,6 +1607,8 @@ export interface PluginAnswer extends EditResult {
   gone?: number;
   /** What to select now. */
   select?: string[];
+  /** The person moves that with the pointer. */
+  move?: boolean;
   layers?: LayersWanted;
   /** It may be for the project's other document. */
   unhandled: boolean;

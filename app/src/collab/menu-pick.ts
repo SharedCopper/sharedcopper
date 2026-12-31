@@ -39,7 +39,7 @@ export class MenuPick {
 
   set(value: number) {
     this.value = value;
-    const text = this.names[value] ?? "";
+    const text = this.names[value] ?? "\u2013";
     this.el.textContent = text;
     this.el.setAttribute("aria-label", `${this.label}: ${text}`);
   }

@@ -2,9 +2,10 @@
 //
 // A plugin's sketch (view.ts, "drawing") as SVG. What a shape is made of gives its color, in either theme (plugins.css).
 
-import type { DrawingView, Ink, Shape } from "../../../plugins/api/src/views";
+import type { DrawingView, Ink, PanelInput, Shape } from "../../../plugins/api/src/views";
 import { h } from "../pages/ui";
-import type { Drawn } from "./draw";
+import type { Drawn, Room } from "./draw";
+import { Tip } from "./tip";
 
 const NS = "http://www.w3.org/2000/svg";
 
@@ -20,16 +21,100 @@ const color = (ink: Ink | undefined, otherwise: string) => (ink === undefined ? 
 
 export class Drawing implements Drawn<DrawingView> {
   readonly el = h("div", { className: "pv-drawing" });
+  private readonly room: Room;
+  private readonly tip = new Tip(this.el);
+  private view: DrawingView | null = null;
   private was = "";
+  /** When and where it was pressed last. */
+  private pressed = { time: 0, x: 0, y: 0, clicks: 0 };
+  /** The pointer went here, and the plugin hears of it with the next picture. */
+  private moved: { x: number; y: number } | null = null;
+
+  constructor(room: Room) {
+    this.room = room;
+    this.el.addEventListener("pointerdown", (e) => {
+      if (e.button || !this.usable()) return;
+      this.el.setPointerCapture(e.pointerId);
+      const p = this.pressed;
+      const again = e.timeStamp - p.time < 400 && Math.hypot(e.clientX - p.x, e.clientY - p.y) < 6 && p.clicks === 1;
+      this.pressed = { time: e.timeStamp, x: e.clientX, y: e.clientY, clicks: again ? 2 : 1 };
+      this.tell("down", this.at(e));
+    });
+    this.el.addEventListener("pointermove", (e) => {
+      if (!this.el.hasPointerCapture(e.pointerId)) return;
+      if (!this.moved) requestAnimationFrame(() => this.tellMoved());
+      this.moved = this.at(e);
+    });
+    this.el.addEventListener("pointerup", (e) => {
+      if (!this.el.hasPointerCapture(e.pointerId)) return;
+      this.tellMoved();
+      this.tell("up", this.at(e));
+    });
+    this.el.addEventListener("pointercancel", () => {
+      this.tellMoved();
+      this.tell("up", this.pressed);
+    });
+    this.el.addEventListener("keydown", (e) => {
+      if ((e.key !== "Enter" && e.key !== " ") || e.repeat || !this.usable()) return;
+      e.preventDefault();
+      const middle = { x: this.view!.width / 2, y: this.view!.height / 2 };
+      this.pressed.clicks = 1;
+      this.tell("down", middle);
+      this.tell("up", middle);
+    });
+  }
+
+  private usable = () => this.view?.id !== undefined && !this.view.disabled;
+
+  /** Where @a e is, in the drawing's units. */
+  private at(e: PointerEvent) {
+    const r = this.el.getBoundingClientRect();
+    return { x: ((e.clientX - r.left) / r.width) * this.view!.width, y: ((e.clientY - r.top) / r.height) * this.view!.height };
+  }
+
+  private tellMoved() {
+    if (this.moved) this.tell("move", this.moved);
+    this.moved = null;
+  }
+
+  private tell(kind: PanelInput["kind"], { x, y }: { x: number; y: number }) {
+    if (this.usable()) this.room.input(this.view!.id!, kind, undefined, { x, y, clicks: this.pressed.clicks });
+  }
+
+  gone() {
+    this.tip.gone();
+  }
 
   update(v: DrawingView) {
+    this.view = v;
+    this.el.classList.toggle("is-natural", !!v.natural);
+    this.el.style.width = v.natural ? `${v.width}px` : "";
+    for (const [name, value] of [
+      ["role", v.id !== undefined ? "button" : null],
+      ["tabindex", v.id !== undefined && !v.disabled ? "0" : null],
+      ["aria-disabled", v.id !== undefined && v.disabled ? "true" : null],
+    ] as const)
+      if (value === null) this.el.removeAttribute(name);
+      else this.el.setAttribute(name, value);
+    this.tip.set(v.tip);
     const now = JSON.stringify(v);
     if (now === this.was) return;
     this.was = now;
     // (A text is as large as the panel's, whatever the sketch's own units are: it is drawn about 320 wide)
-    const unit = v.width / 320;
+    const unit = v.natural ? 1 : v.width / 320;
     const svg = s("svg", { viewBox: `0 0 ${v.width} ${v.height}`, role: "img", "aria-label": v.label });
-    svg.append(...v.shapes.map((shape) => draw(shape, unit)));
+    // (A picture that is there already is kept, or it would flicker while it is moved)
+    const pictures = new Map([...this.el.querySelectorAll("image")].map((i) => [i.getAttribute("href"), i]));
+    svg.append(
+      ...v.shapes.map((shape) => {
+        const drawn = draw(shape, unit);
+        const there = "image" in shape && pictures.get(shape.image);
+        if (!there) return drawn;
+        pictures.delete(shape.image);
+        for (const { name, value } of drawn.attributes) there.setAttribute(name, value);
+        return there;
+      }),
+    );
     this.el.style.aspectRatio = `${v.width} / ${v.height}`;
     this.el.replaceChildren(svg);
   }
@@ -38,6 +123,10 @@ export class Drawing implements Drawn<DrawingView> {
 function draw(shape: Shape, unit: number): SVGElement {
   const line = { "stroke-width": shape.width ?? 1.25 * unit, "stroke-dasharray": shape.dashed ? `${5 * unit} ${3.5 * unit}` : undefined, "stroke-linejoin": "round", "stroke-linecap": "round" };
   const paint = { fill: color(shape.fill, "none"), stroke: color(shape.stroke, shape.fill ? "none" : "var(--ink-ink)"), ...line };
+  if ("image" in shape) {
+    const [x, y, width, height] = shape.rect;
+    return s("image", { href: shape.image, x, y, width: Math.max(0, width), height: Math.max(0, height), preserveAspectRatio: "none" });
+  }
   if ("rect" in shape) {
     const [x, y, width, height] = shape.rect;
     return s("rect", { x, y, width: Math.max(0, width), height: Math.max(0, height), rx: shape.r, ...paint });

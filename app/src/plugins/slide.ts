@@ -7,6 +7,7 @@
 import type { SliderView } from "../../../plugins/api/src/views";
 import { h } from "../pages/ui";
 import type { Drawn, Room } from "./draw";
+import { Tip } from "./tip";
 import { parseQuantity, show } from "./quantity";
 import { keyed, placeOf, valueAt } from "./slide-scale";
 
@@ -23,6 +24,7 @@ export class Slide implements Drawn<SliderView> {
   private readonly track = h("div", { className: "slider-track" }, this.mark, this.fill, this.thumb);
   private readonly input = h("input", { type: "text", autocomplete: "off", spellcheck: "false", id: `plugin-slider-${++ids}` });
   readonly el = h("div", { className: "pv-field pv-slider" }, this.label, this.track, this.input);
+  private readonly tip = new Tip(this.el);
   private v: SliderView = { type: "slider", id: "", label: "", value: 0, from: 0, to: 1 };
   private typing = false;
   private dragging = false;
@@ -58,6 +60,10 @@ export class Slide implements Drawn<SliderView> {
         this.write();
       }
     });
+  }
+
+  gone() {
+    this.tip.gone();
   }
 
   private typed() {
@@ -133,11 +139,14 @@ export class Slide implements Drawn<SliderView> {
     const late = this.dragging || this.room.seen < this.n;
     this.v = late ? { ...v, value: this.v.value } : v;
     if (this.label.textContent !== v.label) this.label.textContent = v.label;
+    this.label.classList.toggle("visually-hidden", !!v.quiet);
+    this.el.classList.toggle("is-quiet", !!v.quiet);
     this.thumb.setAttribute("aria-label", v.label);
     this.thumb.setAttribute("aria-valuemin", String(v.from));
     this.thumb.setAttribute("aria-valuemax", String(v.to));
     this.thumb.setAttribute("aria-disabled", String(!!v.disabled));
     this.input.disabled = !!v.disabled;
+    this.tip.set(v.tip);
     this.write();
     if (this.next === null || this.room.seen < this.n) return;
     const { next } = this;

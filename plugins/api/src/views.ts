@@ -70,6 +70,9 @@ export interface NumberView {
   note?: string;
   /** What is wrong with it, under it. */
   problem?: string;
+  tip?: string;
+  /** The label is for a screen reader only: what is around it says what it is. */
+  quiet?: boolean;
 }
 
 /** A number to find by moving it, or to type. */
@@ -90,6 +93,9 @@ export interface SliderView {
   /** A value that is pointed out on the track, and easy to come back to. */
   mark?: number;
   disabled?: boolean;
+  tip?: string;
+  /** The label is for a screen reader only: what is around it says what it is. */
+  quiet?: boolean;
 }
 
 /** A text to type. */
@@ -107,8 +113,15 @@ export interface EntryView {
   lines?: number;
   /** It has the keyboard once it is there. */
   focus?: boolean;
+  disabled?: boolean;
+  /** The label is for a screen reader only: what is around it says what it is. */
+  quiet?: boolean;
+  /** The plugin hears when the person goes on to something else ("leave"). */
+  leaves?: boolean;
   note?: string;
   problem?: string;
+  /** More about it, in a tooltip (any other control can have one too). */
+  tip?: string;
 }
 
 /** One of a few. */
@@ -122,6 +135,8 @@ export interface ChoiceView {
   quiet?: boolean;
   /** In a menu, however few there are. */
   menu?: boolean;
+  disabled?: boolean;
+  tip?: string;
 }
 
 export interface SwitchView {
@@ -129,6 +144,9 @@ export interface SwitchView {
   id: string;
   label: string;
   value: boolean;
+  disabled?: boolean;
+  quiet?: boolean;
+  tip?: string;
 }
 
 export interface ButtonView {
@@ -138,10 +156,13 @@ export interface ButtonView {
   primary?: boolean;
   disabled?: boolean;
   icon?: "play" | "stop" | "probe" | "tune" | "symbol" | "measure" | "plus" | "close";
-  /** Only the icon is seen; the label is its tooltip. */
+  /** A picture in place of the icon: a PNG, JPEG, or GIF as a data: URL. */
+  picture?: string;
+  /** Only the icon or the picture is seen; the label is its tooltip. */
   small?: boolean;
   /** It is on (a button that turns something on and off). */
   pressed?: boolean;
+  tip?: string;
 }
 
 /** A value to read: a text, or a number with its unit. A press copies it. */
@@ -163,15 +184,19 @@ export interface ResultsView {
   rows: (Shown & { label: string; removes?: string })[];
 }
 
+/** What can be in a table's cell. */
+export type CellView = NumberView | EntryView | ChoiceView | SwitchView | ButtonView;
+
 export interface TableView {
   type: "table";
   /** What it shows, for a screen reader. */
   label: string;
-  /** With an id its rows can be pressed. */
+  /** With an id its rows can be pressed ("pick"), and opened with a double-click or Enter ("done"). */
   id?: string;
+  disabled?: boolean;
   columns: { label: string; align?: "start" | "center" | "end" }[];
   /** `head`: its first cell names the row. */
-  rows: { cells: (string | Shown)[]; head?: boolean; picked?: boolean }[];
+  rows: { cells: (string | Shown | { view: CellView })[]; head?: boolean; picked?: boolean }[];
 }
 
 export interface Axis {
@@ -231,6 +256,7 @@ export interface ListView {
   groups: { label?: string; items: { value: string; label: string; note?: string; picked?: boolean; color?: number; removable?: boolean }[] }[];
   /** What to say where there is nothing. */
   empty?: string;
+  disabled?: boolean;
 }
 
 /** Views at the side of the others, which fill the rest of the window. */
@@ -258,6 +284,8 @@ export type Ink = "ink" | "muted" | "copper" | "copper2" | "substrate" | "mask" 
 
 export type Shape = { fill?: Ink; stroke?: Ink; width?: number; dashed?: boolean } & (
   | { rect: [x: number, y: number, w: number, h: number]; r?: number }
+  /** A PNG, JPEG, or GIF: "data:image/png;base64,…". */
+  | { image: string; rect: [x: number, y: number, w: number, h: number] }
   | { circle: [x: number, y: number, r: number] }
   | { path: [x: number, y: number][]; closed?: boolean }
   /** Its middle is at the point. */
@@ -266,9 +294,22 @@ export type Shape = { fill?: Ink; stroke?: Ink; width?: number; dashed?: boolean
   | { dimension: [x1: number, y1: number, x2: number, y2: number]; text: string }
 );
 
+/** Where a drawing was pressed, or the pointer went from there, in the drawing's units; `clicks`: 2 for a double-click. */
+export interface PointAt {
+  x: number;
+  y: number;
+  clicks: number;
+}
+
 /** A sketch. Its shapes are in units of its own; the app scales it. */
 export interface DrawingView {
   type: "drawing";
+  /** With one, it can be pressed. */
+  id?: string;
+  /** One unit is one CSS px, and it is only made smaller, where it has to be. */
+  natural?: boolean;
+  disabled?: boolean;
+  tip?: string;
   /** What it shows, for a screen reader. */
   label: string;
   width: number;
@@ -304,10 +345,13 @@ export interface PanelInput {
   id: string;
   n: number;
   /** change: a new value (number | string | boolean | null); done: the value that a slider was let go at, or that was typed
-   *  for it, or the text that Enter was pressed in; press; pick: a table's row, one of a text's presets, or what was turned on
-   *  or off in a list; remove: a chart's line, an item of a list, or a result. */
-  kind: "change" | "done" | "press" | "pick" | "remove";
+   *  for it, the text that Enter was pressed in, or what was opened in a table or a list; press; pick: a table's row, one of
+   *  a text's presets, or what was turned on or off in a list; remove: a chart's line, an item of a list, or a result;
+   *  leave: the text that a field was left with; down, move, up: a drawing was pressed, the pointer moved, and it was let go
+   *  (`at`). */
+  kind: "change" | "done" | "press" | "pick" | "remove" | "leave" | "down" | "move" | "up";
   value?: number | string | boolean | null;
+  at?: PointAt;
 }
 
 /** panel.show: a panel, or what it holds now. */
@@ -316,10 +360,12 @@ export interface PanelShow {
   title: string;
   seen: number;
   items: View[];
-  /** The window's size when it first opens, CSS px. */
-  size?: { width: number; height: number };
+  /** The window's size when it first opens, CSS px. Without a height it is as high as what it holds. */
+  size?: { width: number; height?: number };
   /** It starts under the design, and not in a window over it. */
   below?: boolean;
+  /** It can't be used for now: another of the plugin's windows waits for an answer. */
+  waits?: boolean;
 }
 
 /** The version of all this, in the "ready" event and in what the app answers. */

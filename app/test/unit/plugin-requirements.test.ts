@@ -15,14 +15,15 @@ describe("requirements.txt", () => {
 
   test("what is here", () => {
     expect(packagesFor("")).toEqual(ALWAYS);
-    expect(packagesFor("kicad-python\npynng\nprotobuf")).toEqual(ALWAYS);
+    expect(packagesFor("kicad-python\npynng\nprotobuf\nwxPython>=4.2")).toEqual(ALWAYS);
     expect(packagesFor("scipy")).toEqual([...ALWAYS, "numpy", "scipy"]);
+    expect(packagesFor("Pillow\nmatplotlib")).toEqual(expect.arrayContaining(["pillow", "matplotlib", "numpy", "python-dateutil", "six"]));
     expect(packagesFor("numpy\nshapely")).toEqual([...ALWAYS, "numpy", "shapely"]);
   });
 
   test("what isn't is said", () => {
     expect(() => packagesFor("pandas")).toThrow("This plugin needs the Python package pandas, which isn't available here");
     expect(() => packagesFor("pandas\nrequests\nnumpy")).toThrow("This plugin needs the Python packages pandas and requests, which aren't available here");
-    expect(() => packagesFor("wxPython\nrequests")).toThrow("This plugin opens desktop windows with wxpython, which can't run in a browser");
+    expect(() => packagesFor("PyQt6\nrequests")).toThrow("This plugin opens desktop windows with pyqt6, which can't run in a browser");
   });
 });

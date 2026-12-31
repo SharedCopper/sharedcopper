@@ -147,24 +147,45 @@ The numbers are first guesses, all in one table in the code. A first-party plugi
 - **JSPI is what it needs from a browser:** Chrome and Edge 137, Firefox 153, Safari 27. An older one gets a sentence that says so.
 - **A program is one action,** as in KiCad: started afresh, in its folder, with its `args`. What it prints is in a window as it comes, then its error, and the files it wrote, each with a Save button.
 - **KiCad's `plugin.json` has no word for permissions,** so a Python plugin asks for reading, writing, and files unless it says less under `sharedcopper`.
-- **Packages:** `kicad-python`, protobuf, numpy, scipy, and shapely. Anything else in `requirements.txt` is refused when the plugin is installed, by name.
+- **Packages:** `kicad-python`, protobuf, numpy, scipy, shapely, Pillow, and Matplotlib. Anything else in `requirements.txt` is refused when the plugin is installed, by name.
 - **Added to the design API for it:** the visible and the active layers, and a project's text variables from the document's own project. KiCad patch 0201: a board named its project's path without the last separator, so KiCad refused its own answer.
 - **A plugin that gets stuck later is noticed now.** The app asked "are you there?" only when it sent something. It asks again while a call is open, and a plugin without a window gets one with **Stop**.
 
 Measured in the real app: 2.4 to 4 s to start, 6.2 MB for the first start (numpy adds 3 MB, scipy 14 MB). All 30 reads that `kicad-python` has for a board answer.
 
-**KiCad's catalog, tried on 2026-12-30:** 38 plugins use the IPC API. 35 were read (three are over 5 MB), and the ones that need no missing package were run.
+Tests: `app/test/plugin-python.mjs` (in the step `plugins`), with programs in `plugins/python/test`, and two unit test files.
+
+### Windows (step i), 2026-12-31
+
+25 of the 35 plugins that were read stop at `import wx`, so there is a stand-in for that module (`plugins/python/src/wx`), written here from wxPython's documentation and from what the plugins use.
+
+- **A window is a panel of ours.** `_view.py` reads what the sizers put beside and under each other, and makes labels, units, groups, and rows of it. The plugin's sizes, fonts, and colors are left out, except where it paints something itself.
+- **The program waits as it does on a desktop.** `MainLoop()` and `ShowModal()` hold it with JSPI until the person does something. Threads are programs that take turns (`_box.py`).
+- **Painted controls are drawings** in their own size, with presses, drags, and pictures. They are read out with the texts that they paint.
+- **A name that is missing is an error that says so**, and never something that quietly does nothing.
+- **Other programs** (`_processes.py`): only Python itself, for the plugins that open their window in a second process.
+- **What it prints** has no window while it has windows of its own; an error does.
+- **KiCad's `InteractiveMoveItems`** passes now: the items follow the pointer, as with `M`, and it is the person's own edit.
+
+### The project's files (step f2), 2026-12-31
+
+- **They are fetched when the program first looks** into the folder that KiCad's API names (`/work/<n>`), and asked for again after the program changed the design or the person used its window. What comes is the project's download, so it is in KiCad 10's format, and others' edits are in it.
+- **Nothing goes back.** What a program writes there is offered for saving. `SaveDocument` is answered as done, because every edit is saved already. `board.save_as` writes a copy on the plugin's own disk. A plugin that writes the board's file itself doesn't change the project: that would overwrite others' edits.
+- **`SaveDocumentToString` is in KiCad 10's format, too.** Some plugins read that text themselves, and don't know what the development version changed.
+
+### The catalog's plugins
+
+38 plugins use the IPC API; 35 were read (three are over 5 MB). Tried on two of KiCad's demos, `complex_hierarchy` and `stickhub`, up to the change that they make:
 
 | What came of it | Plugins |
 | --- | --- |
-| Works unchanged | Tracklayer (an autorouter: all 50 nets of the demo in 4.2 s, as one edit), Auto Silkscreen (without its settings window) |
-| Opens wxPython windows | 25 |
-| Opens Qt or web windows | 6 |
-| Wants the project's files on a disk | kisi, Board Revision Report |
-
-So windows are what is missing, not Python: 25 of the 35 stop at `import wx`. See question 5.
-
-Tests: `app/test/plugin-python.mjs` (in the step `plugins`), with programs in `plugins/python/test`, and two unit test files.
+| Do their work, and are offered (`RUN_HERE`) | Tracklayer, Auto Silkscreen, Silk Reference Tools, Footprint Text Tools, HoleFinder, Via Stitching, Via Placement & Editing, Via Patterns, ViaFence, kicad-splitplane, Kobee Studio, kisi, Z0 Wavelab |
+| Open, but their result is files for the project | Net Class Clearance Matrix, Localize Dependencies |
+| Open, but something is missing | PCB to Fritzing Part and kicad2ant (other programs), Z2Labs EMS (a solver, and more user layers), Z0 Field Solver (its equations need more memory than a browser gives it), Board Revision Report (an older version to compare with; not tried) |
+| Won't start its change | Layout Clone: it refuses while a schematic is open, because of an error in KiCad 10, and here one always is |
+| Need packages that aren't here | impartGUI, KiCad-Parasitics, KiPNG, KiPEX, Board2Pdf, z0-suite, pcb-tools, Ingot |
+| Open Qt or web windows | OrthoRoute, VelaTrace, KiPng (another one), Component Position Exporter, Fanout Tool |
+| Need commands that plugins can't use | GerberZipper2 (it runs KiCad's export jobs) |
 
 ## The manifest
 
@@ -195,7 +216,7 @@ A `net:` permission names one public host: no wildcard, port, or address. Reques
 
 ## On a server
 
-Some plugins can't run in a browser: those with native code, those that start other programs, or those with wxWidgets windows. They would need a container on a server, for each run: no network but the port, a read-only system, no other project's files, and limits on processor, memory, and time. **This isn't part of what is asked now.** It costs compute and changes the infrastructure, so it gets its own design and its own yes. Every step below works without it.
+Some plugins can't run in a browser: those with native code, those that start other programs, or those with Qt windows. They would need a container on a server, for each run: no network but the port, a read-only system, no other project's files, and limits on processor, memory, and time. **This isn't part of what is asked now.** It costs compute and changes the infrastructure, so it gets its own design and its own yes. Every step below works without it.
 
 ## Steps
 
@@ -205,13 +226,14 @@ Some plugins can't run in a browser: those with native code, those that start ot
 - [x] d. Layers over the canvas and the 3D view; checks that land in the violations panels. Tests: `plugin-smoke`, G10 to G13 of `app/test/plugin-design.mjs`, and `app/test/unit/plugin-marks.test.ts`
 - [x] e. Installing from a file, the Plugins view, and a project's plugins. Tests: `app/test/plugin-list.mjs` (in the step `plugins`) and `app/test/unit/plugin-package.test.ts`
 - [x] f. Python: Pyodide in the box, `kicad-python` unchanged, tried on real plugins from KiCad's catalog. Reviewed with Gemini, nearly all of it taken
-- [ ] f2. The open project's files where KiCad's API says they are, for the plugins that read them from the disk
+- [x] f2. The open project's files where KiCad's API says they are, for the plugins that read them from the disk. Test: Y16 of `app/test/plugin-python.mjs`. Reviewed with Gemini together with step i, nearly all of it taken
 - [x] g. The simulator (M15): [m15-simulator.md](m15-simulator.md)
 - [x] h. KiCad's catalog, through this server (`server/src/catalog.ts`):
   - Themes: **Color Themes…** in Settings, a theme for each canvas, and KiCad's own theme files. All 20 of the catalog's load.
   - Libraries: **Add from KiCad's Catalog…** in the library dialogs. All 17 packages are accepted by KiCad's reader. Their 3D models stay in the package, and the 3D view, exports, and renders get them from there.
-  - Plugins: the Plugins view offers the ones in `RUN_HERE`, which were tried and work: two today. More follow with the answer to question 5.
+  - Plugins: the Plugins view offers the ones in `RUN_HERE`, which were tried and work: 13 today.
   - Tests: `server/test/catalog-test.ts` (gate step `catalog`), `themes`, T14 of `library-tables`, and I10 of `plugin-list`. Themes and libraries are reviewed with Gemini, nearly all of it taken; the plugins part's few texts go with the next review
+- [x] i. Windows made with wxPython, as our own panels. Tests: Y11 to Y15 of `app/test/plugin-python.mjs`
 - [x] The guide (`docs/guide/plugins.md`), a page for people who write plugins (`docs/guide/writing-plugins.md`, with `plugins/example` and `plugins/pack.mjs`), and Gemini reviews of both and of the Plugins view. Test: G14 of `app/test/plugin-design.mjs` packs the example, installs it, and uses it
 
 The calculator needs only a and b, and the simulator a to c, so both come early. **The simulator goes before Python (2026-12-30):** most of the plugins in KiCad's catalog that use its IPC API open wxWidgets or Qt windows ([plugin-ecosystem.md](../docs/research/plugin-ecosystem.md), section 3), which no browser runs, so Python gives people less today than a simulator does.

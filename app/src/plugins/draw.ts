@@ -3,13 +3,12 @@
 // A plugin's views (view.ts) with the app's own controls. The plugin sends the whole panel each time; what is there
 // already is kept and brought up to date, so that a field keeps its focus and what is being typed in it.
 
-import type { BarView, ButtonView, ChoiceView, ColumnsView, EntryView, GroupView, NumberView, PagesView, PanelInput, ProgressView, ResultsView, Shown, SplitView, SwitchView, TableView, TextView, View } from "../../../plugins/api/src/views";
+import type { BarView, ButtonView, CellView, ChoiceView, ColumnsView, EntryView, GroupView, NumberView, PagesView, PanelInput, PointAt, ProgressView, ResultsView, Shown, SplitView, SwitchView, TableView, TextView, View } from "../../../plugins/api/src/views";
 import { Segmented, Switch, unitSpan } from "../collab/controls";
 import { MenuPick } from "../collab/menu-pick";
 import type { MenuItem, PopupMenu } from "../collab/menu";
 import { icon } from "../icons";
 import { h } from "../pages/ui";
-import { attachTooltip } from "../tooltip";
 import { Chart } from "./chart";
 import type { Curves } from "./curves";
 import { Drawing } from "./drawing";
@@ -17,12 +16,13 @@ import { Listed } from "./listed";
 import { Plot } from "./plot";
 import { parseQuantity, show, significant } from "./quantity";
 import { Slide } from "./slide";
+import { Tip } from "./tip";
 
 /** What a view needs of the panel that it is in. */
 export interface Room {
   menu: PopupMenu;
   /** Tell the plugin what a person did; gives the number of it. */
-  input(id: string, kind: PanelInput["kind"], value?: PanelInput["value"]): number;
+  input(id: string, kind: PanelInput["kind"], value?: PanelInput["value"], at?: PointAt): number;
   /** The last input that the plugin has taken in, and the last there was. */
   seen: number;
   last: number;
@@ -47,6 +47,12 @@ const setText = (el: Element, text: string) => {
   if (el.textContent !== text) el.textContent = text;
 };
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+const described = (el: HTMLElement, ...by: (string | undefined)[]) => {
+  const ids = by.filter(Boolean).join(" ");
+  if (ids) el.setAttribute("aria-describedby", ids);
+  else el.removeAttribute("aria-describedby");
+};
 
 /** Views, one under the other. */
 export class Items {
@@ -105,7 +111,7 @@ function make(v: View, room: Room): Drawn<View> {
     split: () => new Split(room),
     bar: () => new Bar(room),
     progress: () => new Progress(),
-    drawing: () => new Drawing(),
+    drawing: () => new Drawing(room),
   };
   return kinds[v.type]() as Drawn<View>;
 }
@@ -282,15 +288,18 @@ class Row {
   readonly control = h("div", { className: "pv-control" });
   readonly note = h("div", { className: "pv-note", id: uid() });
   readonly el = h("div", { className: "pv-field" }, this.label, this.control, this.note);
+  readonly tip = new Tip(this.el);
 
-  say(label: string, note: string | undefined, problem: string | undefined, input: HTMLElement) {
+  say({ label, note, problem, tip, quiet }: { label: string; note?: string; problem?: string; tip?: string; quiet?: boolean }, input: HTMLElement) {
     setText(this.label, label);
+    this.label.classList.toggle("visually-hidden", !!quiet);
+    this.el.classList.toggle("is-quiet", !!quiet);
+    this.tip.set(tip);
     setText(this.note, problem ?? note ?? "");
     this.note.classList.toggle("is-problem", problem !== undefined);
     if (problem !== undefined) input.setAttribute("aria-invalid", "true");
     else input.removeAttribute("aria-invalid");
-    if (this.note.textContent) input.setAttribute("aria-describedby", this.note.id);
-    else input.removeAttribute("aria-describedby");
+    described(input, this.note.textContent ? this.note.id : undefined, this.tip.id);
   }
 }
 
@@ -388,7 +397,11 @@ class NumberField implements Drawn<NumberView> {
   }
 
   private say() {
-    this.row.say(this.v.label, this.v.note, this.wrong ? "This isn't a number, or its unit doesn't fit" : this.v.problem, this.input);
+    this.row.say({ ...this.v, ...(this.wrong ? { problem: "This isn't a number, or its unit doesn't fit" } : {}) }, this.input);
+  }
+
+  gone() {
+    this.row.tip.gone();
   }
 
   update(v: NumberView) {
@@ -429,6 +442,7 @@ class TextField implements Drawn<EntryView> {
     this.row.control.append(this.input, this.unit, this.presets);
     this.input.addEventListener("input", () => (this.n = room.input(this.v.id, "change", this.input.value)));
     if (!lines) this.input.addEventListener("keydown", (e) => (e as KeyboardEvent).key === "Enter" && !(e as KeyboardEvent).isComposing && room.input(this.v.id, "done", this.input.value));
+    this.input.addEventListener("blur", () => this.v.leaves && room.input(this.v.id, "leave", this.input.value));
     this.presets.addEventListener("click", () =>
       openAt(room, this.presets, `Values for ${this.v.label}`, (this.v.presets ?? []).map((label, i) => ({ id: String(i), label, checked: label === this.input.value })), (i) => room.input(this.v.id, "pick", Number(i))),
     );
@@ -440,11 +454,16 @@ class TextField implements Drawn<EntryView> {
     this.v = v;
     this.presets.hidden = !v.presets?.length;
     this.presets.setAttribute("aria-label", `Values for ${v.label}`);
+    this.presets.disabled = this.input.disabled = !!v.disabled;
     this.input.placeholder = v.placeholder ?? "";
     this.unit.hidden = !v.unit;
     if (this.unit.textContent !== (v.unit ?? "")) this.unit.replaceChildren(...(v.unit ? [unitSpan(v.unit)] : []));
     if (this.room.seen >= this.n && this.input.value !== v.value) this.input.value = v.value;
-    this.row.say(v.label, v.note, v.problem, this.input);
+    this.row.say(v, this.input);
+  }
+
+  gone() {
+    this.row.tip.gone();
   }
 }
 
@@ -456,22 +475,31 @@ class Choice implements Drawn<ChoiceView> {
   private v: ChoiceView | null = null;
   private set: (value: string) => void = () => undefined;
   private n = 0;
+  private readonly tip = new Tip(this.el);
 
   constructor(private readonly room: Room) {}
+
+  gone() {
+    this.tip.gone();
+  }
 
   update(v: ChoiceView) {
     const was = this.v;
     this.v = v;
     if (!was || was.label !== v.label || was.menu !== v.menu || !same(was.options, v.options)) this.build(v);
     if (this.room.seen >= this.n) this.set(v.value);
+    this.label.classList.toggle("visually-hidden", !!v.quiet);
+    this.el.classList.toggle("is-quiet", !!v.quiet);
+    this.tip.set(v.tip);
+    for (const b of this.control.querySelectorAll("button")) b.disabled = !!v.disabled || !v.options.length;
+    described(this.control.firstElementChild as HTMLElement, this.tip.id);
   }
 
   private build(v: ChoiceView) {
     setText(this.label, v.label);
-    this.label.classList.toggle("visually-hidden", !!v.quiet);
     const focused = this.control.contains(document.activeElement);
     const tell = (value: string) => (this.n = this.room.input(this.v!.id, "change", value));
-    const inline = !v.menu && v.options.length <= 5 && v.options.reduce((n, o) => n + o.label.length + 3, 0) <= 48;
+    const inline = !v.menu && v.options.length > 0 && v.options.length <= 5 && v.options.reduce((n, o) => n + o.label.length + 3, 0) <= 48;
     this.el.classList.toggle("is-inline", inline);
     if (inline) {
       const s = new Segmented(v.label, v.options.map((o): [string, string] => [o.value, o.label]), v.value, tell);
@@ -492,7 +520,11 @@ class Toggle implements Drawn<SwitchView> {
   private control: Switch | null = null;
   private v: SwitchView | null = null;
   private n = 0;
+  private readonly tip = new Tip(this.el);
   constructor(private readonly room: Room) {}
+  gone() {
+    this.tip.gone();
+  }
   update(v: SwitchView) {
     if (this.v?.label !== v.label) {
       const focused = this.el.contains(document.activeElement);
@@ -501,7 +533,12 @@ class Toggle implements Drawn<SwitchView> {
       if (focused) this.control.el.focus();
     }
     this.v = v;
+    const { el } = this.control!;
     if (this.room.seen >= this.n) this.control!.set(v.value);
+    el.disabled = !!v.disabled;
+    el.lastElementChild!.classList.toggle("visually-hidden", !!v.quiet);
+    this.tip.set(v.tip);
+    described(el, this.tip.id);
   }
 }
 
@@ -509,13 +546,13 @@ class Button implements Drawn<ButtonView> {
   private readonly name = h("span");
   readonly el = h("button", { type: "button", className: "pv-button" }, this.name);
   private id = "";
-  private icon: ButtonView["icon"];
-  private tip: HTMLElement | null = null;
+  private shown: string | undefined;
+  private readonly tip = new Tip(this.el);
   constructor(room: Room) {
     this.el.addEventListener("click", () => room.input(this.id, "press"));
   }
   gone() {
-    this.tip?.remove();
+    this.tip.gone();
   }
   update(v: ButtonView) {
     this.id = v.id;
@@ -523,16 +560,16 @@ class Button implements Drawn<ButtonView> {
     this.el.disabled = !!v.disabled;
     if (v.pressed === undefined) this.el.removeAttribute("aria-pressed");
     else this.el.setAttribute("aria-pressed", String(v.pressed));
-    if (this.icon !== v.icon) this.el.replaceChildren(...(v.icon ? [icon(v.icon)] : []), this.name);
-    this.icon = v.icon;
+    const look = v.picture ?? v.icon;
+    if (this.shown !== look) this.el.replaceChildren(...(v.picture ? [h("img", { src: v.picture, alt: "", draggable: false })] : v.icon ? [icon(v.icon)] : []), this.name);
+    this.shown = look;
     setText(this.name, v.label);
-    if (v.small && v.icon && !this.tip) {
-      this.el.classList.add("is-small");
-      this.name.className = "visually-hidden";
-      this.tip = attachTooltip(this.el, v.label, document.body, "above");
-      // (It says what the button's name says already)
-      this.el.removeAttribute("aria-describedby");
-    }
+    const small = !!v.small && !!look;
+    this.el.classList.toggle("is-small", small);
+    this.name.className = small ? "visually-hidden" : "";
+    this.tip.set(v.tip ?? (small ? v.label : undefined));
+    // (Where it says what the button's name says already, it describes nothing)
+    described(this.el, v.tip ? this.tip.id : undefined);
   }
 }
 
@@ -594,73 +631,134 @@ class Results implements Drawn<ResultsView> {
   }
 }
 
+type Cell = TableView["rows"][number]["cells"][number];
+const control = (c: Cell): CellView | null => (typeof c === "object" && "view" in c ? c.view : null);
+
+/** Its rows can be pressed, and its cells can hold controls. */
 class Table implements Drawn<TableView> {
+  private readonly room: Room;
   readonly el = h("div", { className: "pv-table", tabindex: "0", role: "region" });
   private v: TableView | null = null;
+  private rows: HTMLTableRowElement[] = [];
+  private controls = new Map<string, Drawn<View>>();
 
   constructor(room: Room) {
-    const pick = (row: HTMLElement | null) => {
-      if (row?.dataset.row !== undefined && this.v?.id) room.input(this.v.id, "pick", Number(row.dataset.row));
+    this.room = room;
+    const rowOf = (e: Event) => (e.target as Element).closest<HTMLElement>("tr[data-row]");
+    const tell = (row: HTMLElement | null, kind: "pick" | "done") => {
+      if (row && this.v?.id) room.input(this.v.id, kind, Number(row.dataset.row));
     };
-    this.el.addEventListener("click", (e) => pick((e.target as Element).closest<HTMLElement>("tr[data-row]")));
+    const inControl = (e: Event) => !!(e.target as Element).closest(".pv-cell");
+    this.el.addEventListener("click", (e) => !inControl(e) && tell(rowOf(e), "pick"));
+    this.el.addEventListener("dblclick", (e) => !inControl(e) && tell(rowOf(e), "done"));
+    // (Where one types, that is the row that is picked)
+    this.el.addEventListener("focusin", (e) => {
+      const row = rowOf(e);
+      if (row && inControl(e) && (e.target as Element).matches("input") && !this.v!.rows[Number(row.dataset.row)].picked) tell(row, "pick");
+    });
     this.el.addEventListener("keydown", (e) => {
-      const row = (e.target as Element).closest<HTMLElement>("tr[data-row]");
+      const { target, key } = e;
+      const row = (target as Element).closest("tr");
       if (!row) return;
-      const next = e.key === "ArrowDown" ? row.nextElementSibling : e.key === "ArrowUp" ? row.previousElementSibling : null;
-      if (e.key === "Enter" || e.key === " ") pick(row);
-      else if (next) this.focus(next as HTMLElement);
-      else return;
+      const next = (key === "ArrowDown" ? row.nextElementSibling : key === "ArrowUp" ? row.previousElementSibling : null) as HTMLTableRowElement | null;
+      if (target === row) {
+        if (key === "Enter" || key === " ") {
+          tell(row, "pick");
+          if (key === "Enter") tell(row, "done");
+        } else if (next) this.focus(next);
+        else return;
+      } else {
+        // (From a field to the one in the row below or above it)
+        const at = (target as Element).matches("input") ? (target as Element).closest<HTMLTableCellElement>("td, th") : null;
+        const to = at && next?.cells[at.cellIndex]?.querySelector<HTMLInputElement>("input");
+        if (!to) return;
+        to.focus();
+        to.select();
+      }
       e.preventDefault();
     });
   }
 
   /** (One row is the table's place for Tab) */
   private focus(row: HTMLElement) {
-    for (const r of this.el.querySelectorAll<HTMLElement>("tr[data-row]")) r.tabIndex = r === row ? 0 : -1;
+    for (const r of this.rows) r.tabIndex = r === row ? 0 : -1;
     row.focus();
   }
 
+  private fill(td: HTMLElement, c: Cell, controls: Map<string, Drawn<View>>) {
+    const v = control(c);
+    if (v) {
+      const key = `${v.type} ${v.id}`;
+      const d = this.controls.get(key) ?? make(v, this.room);
+      controls.set(key, d);
+      // (What it is, the table's headings say)
+      d.update(v.type === "button" || v.type === "number" ? v : { ...v, quiet: true });
+      // (Put in anew, a field would lose the focus)
+      if (d.el.parentElement?.parentElement !== td) td.replaceChildren(h("div", { className: "pv-cell" }, d.el));
+      return;
+    }
+    const { tone } = typeof c === "string" ? {} : (c as Shown);
+    if (tone) td.dataset.tone = tone;
+    else delete td.dataset.tone;
+    td.replaceChildren(...(typeof c === "string" ? [c] : read(c as Shown).parts));
+  }
+
   update(v: TableView) {
-    if (same(this.v, v)) return;
-    const first = !this.v;
+    const was = this.v;
+    if (same(was, v)) return;
     this.v = v;
-    const at = (document.activeElement?.closest?.("tr[data-row]") as HTMLElement | null)?.dataset.row;
-    const focused = this.el.contains(document.activeElement) && at !== undefined;
+    const kinds = (t: TableView) => [t.label, t.id, t.columns, t.rows.map((r) => [r.head, r.cells.map((c) => control(c)?.id ?? null)])];
+    const controls = new Map<string, Drawn<View>>();
+    if (was && same(kinds(was), kinds(v))) {
+      v.rows.forEach((r, i) => {
+        r.cells.forEach((c, j) => {
+          const old = was.rows[i].cells[j];
+          if (control(c) || !same(old, c)) this.fill(this.rows[i].cells[j], c, controls);
+        });
+        if (v.id) this.rows[i].setAttribute("aria-selected", String(!!r.picked));
+        else this.rows[i].toggleAttribute("data-picked", !!r.picked);
+      });
+    } else this.build(v, controls);
+    for (const [key, d] of this.controls) if (!controls.has(key)) d.gone?.();
+    this.controls = controls;
+    this.el.classList.toggle("is-disabled", !!v.disabled);
+    this.el.querySelector("tbody")!.inert = !!v.disabled;
+    // (The first time: the picked one is in sight)
+    if (!was) requestAnimationFrame(() => this.el.querySelector<HTMLElement>("tr[aria-selected=true]")?.scrollIntoView({ block: "nearest" }));
+  }
+
+  private build(v: TableView, controls: Map<string, Drawn<View>>) {
+    const active = this.el.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null;
+    const at = active?.dataset.row;
     this.el.setAttribute("aria-label", v.label);
     // (Where its rows are places for the focus, it needs none of its own to be scrolled)
     if (v.id) this.el.removeAttribute("tabindex");
     const picked = Math.max(0, v.rows.findIndex((r) => r.picked));
+    this.rows = v.rows.map((r, i) =>
+      h(
+        "tr",
+        v.id ? { "data-row": i, tabindex: i === picked ? 0 : -1, "aria-selected": String(!!r.picked) } : { "data-picked": r.picked ? "" : null },
+        ...r.cells.map((c, j) => {
+          const td = h(r.head && j === 0 ? "th" : "td", { "data-align": v.columns[j]?.align, scope: r.head && j === 0 ? "row" : null });
+          this.fill(td, c, controls);
+          return td;
+        }),
+      ),
+    );
     this.el.replaceChildren(
       h(
         "table",
         { role: v.id ? "grid" : null, "aria-label": v.id ? v.label : null },
         h("thead", { hidden: v.columns.every((c) => !c.label) }, h("tr", {}, ...v.columns.map((c) => h("th", { scope: "col", "data-align": c.align, text: c.label })))),
-        h(
-          "tbody",
-          {},
-          ...v.rows.map((r, i) =>
-            h(
-              "tr",
-              v.id ? { "data-row": i, tabindex: i === picked ? 0 : -1, "aria-selected": String(!!r.picked) } : { "data-picked": r.picked ? "" : null },
-              ...r.cells.map((c, j) => {
-                const el = h(r.head && j === 0 ? "th" : "td", { "data-align": v.columns[j]?.align, scope: r.head && j === 0 ? "row" : null });
-                if (typeof c === "string") el.textContent = c;
-                else {
-                  el.append(...read(c).parts);
-                  if (c.tone) el.dataset.tone = c.tone;
-                }
-                return el;
-              }),
-            ),
-          ),
-        ),
+        h("tbody", {}, ...this.rows),
       ),
     );
-    if (focused) {
-      const row = this.el.querySelector<HTMLElement>(`tr[data-row="${at}"]`);
-      if (row) this.focus(row);
-    }
-    // (The first time: the picked one is in sight)
-    if (first) requestAnimationFrame(() => this.el.querySelector<HTMLElement>("tr[aria-selected=true]")?.scrollIntoView({ block: "nearest" }));
+    // (A control that is still there is the same one, in a new row)
+    if (at !== undefined) this.rows[Number(at)] && this.focus(this.rows[Number(at)]);
+    else if (active && this.el.contains(active)) active.focus({ preventScroll: true });
+  }
+
+  gone() {
+    for (const d of this.controls.values()) d.gone?.();
   }
 }

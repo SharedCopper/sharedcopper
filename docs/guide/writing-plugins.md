@@ -2,7 +2,7 @@
 
 A [plugin](plugins.md) is a folder or a zip file with a `plugin.json` and its code. It runs in a sandbox of its own in the browser, with no server.
 
-Write it in TypeScript if it needs panels, drawings over the design, or requests to other sites. [Write it in Python](#python) to run the same plugin here and in KiCad on a computer.
+Write it in TypeScript if it needs SharedCopper's own panel controls, drawings over the design, or requests to other sites. [Write it in Python](#python) to run the same plugin here and in desktop KiCad.
 
 ## Try the example
 
@@ -86,6 +86,8 @@ When something else changes, such as an answer that arrives, call the panel's `u
 - **Results**: `text`, `code`, `results`, `table`, `progress`, `plot`, `chart` (large sets of numbers), and `drawing`.
 - **Layout**: `group`, `columns`, `bar`, `split`, `pages`, and `list`.
 
+Every field can have a `tip` (its tooltip) and can be `disabled`. A table cell can hold a field: `{ view: entry({ … }) }`. A `drawing` handles presses and drags with `onDown`, `onMove`, and `onUp`, and can show a picture: `{ image: "data:image/png;base64,…", rect: [0, 0, 200, 80] }`. A `button` can have a `picture`, also as a `data:` URL, and hides its label when it's `small`.
+
 ## The design
 
 `@sharedcopper/plugin/design` has the open board and schematic. Items are KiCad's own API messages, so [KiCad's API documentation](https://dev-docs.kicad.org/en/apis-and-binding/ipc-api/) describes their fields. Lengths and positions are whole nanometers, as `bigint`. `distance()` and `point()` make them, and `make()` makes a new item for `create()`.
@@ -126,7 +128,7 @@ Other people may be editing at the same time, so read items just before you chan
 
 ## Python
 
-A Python plugin for KiCad's IPC API runs here unchanged, if it has no windows and stays within the limits below. It talks to the design with [`kicad-python`](https://docs.kicad.org/kicad-python/), and its `plugin.json` is KiCad's own:
+A Python plugin for KiCad's IPC API runs here unchanged, if it stays within the limits below. It talks to the design with [`kicad-python`](https://docs.kicad.org/kicad-python/), and its `plugin.json` is KiCad's own:
 
 ```json
 {
@@ -159,18 +161,37 @@ print("Done")
 Each action runs its `entrypoint` as a new program.
 
 - **Output**: stdout and stderr appear in a window, with the error and its traceback if the program fails. `sys.exit("Select a track first")` shows only that sentence.
-- **Files**: it can read the plugin's own files. Each file that it writes to its own folder, the home folder, or `/tmp` gets a **Save** button in the window.
+- **Files**: your plugin can read its own files. Each file that it writes to its own folder, the project's folder, the home folder, or `/tmp` gets a **Save** button in the window. `webbrowser.open()` downloads a local file, and shows a web address for the person to open themselves.
+- **The project's files**: a private copy of them is at `board.get_project().path`, as in desktop KiCad: the board, the schematic, the project file, and the project's own libraries, in KiCad 10's format. Without a board, the path is in `project.path` of the schematic that `get_open_documents()` names. The copy includes every change up to now, the plugin's own too, so you don't need `board.save()`; calling it does no harm. Files that your plugin writes there stay in the copy and don't change the project. To change the design, use `kicad-python`.
 - **Edits**: put them between `begin_commit()` and `push_commit()` to make them one step in the history. Without that, each call is a step.
-- **Packages**: list them in `requirements.txt`. `kicad-python`, `numpy`, `scipy`, and `shapely` are built in, each in one version, whatever version you ask for. For any other pure-Python package, put its folder beside your program and leave it out of `requirements.txt`.
-- **Permissions**: a Python plugin asks for `design:read`, `design:write`, and `files`. To ask for less, add a `sharedcopper` section with `permissions`.
+- **Packages**: `kicad-python`, `wxPython`, `numpy`, `scipy`, `shapely`, `pillow`, and `matplotlib` are built in, each in one fixed version, whatever version `requirements.txt` asks for. SharedCopper doesn't install any others. To use another pure-Python package, put its folder beside your program and leave it out of `requirements.txt`.
+- **Windows**: made with wxPython, they appear as panels. See [below](#windows-with-wxpython).
+- **Threads**: `threading`, `queue`, and `concurrent.futures.ThreadPoolExecutor` work, but only one thread runs at a time. The others get their turn when it waits: for the design, for a lock, or in `time.sleep()`.
+- **Other programs**: there are none. Only Python itself can be started, with `subprocess.run([sys.executable, …])`; it runs in the same interpreter before the call returns.
+- **Permissions**: a Python plugin asks for `design:read`, `design:write`, `files`, and `clipboard`. To ask for less, add a `sharedcopper` section with `permissions`.
 
-GUI windows, threads, subprocesses, and network access aren't available. SharedCopper runs Python 3.14.
+Network access isn't available. SharedCopper runs Python 3.14.
 
-Python runs with [Pyodide](https://pyodide.org) (MPL-2.0). `kicad-python` is under the MIT license, and `numpy`, `scipy`, and `shapely` are under BSD licenses.
+### Windows with wxPython
+
+`import wx` gives your plugin a stand-in for wxPython 4.2 that shows each `wx.Frame` and `wx.Dialog` as a panel. Sizers say what belongs together; the app decides sizes, fonts, and colors.
+
+- **Labels**: a `wx.StaticText` beside or above a field becomes the field's label. In "Width (mm):" the unit is shown after the field.
+- **Controls**: text fields, spin controls, sliders, choices, combo boxes, checkboxes, radio buttons, buttons, lists, trees, tables (`wx.grid.Grid`), notebooks, gauges, and pickers for colors and files, with their usual events.
+- **Dialogs**: `wx.MessageBox`, `wx.TextEntryDialog`, `wx.SingleChoiceDialog`, `wx.MultiChoiceDialog`, `wx.ProgressDialog`, `wx.FileDialog`, and menus. A `wx.FileDialog` for saving asks for a file name, and the file is downloaded once your plugin has written it.
+- **Painting**: what a control draws in `EVT_PAINT` with a device context or a `wx.GraphicsContext` appears in the panel. It handles clicks, double-clicks, and drags (`EVT_LEFT_DOWN`, `EVT_LEFT_DCLICK`, `EVT_MOTION`, and `EVT_LEFT_UP`), but not the mouse wheel or a pointer that only hovers. `wx.Bitmap` takes PNG, JPEG, and GIF files, or raw pixels, such as a Matplotlib plot.
+- **Errors**: if an event handler fails, a window shows the traceback and your windows stay open, as with wxPython.
+
+HTML windows, printing, drag and drop, and custom keyboard shortcuts aren't available. An attribute of `wx` that the stand-in lacks raises an `AttributeError` that says so.
+
+### Runtime and licenses
+
+Python runs in [Pyodide](https://pyodide.org) (MPL-2.0). `kicad-python` is under the MIT license, `numpy`, `scipy`, and `shapely` are under BSD licenses, `pillow` is under the MIT-CMU license, and `matplotlib` is under its own license, which is based on Python's. The stand-in for wxPython is SharedCopper's own code.
 
 ## Limits
 
 - A package can have 60 MB and 2,000 files, and its zip file 20 MB.
-- If a plugin doesn't respond for 2 seconds, the person is asked whether to stop it. Split long work into parts, with `await new Promise(r => setTimeout(r))` between them.
+- If a plugin doesn't respond for 2 seconds, the person is asked whether to stop it. Split long work into parts, with `await new Promise(r => setTimeout(r))` between them, or `time.sleep(0)` in Python.
+- A Python plugin can read a project's files up to 200 MB, zipped.
 - After 5,000 changed items, the person is asked whether to continue.
 - There is no page, no storage, and no network access other than the calls above.

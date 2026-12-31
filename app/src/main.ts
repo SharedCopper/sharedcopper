@@ -1083,6 +1083,10 @@ const designs: Designs = {
     await (await import("./plugins/model-files")).saveWorkbook(feedbackProject.id, to, text, was);
     return to;
   },
+  filesOnDisk: async () => {
+    const { boardOnDisk, projectOnDisk } = await import("./plugins/disk");
+    return feedbackProject ? projectOnDisk(feedbackProject) : boardOnDisk(boardSession!.doc);
+  },
   on3d: (paint) => {
     sheets3d = paint;
     pane3d?.sheetsChanged();
@@ -1325,6 +1329,10 @@ async function startBoard(projectInfo: ProjectInfo | null) {
     view: api.view,
     selection: () => api.tool.selection,
     select: (kiids) => api.select(kiids),
+    move: (kiids) => {
+      views.use("board");
+      void api.tool.follow(kiids, false, { origin: "item" });
+    },
     visible: () => ownLayers().flatMap((l) => (l.visible ? [l.id] : [])),
     showLayers: async ({ active, visible }) => {
       if (active !== undefined) await api.activateLayer(active);

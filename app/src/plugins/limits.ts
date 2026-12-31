@@ -34,6 +34,8 @@ export const LIMITS = {
   zipBytes: 20 * 1024 * 1024,
   packageBytes: 60 * 1024 * 1024,
   packageFiles: 2_000,
+  /** The project's files for a Python program that reads them itself: the zip they come in, bytes. */
+  projectBytes: 200 * 1024 * 1024,
   /** What it keeps in the browser for a person, bytes (a text's characters count as two). */
   keptBytes: 1024 * 1024,
 };

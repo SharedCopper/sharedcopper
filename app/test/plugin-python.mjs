@@ -11,6 +11,10 @@
 //   Y8  someone who may only view: reads, and an edit is refused in words
 //   Y9  a schematic
 //   Y10 the guide's example
+//   Y11 a wxPython dialog as the app's own panel: fields with their names and units, tooltips, what depends on what, a drawing
+//   Y12 a dialog over it that everything waits for, with fields in a table
+//   Y13 a thread with a progress window, a file to save, and a button that fails while the window stays
+//   Y14 a question, Enter and Esc, and what the program made of it
 // Usage: as library-editor.mjs
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -31,13 +35,15 @@ const PROGRAMS = {
   "escapes.py": program("escapes.py"),
   "fails.py": "def inner(n):\n    return 1 / n\n\n\nprint('before')\ninner(0)\n",
   "needs.py": "import pandas\n",
-  "windows.py": "import wx\n",
+  "windows.py": "import PyQt6\n",
+  "dialog.py": program("windows.py"),
+  "files.py": program("files.py"),
   "old.py": "import pcbnew\n",
   "leaves.py": "import sys\nsys.exit('Select a track first')\n",
   "ever.py": "print('on it', flush=True)\nwhile True:\n    pass\n",
   "sheet.py": "from kipy import KiCad\nk = KiCad()\nfrom kipy.proto.common.types import DocumentType\nds = k.get_open_documents(DocumentType.DOCTYPE_SCHEMATIC)\nprint('documents', len(ds))\nfrom kipy.project import Project\nprint('variables', type(Project(k._client, ds[0]).get_text_variables()).__name__)\n",
 };
-const TITLES = { reads: "Read All", edits: "Widen a Net", report: "Report", escapes: "Escape", fails: "Fail", needs: "Need", windows: "Open a Window", old: "Old Kind", leaves: "Leave", ever: "Never End" };
+const TITLES = { reads: "Read All", edits: "Widen a Net", report: "Report", escapes: "Escape", fails: "Fail", needs: "Need", windows: "Open a Window", old: "Old Kind", leaves: "Leave", ever: "Never End", dialog: "Track Tool", files: "Read Files" };
 const manifest = (o = {}) =>
   JSON.stringify({
     $schema: "https://go.kicad.org/api/schemas/v1",
@@ -104,12 +110,12 @@ try {
   await createProject("libs/None.kicad_sym", { "libs/None.kicad_sym": '(kicad_symbol_lib (version 20251024) (generator "kicad_symbol_editor") (generator_version "10.0"))\n' }, "");
   const [alice, bob] = await Promise.all([open("Alice"), open("Bob")]);
 
-  await install(alice, zip("wxPython>=4.2\nkicad-python\n"));
-  const windows = await until(async () => /wxpython/.test(await status(alice)) && status(alice), 10000);
+  await install(alice, zip("PyQt6>=6.8\nkicad-python\n"));
+  const windows = await until(async () => /pyqt6/.test(await status(alice)) && status(alice), 10000);
   await install(alice, zip("kicad-python\npandas==2.0 # tables\nrequests\n"));
   const lacks = await until(async () => /pandas/.test(await status(alice)) && status(alice), 10000);
   const none = await row(alice).count();
-  await install(alice, zip('# what it needs\nkicad-python>=0.4\nnumpy\nscipy\nShapely>=2\npywin32; sys_platform == "win32"\n'));
+  await install(alice, zip('# what it needs\nkicad-python>=0.4\nwxPython\nnumpy\nscipy\nShapely>=2\npywin32; sys_platform == "win32"\n'));
   await until(async () => (await row(alice).count()) === 1, 10000);
   const asks = await row(alice).innerText();
   await shot(alice, "asks");
@@ -117,7 +123,7 @@ try {
   step(
     "Y1 installed",
     {
-      "one that opens windows says so": /opens desktop windows with wxpython/.test(windows),
+      "one that opens windows says so": /opens desktop windows with pyqt6/.test(windows),
       "one that needs more says what": /needs the Python packages pandas and requests, which aren't available here/.test(lacks),
       "nothing of them stays": none === 0,
       "what it may do": /Read and change the project/.test(asks) && /Open files you choose/.test(asks),
@@ -185,7 +191,7 @@ try {
       {
         "an error, and where": /division by zero/.test(said.fails) && /before/.test(said.fails) && /fails\.py", line 2, in inner/.test(said.fails) && !/runpy|start\.py/.test(said.fails),
         "a module that isn't here": /needs the Python package pandas/.test(said.needs),
-        windows: /wxPython/.test(said.windows),
+        windows: /PyQt/.test(said.windows),
         "the old interface": /isn't supported here/.test(said.old),
         "a sentence of its own": !/error/i.test(said.leaves),
       },
@@ -254,6 +260,160 @@ try {
     const said = await output(alice, "Track Report", /Done/);
     step("Y10 the guide's example", { "it made its file": /tracks\.csv/.test(said) && !/error/.test(said) }, { said });
     await close(alice);
+  }
+
+  if (runs("Y16")) {
+    const s0 = await alice.page.evaluate(() => window.sharedcopper.collab.session.serverSeq);
+    const said = await output(alice, TITLES.files, /moving \d/);
+    const file = alice.page.locator(`${PANEL} button`, { hasText: "Save tracks.html" });
+    const [download] = await Promise.all([alice.page.waitForEvent("download"), file.click()]);
+    const others = await alice.page.locator(`${PANEL} button`, { hasText: /^Save .*(kicad|sym)/ }).count();
+    const moving = () => alice.page.evaluate(() => window.sharedcopper.collab.tool.kbd === "move");
+    const follows = await until(moving, 5000);
+    await close(alice);
+    await alice.page.mouse.move(400, 400);
+    await alice.page.keyboard.press("Escape");
+    const back = await until(async () => !(await moving()), 5000);
+    step("Y16 the project's files", {
+      "they are there": /there True True False/.test(said) && /kinds .*\.kicad_pcb .*\.kicad_pro .*\.kicad_sch/.test(said) && /in a folder True/.test(said),
+      "in KiCad 10's format": /version 2026\d{4}/.test(said),
+      "as they are after its edit": /one less -1/.test(said) && (await editsSince(alice, s0)) === 1,
+      "with what it wrote": /still mine <p>mine<\/p>/.test(said) && /opened True/.test(said) && readFileSync(await download.path(), "utf8") === "<p>mine</p>",
+      "saving, and a copy": /not over it .*exists/i.test(said) && /a copy \['copy\.kicad_pcb', 'copy\.kicad_pro', 'tracks\.html'\] 0/.test(said),
+      "only its own can be saved": others === 2,
+      "an item for the pointer to move": /moving 1/.test(said) && !!follows && !!back,
+    }, { said, others });
+  }
+
+  if (runs("Y11") || runs("Y12") || runs("Y13") || runs("Y14") || runs("Y15")) {
+    await pick(alice, TITLES.dialog);
+    const window_ = (text) => alice.page.locator(PANEL, { hasText: text });
+    const tool = window_("Lock the new tracks");
+    await tool.waitFor({ timeout: 60000 });
+    const field = (of, name) => of.getByRole("textbox", { name, exact: true });
+    const press = (of, name) => of.getByRole("button", { name, exact: true }).click();
+    const says = (of, re, ms = 5000) => until(async () => re.test(await of.innerText().catch(() => "")), ms);
+    const count = () => alice.page.locator(PANEL).count();
+
+    const width = field(tool, "Width");
+    const unit = await tool.locator(".pv-field", { has: alice.page.getByRole("textbox", { name: "Width", exact: true }) }).locator(".pv-after").innerText();
+    const focus = await width.evaluate((e) => e === document.activeElement);
+    await width.fill("0.8x");
+    const refused = await says(tool, /The width isn't a number/);
+    const off = await tool.getByRole("button", { name: "Apply" }).isDisabled();
+    await width.fill("");
+    await width.pressSequentially("0.75", { delay: 5 });
+    const drawn = await says(tool, /0\.75 mm/);
+    await tool.getByRole("switch", { name: "Lock the new tracks" }).click();
+    const locked = await until(() => field(tool, "Net").isDisabled(), 5000);
+    await tool.getByRole("radio", { name: "Right" }).click();
+    await tool.getByRole("switch").evaluate((e) => e.blur());
+    await alice.page.mouse.move(5, 5);
+    await tool.getByText("Lock the new tracks").hover();
+    const tip = await until(() => alice.page.locator(".tooltip", { hasText: "by accident" }).isVisible(), 5000);
+    await alice.page.mouse.move(5, 5);
+    const roomy = await tool.locator(".plugin-panel-body").evaluate((e) => e.scrollHeight <= e.clientHeight + 1);
+    const turn = tool.getByRole("button", { name: "Turn", exact: true });
+    const picture = await turn.locator("img").evaluate((e) => e.naturalWidth);
+    await turn.click();
+    const turned = await says(tool, /Turned/);
+    await shot(alice, "wx-dialog");
+    step("Y11 a wxPython dialog", {
+      "nothing else is there": (await count()) === 1,
+      "a unit": unit === "mm",
+      "ready to type": focus,
+      "what is wrong is said": !!refused && off,
+      "typed text stays": (await width.inputValue()) === "0.75" && !(await tool.getByRole("button", { name: "Apply" }).isDisabled()),
+      "its drawing follows": !!drawn,
+      "what depends on it": !!locked,
+      "a tooltip": !!tip,
+      "a button with a picture": picture === 2 && (await turn.innerText()).trim() !== "Button" && !!turned,
+      "as high as it needs": roomy,
+      "its menu": (await tool.getByRole("button", { name: "Layer: F.Cu" }).count()) === 1,
+    });
+
+    const drawing = tool.locator(".pv-drawing");
+    const box = await drawing.boundingBox();
+    const at = (x) => [box.x + (x / 200) * box.width, box.y + box.height / 2];
+    await alice.page.mouse.move(...at(100));
+    await alice.page.mouse.down();
+    await alice.page.mouse.move(...at(120), { steps: 3 });
+    await alice.page.mouse.move(...at(160), { steps: 3 });
+    const dragged = await says(drawing, /at 160/);
+    await alice.page.mouse.up();
+    await alice.page.mouse.move(...at(40));
+    await sleep(100);
+    const stays = /at 160/.test(await drawing.innerText());
+    await alice.page.mouse.dblclick(...at(30));
+    const twice = await says(drawing, /at 100/);
+    await alice.page.mouse.click(...at(30));
+    await says(drawing, /at 30/);
+    await drawing.press("Enter");
+    const middle = await says(drawing, /at 100/);
+    step("Y15 what it paints itself", {
+      "in its own size": Math.round(box.width) === 200 && Math.round(box.height) === 80,
+      "a picture": (await drawing.locator("image").getAttribute("href")).startsWith("data:image/png;base64,"),
+      "it's dragged": !!dragged,
+      "and let go": stays,
+      "a double-click": !!twice,
+      "with a key": !!middle,
+    }, { box, says: await drawing.innerText() });
+
+    await press(tool, "Net Classes\u2026");
+    const classes = window_("Add Row");
+    await classes.waitFor();
+    const waits = await tool.locator(".plugin-panel-body").evaluate((e) => e.inert);
+    const fixed = await field(classes, "Class 1").count();
+    await press(classes, "Add Row");
+    await field(classes, "Class 3").fill("Fine");
+    await field(classes, "Width 3").fill("0.1");
+    await sleep(100);
+    const kept = await field(classes, "Width 3").evaluate((e) => e === document.activeElement);
+    await alice.page.keyboard.press("ArrowUp");
+    const above = await until(() => field(classes, "Width 2").evaluate((e) => e === document.activeElement), 5000);
+    await classes.getByRole("switch", { name: "Use 2" }).click();
+    await shot(alice, "wx-grid");
+    await press(classes, "OK");
+    const got = await says(tool, /Default 0\.2 1; Power 0\.5 1; Fine 0\.1/);
+    step("Y12 a dialog over it", { "the other waits": waits, "a cell to read only": fixed === 0, "a field keeps the focus": kept, "arrow keys go from row to row": !!above, "all of it arrived": !!got, "the other goes on": !(await tool.locator(".plugin-panel-body").evaluate((e) => e.inert)) });
+
+    await press(tool, "Slow Work");
+    const moves = await says(window_("Working"), /Step [1-4] of 5/);
+    const done = await says(tool, /Done in another thread/);
+    const saved = alice.page.waitForEvent("download", { timeout: 10000 });
+    await press(tool, "Save Report\u2026");
+    const asks = window_("File name");
+    const name = await field(asks, "File name").inputValue();
+    await press(asks, "Save");
+    const file = await saved;
+    const holds = readFileSync(await file.path(), "utf8");
+    await press(tool, "Fail");
+    const wrong = window_("this button is broken");
+    await wrong.waitFor({ timeout: 5000 });
+    const trace = await wrong.innerText();
+    await shot(alice, "wx-fails");
+    await wrong.locator("header button").last().click();
+    step(
+      "Y13 a thread, a file, and a failure",
+      { "it moves": !!moves, "it ends": !!done, "a file, under its name": name === "tracks.csv" && file.suggestedFilename() === "tracks.csv", "with what is in it": /^tracks\n\d+\n$/.test(holds), "where it failed": /windows\.py|dialog\.py/.test(trace) && !/site-packages/.test(trace), "the window stays": /Saved/.test(await tool.innerText()) },
+      { trace, holds },
+    );
+
+    await width.press("Enter");
+    const question = window_("Change 3 tracks to 0.75 mm on F.Cu?");
+    await question.waitFor({ timeout: 5000 });
+    await alice.page.keyboard.press("Escape");
+    const back = await until(async () => (await count()) === 1 && !(await tool.locator(".plugin-panel-body").evaluate((e) => e.inert)), 5000);
+    await width.press("Enter");
+    await question.waitFor({ timeout: 5000 });
+    await alice.page.keyboard.press("Enter");
+    const over = await until(async () => !(await count()), 5000);
+    // (Closed with its X, a dialog is cancelled)
+    await pick(alice, TITLES.dialog);
+    await tool.waitFor({ timeout: 60000 });
+    await tool.locator("header button").last().click();
+    const gone = await until(async () => !(await count()), 5000);
+    step("Y14 a question", { "Esc is no": !!back, "Enter is yes, and the program ends": !!over, "again, and closed": !!gone });
   }
 
   await sleep(100);

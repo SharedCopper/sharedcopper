@@ -167,6 +167,11 @@
   margin: 0 12px 10px;
 }
 
+/* (Another of the plugin's windows waits for an answer) */
+.plugin-panel.is-waiting > .plugin-panel-body {
+  opacity: 0.5;
+}
+
 .plugin-panel-size {
   position: absolute;
   touch-action: none;
@@ -873,6 +878,16 @@
   grid-template-columns: minmax(0, 1fr);
 }
 
+/* (Its label is for screen readers only) */
+.pv-field.is-quiet {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.pv-field input:disabled,
+.pv-field textarea:disabled {
+  opacity: 0.5;
+}
+
 .pv-field textarea {
   flex: 1 1 0;
   min-width: 0;
@@ -990,7 +1005,7 @@
   align-self: flex-start;
 }
 
-.pv-button:has(svg) {
+.pv-button:has(svg, img) {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -999,6 +1014,18 @@
 .pv-button svg {
   width: 14px;
   height: 14px;
+}
+
+/* (A plugin draws its pictures for a light window) */
+.pv-button img {
+  max-width: 48px;
+  max-height: 32px;
+  border-radius: 3px;
+  background: light-dark(transparent, #e8e8e8);
+}
+
+.pv-button:disabled img {
+  opacity: 0.4;
 }
 
 .pv-button.is-small {
@@ -1154,6 +1181,37 @@
   background: var(--accent-soft);
 }
 
+/* (Controls in cells: the table's lines are around them) */
+.pv-table :is(td, th):has(> .pv-cell) {
+  padding: 2px 3px;
+}
+
+.pv-cell .pv-field {
+  min-width: 74px;
+}
+
+.pv-cell .pv-field input {
+  border-color: transparent;
+  background: transparent;
+}
+
+.pv-cell .pv-field:hover input:not(:disabled) {
+  border-color: var(--border);
+}
+
+.pv-cell .pv-field input:focus-visible {
+  background: var(--bg);
+}
+
+.pv-cell .pv-switch {
+  padding: 0 6px;
+}
+
+.pv-table.is-disabled,
+.pv-list.is-disabled {
+  opacity: 0.5;
+}
+
 .pv-table:focus-visible,
 .pv-table tr:focus-visible,
 .pv-plot-stage:focus-visible {
@@ -1167,6 +1225,26 @@
   max-width: 420px;
   max-height: 260px;
   margin: 0 auto;
+}
+
+.pv-drawing.is-natural {
+  max-width: 100%;
+  max-height: none;
+  margin: 0;
+}
+
+.pv-drawing[role="button"] {
+  cursor: pointer;
+  touch-action: none;
+}
+
+.pv-drawing[role="button"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.pv-drawing[aria-disabled="true"] {
+  cursor: default;
 }
 
 .pv-drawing svg {

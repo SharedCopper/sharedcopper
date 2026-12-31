@@ -20,7 +20,7 @@
 // A panel is a function that says what it holds now. It is asked again after everything a person does in it.
 
 import { ask, listen, on, send, type Message } from "./port";
-import { VERSION, type BarView, type ButtonView, type ChartView, type ChoiceView, type ColumnsView, type DrawingView, type EntryView, type GroupView, type ListView, type NumberView, type PagesView, type PanelInput, type PanelShow, type PlotView, type ProgressView, type ResultsView, type SliderView, type SplitView, type SwitchView, type TableView, type TextView, type Tone, type View } from "./views";
+import { VERSION, type BarView, type ButtonView, type ChartView, type ChoiceView, type ColumnsView, type DrawingView, type EntryView, type GroupView, type ListView, type NumberView, type PagesView, type PanelInput, type PanelShow, type Shown, type PlotView, type PointAt, type ProgressView, type ResultsView, type SliderView, type SplitView, type SwitchView, type TableView, type TextView, type Tone, type View } from "./views";
 
 export * from "./views";
 
@@ -46,22 +46,27 @@ export const pages = (o: With<PagesView, { items: Items; onChange(value: string)
 export const number = (o: With<NumberView, { onChange?(value: number | null): void }>) => built("number", plain(o), { change: o.onChange as Handler });
 /** `onChange` hears of the values on the way, and `onDone` of the one that it is left at. */
 export const slider = (o: With<SliderView, { onChange(value: number): void; onDone(value: number): void }>) => built("slider", plain(o), { change: o.onChange as Handler, done: o.onDone as Handler });
-/** `onEnter`: the person pressed Enter in it. */
-export const entry = (o: With<EntryView, { onChange(value: string): void; onPick?(preset: number): void; onEnter?(value: string): void }>) =>
-  built("entry", plain(o), { change: o.onChange as Handler, pick: o.onPick as Handler, done: o.onEnter as Handler });
+/** `onEnter`: the person pressed Enter in it. `onLeave`: they went on to something else. */
+export const entry = (o: Omit<With<EntryView, { onChange(value: string): void; onPick?(preset: number): void; onEnter?(value: string): void; onLeave?(value: string): void }>, "leaves">) =>
+  built("entry", { ...plain(o), leaves: !!o.onLeave }, { change: o.onChange as Handler, pick: o.onPick as Handler, done: o.onEnter as Handler, leave: o.onLeave as Handler });
 export const choice = <T extends string>(o: Omit<With<ChoiceView, unknown>, "value" | "options"> & { value: T; options: { value: T; label: string }[]; onChange(value: T): void }) =>
   built("choice", plain(o), { change: o.onChange as unknown as Handler });
 export const toggle = (o: With<SwitchView, { onChange(value: boolean): void }>) => built("switch", plain(o), { change: o.onChange as Handler });
 export const button = (o: With<ButtonView, { onPress(): void }>) => built("button", plain(o), { press: o.onPress as Handler });
 export const results = (rows: ResultsView["rows"], onRemove?: (which: string) => void) => built("results", { rows, ...(onRemove ? { label: "results" } : {}) }, onRemove && { remove: onRemove as Handler });
-export const table = (o: With<TableView, { onPick?(row: number): void }>) => built("table", plain(o), o.onPick && { pick: o.onPick as Handler });
+/** A cell can hold a control: `{ view: entry({ … }) }`. `onOpen`: a double-click, or Enter. */
+export const table = (o: Omit<With<TableView, { onPick?(row: number): void; onOpen?(row: number): void }>, "rows"> & { rows: { cells: (string | Shown | { view: Built })[]; head?: boolean; picked?: boolean }[] }) =>
+  built("table", plain(o), o.onPick && { pick: o.onPick as Handler, done: o.onOpen as Handler });
 export const plot = (o: Omit<PlotView, "type">) => built("plot", o);
 export const chart = (o: With<ChartView, { onRemove?(line: string): void }>) => built("chart", { id: "chart", ...plain(o), removable: !!o.onRemove }, { remove: o.onRemove as Handler });
-export const list = (o: With<ListView, { onPick(value: string): void; onRemove?(value: string): void }>) => built("list", plain(o), { pick: o.onPick as Handler, remove: o.onRemove as Handler });
+export const list = (o: With<ListView, { onPick(value: string): void; onRemove?(value: string): void; onOpen?(value: string): void }>) =>
+  built("list", plain(o), { pick: o.onPick as Handler, remove: o.onRemove as Handler, done: o.onOpen as Handler });
 export const split = (side: Items, items: Items) => built("split", { side, items } satisfies Record<keyof Omit<SplitView, "type">, Items>);
 export const bar = (items: Items) => built("bar", { items } satisfies Record<keyof Omit<BarView, "type">, Items>);
 export const progress = (label: string, value: number | null) => built("progress", { label, value } satisfies Omit<ProgressView, "type">);
-export const drawing = (o: Omit<DrawingView, "type">) => built("drawing", o);
+/** `onDown`: it was pressed; `onMove`: the pointer moved before `onUp`, where it was let go. */
+export const drawing = (o: With<DrawingView, { onDown?(at: PointAt): void; onMove?(at: PointAt): void; onUp?(at: PointAt): void }>) =>
+  o.onDown || o.onMove || o.onUp ? built("drawing", plain(o), { down: o.onDown as Handler, move: o.onMove as Handler, up: o.onUp as Handler }) : built("drawing", plain(o));
 
 /** Units to give a number; the plugin then counts in the SI unit. */
 export const LENGTH = [
@@ -93,8 +98,8 @@ export interface Panel {
 export interface PanelOptions {
   /** The person closed it. */
   onClose?(): void;
-  /** Its size when it first opens, CSS px. */
-  size?: { width: number; height: number };
+  /** Its size when it first opens, CSS px. Without a height it is as high as what it holds. */
+  size?: { width: number; height?: number };
   /** It is used together with the design, so it starts under it, where both are seen; the person can make it a window. */
   below?: boolean;
 }
@@ -151,6 +156,8 @@ function wire(items: Items, on: Map<string, NonNullable<Built["on"]>>): View[] {
     .filter((v) => !!v)
     .map(({ on: does, ...view }) => {
       for (const inside of ["side", "items"]) if (Array.isArray(view[inside])) view[inside] = wire(view[inside] as Items, on);
+      if (view.type === "table")
+        view.rows = (view.rows as { cells: (string | object)[] }[]).map((r) => ({ ...r, cells: r.cells.map((c) => (typeof c === "object" && "view" in c ? { view: wire([c.view as Built], on)[0] } : c)) }));
       if (!does) return view as unknown as View;
       const name = (view.id as string | undefined) ?? `${view.type}:${view.label}`;
       let id = name;

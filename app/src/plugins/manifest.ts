@@ -36,7 +36,7 @@ const ACTION_ID = /^[a-zA-Z][-_a-zA-Z0-9.]{0,48}[a-zA-Z0-9]$/;
 const HOST = /^(?=.{4,253}$)([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\.)+[a-z][-a-z0-9]{0,61}[a-z0-9]$/;
 const PLAIN: Permission[] = ["design:read", "design:write", "files", "clipboard"];
 /** What a Python plugin may do when its plugin.json doesn't say: KiCad's own files have no word for it. */
-const PYTHON_ASKS: Permission[] = ["design:read", "design:write", "files"];
+const PYTHON_ASKS: Permission[] = ["design:read", "design:write", "files", "clipboard"];
 const SCOPES = ["pcb", "schematic", "footprint", "symbol", "project_manager", "footprint_wizard"];
 
 /** Is @a p a permission there is? */
@@ -88,7 +88,7 @@ export function readManifest(text: string): { ok: true; manifest: Manifest } | {
       if (runtime === "python") scripts.push(script(text_(a, "entrypoint", 200, at).replace(/^\.\//, ""), ".py", `${at}"entrypoint"`));
       const scopes = a.scopes ?? [];
       if (!Array.isArray(scopes) || scopes.some((s) => !SCOPES.includes(s as string))) throw new Error(`${at}"scopes" must be a list of any of ${SCOPES.join(", ")}`);
-      return { identifier: id, name: text_(a, "name", 200, at), description: text_(a, "description", 500, at), scopes: scopes as string[] };
+      return { identifier: id, name: text_(a, "name", 200, at), description: a.description === "" ? "" : text_(a, "description", 500, at), scopes: scopes as string[] };
     });
     if (new Set(actions.map((a) => a.identifier)).size < actions.length) return wrong("two actions have the same identifier");
     const some = (key: string) => {
@@ -98,7 +98,7 @@ export function readManifest(text: string): { ok: true; manifest: Manifest } | {
     };
     return {
       ok: true,
-      manifest: { identifier, name: text_(j, "name", 200), description: text_(j, "description", 500), runtime, scripts: [...new Set(scripts)], permissions: [...new Set(asks as Permission[])], actions, checks: some("checks"), symbol: some("symbol") },
+      manifest: { identifier, name: text_(j, "name", 200), description: j.description === "" ? "" : text_(j, "description", 500), runtime, scripts: [...new Set(scripts)], permissions: [...new Set(asks as Permission[])], actions, checks: some("checks"), symbol: some("symbol") },
     };
   } catch (e) {
     return wrong((e as Error).message);

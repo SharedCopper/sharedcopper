@@ -112,6 +112,12 @@ export class Views {
     this.apply(byUser);
   }
 
+  /** The keys go to @a view, which is shown if it wasn't. */
+  use(view: View) {
+    if (!this.shows(view)) this.set(view, false);
+    this.pressed = view;
+  }
+
   /** Called when what is shown changed (or was chosen again), and once a canvas is there. */
   onChange(fn: (byUser: boolean) => void) {
     this.listeners.push(fn);

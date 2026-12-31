@@ -22,6 +22,8 @@ interface Remembered {
   /** How high it is under the design, as a part of the room for both. */
   share?: number;
   units?: Record<string, string>;
+  /** The person gave it a size, so it no longer has the height of what it holds. */
+  sized?: boolean;
 }
 
 export interface PanelOptions {
@@ -40,6 +42,8 @@ export interface PanelOptions {
 }
 
 const LEAST = { w: 300, h: 180 };
+/** One that is as high as what it holds is at least this high, px. */
+const LOW = 110;
 /** What of a window stays on the page, so that it can be moved back. */
 const EDGE = 60;
 
@@ -74,6 +78,8 @@ export class PluginPanel {
   private next: PanelShow | null = null;
   private frame = 0;
   private drawn = false;
+  /** It is as high as what it holds. */
+  private fits = false;
   /** Shows what the person is asked; it stays until they answer. */
   private question: (() => void) | null = null;
   private readonly fit = () => {
@@ -106,9 +112,9 @@ export class PluginPanel {
       last: 0,
       units: new Map(),
       curves: o.curves,
-      input: (id, kind, value) => {
+      input: (id, kind, value, at) => {
         const n = ++this.room.last;
-        if (this.id !== null) o.onInput({ panel: this.id, id, n, kind, value });
+        if (this.id !== null) o.onInput({ panel: this.id, id, n, kind, value, at });
         return n;
       },
       unitPicked: () => this.remember({ units: Object.fromEntries(this.room.units) }),
@@ -134,7 +140,11 @@ export class PluginPanel {
     head.addEventListener("pointerdown", (e) => under !== this && !(e.target as Element).closest("button") && this.drag(e, (r, dx, dy) => ({ ...r, x: r.x + dx, y: r.y + dy })));
     for (const size of this.el.querySelectorAll<HTMLElement>(".plugin-panel-size")) {
       const edge = size.dataset.edge!;
-      size.addEventListener("pointerdown", (e) => this.drag(e, (r, dx, dy) => ({ ...r, w: edge.includes("e") ? r.w + dx : r.w, h: edge.includes("s") ? r.h + dy : r.h })));
+      size.addEventListener("pointerdown", (e) => {
+        this.fits = false;
+        this.remember({ sized: true });
+        this.drag(e, (r, dx, dy) => ({ ...r, w: edge.includes("e") ? r.w + dx : r.w, h: edge.includes("s") ? r.h + dy : r.h }));
+      });
     }
     for (const [to, button] of Object.entries(this.moves)) {
       attachTooltip(button, button.getAttribute("aria-label")!, this.el);
@@ -156,6 +166,7 @@ export class PluginPanel {
     this.toFront();
     this.place();
     addEventListener("resize", this.fit);
+    this.grows.observe(this.items.el);
     this.say("starting", `Starting ${o.plugin.name}\u2026`);
     this.el.focus();
   }
@@ -183,13 +194,20 @@ export class PluginPanel {
     // (Always said to be a plugin's, whatever it calls itself. One that names its panel as itself is named once)
     this.from.textContent = p.title === this.o.plugin.name ? "Plugin" : `Plugin · ${this.o.plugin.name}`;
     this.items.update(p.items);
-    if (this.drawn) return;
+    // (A dialog of the plugin's is in front of it, and has to be answered first)
+    this.body.inert = !!p.waits;
+    this.el.classList.toggle("is-waiting", !!p.waits);
+    const first = !this.drawn;
     this.drawn = true;
-    this.busy(false);
+    if (first) this.busy(false);
+    if (this.fits) this.fitted(first);
+    if (!first) return;
     // (A finger's first field would bring the keyboard up over what there is to see)
     if (this.el !== document.activeElement || matchMedia(PHONE).matches) return;
-    const visible = (what: string) => [...this.body.querySelectorAll<HTMLElement>(what)].find((e) => e.checkVisibility());
-    (visible("input:not([readonly], :disabled)") ?? visible("button:not(:disabled)"))?.focus();
+    // (One further down would take what the window starts with out of sight)
+    const { bottom } = this.body.getBoundingClientRect();
+    const visible = (what: string) => [...this.body.querySelectorAll<HTMLElement>(what)].find((e) => e.checkVisibility() && e.getBoundingClientRect().bottom <= bottom);
+    (visible("input:not([readonly], :disabled)") ?? visible(".primary-btn:not(:disabled)") ?? visible("button:not(:disabled)"))?.focus();
   }
 
   /** The plugin answers nothing for now, because it is busy (or stuck), or does again. */
@@ -252,6 +270,7 @@ export class PluginPanel {
     const focused = this.el.contains(document.activeElement);
     cancelAnimationFrame(this.frame);
     removeEventListener("resize", this.fit);
+    this.grows.disconnect();
     this.room.menu.close();
     if (under === this) {
       under = null;
@@ -333,8 +352,23 @@ export class PluginPanel {
     }
     for (const [id, unit] of Object.entries(this.remembered.units ?? {})) this.room.units.set(id, unit);
     const p = this.remembered.place;
+    this.fits = !!size && size.height === undefined && !this.remembered.sized;
     if (p && [p.x, p.y, p.w, p.h].every(Number.isFinite)) this.place(new DOMRect(p.x, p.y, p.w, p.h));
-    else if (size) this.place({ width: size.width, height: size.height });
+    else if (size) this.place(size);
+  }
+
+  /** (A picture has its size only once it is read) */
+  private readonly grows = new ResizeObserver(() => this.fits && this.next && this.fitted(false));
+
+  /** As high as what it holds, as far as the page has room. @a first: it wasn't seen yet, and goes in the middle. */
+  private fitted(first: boolean) {
+    if (under === this || matchMedia(PHONE).matches) return;
+    const now = this.el.getBoundingClientRect();
+    const high = Math.ceil(now.height - this.body.clientHeight + this.items.el.offsetHeight + parseFloat(getComputedStyle(this.body).paddingTop) * 2);
+    const height = Math.min(innerHeight - 16, Math.max(LOW, high));
+    if (Math.abs(height - now.height) < 2) return;
+    const middle = first && !this.remembered.place;
+    this.place({ x: now.x, y: middle ? now.y + (now.height - height) / 2 : Math.max(8, Math.min(now.y, innerHeight - 8 - height)), width: now.width, height });
   }
 
   private remember(what: Remembered) {
@@ -347,9 +381,9 @@ export class PluginPanel {
   }
 
   /** At @a r, as far as that is on the page; without a place, in the middle, a bit beside the window in front of it. */
-  private place(r?: { x?: number; y?: number; width: number; height: number }) {
+  private place(r?: { x?: number; y?: number; width: number; height?: number }) {
     const w = Math.min(innerWidth - 16, Math.max(LEAST.w, r?.width ?? 760));
-    const height = Math.min(innerHeight - 16, Math.max(LEAST.h, r?.height ?? 580));
+    const height = Math.min(innerHeight - 16, Math.max(this.fits ? LOW : LEAST.h, r?.height ?? 580));
     const beside = 28 * ((open.length - 1) % 6);
     const x = r?.x ?? (innerWidth - w) / 2 + beside;
     const y = r?.y ?? (innerHeight - height) / 2 + beside;

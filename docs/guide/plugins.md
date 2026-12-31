@@ -16,11 +16,15 @@ A plugin you install stays in this browser, for you alone. **Remove…** takes i
 
 ### KiCad's Python plugins
 
-Plugins for KiCad's current plugin interface, the IPC API, can run here on boards and schematics, with no Python on your computer. Install the zip file that KiCad's Plugin and Content Manager uses. The plugin's text output appears in a window, where you can also save the files it creates.
+Plugins for KiCad's current plugin interface, the IPC API, can run here on boards and schematics without installing Python on your computer. Install the zip file that KiCad's Plugin and Content Manager uses. The plugin's text output appears in a window, where you can also save the files it creates.
+
+Many of these plugins open windows made with wxPython. Here they open as SharedCopper windows with SharedCopper's own controls, so they look different from how they appear in KiCad on your computer, but have the same fields and buttons. While a plugin waits for your answer in one window, its other windows are dimmed.
+
+A plugin that reads the project's files gets a current copy, so you don't need to save first. Files that it changes or creates in that copy don't affect your project. They appear under **Created files**, where you can save them to your computer.
 
 A plugin can't run here if it:
 
-- opens desktop windows (wxPython, Qt, or Tk), as most plugins in KiCad's catalog do,
+- opens desktop windows with Qt or Tk,
 - uses KiCad's old Python interface, `pcbnew`, or
 - needs other programs, the internet, or Python packages that aren't [available here](writing-plugins.md#python).
 
