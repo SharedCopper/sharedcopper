@@ -139,7 +139,7 @@ export async function saveToLibrary(d: SaveToLibraryDeps) {
         shell.error.textContent = message;
         return false;
       }
-      shell.error.textContent = `${body.there.length === 1 ? message : `${message.replace(/\.$/, "")}: ${listed(body.there)}.`} Choose which ${kind === "symbols" ? "symbols" : "footprints"} stay.`;
+      shell.error.textContent = `${body.there.length === 1 ? message : `${message.replace(/\.$/, "")}: ${listed(body.there)}.`} Choose which ones stay, then save again.`;
       clash.hidden = false;
       clash.scrollIntoView({ block: "nearest" });
       return false;
@@ -163,7 +163,7 @@ export async function saveToLibrary(d: SaveToLibraryDeps) {
     ].filter(Boolean);
     let said = `Saved to ${library}: ${what.join(", ")}.`;
     if (link.get() && !session.locked) {
-      if (!saved.nickname) said += ` The ${kind} aren't linked to it, because the library table doesn't have it.`;
+      if (!saved.nickname) said += ` The ${kind} aren't linked to it, because it isn't in the project's library table. Add it in Manage ${kind === "symbols" ? "Symbol" : "Footprint"} Libraries… to link them.`;
       else {
         const links = parts.flatMap((p) => p.from.map((from) => ({ from, to: `${saved.nickname}:${p.name}` })));
         const r = await session.edit(() => core.request(REQUESTS[kind].link, { links, ...scope(selected, power.get()) }));
@@ -183,7 +183,7 @@ export async function saveToLibrary(d: SaveToLibraryDeps) {
     power.el,
     ...picker.el,
     clash,
-    ...(session.locked ? [] : [link.el, h("p", { className: "dlg-note", text: `Update ${kind === "symbols" ? "Symbols" : "Footprints"} from Library then uses this library. How the ${kind} look doesn't change.` })]),
+    ...(session.locked ? [] : [link.el, h("p", { className: "dlg-note", text: `${kind === "symbols" ? "Update Symbols from Library" : "Update from Library"} then uses this library. How the ${kind} look doesn't change.` })]),
   );
   changed.hidden = true;
   shell.dialog.addEventListener("close", () => shell.dialog.remove());

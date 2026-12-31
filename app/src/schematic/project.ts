@@ -424,7 +424,7 @@ export async function openProject(opts: {
           const { ok, error, issues } = await variantSymbol(kiid, `${lib}:${name}`);
           if (ok) return "";
           if (!issues?.length) return `Couldn't set the symbol: ${error}`;
-          return `${name} needs the same pins as this symbol. ${issues.slice(0, 3).join(" ")}${issues.length > 3 ? ` And ${issues.length - 3} more.` : ""}`;
+          return `${name} doesn't fit this symbol. ${issues.slice(0, 3).join(" ")}${issues.length > 3 ? ` (${issues.length - 3} more)` : ""}`;
         },
       }),
     clearVariantSymbol: async (kiid) => {

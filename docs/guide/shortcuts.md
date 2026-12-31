@@ -64,7 +64,7 @@ Your keys are saved with your account, or in this browser when you're signed out
 
 | Keys | Action |
 |---|---|
-| `E` | Focus Inspector properties, or open the properties dialog of one selected pad, text, text box, table, dimension, barcode, reference image, via stitch area, microvia stack, or zone; with a geometric constraint's badge selected, change its value (if it has one) |
+| `E` | Focus Inspector properties, or open the properties dialog of one selected pad, text, text box, table, dimension, barcode, reference image, via stitching area, microvia stack, or zone; with a geometric constraint's badge selected, change its value (if it has one) |
 | `M` | Move selection or item under pointer: it follows the pointer until you click (`Esc` puts it back) |
 | `Shift` | Hold while moving to snap only to the grid |
 | `Ctrl` | Hold while moving to move off the grid |

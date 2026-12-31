@@ -81,7 +81,7 @@ export class EmbedModelsDialog extends BulkDialog {
       const size = [...files.values()].reduce((a, b) => a + b, 0);
       const footprints = new Set(ready.flatMap((m) => m.footprints)).size;
       this.note.textContent = !models.length
-        ? "Every 3D model is already embedded."
+        ? "There are no 3D models left to embed."
         : size > MOST
           ? `These models are ${formatBytes(size)}, too large to embed together. Embed the ones you need with 3D Models… on their footprints.`
           : ready.length

@@ -152,7 +152,7 @@ export class NetChainsPanel {
           ? ""
           : this.query.from || this.query.to || this.query.net
             ? "No part in series joins nets here."
-            : "No parts in series, such as a resistor between two nets, that aren't in a net chain yet.");
+            : "There are no parts in series, such as a resistor between two nets, that could make a new net chain.");
     this.render();
   }
 

@@ -4,7 +4,7 @@
 
 import { askExport, type ExportReport } from "./export-report";
 
-export const formatName = (format: string) => (format === "kicad10" ? "KiCad 10.0" : "native format");
+export const formatName = (format: string) => (format === "kicad10" ? "KiCad 10" : "Nightly");
 
 /** Save a download's response as the file it names. */
 export async function saveResponse(res: Response, fallback: string) {
@@ -34,7 +34,7 @@ export async function downloadFile(url: string, d: { what: string; fallback: str
         await askExport(d.anchor, `The ${d.what} cannot be exported for ${report.targetName}:`, report);
         return;
       }
-      if (!(await askExport(d.anchor, `Exporting the ${d.what} for ${report.targetName} changes or drops these settings:`, report))) return;
+      if (!(await askExport(d.anchor, `Exporting the ${d.what} for ${report.targetName} changes or drops these:`, report))) return;
       res = await fetch(`${from}&force=1`);
     }
     if (!res.ok) return void (await failed(res));

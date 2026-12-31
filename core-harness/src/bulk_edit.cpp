@@ -587,7 +587,7 @@ std::string SHAREDCOPPER::BoardGlobalDeletions( int aBoard, const std::string& a
         }
     }
 
-    json result = finish( aBoard, in, count, wxS( "Global Delete" ),
+    json result = finish( aBoard, in, count, wxS( "Global Deletions" ),
                           [&]( BOARD_COMMIT& aCommit )
                           {
                               for( BOARD_ITEM* item : going )

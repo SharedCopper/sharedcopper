@@ -129,7 +129,7 @@ std::string SHAREDCOPPER::EditBoardOrigin( int aBoard, const std::string& aWhich
     constexpr double LIMIT = std::numeric_limits<int>::max() / 2;
 
     if( !( std::abs( aX ) <= LIMIT && std::abs( aY ) <= LIMIT ) )
-        return refused( "That is too far away." );
+        return refused( "That point is too far from the board. Click closer to it." );
 
     const json before = BoardOriginsJson( *board );
     json       state = json::object();

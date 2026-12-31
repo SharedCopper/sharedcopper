@@ -256,10 +256,10 @@ KiCad's own pcbnew selection tool runs in your browser:
 
 ### Net chains
 
-[Net chains](schematic-editor.md#net-chains) come from the schematic with **Update PCB from Schematic**. To highlight all
-the nets of one, press `` ` `` twice on one of its tracks or pads, or right-click it and choose **Net Chain** > **Highlight
-Net Chain**. To measure the chain from another pad, right-click the pad and choose **Start at This Pad** or **End at This
-Pad**. The next update from the schematic sets the ends again.
+[Net chains](schematic-editor.md#net-chains) come from the schematic with **Update PCB from Schematic**. To highlight
+all the nets of one, press `` ` `` twice on one of its tracks or pads, or right-click it and choose **Net Chain** >
+**Highlight Net Chain**. To measure the chain from another pad, right-click the pad and choose **Net Chain** > **Start
+at This Pad** or **End at This Pad**. The next update from the schematic sets the ends again.
 
 ### Select more from what is selected
 
@@ -413,8 +413,9 @@ your route preview as you draw, and finishing commits the route as one undoable 
 - **Break Track** cuts it in two where you clicked.
 - **Fillet Tracks…** rounds the corners between the selected tracks.
 - **Move to Layer** puts the selected tracks on another copper layer. It adds no vias.
-- **Optimize Tracks** (pcbnew's Optimize Selected Track(s)) redraws the lines the selected tracks belong to with fewer
-  corners, wherever that breaks no rule. Locked tracks, differential pairs, and lines with arcs stay as they are.
+- **Optimize Tracks** (**Optimize Selected Track(s)** in desktop KiCad) redraws the selected tracks, from end to end,
+  with fewer corners, wherever that breaks no rule. Locked tracks, differential pairs, and tracks with arcs stay as they
+  are.
 - **Spread Tracks** moves the selected tracks away from the track next to them. See
   [Spread tracks apart](#spread-tracks-apart).
 - **Unroute Segment** (`Backspace`) deletes the track and selects the next one, so you can press it again to remove a
@@ -438,13 +439,14 @@ To give tracks that run close together more room:
    press `]` and `[` to change it by a grid step.
 4. Click, or press `End`, where the spreading ends. It is one undoable change. `Esc` cancels it.
 
-Where there isn't room for the whole gap, the tracks move as far as they can. Other tracks don't move out of the way, so
-select those too, or start with the outer ones.
+Where there isn't room for the whole gap, the tracks move as far as they can. If there is no room at all where the
+pointer is, move it back or make **Gap** smaller, and then click. Other tracks don't move out of the way, so select
+those too, or start with the outer ones.
 
 ### Router settings
 
-**Router Settings…** in the **Routing & Grid** card, or `Ctrl+<`, sets how the router behaves. KiCad's Interactive Router
-Settings has the same ones. They apply to every board you open in this browser, and to nobody else.
+**Router Settings…** in the **Routing & Grid** card, or `Ctrl+<`, sets how the router behaves. Desktop KiCad's
+Interactive Router Settings has the same ones. They apply to every board you open in this browser, and to nobody else.
 
 - **Routing**:
   - **Remove redundant tracks**: a new route replaces the old one between the same places.
@@ -595,9 +597,9 @@ A stack takes the net of the track, pad, or zone it starts on. If it would viola
 bar says so. `Esc` ends the tool. Each stack is one undoable change.
 
 To change layers with a stack while you route a track, press `Ctrl+Shift+V`, or right-click and choose **Place Microvia
-Stack** to pick a preset. The track must be on the preset's start or end layer. A stacked preset goes in with your next
-click; a staggered one starts at the end of the track, and you click to place its other vias. You then go on routing on
-the other layer.
+Stack** to pick a preset. The board needs a preset for that: add one in **Board Setup** > **Microvia Stacks**. The track
+must be on the preset's start or end layer. A stacked preset goes in with your next click; a staggered one starts at the
+end of the track, and you click to place its other vias. You then go on routing on the other layer.
 
 To change a placed stack, select it and press `E`, or right-click and choose **Properties…**. This changes that stack
 only, not its preset. To make one item of microvias you already have, select them, with the tracks between them,
@@ -761,13 +763,13 @@ To place a saved piece of layout, or to arrange parts as in one, see [Design blo
 
 **Microwave Shapes** in the **Draw** menu makes footprints whose copper is drawn from a few sizes. The dialog shows the
 shape as you type, with the board's current track width to start with. Click **Place**, move the shape with the pointer
-(`R` rotates it, `F` flips it, `Esc` cancels), and click to place it.
+(`R` rotates it, `F` flips it, `Esc` cancels), and click to place it. An inductor goes straight between its two points.
 
 - **Gap**: two pads with a gap between them.
 - **Stub**: a pad on the track, with a stub of the length you give.
 - **Arc Stub**: a stub in the shape of a fan, with a radius and an angle of up to 180°.
-- **Polygon**: an outline from a text file. **Outline** draws it on one side of the track, on both (**Symmetrical**), or
-  on the other (**Mirrored**).
+- **Polygon**: an outline from a text file. **Outline** draws it on one side of the track (**Normal**), on both
+  (**Symmetrical**), or on the other (**Mirrored**).
 - **Inductor**: a winding track between two points. Click where it starts and where it ends first, then give the
   **Track length** and a **Value**. It is placed between those points.
 
@@ -900,8 +902,8 @@ direction from the center turns the grid. It is selected then, with its settings
 - **Affects Cursor Snap**: what you draw, route, move, and place snaps to its points.
 - **Affects Placement**: a footprint turns to line up with the grid when you move or place it there, and turns back when
   you take it off again.
-- **Affects Routing**: kept in the file, but it changes nothing yet, in KiCad either. Tracks follow **Affects Cursor
-  Snap**.
+- **Affects Routing**: kept in the file, but it changes nothing yet, in desktop KiCad either. Tracks follow **Affects
+  Cursor Snap**.
 
 While it is selected, drag its handles to change its size, or drag inside it to move it. Hold `Ctrl` to ignore it, as you
 would the board's grid. To hide sub-grids, turn off **Sub-grids** under **Objects** in the **Layers** panel: drawing then
@@ -1207,12 +1209,13 @@ These are in the `⋯` (**More actions**) menu too. Each dialog says how many it
 - **Remove Unused Pads…** removes the copper rings of plated holes and vias on layers where nothing connects to them,
   which leaves more room for tracks and zones. **Keep pads on the outer layers** leaves the rings that you solder to.
   **Restore All Pads** brings the rings back on every layer.
-- **Swap Layers…** moves what is on one copper layer to another: tracks, zones, graphics, text, and blind, buried, and
-  micro vias. Choose where each layer's items go; the other layer's items come back in return. To put both on one layer,
-  set the second layer back to itself. Footprints and through vias stay as they are.
+- **Swap Layers…** moves what is on one copper layer to another: tracks, zones, graphics, text, blind and buried vias,
+  and microvias. Choose where each layer's items go; the other layer's items come back in return. To put both on one
+  layer, set the second layer back to itself. Footprints and through vias stay as they are.
 - **Global Deletions…** deletes every item of the kinds you choose (tracks, vias, zones, teardrops, footprints,
-  graphics, the board outline, or text), or everything on the board. Choose a layer to delete only what is on it. Locked
-  items stay unless you turn on **Locked items too**, and graphics on copper layers stay unless you delete everything.
+  graphics, the board outline, or text), or everything on the board. Choose a layer to delete only what is on it; items
+  that are also on other layers, such as through vias and zones on several layers, are deleted as a whole. Locked items
+  stay unless you turn on **Locked items too**, and graphics on copper layers stay unless you delete everything.
 
 ## Board Setup
 

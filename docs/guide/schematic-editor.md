@@ -19,10 +19,11 @@ without a board opens the schematic, and **Board** is where you [add one](projec
   value, symbol library ID, footprint, pin info, and net) in the item card under **Sheets** and highlight its net.
   Click **Clear Highlight** or press `Esc` to clear the highlight. On a project with a board, selecting a symbol or
   highlighting a net cross-probes automatically (see [Schematic and board sync](sync.md#cross-probing)).
-- **What is shown**: click **View** in the schematic toolbar, or right-click empty paper and choose **View**. **Show Hidden
-  Pins** and **Show Hidden Fields** draw them in gray. You can also hide directive labels, the icons of pins with
-  alternate functions, the marks on symbols excluded from simulation, and the ERC markers (errors, warnings, and
-  exclusions one by one; exclusions are hidden at first). This only affects your browser: what others see doesn't change.
+- **What is shown**: click **View** in the schematic toolbar, or right-click empty paper and choose **View**. **Show
+  Hidden Pins** and **Show Hidden Fields** draw them in gray. You can also hide net class directives (**Show Directive
+  Labels**), the icons of pins with alternate functions, the marks on symbols excluded from simulation, and the ERC
+  markers (errors, warnings, and exclusions separately; exclusions are hidden at first). This only affects your browser:
+  what others see doesn't change.
 - **Remembered view**: your active mode (**Board**, **Schematic**, **3D**, or **Split**), current sheet, and per-sheet zoom
   and pan are remembered per account and project (or in your browser when signed out).
 
@@ -238,10 +239,11 @@ Click **Annotate Schematic** in the schematic toolbar to open the **Annotate Sch
 
 The **Reused Sheets** choice is a project setting saved for everyone when you run **Annotate**.
 
-**Increment References**, below, makes room for a number. Enter the first reference to change (that of the selected symbol
-to start with), such as `R5`, and what to **Increase by**: `R5` and every higher `R` number go up by that much, on **All
-Sheets** or only the **Current Sheet**. The panel says what will change, and which of the new references are used already.
-A negative number closes a gap. Click **Increment** to apply it as one undoable edit.
+**Increment References**, below, makes room for a number. Enter the first reference to change (that of the selected
+symbol to start with), such as `R5`, and what to **Increase by**: `R5` and every higher `R` number go up by that much,
+on **All Sheets** or only the **Current Sheet**. The panel says what will change, and which of the new references are
+already in use: **Increment** would make those duplicates. A negative number closes a gap. Click **Increment** to apply
+it as one undoable edit.
 
 ## Electrical Rules Checker (ERC) and exclusions
 
@@ -414,8 +416,9 @@ A net chain is one signal that runs through several nets, such as a clock with a
 pins join the nets on their two sides, and you can then highlight those nets, check their length, and give them a net
 class together.
 
-To create one, right-click a part, a pin, or a wire and choose **Net Chain** > **Create Net Chain…**. The **Net Chains**
-panel lists the chains that could be made there:
+To create one, right-click a part, pin, or wire that is in series between two nets (or select two pins) and choose **Net
+Chain** > **Create Net Chain…**. **Schematic Setup** > **Net Chains** has the same button. The **Net Chains** panel
+lists the chains that could be made there:
 
 1. To look elsewhere, enter a part (`R1`) or a pin (`R1.2`) under **From**, and another under **To** to see only what is
    between them. With both empty, the list has every chain that could be made.
@@ -426,12 +429,14 @@ If no part joins the two pins you entered, you can still make a chain of their t
 
 With a chain in place:
 
-- **Highlight it**: click it in the panel, or click one of its wires and then **Highlight Net Chain** in the right sidebar.
-  Its nets are highlighted on the board too.
+- **Highlight it**: click it in the panel, right-click one of its wires or pins and choose **Net Chain** >
+  **Highlight**, or click one of its wires and then **Highlight Net Chain** in the right sidebar. Its nets are
+  highlighted on the board too.
 - **Change where it starts or ends**: right-click another pin on it and choose **Net Chain** > **Start at This Pin** or
   **End at This Pin**.
 - **Take a net out**: right-click its wire or pin and choose **Net Chain** > **Remove from Net Chain**. The parts that
-  joined that net to the chain no longer join nets. If only one net is left, the chain is deleted.
+  joined that net to the chain get **Passthrough** set to **Block**. If that splits the chain, the larger side stays; if
+  only one net is left, the chain is deleted.
 - **Choose which parts join nets**: select a symbol with two pins and set **Passthrough** in the Properties panel.
   **Default** joins its nets when the wires at both pins are in one line and neither is a power pin. **Force** always
   joins them, and **Block** never does.

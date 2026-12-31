@@ -451,7 +451,7 @@ std::string SHAREDCOPPER::SchIncrementAnnotations( int aSch, const std::string& 
         ref->GetSymbol()->SetUserRef( sheet, after( wxAtol( ref->GetRefNumber() ) ) );
     }
 
-    json ops = SchPushCaptured( aSch, *commit, wxS( "Increment Annotations" ) );
+    json ops = SchPushCaptured( aSch, *commit, wxS( "Increment References" ) );
     SchViewerRefresh( aSch );
 
     json j = json::parse( SchSelectionReply( aSch ) );

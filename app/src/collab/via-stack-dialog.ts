@@ -99,7 +99,7 @@ export class ViaStackPropertiesDialog {
       return;
     }
     const stack = d.kiid ?? kiid;
-    await this.run(d, d.preset ? `Placed from the preset “${d.preset}”. Changes here are this stack’s only.` : "", async (controls) => {
+    await this.run(d, d.preset ? `Placed from the preset “${d.preset}”. Changes here are only for this stack.` : "", async (controls) => {
       const r = await this.deps.session.edit(() => this.deps.client.request("sharedcopper.edit.v1.SetViaStackProperties", { kiid: stack, controls }));
       this.last = { ok: r.ok, error: r.error };
       return r.ok ? "" : (r.error ?? "Could not save changes.");

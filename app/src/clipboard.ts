@@ -5,7 +5,7 @@
 
 /** Copy a PNG that is still being made: asked for right away, while the click counts as the user's. */
 export function copyPng(png: Promise<Blob>): Promise<void> {
-  if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") return Promise.reject(new Error("This browser can't copy images. Save the image instead."));
+  if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") return Promise.reject(new Error("This browser can't copy images. Export or save the image instead."));
   return navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
 }
 

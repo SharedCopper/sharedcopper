@@ -68,7 +68,7 @@ export const GROUPS = [
     editor: "Board editor",
     name: "Selection and editing",
     commands: {
-      "board.properties": ["E", "Focus Inspector properties, or open the properties dialog of one selected pad, text, text box, table, dimension, barcode, reference image, via stitch area, microvia stack, or zone; with a geometric constraint's badge selected, change its value (if it has one)", "select"],
+      "board.properties": ["E", "Focus Inspector properties, or open the properties dialog of one selected pad, text, text box, table, dimension, barcode, reference image, via stitching area, microvia stack, or zone; with a geometric constraint's badge selected, change its value (if it has one)", "select"],
       "board.move": ["M", "Move selection or item under pointer: it follows the pointer until you click (Esc puts it back)", "select"],
       "board.moveShift": ["Shift", "Hold while moving to snap only to the grid", "fixed"],
       "board.moveCtrl": ["Ctrl", "Hold while moving to move off the grid", "fixed"],
@@ -124,7 +124,7 @@ export const GROUPS = [
       "board.routeSelected": ["Shift+X", "Route Selected: route the selection's unrouted connections one after another (Select tool)", "select"],
       "board.routeSelectedOtherEnd": ["Shift+E", "Route Selected From Other End (Select tool)", "select"],
       "board.finishSelected": ["Shift+F", "Attempt Finish Selected: the router finishes the selection's unrouted connections (Select tool)", "select"],
-      "board.optimizeTracks": ["", "Optimize Tracks: make the selected tracks' lines simpler (Select tool)", "select"],
+      "board.optimizeTracks": ["", "Optimize Tracks: simplify the selected tracks (Select tool)", "select"],
       "board.spreadTracks": ["", "Spread Tracks: move the selected tracks away from another one (Select tool)", "select"],
       "board.spreadMore": ["]", "Widen the gap while spreading tracks", "route"],
       "board.spreadLess": ["[", "Narrow the gap while spreading tracks", "route"],

@@ -228,7 +228,7 @@ export class MicrowaveDialog {
     this.shell.error.textContent = "";
     if (r?.ok) this.note.textContent = "";
     else if (r) this.note.textContent = r.error ?? "No preview.";
-    else this.note.textContent = this.kind === "polygon" && !this.file ? "Choose a file with the outline's points." : "Every size must be a number.";
+    else this.note.textContent = this.kind === "polygon" && !this.file ? "Choose a file with the outline's points." : "Enter a number in every field.";
     this.canvas.classList.toggle("none", !this.shown);
     drawPreview(this.canvas, this.shown && { ok: true, ...this.shown });
   }

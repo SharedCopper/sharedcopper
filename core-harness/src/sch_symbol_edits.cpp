@@ -961,7 +961,7 @@ std::string SHAREDCOPPER::SchSetVariantSymbol( int aSch, const std::string& aJso
 
             if( !issues.empty() )
             {
-                json j = errorReply( "The pins don't match" );
+                json j = errorReply( "This symbol doesn't fit" );
                 j["issues"] = json::array();
 
                 for( const VARIANT_COMPAT_RESULT& issue : issues )
@@ -972,9 +972,9 @@ std::string SHAREDCOPPER::SchSetVariantSymbol( int aSch, const std::string& aJso
                     switch( issue.error )
                     {
                     case VARIANT_COMPAT_ERROR::MISSING_PIN_NUMBER:    says = pin + " is missing.";                    break;
-                    case VARIANT_COMPAT_ERROR::EXTRA_PIN_NUMBER:      says = pin + " is one too many.";               break;
-                    case VARIANT_COMPAT_ERROR::PIN_POSITION_MISMATCH: says = pin + " is in another place.";           break;
-                    case VARIANT_COMPAT_ERROR::PIN_TYPE_MISMATCH:     says = pin + " has another electrical type.";   break;
+                    case VARIANT_COMPAT_ERROR::EXTRA_PIN_NUMBER:      says = pin + " is extra.";                      break;
+                    case VARIANT_COMPAT_ERROR::PIN_POSITION_MISMATCH: says = pin + " is in a different place.";       break;
+                    case VARIANT_COMPAT_ERROR::PIN_TYPE_MISMATCH:     says = pin + " has a different electrical type."; break;
                     case VARIANT_COMPAT_ERROR::INSUFFICIENT_UNITS:    says = "It has fewer units.";                   break;
                     case VARIANT_COMPAT_ERROR::MISSING_BODY_STYLE:    says = "It has no alternate body style.";       break;
                     default:                                                                                         break;

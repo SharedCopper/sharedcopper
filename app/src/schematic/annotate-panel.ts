@@ -21,7 +21,7 @@ function incrementText({ changed, taken }: SchIncremented) {
   if (!n) return "No reference has this number or a higher one.";
   const [from, to] = changed[0], [lastFrom, lastTo] = changed[n - 1];
   const what = n === 1 ? `${from} becomes ${to}.` : `${from} to ${lastFrom} become ${to} to ${lastTo} (${n} references).`;
-  return taken.length ? `${what} Used already: ${taken.slice(0, 5).join(", ")}${taken.length > 5 ? ` and ${taken.length - 5} more` : ""}.` : what;
+  return taken.length ? `${what} Already in use, so there would be duplicates: ${taken.slice(0, 5).join(", ")}${taken.length > 5 ? `, and ${taken.length - 5} more` : ""}.` : what;
 }
 
 export class AnnotatePanel {
@@ -196,7 +196,7 @@ export class AnnotatePanel {
     const r = request && (await this.core.request("sharedcopper.schannotate.v1.CountIncrement", request));
     if (seq !== this.counting) return;
     this.incrementButton.disabled = !r?.ok || !r.changed.length;
-    this.incrementNote.textContent = !r ? (this.from.value.trim() ? "Enter a whole number to increase by." : "") : !r.ok ? (r.error ?? "") : incrementText(r);
+    this.incrementNote.textContent = !r ? (this.from.value.trim() ? "Enter a whole number other than 0." : "") : !r.ok ? (r.error ?? "") : incrementText(r);
   }
 
   /** Increment: one edit. */

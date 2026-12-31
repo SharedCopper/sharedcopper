@@ -100,7 +100,7 @@ std::unique_ptr<FOOTPRINT> make( BOARD& aBoard, const json& aIn, json& aOut, std
         aOut["scale"] = { descr.m_Size.x, descr.m_Size.y };
 
         if( descr.m_Size.x <= 0 || descr.m_Size.y <= 0 )
-            return refuse( "The shape's size must be more than 0 both ways." );
+            return refuse( "Size X and Size Y must both be more than 0." );
 
         return MakeMicrowavePolygon( aBoard, width, descr,
                                      type == "symmetrical" ? MICROWAVE_POLYGON_TYPE::SYMMETRICAL
@@ -115,7 +115,7 @@ std::unique_ptr<FOOTPRINT> make( BOARD& aBoard, const json& aIn, json& aOut, std
         wxString                         error;
 
         if( pattern.m_Start == pattern.m_End )
-            return refuse( "The two ends are at the same place." );
+            return refuse( "The two ends are at the same place. Cancel, and click two different points." );
 
         std::unique_ptr<FOOTPRINT> footprint =
                 MakeMicrowaveInductor( aBoard, pattern, value.IsEmpty() ? wxString( wxS( "L" ) ) : value, error );

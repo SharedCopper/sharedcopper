@@ -153,7 +153,7 @@ export class UnusedPadsDialog extends BulkDialog {
     const [remove, restore] = await Promise.all([this.request(false, true), this.request(true, true)]);
     return () => {
       const n = remove.count ?? 0;
-      this.note.textContent = n ? `${items(n, "pad or via", "pads and vias")} will change.` : "Nothing to remove.";
+      this.note.textContent = n ? `${items(n, "pad or via", "pads or vias")} will change.` : "Nothing to remove.";
       this.shell.ok.disabled = !n;
       this.restore.disabled = !restore.count;
     };
@@ -162,7 +162,7 @@ export class UnusedPadsDialog extends BulkDialog {
   private apply(restore: boolean) {
     return this.edit(
       () => this.request(restore, false),
-      (n) => `${restore ? "Restored" : "Removed"} unused pads: ${items(n, "pad or via", "pads and vias")} changed.`,
+      (n) => `${restore ? "Restored" : "Removed"} unused pads: ${items(n, "pad or via", "pads or vias")} changed.`,
     );
   }
 
@@ -213,7 +213,7 @@ export class SwapLayersDialog extends BulkDialog {
       from.prepend(swatch);
       list.append(from, choose.el);
     }
-    return [el("p", "dlg-note", "Moves tracks, zones, graphics, text, and blind, buried, and micro vias. Footprints and through vias stay as they are."), list];
+    return [el("p", "dlg-note", "Moves tracks, zones, graphics, text, blind and buried vias, and microvias. Footprints and through vias stay as they are."), list];
   }
 
   private request(dryRun: boolean) {

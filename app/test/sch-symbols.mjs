@@ -322,7 +322,7 @@ try {
         converged: c1.converged && c2.converged,
         offeredInVariant: before.alice?.variant === "Assembly-A" && before.bob === null,
         words: words[0] === "Symbol in “Assembly-A”" && words[1] === "Use Symbol",
-        refused: /^Q_NPN needs the same pins as this symbol\. ./.test(refused),
+        refused: /^Q_NPN doesn't fit this symbol\. ./.test(refused),
         oneGroup: seq1 === seq0 + 1,
         inVariant: /\(symbol_override "Device:C_Polarized"\)/.test(has.text) && libIdOf(has.text) === "Device:C",
         cleared: !(await symbol(bob, "C103")).text.includes("C_Polarized"),

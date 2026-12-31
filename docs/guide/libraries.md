@@ -144,14 +144,16 @@ design. Each part is saved once, however often it's used, without its reference,
 
 1. To save only some parts, select them first.
 2. On the `⋯` menu, choose **Save Symbols to Library…** or **Save Footprints to Library…**.
-3. Choose **Selected** or **All**. Power symbols are left out unless you turn on **Power symbols too**.
+3. If you selected parts first, choose **Selected** or **All Symbols** (**All Footprints** on a board). A schematic's
+   power symbols are left out unless you turn on **Power symbols too**.
 4. Choose a library, or **New library…**, and click **Save**.
 
 If the library has a different part of the same name, you choose whether to **Keep Them** or **Replace Them**. If parts of
 the same name differ within the design, the version used most is saved, and the dialog lists the others.
 
-**Link the schematic's symbols to this library** (or **the board's footprints**) makes the design use the new library from
-then on, for example in **Update Symbols from Library**. One undo takes the links back.
+**Link the schematic's symbols to this library** (or **the board's footprints**) makes the design use the new library
+from then on, for example when you update from the library. One undo takes the links back, but not what was saved or
+replaced in the library.
 
 A 3D model embedded in the board is saved with its footprint. A model that is a file of the project isn't copied, so other
 projects can't show it. [Embed it](board-editor.md#embed-every-3d-model) first if they should.

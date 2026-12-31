@@ -699,7 +699,7 @@ public:
         std::vector<KIID> tracks = tracksOf( aKiids, locked );
 
         if( tracks.empty() )
-            return error( locked ? "These tracks are locked." : "Select the tracks to spread." );
+            return error( locked ? "These tracks are locked. Unlock them to spread them." : "Select the tracks to spread." );
 
         m_spread = std::move( tracks );
         return result();
@@ -1888,7 +1888,7 @@ private:
         }
 
         if( !m_router->FixRoute( head, m_endItem, true, false ) )
-            return error( "The track can't end here for a microvia stack." );
+            return error( "There is no room for a microvia stack here. Move the end of the track, and try again." );
 
         m_routeSelected.reset();
 
@@ -1995,7 +1995,7 @@ private:
         if( spreadable.Empty() )
         {
             m_spread.reset();
-            return error( "These tracks can't be spread: they are locked, or not there any more." );
+            return error( "These tracks can't be spread, because they are locked or deleted." );
         }
 
         // The track under the pointer, on the layer the others are on
@@ -2022,7 +2022,7 @@ private:
         {
             m_router->SetMode( m_routeMode );
             m_startItem = nullptr;
-            return error( "These tracks can't be spread away from this one." );
+            return error( "These tracks can't be spread away from this one. Click a track next to them." );
         }
 
         m_spreadRoot = root.CLine();
