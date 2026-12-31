@@ -413,7 +413,7 @@ export function run(cmd: string, args: string[], opts: { env?: NodeJS.ProcessEnv
 }
 
 /** Settings passed to one git process (GIT_CONFIG_COUNT, git 2.31+). */
-function configEnv(settings: [string, string][]) {
+export function configEnv(settings: [string, string][]) {
   const env: Record<string, string> = { GIT_CONFIG_COUNT: String(settings.length) };
   settings.forEach(([k, v], i) => {
     env[`GIT_CONFIG_KEY_${i}`] = k;

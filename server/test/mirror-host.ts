@@ -7,6 +7,7 @@
 //   /gl/<owner>/<repo>.git/...   a plain host (GitLab, Gitea): username anything, password --token
 //   /gh/<owner>/<repo>.git/...   "GitHub": username x-access-token, password a token minted below for
 //                                that repository
+//   /pub/<owner>/<repo>.git/...  a public repository: no auth, and only to read
 //   (either) username "admin", password --admin: the test itself, as the repository's owner
 //   GET  /api/v3/repos/<owner>/<repo>/installation          (the App's JWT) -> {id} if installed there
 //   POST /api/v3/app/installations/<id>/access_tokens       (the App's JWT) -> {token, expires_at, ...}
@@ -108,8 +109,11 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string) {
   return json(res, 404, { message: "Not Found" });
 }
 
+type Kind = "gl" | "gh" | "pub";
+
 /** Who the request's Basic auth is, for the repository @a repo of host @a kind (null: refused). */
-function who(req: IncomingMessage, kind: "gl" | "gh", repo: string): string | null {
+function who(req: IncomingMessage, kind: Kind, repo: string): string | null {
+  if (kind === "pub") return "anyone";
   const m = /^Basic (.+)$/i.exec(String(req.headers.authorization ?? ""));
   if (!m) return null;
   const text = Buffer.from(m[1], "base64").toString();
@@ -121,7 +125,7 @@ function who(req: IncomingMessage, kind: "gl" | "gh", repo: string): string | nu
   return null;
 }
 
-function git(req: IncomingMessage, res: ServerResponse, kind: "gl" | "gh", owner: string, repo: string, rest: string, query: string) {
+function git(req: IncomingMessage, res: ServerResponse, kind: Kind, owner: string, repo: string, rest: string, query: string) {
   const user = who(req, kind, `${owner}/${repo}`);
   record({ git: `${kind}/${owner}/${repo}`, rest, method: req.method, user: user ?? "refused", auth: req.headers.authorization ? "basic" : "none" });
   if (!user) {
@@ -140,7 +144,7 @@ function git(req: IncomingMessage, res: ServerResponse, kind: "gl" | "gh", owner
     REMOTE_ADDR: "127.0.0.1",
     GIT_CONFIG_COUNT: "1",
     GIT_CONFIG_KEY_0: "http.receivepack",
-    GIT_CONFIG_VALUE_0: "true",
+    GIT_CONFIG_VALUE_0: String(kind !== "pub"),
     ...(req.headers["content-encoding"] ? { HTTP_CONTENT_ENCODING: String(req.headers["content-encoding"]) } : {}),
     ...(req.headers["git-protocol"] ? { HTTP_GIT_PROTOCOL: String(req.headers["git-protocol"]) } : {}),
     ...(req.headers["content-length"] !== undefined ? { CONTENT_LENGTH: String(req.headers["content-length"]) } : {}),
@@ -177,8 +181,8 @@ function git(req: IncomingMessage, res: ServerResponse, kind: "gl" | "gh", owner
 const server = createServer((req, res) => {
   const url = new URL(req.url ?? "/", "http://x");
   if (url.pathname.startsWith("/api/v3/")) return void api(req, res, url.pathname.slice(7)).catch((e) => json(res, 500, { message: String(e) }));
-  const m = /^\/(gl|gh)\/([^/]+)\/([^/]+?)\.git\/(.*)$/.exec(url.pathname);
-  if (m) return git(req, res, m[1] as "gl" | "gh", m[2], m[3], m[4], url.searchParams.toString());
+  const m = /^\/(gl|gh|pub)\/([^/]+)\/([^/]+?)(?:\.git)?\/(.*)$/.exec(url.pathname);
+  if (m) return git(req, res, m[1] as Kind, m[2], m[3], m[4], url.searchParams.toString());
   res.writeHead(404);
   res.end();
 });

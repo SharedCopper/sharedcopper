@@ -13,6 +13,8 @@ import "./feedback/errors";
 
 import { deletedStatus, deleteDocument, deleteFailure, deletePrompt, type DeleteTarget } from "./collab/delete-doc";
 import { discardEdits, waitingEdits, type WaitingEdits } from "./collab/unsent";
+import { gitAddress } from "./git-address";
+import { unzip } from "./unzip";
 import { conversionNotes, convertHere, hasNotes, zipNames, type DesignFile } from "./convert";
 import { COMPANION_EXTENSIONS, convertedDesign, importFailure, isOlderKicadDesign, isOtherToolDesign, OLDER_KICAD_EXTENSIONS, OTHER_TOOL_EXTENSIONS, summaryOf, usedInConversion, type ImportChoice, type ImportSummary } from "./convert-formats";
 import type { InvitationForMe, Me, RepoList, RepoSummary } from "./account-types";
@@ -703,11 +705,12 @@ function kindOfChoice(list: Chosen[]) {
 }
 
 // ---- what the new repo starts from: files, or an empty project or one of KiCad's templates (POST /api/projects with JSON;
-// ?start=empty and ?start=template pick them), or a copy of another repo (?copy=)
+// ?start=empty and ?start=template pick them), or a copy of another repo (?copy=), or a git repository elsewhere (?git=<address>)
 
-type Start = "copy" | "upload" | "empty" | "template";
+type Start = "copy" | "upload" | "git" | "empty" | "template";
 const STARTS: { value: Start; label: string }[] = [
   { value: "upload", label: "Upload files" },
+  { value: "git", label: "Git repository" },
   { value: "empty", label: "Empty project" },
   { value: "template", label: "Template" },
 ];
@@ -717,7 +720,8 @@ let copyOf: { repo: RepoInfo; name: string; title: string; board: boolean } | nu
 /** &at=schematic:12 or board:8: the copy is of the project as it was when that version was made. */
 const copyAt = ((at) => at && { doc: at[1] as "schematic" | "board", seq: Number(at[2]) })(/^(schematic|board):(\d+)$/.exec(new URLSearchParams(location.search).get("at") ?? ""));
 if (copyPath) STARTS.unshift({ value: "copy", label: "Copy" });
-let start: Start = copyPath ? "copy" : (STARTS.find((s) => s.value === new URLSearchParams(location.search).get("start"))?.value ?? "upload");
+const gitAsked = newRepoPage ? new URLSearchParams(location.search).get("git") : null;
+let start: Start = copyPath ? "copy" : gitAsked ? "git" : (STARTS.find((s) => s.value === new URLSearchParams(location.search).get("start"))?.value ?? "upload");
 const nameInput = $<HTMLInputElement>("name");
 const titleInput = $<HTMLInputElement>("title");
 /** The project name a template gave, which the next one may replace. */
@@ -729,9 +733,115 @@ const templates = new TemplatePicker((t) => {
 templates.el.setAttribute("aria-labelledby", "templates-label");
 $("templates").append(templates.el, templates.about);
 
+// ---- a git repository: its files come through the server as a zip, which is then what was chosen
+
+const gitUrl = $<HTMLInputElement>("git-url");
+const gitBranch = $<HTMLInputElement>("git-branch");
+const gitToken = $<HTMLInputElement>("git-token");
+/** Its files are here. */
+let gitGot = false;
+for (const input of [gitUrl, gitBranch, gitToken])
+  input.addEventListener("input", () => {
+    if (gitGot) forgetChosen();
+    showSubmit();
+  });
+/** A page of the repository, or its ssh address, becomes the address to download from. */
+function tidyGit(text = gitUrl.value) {
+  const { url, branch } = gitAddress(text);
+  gitUrl.value = url;
+  if (branch) gitBranch.value = branch;
+}
+gitUrl.addEventListener("change", () => tidyGit());
+
+/** (Not the ones that KiCad keeps as backups: projects.ts isLeftover()) */
+const isProjectFile = (name: string) => /\.kicad_pro$/i.test(name) && !/(^|\/)([^/]*-backups\/|\.history\/|(_autosave-|_saved_|~)[^/]*$)/.test(name);
+
+/** Get the repository's files; whether they can be added without asking anything else. */
+async function fetchGit() {
+  tidyGit();
+  tell("Downloading the repository…");
+  const res = await fetch("/api/git-zip", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ url: gitUrl.value, branch: gitBranch.value.trim() || undefined, token: gitToken.value.trim() || undefined }),
+  });
+  if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `HTTP ${res.status}`);
+  const name = /filename\*=UTF-8''([^;]+)/.exec(res.headers.get("Content-Disposition") ?? "")?.[1];
+  await choose([{ file: new File([await res.blob()], name ? decodeURIComponent(name) : "repository.zip", { type: "application/zip" }), path: "" }]);
+  const k = kindOfChoice(chosen);
+  if (k.kind === "zip" && !(zipped.get(k.zip) ?? []).some(isProjectFile)) {
+    forgetChosen();
+    throw new Error("This repository has no KiCad project (.kicad_pro), and no design to convert. If it has a board on its own, download the board and choose it under Upload files.");
+  }
+  gitGot = true;
+  if (k.kind === "zip" && projectsIn.length < 2) return true;
+  const got = `Downloaded ${decodeURIComponent(res.headers.get("X-Git-Branch") ?? "")} at ${(res.headers.get("X-Git-Commit") ?? "").slice(0, 7)}.`;
+  tell(k.kind === "convert" ? `${got} Click Convert and open to convert its design to KiCad.` : `${got} Choose a project, then click Open project.`);
+  return false;
+}
+
+// ---- which project, when a zip or a repository holds several
+
+/** Their .kicad_pro files, and the one to add. */
+let projectsIn: string[] = [];
+let projectIn = "";
+
+function askProject(pros: string[]) {
+  const depth = (p: string) => p.split("/").length;
+  projectsIn = [...pros].sort((a, b) => depth(a) - depth(b) || a.localeCompare(b, "en", { numeric: true }));
+  projectIn = projectsIn[0];
+  const label = `${projectsIn.length} projects found. Choose one to add.`;
+  $("convert-design-label").textContent = label;
+  // (A repository's paths all start with its name)
+  const top = `${projectsIn[0].split("/")[0]}/`;
+  const same = projectsIn.every((p) => p.startsWith(top));
+  const { el } = segmented(
+    label,
+    projectsIn.map((p) => ({
+      value: p,
+      label: p.slice(p.lastIndexOf("/") + 1).replace(/\.kicad_pro$/i, ""),
+      detail: (same ? p.slice(top.length) : p).split("/").slice(0, -1).join("/") || undefined,
+    })),
+    projectIn,
+    (v) => (projectIn = v),
+  );
+  el.classList.add("stacked");
+  $("convert-designs").replaceChildren(el);
+}
+
+/** The files of the chosen project alone. */
+async function filesOfProject(zip: File): Promise<DesignFile[]> {
+  const folder = (p: string) => p.slice(0, p.lastIndexOf("/") + 1);
+  const dir = folder(projectIn);
+  // (Another project in the same folder would make it unclear which is meant)
+  const others = new Set(projectsIn.filter((p) => p !== projectIn && folder(p) === dir));
+  const files = await unzip(new Uint8Array(await zip.arrayBuffer()), MOST_UNPACKED, "The project is over 1 GB unpacked.", (n) => n.startsWith(dir) && !n.endsWith("/") && !others.has(n));
+  return files.map(({ name, data }) => ({ path: name, file: new File([data], name.slice(name.lastIndexOf("/") + 1)) }));
+}
+const MOST_UNPACKED = 1024 ** 3;
+
+const dropText = [...$("drop-text").childNodes].map((n) => n.cloneNode(true));
+function forgetChosen() {
+  chosen = [];
+  designs = [];
+  projectsIn = [];
+  gitGot = false;
+  $("drop").classList.remove("chosen", "refused");
+  $("drop-text").replaceChildren(...dropText.map((n) => n.cloneNode(true)));
+  $("convert-result").hidden = true;
+  tell("");
+}
+
 /** The submit button and the convert choice, for what starts the repo now. */
 function showSubmit() {
-  if (start !== "upload") {
+  if (start === "git" && !gitGot) {
+    submit.disabled = !gitUrl.value.trim();
+    submit.textContent = "Download and open";
+    $("convert").hidden = true;
+    $("convert-design").hidden = true;
+    return;
+  }
+  if (start !== "upload" && start !== "git") {
     submit.disabled = !nameInput.value.trim() || (start === "template" && !templates.chosen) || (start === "copy" && !copyOf);
     submit.textContent = start === "copy" ? "Copy and open" : "Create and open";
     $("convert").hidden = true;
@@ -740,15 +850,17 @@ function showSubmit() {
   }
   const k = kindOfChoice(chosen);
   submit.disabled = k.kind === "none";
-  submit.textContent = k.kind === "convert" ? "Convert and open" : "Upload and open";
+  submit.textContent = k.kind === "convert" ? "Convert and open" : start === "git" ? "Open project" : "Upload and open";
   $("convert").hidden = k.kind !== "convert";
   $("convert-label").textContent = k.kind === "convert" && k.older ? "Convert to the current KiCad" : "Convert to KiCad";
-  $("convert-design").hidden = k.kind !== "convert" || !designs.length;
+  $("convert-design").hidden = !(k.kind === "convert" ? designs.length : k.kind === "zip" && projectsIn.length);
 }
 
 function showStart() {
   const upload = start === "upload";
-  $("name-field").hidden = upload;
+  const git = start === "git";
+  $("name-field").hidden = upload || git;
+  $("git-from").hidden = !git;
   $("templates").hidden = start !== "template";
   $("copy-about").hidden = start !== "copy";
   if (newRepoPage) {
@@ -762,6 +874,7 @@ function showStart() {
   $("project-note").hidden = boardCopy;
   $("drop").hidden = !upload;
   $("upload-formats").hidden = !upload;
+  $("git-formats").hidden = !git;
   if (start === "template") void templates.load();
   $("convert-result").hidden = true;
   tell("");
@@ -775,6 +888,8 @@ $("start").replaceWith(
       STARTS,
       start,
       (v) => {
+        // (Dropped files aren't a repository's, nor the other way around)
+        if (v === "git" || start === "git") forgetChosen();
         start = v;
         // (The copy's name and title are only the copy's)
         if (v === "copy") suggestCopyName();
@@ -784,6 +899,7 @@ $("start").replaceWith(
         }
         showStart();
         if (v === "empty") nameInput.focus();
+        if (v === "git") gitUrl.focus();
       },
     ).el,
     { id: "start" },
@@ -791,15 +907,22 @@ $("start").replaceWith(
 );
 $("start").setAttribute("aria-labelledby", "start-label");
 nameInput.addEventListener("input", showSubmit);
+if (gitAsked) {
+  gitBranch.value = new URLSearchParams(location.search).get("branch") ?? "";
+  tidyGit(gitAsked);
+}
 showStart();
 
 async function choose(list: Chosen[]) {
   chosen = list;
   designs = [];
+  projectsIn = [];
   const zips = list.filter((c) => lower(c).endsWith(".zip") && !zipped.has(c.file));
   await Promise.all(zips.map(async (c) => zipped.set(c.file, await zipNames(c.file).catch(() => []))));
   if (chosen !== list) return; // (others were chosen meanwhile)
   const k = kindOfChoice(list);
+  const pros = k.kind === "zip" ? (zipped.get(k.zip) ?? []).filter(isProjectFile) : [];
+  if (pros.length > 1) askProject(pros);
   showSubmit();
   $("drop").classList.toggle("chosen", k.kind !== "none");
   $("convert-result").hidden = true;
@@ -1097,7 +1220,18 @@ $<HTMLFormElement>("upload").addEventListener("submit", async (e) => {
   e.preventDefault();
   // ("<org>[/<folder path>]": POST /api/projects takes them apart)
   const [org, ...folder] = into.split("/");
-  if (start !== "upload") {
+  if (start === "git" && !gitGot) {
+    if (submit.disabled) return;
+    submit.disabled = true;
+    try {
+      if (!(await fetchGit())) return showSubmit();
+    } catch (err) {
+      showSubmit();
+      tell((err as Error).message, true);
+      return;
+    }
+  }
+  if (start !== "upload" && start !== "git") {
     // (Enter in a text box submits the form too)
     if (!submit.disabled) await createProject(org, folder);
     return;
@@ -1120,7 +1254,9 @@ $<HTMLFormElement>("upload").addEventListener("submit", async (e) => {
     return;
   }
   let url = "/api/projects";
-  if (k.kind === "zip") {
+  if (k.kind === "zip" && projectsIn.length) {
+    appendFiles(form, await filesOfProject(k.zip));
+  } else if (k.kind === "zip") {
     form.append("zip", k.zip, k.zip.name);
   } else if (k.kind === "project") {
     appendFiles(form, chosen.map((c) => ({ path: c.path || c.file.name, file: c.file })));
@@ -1129,14 +1265,14 @@ $<HTMLFormElement>("upload").addEventListener("submit", async (e) => {
     form.append("pcb", k.pcb, k.pcb.name);
     if (k.pro) form.append("pro", k.pro, k.pro.name);
   }
-  tell(k.kind === "board" ? "Uploading and checking the board…" : "Uploading and checking the project…");
+  tell(start === "git" ? "Creating the project…" : k.kind === "board" ? "Uploading and checking the board…" : "Uploading and checking the project…");
   try {
     const res = await fetch(url, { method: "POST", body: form });
     const body = (await res.json()) as { url?: string; error?: string };
     if (!res.ok || !body.url) throw new Error(body.error ?? `HTTP ${res.status}`);
     location.href = body.url;
   } catch (err) {
-    tell(`Upload failed: ${(err as Error).message}`, true);
+    tell(`${start === "git" ? "Couldn't create the project" : "Upload failed"}: ${(err as Error).message}`, true);
     submit.disabled = false;
   }
 });

@@ -78,6 +78,22 @@
             <input id="name" type="text" maxlength="100" spellcheck="false" autocomplete="off" />
             <span class="muted small hint"><span id="name-files-project">Names the <code>.kicad_pro</code>, <code>.kicad_sch</code>, and <code>.kicad_pcb</code> files.</span><span id="name-files-board" hidden>Names the <code>.kicad_pcb</code> file.</span> Use letters, digits, spaces, dots, underscores, and hyphens (no leading dot).</span>
           </label>
+          <div class="git-from" id="git-from" hidden>
+            <label class="field title">
+              <span>Repository address</span>
+              <input id="git-url" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://github.com/owner/name" />
+              <span class="muted small hint">GitHub, GitLab, Codeberg, or any other Git host. This makes a one-time copy of the latest files, without their history, submodules, or Git LFS files.</span>
+            </label>
+            <label class="field title">
+              <span>Branch <span class="muted">(optional)</span></span>
+              <input id="git-branch" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Default branch" />
+            </label>
+            <label class="field title">
+              <span>Access token <span class="muted">(only for a private repository)</span></span>
+              <input id="git-token" type="password" autocomplete="off" spellcheck="false" />
+              <span class="muted small hint">Used for this download, and not saved.</span>
+            </label>
+          </div>
           <div class="drop" id="drop">
             <svg class="drop-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4m0 0-4 4m4-4 4 4M5 14v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>
             <span id="drop-text" class="drop-text">Drop a KiCad project folder or <code>.zip</code>, a <code>.kicad_pcb</code>, or a design from Altium, Eagle, EasyEDA, or another tool</span>
@@ -112,6 +128,7 @@
         <div id="convert-result" class="convert-result" hidden></div>
         <ul class="upload-notes muted small">
           <li id="upload-formats">Upload a KiCad project or board. Projects from KiCad 5 or earlier are converted to the current KiCad, and so are schematics, boards, and whole projects from Altium, Eagle, EasyEDA, PADS, and other tools (<a href="/docs/projects#supported-files" target="_blank" rel="noopener">supported files</a>). Add the whole folder or its <code>.zip</code>, so that sheets and libraries come along.</li>
+          <li id="git-formats" hidden>The repository needs a KiCad project (<code>.kicad_pro</code>), or a design to convert: from KiCad 5 or earlier, Altium, Eagle, EasyEDA, PADS, and other tools (<a href="/docs/projects#supported-files" target="_blank" rel="noopener">supported files</a>).</li>
           <li id="project-note">A project opens with all its schematic sheets beside its board, with cross-probing between them.</li>
           <li>Editors and owners of the organization edit the same live documents. Download KiCad files any time.</li>
         </ul>

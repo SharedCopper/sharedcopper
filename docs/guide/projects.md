@@ -1,6 +1,6 @@
 # Projects, uploads, and downloads
 
-This page explains how to start an empty KiCad project or one from a template, upload KiCad projects and standalone boards, convert designs
+This page explains how to start an empty KiCad project, or one from a template or a Git repository, upload KiCad projects and standalone boards, convert designs
 from other tools and older KiCad versions, make a copy of a project or a board, download designs back to desktop KiCad,
 bring in desktop edits with **Update Files…**, add the board or the schematic a design is missing, manage all of a
 project's files in **Project Files**, and delete items to the server trash.
@@ -31,6 +31,29 @@ Arduino shields, Raspberry Pi HATs, and Eurocards:
 4. Click **Create and open**.
 
 The project is a copy of the template, and yours to change.
+
+## Starting from a Git repository
+
+Bring in a design that is on GitHub, GitLab, Codeberg, or any other Git host:
+
+1. On the **New repository** page, choose **Git repository** under **Start from**.
+2. Paste the **Repository address**, such as `https://github.com/owner/name`. An SSH address or the address of a
+   branch's page works too.
+3. For anything but the default branch, enter the **Branch**, also when its name has a `/` in it. For a private
+   repository, enter an **Access token** that can read it. SharedCopper uses the token for this download, and doesn't
+   save it.
+4. Click **Download and open**.
+
+If the repository has several KiCad projects, choose the one to add, then click **Open project**. For a design from
+[another tool](#converting-designs-from-other-tools-and-older-kicad) or an older KiCad, click **Convert and open**.
+
+This makes a one-time copy of the latest files, without their history, and it doesn't stay in sync with the repository.
+To keep a project in sync with a Git host, see [Git](git.md). Submodules and Git LFS files aren't included. The server's
+upload size limit applies to the whole repository. For a larger one, download it yourself, and [upload the project's
+folder](#uploading-a-kicad-project-or-standalone-board).
+
+To link to this form from a README or a web page, use `/new?git=<repository address>`, with `&branch=<name>` for another
+branch.
 
 ## Making a copy
 
@@ -87,7 +110,7 @@ You need editor or owner access in at least one organization to upload. Click **
 3. Add your files by dropping them onto the drop zone, clicking **Choose a folder…** for a project directory, or
    clicking **Choose files…** for a `.zip` archive or individual board files.
 4. Optionally enter a **Title**.
-5. Click **Upload and open**.
+5. Click **Upload and open**. If a `.zip` has several KiCad projects, choose one first.
 
 Each upload creates a new repository in the selected organization. The server loads the schematic and board in KiCad's
 core before accepting the upload and refuses files KiCad cannot read. Uploads (including unpacked `.zip` archives)

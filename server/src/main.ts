@@ -111,6 +111,8 @@
 // (Altium, Eagle, PADS, ...) converted with KiCad's importers on the server (convert.ts) and added, as a project when
 // it has a schematic, else as a board: 201 {id, url, converted}. Files that hold several designs: 200 {choices}, nothing
 // added; the same request with one's id as `choice` converts it. KiCad's refusal: 422 {error, converted, messages};
+// POST /api/git-zip {url, branch?, token?} (signed in): the files of a git repository as a zip, for the New repository page
+// (git-fetch.ts); X-Git-Branch and X-Git-Commit say which;
 // An upload goes into a new repo of the organization its `org` field names (default: the uploader's own), which
 // they must be an editor or owner of, and answers with the page's URL
 // (repo-urls.ts); the lists and each document's info give theirs (url; a project's board alone: boardUrl).
@@ -210,6 +212,7 @@ import { decodeSheets } from "./model.ts";
 import { splitRules, withRules } from "./rules.ts";
 import { convertedDesign, importFailure, summaryOf } from "../../app/src/convert-formats.ts";
 import { ConversionFailed, Converter, importerModule } from "./convert.ts";
+import { GitFetcher, GitFetchError } from "./git-fetch.ts";
 import { copiedFiles } from "./copy-project.ts";
 import { theirChanges } from "./merge.ts";
 import { emptyProjectFiles, projectName } from "./new-project.ts";
@@ -367,6 +370,8 @@ const jobs = new JobRunner(coreOptions, routers, routeSlots);
 const importer = importerModule(coreOptions.coreDir);
 const converter = importer ? new Converter({ ...coreOptions, module: importer }) : null;
 jobs.warm();
+// Repositories elsewhere, for a new project (POST /api/git-zip). GIT_FETCH_LOOPBACK is the tests'
+const gitFetcher = new GitFetcher({ maxBytes: cfg.maxUploadBytes, loopback: process.env.GIT_FETCH_LOOPBACK === "1" });
 
 // The documents (each opened on first use, closed when idle: doc-host.ts) and the data dir (data.ts)
 const { host, db, blobs, boards: store, projects, openOwnedLibraries } = await openData({
@@ -1381,6 +1386,21 @@ async function convertApi(req: IncomingMessage, res: ServerResponse) {
     const status = (e as { status?: number }).status;
     if (status) return json(res, status, { error: (e as Error).message, converted });
     return json(res, 422, { error: `KiCad's output could not be loaded (${(e as Error).message ?? e})`, converted });
+  }
+}
+
+/** POST /api/git-zip: the files of a repository on another git host. */
+async function gitZipApi(req: IncomingMessage, res: ServerResponse) {
+  if (req.method !== "POST") return json(res, 405, { error: "method not allowed" });
+  if (!(await viewerOf(req))) return json(res, 401, { error: "sign in to add a repository" });
+  const { url, branch, token } = await readJson(req);
+  if (typeof url !== "string" || !url.trim()) return json(res, 400, { error: "Enter the repository's address." });
+  try {
+    const got = await gitFetcher.zip({ url, branch: typeof branch === "string" ? branch : undefined, token: typeof token === "string" ? token : undefined });
+    return attachment(res, `${got.name}.zip`, got.zip, { "Content-Type": "application/zip", "X-Git-Branch": encodeURIComponent(got.branch), "X-Git-Commit": got.commit });
+  } catch (e) {
+    if (e instanceof GitFetchError) return json(res, e.status, { error: e.message });
+    throw e;
   }
 }
 
@@ -2607,6 +2627,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
   }
   if (parts[0] === "api" && parts[1] === "autoroute" && parts.length === 2) return autorouteApi(req, res);
   if (parts[0] === "api" && parts[1] === "convert" && parts.length === 2) return convertApi(req, res);
+  if (parts[0] === "api" && parts[1] === "git-zip" && parts.length === 2) return gitZipApi(req, res);
 
   // The M2 endpoints (/api/doc/<id>/save|info) are the same as /api/boards/<id>/...
   if (parts[0] === "api" && (parts[1] === "boards" || parts[1] === "doc" || parts[1] === "docs")) {

@@ -20,7 +20,7 @@ area pcb: board-module-smoke asserts-smoke view3d-smoke view3d pcb-drawing-smoke
 area sch: library-fields-smoke library-fields lib-compare-smoke library-compare symbol-uses-smoke find-symbols footprint-wizard library-tables-smoke library-tables library-editor-smoke library-editor arrow-keys footprint-editor-smoke footprint-editor browsers library-loop org-libraries project-files other-half sharing follow areas checks sch-history history merge-copy offline touch drawing-sheet-smoke drawing-sheet side-bar-keys tool-pointers guide sch-groups-smoke sch-shapes-smoke sch-commands-smoke sheet-drawing design-blocks-smoke design-blocks project-sync-smoke project-sync-oracle project-sync pin-swap-smoke pin-swap cvpcb-smoke cvpcb sch-decoupling-smoke sch-decoupling pin-planner fields-table-smoke fields-table sch-symbols-smoke sch-symbols sch-setup-smoke sch-setup sch-find-smoke sch-find sch-exports-smoke sch-exports jobsets-smoke jobsets sch-collab-smoke sch-collab project schview
 area gerber: gerber-smoke gerbers
 area corpus: convert convert-test sch m0 plotrefs
-area service: jobs load-errors router metrics catalog themes loading plugin-smoke plugins simulator-smoke image deploy
+area service: git-start jobs load-errors router metrics catalog themes loading plugin-smoke plugins simulator-smoke image deploy
 
 # app: the viewer in two browsers, a minute: a wasm module that won't start shows here
 always: *-smoke jobs app image deploy
@@ -355,6 +355,11 @@ scripts/library-fields-test.sh -> library-fields
 app/src/library/wizard/** -> footprint-wizard
 core-harness/test/symbol-uses-smoke.mjs -> symbol-uses-smoke
 scripts/symbol-uses/** -> symbol-uses-smoke
+scripts/git-start-test.sh -> git-start
+app/test/git-start.mjs -> git-start
+app/src/git-address.ts -> git-start
+server/src/git-fetch.ts -> git-start
+server/test/mirror-host.ts -> git-start
 scripts/find-symbols-test.sh -> find-symbols
 app/src/library/find-symbols.ts -> find-symbols
 app/test/find-symbols.mjs -> find-symbols

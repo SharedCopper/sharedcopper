@@ -203,6 +203,11 @@
   margin: 0;
 }
 
+.git-from:not([hidden]) {
+  display: grid;
+  gap: 14px;
+}
+
 .drop {
   display: grid;
   justify-items: center;
