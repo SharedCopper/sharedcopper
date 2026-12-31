@@ -2,15 +2,15 @@
 //
 // The router seam (server/src/router/) without a core or a real router: which router a run gets
 // (Routers), and the SharedCopper Router backend against a stand-in program (its arguments, progress,
-// failures, cancel, and its set-up from the environment). Linux (the stand-in is a script).
+// failures, cancel, priority, pauses, and its set-up from the environment). Linux (the stand-in is a script).
 //
 //   node server/test/router-test.ts        exits 1 if any check fails
 
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FreeroutingRouter } from "../src/router/freerouting.ts";
-import { Routers, type AutorouteOptions, type AutorouteProgress, type BoardRules, type BoardSwap, type RouteInput, type RouterUsage } from "../src/router/router.ts";
+import { Routers, type AutorouteOptions, type AutorouteProgress, type BoardRules, type BoardSwap, type RouteInput, type RouterProcess, type RouterUsage } from "../src/router/router.ts";
 import { parseSharedCopperLine, SharedCopperRouter, sharedCopperRouterFromEnv } from "../src/router/sharedcopper.ts";
 
 let failed = 0;
@@ -79,8 +79,9 @@ const rules: BoardRules = {
 const swaps: BoardSwap[] = [{ name: "U1 1", part: "U1", kind: "pins", units: [["A3"], ["B4"]], nets: [["DQ0"], ["DQ1"]] }];
 const input: RouteInput = { stem: "a/b c", dsn: "(pcb x)", ignoreClasses: ["ignore_1", "ignore_2"], minTrackWidth: 0.15, rules, swaps, pro: null, pcb: null };
 const usages: RouterUsage[] = [];
+let live: RouterProcess | null = null;
 const route = (bin: string, options: AutorouteOptions, signal = new AbortController().signal, onProgress: (p: AutorouteProgress) => void = () => undefined, given = input) =>
-  new SharedCopperRouter({ bin, version: "1.2.3", threads: 2 }).route(given, options, onProgress, signal, (u) => usages.push(u));
+  new SharedCopperRouter({ bin, version: "1.2.3", threads: 2 }).route(given, options, onProgress, signal, (u) => usages.push(u), (p) => void (live = p));
 
 const good = program(
   "good",
@@ -133,6 +134,39 @@ usages.length = 0;
 await route(program("big", "const b = Buffer.alloc(300 << 20, 1); setTimeout(() => fs.writeFileSync(args[1], String(b.length)), 1500);"), {});
 check("S12 its peak memory", (usages[0]?.peakBytes ?? 0) > 300 << 20 && usages[0].peakBytes! < 900 << 20, usages);
 check("S13 the seconds it may route", ours.timeLimit({}) === 300 && ours.timeLimit({ timeLimit: 42 }) === 42 && freerouting.timeLimit({}) === 900);
+
+// ---- its priority, and pausing it
+const ticks = join(dir, "ticks");
+const ticking = program(
+  "ticking",
+  `fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); let n = 0; console.log('{"stage":"route","round":1,"unrouted":9}');
+  setInterval(() => fs.writeFileSync(${JSON.stringify(ticks)}, String(++n)), 10);`,
+);
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const count = () => Number(readFileSync(ticks, "utf8"));
+const stop = new AbortController();
+const paused = route(ticking, {}, stop.signal).catch((e: Error) => e.name);
+while (!existsSync(ticks)) await pause(20);
+const pid = readFileSync(pidFile, "utf8");
+// (stat's fields after the name in brackets: the state is the 1st, the nice value the 17th)
+const threads = readdirSync(`/proc/${pid}/task`).map((t) => readFileSync(`/proc/${pid}/task/${t}/stat`, "utf8").replace(/^.*\) /, "").split(" "));
+check("B1 every thread has the lowest priority", threads.length > 1 && threads.every((t) => t[16] === "19"), threads.map((t) => t[16]));
+check("B2 it is the first to go when memory runs out", readFileSync(`/proc/${pid}/oom_score_adj`, "utf8").trim() === "1000");
+live!.pause();
+await pause(100);
+const at = count();
+await pause(200);
+check("B3 paused, it does nothing", count() === at, [at, count()]);
+live!.resume();
+await pause(200);
+check("B4 and goes on after", count() > at, [at, count()]);
+live!.pause();
+await pause(50);
+const t0 = performance.now();
+stop.abort();
+const ended = await paused;
+check("B5 a paused one is cancelled at once", ended === "AbortError" && performance.now() - t0 < 2000 && errorOf(() => process.kill(Number(pid), 0)).includes("ESRCH"), [ended, performance.now() - t0]);
+check("B6 the memory a run may take", ours.memory === 2 * 2 ** 30 && freerouting.memory === 1.5 * 2 ** 30, [ours.memory, freerouting.memory]);
 
 // ---- the environment
 check("E1 not set: not here", sharedCopperRouterFromEnv({}, 4) === null);

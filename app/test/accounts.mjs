@@ -636,9 +636,12 @@ try {
     await page.locator("#usage .quota").first().waitFor();
     const onSettings = await rowsOf();
     await shot(page, "usage-settings");
+    // (No job minutes at all: every job in the background, and the card says so)
+    await set({ privateRepos: before.privateRepos, storageBytes: 500e6, jobMinutes: 0 });
     await page.goto(`${base}/${TEST_ORG}#usage`);
     await page.locator("#usage .quota").first().waitFor();
     const onOrg = await rowsOf();
+    const inBackground = await page.locator('#usage [data-quota="jobMinutes"] .quota-note.full').textContent();
     await shot(page, "usage-org");
     // A public repo made private: past the limit, refused with the quota's message; nothing changed
     const org = await (await fetch(`${base}/api/orgs/${TEST_ORG}`)).json();
@@ -671,6 +674,8 @@ try {
         reset.status === 200 &&
         kinds(onSettings) === "privateRepos,storageBytes,jobMinutes,openDocs" &&
         kinds(onOrg) === kinds(onSettings) &&
+        onOrg[2].state === "full" &&
+        /in the background/.test(inBackground) &&
         onSettings[0].state === "full" &&
         onSettings[0].meter === `${before.privateRepos} of ${before.privateRepos}` &&
         / of 500 MB$/.test(onSettings[1].amount) &&
@@ -681,7 +686,7 @@ try {
         new RegExp(`^"${TEST_ORG}" has \\d+ private repos? \\(limit \\d+\\): make one public or delete one first \\(usage: /${TEST_ORG}#usage\\)$`).test(refusal.error) &&
         after.privateRepos === before.privateRepos &&
         modes.join() === "own,own,own,server" &&
-        JSON.stringify(saved.override) === JSON.stringify({ privateRepos: before.privateRepos + 5, jobMinutes: 120 }) &&
+        JSON.stringify(saved.override) === JSON.stringify({ privateRepos: before.privateRepos + 5, jobMinutes: 0 }) &&
         formed[0].amount === `${before.privateRepos} of ${before.privateRepos + 5}` &&
         / · no limit$/.test(formed[1].amount),
       modes,

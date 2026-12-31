@@ -7,7 +7,7 @@
 // /<org>#usage). GET /api/orgs/<org>/usage. A server admin also sets the org's own limits there (PUT
 // /api/orgs/<org>/quota): each one the default (the server's), none, or a number.
 
-import type { OrgUsage, QuotaKind, QuotaLimits } from "../account-types";
+import type { JobKind, OrgUsage, QuotaKind, QuotaLimits } from "../account-types";
 import { formatBytes } from "../bytes";
 import { creditsNumber, creditsText } from "../credits";
 import { api, card, field, h, segmented, statusLine, time } from "./ui";
@@ -58,10 +58,26 @@ function quotaRow(r: Row) {
 const FULL: Record<QuotaKind, string> = {
   privateRepos: "At the limit: make a repo public or delete one to add another private one.",
   storageBytes: "Full: uploads, imports, and pushes stop until something is deleted. Editing and downloads still work.",
-  jobMinutes: "Used up: DRC, ERC, exports, renders, zone fills, and autoroutes stop until it resets. Downloads still work.",
+  jobMinutes: "Used up: jobs still run in the background, after everyone else's. An autoroute may pause for someone else's.",
   openDocs: "At the limit: one must close, yours or a teammate's, before another opens.",
   aiCredits: "Used up: the assistant stops until your credits reset.",
 };
+
+const JOBS: Record<JobKind, string> = {
+  autoroute: "autoroutes",
+  drc: "DRC",
+  erc: "ERC",
+  fill: "zone fills",
+  export: "exports",
+  "3d": "3D renders and models",
+  mcad: "MCAD sync",
+};
+
+/** What the job minutes went to, the most first ("Used by: autoroutes (41 min), DRC (2.5 min)."); "" for less than a tenth of one. */
+function jobsText(kinds: OrgUsage["jobKinds"]): string {
+  const used = (Object.entries(kinds) as [JobKind, number][]).filter(([, n]) => n >= 0.05).sort((a, b) => b[1] - a[1]);
+  return used.length ? ` Used by: ${used.map(([kind, n]) => `${JOBS[kind]} (${minutes(n)} min)`).join(", ")}.` : "";
+}
 
 /** The rows of usage @a u. */
 const rows = (u: OrgUsage) => [
@@ -74,7 +90,7 @@ const rows = (u: OrgUsage) => [
     limit: u.limits.jobMinutes,
     show: minutes,
     unit: "minutes",
-    note: h("span", {}, "DRC, ERC, exports, renders, zone fills, and autoroutes. Resets ", time(u.month.resets), "."),
+    note: h("span", {}, "DRC, ERC, exports, renders, zone fills, and autoroutes. Resets ", time(u.month.resets), ".", jobsText(u.jobKinds)),
   }),
   quotaRow({ kind: "openDocs", label: "Open documents", used: u.openDocs, limit: u.limits.openDocs, show: String }),
   ...(u.ai ? [aiRow(u)] : []),
@@ -171,7 +187,7 @@ function limitsForm(slug: string, u: OrgUsage & { base: QuotaLimits }, done: (u:
     "form",
     { className: "quota-limits", id: "quota-limits", "aria-label": "This organization's limits", onsubmit: save },
     h("h3", { text: "Limits (server admins only)" }),
-    h("p", { className: "muted small", text: "Default follows the server's setting. Lowering a limit never deletes anything: it only stops what would go over it." }),
+    h("p", { className: "muted small", text: "Default follows the server's setting. Lowering a limit never deletes anything: it only stops what would go over it. Past the job minutes, jobs run in the background." }),
     ...controls.map((c) => c.el),
     h("button", { type: "submit", className: "primary", id: "save-limits", text: "Save limits" }),
     status.el,

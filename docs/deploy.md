@@ -267,7 +267,7 @@ below):
 |---|---|---|
 | `private-repos` | Its repos that aren't public, outside the trash | A new private repo (an upload, when the org's default visibility is private), making a repo private, and moving a private repo in |
 | `storage` | The bytes of its repos' documents, files, history, git, and thumbnails, outside the trash (measured from the data dir, again after a change or after 10 minutes) | Uploads, imports, git pushes, and moving a repo in that wouldn't fit. Editing open documents goes on |
-| `job-minutes` | Time its jobs ran on the server this calendar month (UTC): DRC, ERC, exports, 3D renders and models, zone fills, MCAD, and autoroutes (the router's run, not the wait for a slot), charged to the document's repo's org (an autoroute through `POST /api/autoroute`: the requester's own org) | New jobs, until the month resets |
+| `job-minutes` | Time its jobs ran on the server this calendar month (UTC): DRC, ERC, exports, 3D renders and models, zone fills, MCAD, and autoroutes (the router's run, not the wait for a slot), charged to the document's repo's org (an autoroute through `POST /api/autoroute`: the requester's own org). Time an autoroute was paused doesn't count | Nothing: until the month resets, its jobs run [in the background](#background-jobs) |
 | `open-docs` | Its documents open in a page at once | Opening one more in a page (a document already open in another page always opens) |
 | `ai-credits` | The credits its user's questions to the [AI assistant](#the-ai-assistant) used this calendar month (UTC), on any organization's designs (only a personal organization uses credits) | New questions, until the month resets (the answer being written when it runs out stops after the model call it is in) |
 
@@ -281,6 +281,26 @@ message names the quota, the usage, and `/<org>#usage`, where the org's members 
   own limits over the server's (a number, or `null` for no limit; a key left out keeps the server's);
   `{"limits": null}` removes them. A server admin sets the same in the Usage card on the org's page (a user's own
   repos: their page, `/<handle>`): each limit the default (the server's), none, or a number.
+
+### Background jobs
+
+An organization past its `job-minutes` still gets its jobs run, after everyone else's (`server/src/route-queue.ts`). When
+the server is idle, that is at once. A limit of `0` puts all of an organization's jobs in the background.
+
+- **Checks, exports, renders, and fills** share one worker, one job at a time. Background ones wait until no normal one
+  does, and the organization with the least use this month goes first. One that runs isn't interrupted.
+- **Autoroutes** share `AUTOROUTE_SLOTS`. An organization has one background run at a time, and a normal run that finds
+  every slot taken pauses a background one and takes its slot.
+- **CPU:** routers run at the lowest priority (`nice -n 19`), so the editor's server goes first. That holds within one
+  container only: `AUTOROUTE_THREADS` is what leaves cores for the machine's other services.
+- **Memory** (Linux): a run starts only when the container (cgroup v2) and the machine have room for what its router may
+  take (Freerouting's `AUTOROUTE_HEAP` and 512 MiB; for SharedCopper Router 2 GiB, or the most a run has taken since the
+  server started) and a reserve of 1 GiB (an eighth of the memory, on a small machine). Below the reserve, a run is
+  paused, a background one first, until 1.5 times the reserve is free. If memory runs out all the same, Linux ends the router
+  before the server (`oom_score_adj`).
+- **Starting over:** a pause gives no memory back, and a router's time limit goes on during it. So a run that was paused
+  for more than a tenth of its limit (at least 15 seconds) is stopped, and starts over at its next turn. After three times
+  for others' turns it isn't paused for them again; after two for memory it fails.
 
 ### The AI assistant
 
@@ -853,7 +873,11 @@ Nothing names a board, a user, an organization, or a net.
 | Metric (`sharedcopper_autoroute_...`) | Type | Labels | What it says |
 |---|---|---|---|
 | `slots`, `waiting`, `running` | gauge | (none) | Runs the server does at a time (`AUTOROUTE_SLOTS`), and those waiting and running now |
-| `wait_seconds` | histogram | `router` | Time a run waited for a slot; for one cancelled while waiting, until then |
+| `paused`, `waiting_for_memory` | gauge | (none) | Runs paused now, and those waiting for free memory now |
+| `wait_seconds` | histogram | `router` | Time a run waited for a slot; for one cancelled while waiting, until then. Not for [background](#background-jobs) runs |
+| `background_wait_seconds` | histogram | `router` | The same for background runs |
+| `pauses_total`, `restarts_total` | counter | `reason` | Times a run was paused, and times one started over after that. `reason`: `turn` (a normal run took its slot) or `memory` |
+| `paused_seconds_total` | counter | (none) | Time runs were paused |
 | `route_seconds` | histogram | `router`, `nets` | Time the router's process took, for runs that came back with a result |
 | `runs_total` | counter | `router`, `nets`, `outcome`, `time_limit` | Runs ended. `outcome`: `complete`, `left` (connections still open), `failed`, or `cancelled` (stopped by whoever ran it, or because their access or the document went away). `time_limit`: `reached` or `not_reached` |
 | `unconnected` | histogram | `router`, `nets` | Connections still open on the board after a run with a result (0 for `complete`) |
@@ -863,7 +887,9 @@ Nothing names a board, a user, an organization, or a net.
 - **The time limit** is inferred from the time taken: neither router's result says why it stopped, so `reached` means that the
   router's process ran for the run's limit or longer. A run that ended by itself and was still writing its result as
   the limit passed counts too.
-- **Not counted:** a run refused by a quota, and one the server was stopped in the middle of. Counters and
+- **Jobs of every kind:** `sharedcopper_job_seconds_total` counts the time jobs ran for people, by `kind` (`autoroute`,
+  `drc`, `erc`, `fill`, `export`, `3d`, `mcad`) and `turn` (`normal` or `background`).
+- **Not counted:** a run the server was stopped in the middle of. Counters and
   histograms start at 0 when the server starts, so `increase()` sees the first run.
 - A run can end with connections `left` because the board can't be finished on any machine.
 

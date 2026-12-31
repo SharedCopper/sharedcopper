@@ -267,12 +267,17 @@ export interface QuotaLimits {
 
 export type QuotaKind = keyof QuotaLimits;
 
+/** What a server job's time counts as ("export": schematic and board files, "3d": renders and 3D models). */
+export type JobKind = "autoroute" | "drc" | "erc" | "fill" | "export" | "3d" | "mcad";
+
 /** GET /api/orgs/<slug>/usage (its members): what the org uses of each quota. */
 export interface OrgUsage {
   limits: QuotaLimits;
   privateRepos: number;
   storageBytes: number;
   jobMinutes: number;
+  /** The same minutes by what they went to (without those from before the server kept this). */
+  jobKinds: Partial<Record<JobKind, number>>;
   /** The month the job minutes count (UTC): ms since the epoch of its start and of the next month's. */
   month: { start: number; resets: number };
   openDocs: number;

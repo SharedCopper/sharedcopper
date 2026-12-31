@@ -193,43 +193,44 @@ test("FsStorageMeter: the bytes under the data dir's paths, missing ones 0", asy
   assert.equal(await m.bytes([]), 0);
 });
 
-test("job minutes: per org and month, refused once used up", async () => {
+test("job minutes: per org and month, in the background once used up", async () => {
   const o = await org("jobs");
   let now = Date.UTC(2026, 11, 31, 23, 0);
   const q = quotas({ limits: { jobMinutes: 2 }, now: () => now });
-  await q.charge(o, 60_000);
-  await q.charge(o, 30_000);
+  await q.charge(o, "autoroute", 60_000);
+  await q.charge(o, "drc", 30_000);
   assert.equal(await q.jobMs(o), 90_000);
-  await q.checkJobs(o);
-  await q.charge(o, 30_000);
-  await assert.rejects(q.checkJobs(o), refused("jobMinutes", /^"jobs" has used all 2 of its server job minutes this month; they reset 2027-01-01 00:00 UTC \(usage: \/jobs#usage\)$/));
+  assert.deepEqual(await q.standing(o), { orgId: o, background: false, usedMs: 90_000 });
+  await q.charge(o, "autoroute", 30_000);
+  // Past them its jobs aren't refused: they run in the background
+  assert.deepEqual(await q.standing(o), { orgId: o, background: true, usedMs: 120_000 });
+  assert.deepEqual((await q.usage(o)).jobKinds, { autoroute: 1.5, drc: 0.5 });
   // The next month starts again
   now = Date.UTC(2027, 0, 1, 0, 1);
   assert.equal(await q.jobMs(o), 0);
-  await q.checkJobs(o);
+  assert.equal((await q.standing(o)).background, false);
   const u = await q.usage(o);
   assert.equal(u.jobMinutes, 0);
+  assert.deepEqual(u.jobKinds, {});
   assert.deepEqual(u.month, { start: Date.UTC(2027, 0, 1), resets: Date.UTC(2027, 1, 1) });
 });
 
-test("a document's jobs are admitted and charged to its repo's org", async () => {
+test("a document's jobs have its repo's org's standing, and are charged to it", async () => {
   const o = await org("docjobs");
   const repo = await accounts.createRepo({ orgId: o, name: "r" });
   const q = quotas({ limits: { jobMinutes: 1 }, docs: { "board-1": repo.id } });
   const meter = q.docMeter("board-1");
-  await meter.admit();
-  meter.charge(45_000);
+  const first = await meter.standing();
+  assert.equal(first?.background, false);
+  meter.charge(first!, "drc", 45_000);
   // (charge() writes in the background)
   await new Promise((r) => setTimeout(r, 50));
   assert.equal(await q.jobMs(o), 45_000);
-  await meter.admit();
-  meter.charge(15_000);
+  meter.charge((await meter.standing())!, "fill", 15_000);
   await new Promise((r) => setTimeout(r, 50));
-  await assert.rejects(meter.admit(), refused("jobMinutes", /"docjobs" has used all 1 of its server job minutes/));
+  assert.deepEqual(await meter.standing(), { orgId: o, background: true, usedMs: 60_000 });
   // A document with no repo (a --doc one) counts for no one
-  const none = q.docMeter("nowhere");
-  await none.admit();
-  none.charge(1e9);
+  assert.equal(await q.docMeter("nowhere").standing(), null);
 });
 
 test("open documents: one more until the limit, an open one again any time", async () => {
@@ -255,13 +256,14 @@ test("usage: what an org uses of each quota, with its limits", async () => {
   const now = Date.UTC(2026, 11, 11, 12);
   const r = await accounts.createRepo({ orgId: o, name: "r", visibility: "private" });
   const q = quotas({ limits: { privateRepos: 3, storageBytes: 500e6 }, meter, now: () => now, inUse: ["d"], docs: { d: r.id } });
-  await q.charge(o, 90_000);
+  await q.charge(o, "drc", 90_000);
   await q.setOverride(o, { openDocs: 5 }, null);
   assert.deepEqual(await q.usage(o), {
     limits: { privateRepos: 3, storageBytes: 500e6, jobMinutes: null, openDocs: 5, aiCredits: null },
     privateRepos: 1,
     storageBytes: 1234,
     jobMinutes: 1.5,
+    jobKinds: { drc: 1.5 },
     month: { start: Date.UTC(2026, 11, 1), resets: Date.UTC(2027, 0, 1) },
     openDocs: 1,
     // (AI is off for this Quotas: ai-test.ts covers its row)

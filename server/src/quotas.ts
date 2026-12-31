@@ -6,7 +6,7 @@
 //   private-repos  its repos that aren't public, outside the trash
 //   storage        the bytes of its repos' documents, files, history and git, outside the trash
 //   job-minutes    the time its jobs ran on the server's job worker (DRC, ERC, exports, renders, zone fills, MCAD)
-//                  or its router (an autoroute), per calendar month (UTC); not their wait in a queue
+//                  or its router (an autoroute), per calendar month (UTC); not their wait in a queue, or paused
 //   open-docs      its documents open in a page at once (a WebSocket client on them)
 //   ai-credits     the credits its AI use took, per calendar month (UTC) (ai/meter.ts charges them and checks them; a
 //                  user's AI use is charged to their personal org, plans/ai-allowance.md)
@@ -17,18 +17,20 @@
 // the seam for plans later: limits(orgId) is the one place that says what an org may use.
 //
 // Going over never takes anything away, and never stops anyone getting their data out: a quota blocks only what
-// would use more of it (a new private repo, an upload, an import or a push, a new job, one more open document).
+// would use more of it (a new private repo, an upload, an import or a push, one more open document). Job minutes block
+// nothing: past them an org's jobs run in the background, after everyone else's (route-queue.ts).
 // Downloads, git fetches and the server's own work (thumbnails, README renders, mirrors) are not counted.
 
 import { and, eq, sql } from "drizzle-orm";
 import { lstat, readdir } from "node:fs/promises";
 import { join } from "node:path";
-import type { OrgUsage, QuotaKind, QuotaLimits } from "../../app/src/account-types.ts";
+import type { JobKind, OrgUsage, QuotaKind, QuotaLimits } from "../../app/src/account-types.ts";
 import { formatBytes } from "../../app/src/bytes.ts";
 import type { AccountsDb, Org } from "./accounts-db.ts";
 import type { MetaDb } from "./db.ts";
 import * as t from "./db/schema.ts";
 import type { JobMeter } from "./jobs.ts";
+import type { Standing } from "./route-queue.ts";
 import { parseOwnedLibraryDoc } from "./library-docs.ts";
 import { OWNERS } from "./owned-libs.ts";
 
@@ -266,14 +268,36 @@ export class Quotas {
     return row?.ms ?? 0;
   }
 
-  /** Add @a ms to org @a orgId's job time this month. */
-  async charge(orgId: string, ms: number): Promise<void> {
+  /** The minutes of that by what the jobs were. */
+  private async jobKinds(orgId: string, at: number): Promise<OrgUsage["jobKinds"]> {
+    const rows = await this.opts.accounts.drizzle
+      .select({ kind: t.jobTimeKinds.kind, ms: t.jobTimeKinds.ms })
+      .from(t.jobTimeKinds)
+      .where(and(eq(t.jobTimeKinds.orgId, orgId), eq(t.jobTimeKinds.month, monthOf(at).key)))
+      .all();
+    return Object.fromEntries(rows.map((r) => [r.kind, r.ms / 60_000]));
+  }
+
+  /** Whether org @a orgId's jobs go in their normal turn now, or in the background. */
+  async standing(orgId: string): Promise<Standing> {
+    const limit = (await this.limits(orgId)).jobMinutes;
+    const usedMs = await this.jobMs(orgId);
+    return { orgId, background: limit !== null && usedMs >= limit * 60_000, usedMs };
+  }
+
+  /** Add @a ms of a @a kind of job to org @a orgId's job time this month. */
+  async charge(orgId: string, kind: JobKind, ms: number): Promise<void> {
     if (!(ms > 0)) return;
     const month = monthOf(this.now()).key;
     await this.opts.accounts.drizzle
       .insert(t.jobTime)
       .values({ orgId, month, ms })
       .onConflictDoUpdate({ target: [t.jobTime.orgId, t.jobTime.month], set: { ms: sql`${t.jobTime.ms} + ${ms}` } })
+      .run();
+    await this.opts.accounts.drizzle
+      .insert(t.jobTimeKinds)
+      .values({ orgId, month, kind, ms })
+      .onConflictDoUpdate({ target: [t.jobTimeKinds.orgId, t.jobTimeKinds.month, t.jobTimeKinds.kind], set: { ms: sql`${t.jobTimeKinds.ms} + ${ms}` } })
       .run();
   }
 
@@ -312,6 +336,7 @@ export class Quotas {
       privateRepos: await this.privateRepos(orgId),
       storageBytes: await this.storage(orgId),
       jobMinutes: (await this.jobMs(orgId, now)) / 60_000,
+      jobKinds: await this.jobKinds(orgId, now),
       month: { start: month.start, resets: month.resets },
       openDocs: await this.openDocs(orgId),
       aiCredits: await this.aiCredits(orgId, now),
@@ -347,17 +372,6 @@ export class Quotas {
     }
   }
 
-  /** Before a job of org @a orgId's runs. */
-  async checkJobs(orgId: string): Promise<void> {
-    const limit = (await this.limits(orgId)).jobMinutes;
-    if (limit === null) return;
-    if ((await this.jobMs(orgId)) >= limit * 60_000) {
-      const org = await this.org(orgId);
-      const resets = new Date(monthOf(this.now()).resets).toISOString().slice(0, 10);
-      throw new QuotaError("jobMinutes", `${org.label} has used all ${limit} of its server job minutes this month; they reset ${resets} 00:00 UTC (${org.usage})`);
-    }
-  }
-
   /** Whether a page may open document @a docId: null if so, otherwise why not (its org's open documents). */
   async admitDoc(docId: string): Promise<string | null> {
     const orgId = await this.docOrg(docId);
@@ -374,25 +388,22 @@ export class Quotas {
 
   /** Charges the jobs on document @a docId to its org (its repo's org when each job starts: a repo may move). */
   docMeter(docId: string): JobMeter {
-    let orgId: string | null = null;
     return {
-      admit: async () => {
-        orgId = await this.docOrg(docId);
-        if (orgId) await this.checkJobs(orgId);
+      standing: async () => {
+        const orgId = await this.docOrg(docId);
+        return orgId ? this.standing(orgId) : null;
       },
-      charge: (ms) => {
-        if (orgId) this.chargeLater(orgId, ms);
-      },
+      charge: (who, kind, ms) => this.chargeLater(who.orgId, kind, ms),
     };
   }
 
   /** Charges jobs to org @a orgId (an autoroute outside any document: its requester's own org). */
   orgMeter(orgId: string): JobMeter {
-    return { admit: () => this.checkJobs(orgId), charge: (ms) => this.chargeLater(orgId, ms) };
+    return { standing: () => this.standing(orgId), charge: (who, kind, ms) => this.chargeLater(who.orgId, kind, ms) };
   }
 
-  private chargeLater(orgId: string, ms: number) {
-    this.charge(orgId, ms).catch((e) => this.log(`quotas: couldn't count ${Math.round(ms)} ms of jobs for org ${orgId}: ${(e as Error).stack ?? e}`));
+  private chargeLater(orgId: string, kind: JobKind, ms: number) {
+    this.charge(orgId, kind, ms).catch((e) => this.log(`quotas: couldn't count ${Math.round(ms)} ms of jobs for org ${orgId}: ${(e as Error).stack ?? e}`));
   }
 
   /** Org @a orgId as messages name it, and where its usage is shown. */

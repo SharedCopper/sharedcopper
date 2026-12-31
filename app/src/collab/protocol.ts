@@ -589,7 +589,8 @@ export interface AutorouteSwapped {
 
 /** Where an autoroute run is. */
 export interface AutorouteProgress {
-  stage: "queued" | "export" | "starting" | "fanout" | "route" | "optimize" | "import";
+  /** "queued": it waits for its turn, or for memory. "paused": it started, and goes on later. */
+  stage: "queued" | "paused" | "export" | "starting" | "fanout" | "route" | "optimize" | "import";
   message: string;
   pass?: number;
   unrouted?: number;

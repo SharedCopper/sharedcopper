@@ -19,8 +19,9 @@ quotas and also show users used quotas to them"). The numbers for app.sharedcopp
 - Going over a quota never takes anything away and never blocks getting data out:
   - Private repos: blocks making a new private repo, making one private, or moving one into the org.
   - Storage: blocks uploads, imports, git pushes and new repos while over; editing open documents continues.
-  - Job minutes (calendar month, UTC; the page shows the reset in the viewer's time): refuses new DRC, ERC,
-    exports, 3D renders and models, zone fills, MCAD and autoroutes. Downloads (KiCad 10 export), git
+  - Job minutes (calendar month, UTC; the page shows the reset in the viewer's time): refuses nothing since
+    2026-12-30 (`plans/background-jobs.md`): past them DRC, ERC, exports, 3D renders and models, zone fills, MCAD and
+    autoroutes run in the background, after everyone else's. Downloads (KiCad 10 export), git
     clone/mirror exports and thumbnails are the server's own work: not counted.
   - Open documents: a document counts while a page has it open (a WebSocket client); a page opening one more
     past the cap is told why. Idle documents the server still holds don't count. HTTP and git don't count.

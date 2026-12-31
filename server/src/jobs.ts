@@ -5,11 +5,14 @@
 // runs. M2 runs the wasm core here; a native compute worker can take the same messages later.
 
 import { Worker } from "node:worker_threads";
-import type { CapturedOp, DrcResult, ErcResult } from "../../app/src/collab/protocol.ts";
+import type { JobKind } from "../../app/src/account-types.ts";
+import type { AutorouterId, CapturedOp, DrcResult, ErcResult } from "../../app/src/collab/protocol.ts";
 import type { CoreOptions, ExportReport } from "./core.ts";
 import type { McadApplyResult } from "./mcad/board-side.ts";
 import type { McadChange, McadExportOptions, McadModel } from "./mcad/model.ts";
+import { readMemory, type Memory } from "./memory.ts";
 import { AutorouteMetrics } from "./metrics.ts";
+import { inTurn, RouteQueue, type Standing, type Waiting } from "./route-queue.ts";
 import {
   autoroute,
   AutorouteCancelled,
@@ -198,12 +201,26 @@ export interface ExportResult {
  *  long the worker ran it (not its wait in the queue). */
 type Reply = ({ id: number; ok: true; result: unknown } | { id: number; ok: false; error: string; fatal?: boolean }) & { ms?: number };
 
-/** Who a job's time counts for (quotas.ts): admit() before it runs (rejects when it may not: a QuotaError), then
- *  charge() with the ms it ran. */
+/** Who a job's time counts for (quotas.ts): standing() when it might run next (null: nobody), then charge() with the ms
+ *  it ran. */
 export interface JobMeter {
-  admit(): Promise<void>;
-  charge(ms: number): void;
+  standing(): Promise<Standing | null>;
+  charge(who: Standing, kind: JobKind, ms: number): void;
 }
+
+/** What each of the worker's jobs counts as (unmetered ones aren't here). */
+const KINDS: Record<string, JobKind> = {
+  drc: "drc",
+  erc: "erc",
+  fill: "fill",
+  schExport: "export",
+  pcbExport: "export",
+  pcbModels: "3d",
+  pcbRender: "3d",
+  pcbModel: "3d",
+  mcadExport: "mcad",
+  mcadApply: "mcad",
+};
 
 /** The jobs a document (or a request) runs: JobRunner's, or a view of them counted for someone (JobRunner.metered). */
 export type Jobs = Pick<
@@ -221,57 +238,55 @@ export function jobFailure(id: number, e: unknown): Reply {
   return { id, ok: false, error: String((e as Error)?.stack ?? e), fatal: e instanceof WebAssembly.RuntimeError };
 }
 
-interface Pending {
-  message: object;
-  worker: Worker;
-  done: (r: Reply) => void;
+/** A job waiting for the worker. */
+interface QueuedJob extends Waiting {
+  message: { id: number; kind: string };
+  done: (r: Reply, who: Standing | null) => void;
 }
 
-/** Run @a f, then charge @a meter with how long it took (wall time: an autoroute's router run). */
-async function timed<T>(meter: JobMeter, f: () => Promise<T>): Promise<T> {
-  const t0 = performance.now();
-  try {
-    return await f();
-  } finally {
-    meter.charge(performance.now() - t0);
-  }
-}
+const nobody = () => Promise.resolve(null);
 
 export class JobRunner {
   private worker: Worker | null = null;
   private nextId = 1;
-  private readonly pending = new Map<number, Pending>();
+  /** The jobs waiting for the worker, which has one at a time: whose is next is decided when it is free. */
+  private readonly queue = new Set<QueuedJob>();
+  private choosing = false;
+  /** The worker's job now. */
+  private current: { id: number; worker: Worker; done: (r: Reply) => void } | null = null;
+  private closed = false;
   private readonly coreOptions: CoreOptions;
   private readonly workerUrl: URL;
   /** The autorouters (router/) this server has; runs share `routeSlots` at a time. */
   readonly routers: Routers;
-  private readonly routeSlots: number;
-  private routesRunning = 0;
-  private readonly routeQueue: (() => void)[] = [];
+  private readonly routes: RouteQueue;
+  /** The most memory a run of each router took so far. */
+  private readonly routeMemory = new Map<AutorouterId, number>();
   /** Every autoroute run, for Prometheus. */
   readonly metrics: AutorouteMetrics;
 
-  /** @a workerUrl: the job worker's script (tests give a stand-in). */
+  /** @a workerUrl: the job worker's script, @a memory: the memory there is (tests give stand-ins). */
   constructor(
     coreOptions: CoreOptions,
     routers = new Routers(),
     routeSlots = 1,
     workerUrl = new URL("./job-worker.ts", import.meta.url),
+    memory: () => Promise<Memory | null> = readMemory,
   ) {
     this.coreOptions = coreOptions;
     this.routers = routers;
-    this.routeSlots = routeSlots;
     this.metrics = new AutorouteMetrics(
       routers.infos.map((r) => r.id),
       routeSlots,
-      () => ({ waiting: this.routeQueue.length, running: this.routesRunning }),
+      () => this.routes.counts,
     );
+    this.routes = new RouteQueue({ slots: routeSlots, memory, watch: this.metrics });
     this.workerUrl = workerUrl;
   }
 
-  /** Route a board (router/router.ts autoroute(), its board side on the job worker's core) once one of the server's
-   *  autoroute slots is free: a run takes all the cores it is given for minutes. Rejects with AutorouteCancelled if
-   *  @a signal aborts. */
+  /** Route a board (router/router.ts autoroute(), its board side on the job worker's core) when it is its turn for one
+   *  of the server's autoroute slots (route-queue.ts): a run takes all the cores it is given for minutes. Rejects with
+   *  AutorouteCancelled if @a signal aborts. */
   autoroute(
     router: Router,
     at: () => BoardSnapshot,
@@ -280,12 +295,12 @@ export class JobRunner {
     signal: AbortSignal,
     importOptions: { save?: boolean } = {},
   ): Promise<Autorouted> {
-    return this.route((f) => f(), router, at, options, onProgress, signal, importOptions);
+    return this.route(undefined, router, at, options, onProgress, signal, importOptions);
   }
 
-  /** autoroute(), its time in the slot run through @a inSlot. */
+  /** autoroute(), its turn and its time in the slot @a meter's. */
   private async route(
-    inSlot: (f: () => Promise<Autorouted>) => Promise<Autorouted>,
+    meter: JobMeter | undefined,
     router: Router,
     at: () => BoardSnapshot,
     options: AutorouteOptions,
@@ -295,9 +310,27 @@ export class JobRunner {
   ): Promise<Autorouted> {
     const run = this.metrics.run(router.id, router.timeLimit(options));
     try {
-      const r = await this.routeSlot(signal, () => {
-        run.started();
-        return inSlot(() => autoroute(this.boardSide, router, at, options, onProgress, signal, importOptions, run));
+      const r = await this.routes.add({
+        standing: meter ? () => meter.standing() : nobody,
+        signal,
+        onProgress,
+        limitMs: router.timeLimit(options) * 1000,
+        memory: () => Math.max(router.memory, this.routeMemory.get(router.id) ?? 0),
+        onStart: (who) => run.gotSlot(who?.background ?? false),
+        charge: (who, ms) => {
+          this.metrics.jobTime("autoroute", who?.background ?? false, ms);
+          if (who) meter?.charge(who, "autoroute", ms);
+        },
+        run: (a) =>
+          autoroute(this.boardSide, router, at, options, a.onProgress, a.signal, importOptions, {
+            exported: (nets) => run.exported(nets),
+            started: (p) => a.started(p),
+            exited: (usage) => {
+              a.exited();
+              run.exited(usage);
+              if (usage.peakBytes !== null) this.routeMemory.set(router.id, Math.max(usage.peakBytes, this.routeMemory.get(router.id) ?? 0));
+            },
+          }),
       });
       run.finished(r.imported.unconnected);
       return r;
@@ -307,51 +340,19 @@ export class JobRunner {
     }
   }
 
-  private async routeSlot<T>(signal: AbortSignal, f: () => Promise<T>): Promise<T> {
-    if (signal.aborted) throw new AutorouteCancelled();
-    if (this.routesRunning >= this.routeSlots) {
-      await new Promise<void>((resolve, reject) => {
-        const go = () => {
-          signal.removeEventListener("abort", stop);
-          resolve();
-        };
-        const stop = () => {
-          this.routeQueue.splice(this.routeQueue.indexOf(go), 1);
-          reject(new AutorouteCancelled());
-        };
-        this.routeQueue.push(go);
-        signal.addEventListener("abort", stop, { once: true });
-      });
-    }
-    this.routesRunning++;
-    try {
-      return await f();
-    } finally {
-      this.routesRunning--;
-      this.routeQueue.shift()?.();
-    }
-  }
-
   private ensure(): Worker {
     if (this.worker) return this.worker;
     // The core with OCCT (kicad-web-core-mcad): the browsers' core plus the 3D model exports
     const w = new Worker(this.workerUrl, { workerData: { ...this.coreOptions, build: "kicad-web-core-mcad" } satisfies CoreOptions });
     w.on("message", (r: Reply) => {
-      const p = this.pending.get(r.id);
-      // A replaced worker may still answer the jobs it had queued (on its broken core): their new worker answers
-      if (!p || p.worker !== w) return;
-      this.pending.delete(r.id);
+      if (this.current?.worker !== w || this.current.id !== r.id) return;
       if (!r.ok && r.fatal) this.replace(w);
-      p.done(r);
+      this.current.done(r);
     });
-    // The thread itself died (an uncaught error, out of memory): which job did it is unknown, so all of its jobs fail
+    // The thread itself died (an uncaught error, out of memory): its job fails, the next one gets a new thread
     const died = (error: string) => {
       if (this.worker === w) this.worker = null;
-      for (const [id, p] of this.pending)
-        if (p.worker === w) {
-          this.pending.delete(id);
-          p.done({ id, ok: false, error });
-        }
+      if (this.current?.worker === w) this.current.done({ id: this.current.id, ok: false, error });
     };
     w.on("error", (e) => died(String((e as Error)?.stack ?? e)));
     w.on("exit", (code) => died(`job worker exited (${code})`));
@@ -359,15 +360,10 @@ export class JobRunner {
     return w;
   }
 
-  /** @a w's core answered a job with an abort: end it, and send the jobs waiting on it to a new worker and core. */
+  /** @a w's core answered a job with an abort: end it. The next job gets a new worker and core. */
   private replace(w: Worker) {
     if (this.worker === w) this.worker = null;
     console.error("job worker: the core aborted; starting a new one");
-    for (const p of this.pending.values())
-      if (p.worker === w) {
-        p.worker = this.ensure();
-        p.worker.postMessage(p.message);
-      }
     void w.terminate();
   }
 
@@ -433,7 +429,7 @@ export class JobRunner {
   }
 
   /**
-   * These jobs, each admitted by @a meter first and its time charged to it. Not charged on their own: a download in
+   * These jobs, each in the turn of @a meter's org and its time charged to it. Not charged on their own: a download in
    * an older format (exportOlder: getting one's data out is never refused), and the autorouter's board side, which
    * runs inside autoroute (charged for the whole run, not its wait for a slot).
    */
@@ -446,10 +442,8 @@ export class JobRunner {
         export: (board: BoardSnapshot, options: McadExportOptions = {}) => run<McadModel>("mcadExport", { ...board, mcadOptions: options }),
         apply: (board: BoardSnapshot, changes: McadChange[]) => run<McadApplyResult>("mcadApply", { ...board, changes }),
       },
-      autoroute: async (router, at, options, onProgress, signal, importOptions = {}) => {
-        await meter.admit();
-        return this.route((f) => timed(meter, f), router, at, options, onProgress, signal, importOptions);
-      },
+      autoroute: (router, at, options, onProgress, signal, importOptions = {}) =>
+        this.route(meter, router, at, options, onProgress, signal, importOptions),
       drc: (job) => run<DrcResult>("drc", job),
       erc: (job) => run<ErcResult>("erc", job),
       schExport: (job) => run<SchExportResult>("schExport", job),
@@ -462,23 +456,65 @@ export class JobRunner {
     };
   }
 
-  private async run<T>(kind: string, job: object, meter?: JobMeter): Promise<T> {
-    if (meter) await meter.admit();
+  private run<T>(kind: string, job: object, meter?: JobMeter): Promise<T> {
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
-      const message = { id, kind, ...job };
-      const worker = this.ensure();
-      const done = (r: Reply) => {
-        if (meter && r.ms !== undefined) meter.charge(r.ms);
-        if (r.ok) resolve(r.result as T);
-        else reject(new Error(r.error));
+      const queued: QueuedJob = {
+        seq: id,
+        message: { id, kind, ...job },
+        standing: meter ? () => meter.standing() : nobody,
+        fail: (e) => {
+          this.queue.delete(queued);
+          reject(e);
+        },
+        done: (r, who) => {
+          if (meter && r.ms !== undefined) {
+            this.metrics.jobTime(KINDS[kind], who?.background ?? false, r.ms);
+            if (who) meter.charge(who, KINDS[kind], r.ms);
+          }
+          if (r.ok) resolve(r.result as T);
+          else reject(new Error(r.error));
+        },
       };
-      this.pending.set(id, { message, worker, done });
-      worker.postMessage(message);
+      this.queue.add(queued);
+      void this.next();
     });
   }
 
+  /** Give the worker, once it is free, the job whose turn it is. */
+  private async next() {
+    if (this.choosing) return;
+    this.choosing = true;
+    while (!this.current && this.queue.size && !this.closed) {
+      const [first] = await inTurn([...this.queue]);
+      if (!first || this.closed) continue;
+      const { item, standing } = first;
+      this.queue.delete(item);
+      const worker = this.ensure();
+      const { id } = item.message;
+      this.current = {
+        id,
+        worker,
+        done: (r) => {
+          this.current = null;
+          item.done(r, standing);
+          void this.next();
+        },
+      };
+      try {
+        worker.postMessage(item.message);
+      } catch (e) {
+        // (Something in it can't be sent to a thread)
+        this.current = null;
+        item.fail(e as Error);
+      }
+    }
+    this.choosing = false;
+  }
+
   async close() {
+    this.closed = true;
+    for (const q of this.queue) q.fail(new Error("the server is closing"));
     await this.worker?.terminate();
     this.worker = null;
   }

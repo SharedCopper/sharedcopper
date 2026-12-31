@@ -130,10 +130,21 @@ export interface RouterUsage {
   peakBytes: number | null;
 }
 
-/** Told how a run goes (metrics.ts). */
+/** A router's process while it runs (process.ts). */
+export interface RouterProcess {
+  /** Its peak resident memory so far (RouterUsage.peakBytes). */
+  readonly peakBytes: number | null;
+  /** Stop its threads where they are, and let them go on. (Not on Windows: it just goes on.) */
+  pause(): void;
+  resume(): void;
+}
+
+/** Told how a run goes (metrics.ts, route-queue.ts). */
 export interface RunWatch {
   /** The design is out, with @a nets for the router to route. */
   exported(nets: number): void;
+  /** The router's process started. */
+  started?(process: RouterProcess): void;
   /** The router's process ended: by itself, failed, or stopped. */
   exited(usage: RouterUsage): void;
 }
@@ -143,6 +154,8 @@ export interface Router extends Readonly<AutorouterInfo> {
   refusal(options: AutorouteOptions): string | null;
   /** The seconds a run with @a options may route for. */
   timeLimit(options: AutorouteOptions): number;
+  /** The most memory a run is expected to take, bytes. */
+  readonly memory: number;
   /** Route a design. Rejects with AbortError when @a signal aborts (the router process is stopped). */
   route(
     input: RouteInput,
@@ -150,6 +163,7 @@ export interface Router extends Readonly<AutorouterInfo> {
     onProgress: (p: AutorouteProgress) => void,
     signal: AbortSignal,
     onExit?: (usage: RouterUsage) => void,
+    onStart?: (process: RouterProcess) => void,
   ): Promise<RouteResult>;
 }
 
@@ -272,6 +286,7 @@ export async function autoroute(
     onProgress,
     signal,
     watch && ((usage) => watch.exited(usage)),
+    watch && ((process) => watch.started?.(process)),
   );
   if (signal.aborted) throw new AutorouteCancelled();
   onProgress({ stage: "import", message: "Applying the routes to the board" });

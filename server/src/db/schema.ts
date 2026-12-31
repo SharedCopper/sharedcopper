@@ -13,6 +13,7 @@
 
 import { sql } from "drizzle-orm";
 import { check, foreignKey, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex, type AnySQLiteColumn } from "drizzle-orm/sqlite-core";
+import type { JobKind } from "../../../app/src/account-types.ts";
 import type { DeletedDoc } from "../../../app/src/collab/protocol.ts";
 
 /** Accounts (auth.ts): better-auth's users, sessions, sign-in accounts, organizations, members, invitations,
@@ -652,6 +653,20 @@ export const jobTime = sqliteTable(
     ms: real().notNull(),
   },
   (t) => [primaryKey({ columns: [t.orgId, t.month] })],
+);
+
+/** job_time by what the jobs were (account-types.ts JobKind). */
+export const jobTimeKinds = sqliteTable(
+  "job_time_kinds",
+  {
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    month: text().notNull(),
+    kind: text().$type<JobKind>().notNull(),
+    ms: real().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.orgId, t.month, t.kind] })],
 );
 
 /** The credits an org's AI use took (ai/meter.ts; the ai-credits quota), per calendar month (UTC). */

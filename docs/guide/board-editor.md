@@ -1163,10 +1163,15 @@ footprints. Existing tracks are left untouched.
 
 Autorouting runs on the server through KiCad's Specctra DSN export and session import, using the board's design rules.
 It uses stock Freerouting by default. Every connected browser sees live progress on the **Autoroute** button badge and
-in the **Inspector** (when nothing is selected); anyone can click the toolbar button (it reads **Routing…** during a
-run) and choose **Cancel Autoroute** to stop a run. Completed routes arrive as a single undoable change by the person
+in the **Inspector** (when nothing is selected); anyone can click the toolbar button (it reads **Routing…**, **Waiting…**, or
+**Paused…** during a run) and choose **Cancel Autoroute** to stop a run. Completed routes arrive as a single undoable change by the person
 who started the run (`Autoroute: …` in History), with the zones its routes touch refilled (unless **Refill zones after
 edits** is off).
+
+A run may wait or pause, and the **Inspector** says why: another autoroute has priority, or the server is low on memory. A
+paused run resumes on its own, or starts over if it was paused too long; nothing you drew is lost. Your organization's
+**Usage** card (`/<organization>#usage`) shows its server job minutes. Once they are used up, autoroutes and other server
+jobs still run in the background, after everyone else's, and an autoroute may pause for someone else's.
 
 **SharedCopper Router** can also swap pins you mark as interchangeable on the schematic, and updates the schematic to
 match: see [Swap pins while routing](sync.md#swap-pins-while-routing).

@@ -180,7 +180,7 @@ import { ModelError, ModelGlbs, type ModelFile, type ModelGlb } from "./model-gl
 import { BoardRenderer, modelsBuildId, Packages3D, readModelsLock, SceneCache } from "./models.ts";
 import { freeroutingFromEnv } from "./router/freerouting.ts";
 import { metricsPortFromEnv, metricsServer } from "./metrics.ts";
-import { Routers, type AutorouteOptions, type Router } from "./router/router.ts";
+import { Routers, type AutorouteOptions, type AutorouteProgress, type Router } from "./router/router.ts";
 import { sharedCopperRouterFromEnv } from "./router/sharedcopper.ts";
 import { availableParallelism } from "node:os";
 import { gunzipSync, gzip } from "node:zlib";
@@ -1130,13 +1130,19 @@ async function autorouteApi(req: IncomingMessage, res: ServerResponse) {
   const line = (o: unknown) => res.write(`${JSON.stringify(o)}\n`);
   const stem = upload.fileName.replace(/\.kicad_pcb$/i, "") || "board";
   const board = { pcb: upload.pcb, pro: upload.pro, stem, seq: 0 };
+  let last: AutorouteProgress = { stage: "queued", message: "Waiting for the router" };
+  const progress = (p: AutorouteProgress) => line({ progress: (last = p) });
+  // (Proxies drop an answer that says nothing for a minute or two, and a run may wait or be paused for longer)
+  const still = setInterval(() => progress(last), 30_000);
   try {
-    line({ progress: { stage: "queued", message: "Waiting for the router" } });
-    const r = await runs.autoroute(router, () => board, options, (p) => line({ progress: p }), abort.signal, { save: true });
+    progress(last);
+    const r = await runs.autoroute(router, () => board, options, progress, abort.signal, { save: true });
     const { added, removed, kept, skipped, unconnected } = r.imported;
     line({ done: { added, removed, kept, skipped, unconnected, router: router.name, ms: r.route.ms, last: r.route.last }, pcb: Buffer.from(r.imported.pcb!).toString("base64") });
   } catch (e) {
     if (!abort.signal.aborted) line({ error: String((e as Error)?.message ?? e) });
+  } finally {
+    clearInterval(still);
   }
   res.end();
 }

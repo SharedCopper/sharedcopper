@@ -195,7 +195,7 @@ export class AutorouteControl {
     if (!job) return;
     if (job.status === "running") {
       const p = job.progress;
-      this.label.textContent = "Routing…";
+      this.label.textContent = p?.stage === "queued" ? "Waiting…" : p?.stage === "paused" ? "Paused…" : "Routing…";
       if (p?.unrouted !== undefined) {
         this.badge.hidden = false;
         this.badge.className = "drc-badge stale";

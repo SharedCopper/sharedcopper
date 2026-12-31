@@ -33,6 +33,7 @@ const standIn = (id: "freerouting" | "sharedcopper"): Router => ({
   name: id,
   refusal: () => null,
   timeLimit: (o) => o.timeLimit ?? 300,
+  memory: 0,
   route: async (_input, _options, _progress, signal, onExit) => {
     const { open = 0, ms = 1000, error, hang } = next;
     if (hang) await new Promise<void>((r) => signal.addEventListener("abort", () => r(), { once: true }));
@@ -115,10 +116,18 @@ const total = async () =>
     .filter((l) => l.startsWith("sharedcopper_autoroute_runs_total{"))
     .reduce((n, l) => n + Number(l.split(" ").at(-1)), 0);
 const before = await total();
-await run({}, {}, undefined, jobs.metered({ admit: async () => undefined, charge: () => undefined }));
+const of = (background: boolean) => jobs.metered({ standing: async () => ({ orgId: "o", background, usedMs: 0 }), charge: () => undefined });
+const waits = await value("wait_seconds_count", { router });
+await run({}, {}, undefined, of(false));
 check("M15 a metered run is counted once", (await total()) === before + 1);
-const refused = await run({}, {}, undefined, jobs.metered({ admit: () => Promise.reject(new Error("over quota")), charge: () => undefined }));
-check("M16 a refused one is not", refused === "over quota" && (await total()) === before + 1);
+await run({}, {}, undefined, of(true));
+check(
+  "M16 a background run is counted, its wait apart",
+  (await total()) === before + 2 && (await value("wait_seconds_count", { router })) === waits! + 1 && (await value("background_wait_seconds_count", { router })) === 1,
+);
+const all = (await text()).split("\n");
+check("M18 the time by kind and turn", ["normal", "background"].every((turn) => all.some((l) => l.startsWith("sharedcopper_job_seconds_total{") && l.includes('kind="autoroute"') && l.includes(`turn="${turn}"`) && Number(l.split(" ").at(-1)) > 0)));
+check("M19 pauses are there at 0", (await value("pauses_total", { reason: "memory" })) === 0 && (await value("restarts_total", { reason: "turn" })) === 0 && (await value("paused")) === 0);
 check("M17 nothing names the board", !(await text()).includes("secret"));
 
 // ---- the listener
