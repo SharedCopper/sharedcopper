@@ -1,20 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // The board rules a DSN leaves out (core-harness/src/autoroute_rules.h) through the wasm core: KiCad's pic_programmer
-// demo without its tracks, two of its nets renamed into a pair, and custom rules for length, skew, vias, and the pair.
+// demo without its tracks, two of its nets renamed into a pair, and custom rules for length, skew, vias, and the pair;
+// and a small board with a bit of all that a router is told of shapes and constraints.
 //
-//   node server/test/router-rules-test.ts --core <dir> --demos <kicad demos> [--router-bin <SharedCopper Router>]
-// With --router-bin the router must also take them, and its session goes back onto the board. Exits 1 if a check fails.
+//   node server/test/router-rules-test.ts --core <dir> --demos <kicad demos> [--router-bin <SharedCopper Router>] [--dump <file.json>]
+// With --router-bin the router must also take them, and its session goes back onto the board. --dump writes what the small board's export has. Exits 1 if a check fails.
 
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { loadCore } from "../src/core.ts";
 import { coreBoardSide } from "../src/router/board-side.ts";
-import { autoroute, type BoardRules } from "../src/router/router.ts";
+import { autoroute, type BoardPiece, type BoardRules } from "../src/router/router.ts";
 import { sharedCopperRouterFromEnv } from "../src/router/sharedcopper.ts";
 
-const { values } = parseArgs({ options: { core: { type: "string" }, demos: { type: "string" }, "router-bin": { type: "string" } } });
+const { values } = parseArgs({ options: { core: { type: "string" }, demos: { type: "string" }, "router-bin": { type: "string" }, dump: { type: "string" } } });
 if (!values.core || !values.demos) throw new Error("--core and --demos are required");
 
 let failed = 0;
@@ -60,10 +61,125 @@ if (values["router-bin"]) {
   const r = await autoroute(side, router, () => board(RULES), { timeLimit: 40 }, (p) => said.push(p.message), new AbortController().signal, { save: true }).catch((e: Error) => e);
   if (r instanceof Error) check("B9 SharedCopper Router takes them", false, r.message);
   else {
-    check("B9 SharedCopper Router takes them, and routes", r.imported.added > 0 && said.some((m) => /Not given to the router: .*delay/.test(m)), { added: r.imported.added, said });
+    check("B9 SharedCopper Router takes them, and routes", r.imported.added > 0 && said.some((m) => /Warning: .*delay/.test(m)), { added: r.imported.added, said });
     const vias = [...new TextDecoder().decode(r.imported.pcb).matchAll(/^\t\(via\n(?:\t\t.*\n)*?\t\t\(size ([\d.]+)\)/gm)].map((m) => Number(m[1]));
     check("B10 its vias are no smaller than the rule", vias.every((d) => d >= 0.9), vias);
     console.log(`     ${r.imported.added} tracks and vias (${vias.length} vias), ${r.imported.unconnected} unconnected`);
   }
+}
+// ---- what is on a board, and what its constraints ask: a small one with a bit of each
+const NETS = ["", "GND", "HV1", "HV2", "SIG", "TIE_A", "TIE_B", "USB_P", "USB_N"];
+const net = (name: string) => `(net ${NETS.indexOf(name)} "${name}")`;
+const pad = (pin: string, x: number, y: number, on: string, more = "") => `(pad "${pin}" smd rect (at ${x} ${y}) (size 1 1) (layers "F.Cu" "F.Mask") ${net(on)} ${more})`;
+const part = (name: string, x: number, y: number, its: string, more = "") =>
+  `(footprint "t:${name}" (layer "F.Cu") (at ${x} ${y}) (property "Reference" "${name}" (at 0 0) (layer "F.Fab")) (property "Value" "v" (at 0 0) (layer "F.Fab")) ${more} ${its})`;
+const line = (layer: string, x0: number, y0: number, x1: number, y1: number, width = 0.1) => `(gr_line (start ${x0} ${y0}) (end ${x1} ${y1}) (stroke (width ${width}) (type solid)) (layer "${layer}"))`;
+const box = (layer: string, x0: number, y0: number, x1: number, y1: number, fill = "no") => `(gr_rect (start ${x0} ${y0}) (end ${x1} ${y1}) (stroke (width 0) (type solid)) (fill ${fill}) (layer "${layer}"))`;
+const area = (name: string, x0: number, y0: number, x1: number, y1: number, no: string[]) =>
+  `(zone (net 0) (net_name "") (layers "F.Cu" "B.Cu") (name "${name}") (hatch edge 0.5) (connect_pads (clearance 0)) (min_thickness 0.25)
+    (keepout ${["tracks", "vias", "pads", "copperpour", "footprints"].map((w) => `(${w} ${no.includes(w) ? "not_allowed" : "allowed"})`).join(" ")})
+    (fill (thermal_gap 0.5) (thermal_bridge_width 0.5)) (polygon (pts (xy ${x0} ${y0}) (xy ${x1} ${y0}) (xy ${x1} ${y1}) (xy ${x0} ${y1}))))`;
+const small = `(kicad_pcb (version 20241229) (generator "test") (general (thickness 1.6)) (paper "A4")
+  (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (1 "F.Mask" user) (3 "B.Mask" user) (5 "F.SilkS" user) (25 "Edge.Cuts" user) (27 "Margin" user) (35 "F.Fab" user))
+  (setup (pad_to_mask_clearance 0))
+  ${NETS.map((n, i) => `(net ${i} "${n}")`).join(" ")}
+  ${part("U1", 10, 10, pad("1", 0, 0, "HV1") + pad("2", 5, 0, "SIG", "(clearance 0.7) (zone_connect 2)") + pad("3", 10, 0, "GND", "(zone_connect 2)") + pad("4", 15, 0, "GND", "(solder_mask_margin 0.6)"))}
+  ${part("U2", 10, 30, pad("1", 0, 0, "HV1") + pad("2", 5, 0, "HV2") + pad("3", 10, 0, "SIG") + pad("4", 15, 0, "HV2") + pad("5", 20, 0, "USB_P") + pad("6", 22, 0, "USB_N"))}
+  ${part("U3", 40, 30, pad("5", 0, 0, "USB_P") + pad("6", 2, 0, "USB_N"))}
+  ${part("C1", 40, 10, `(pad "1" smd custom (at 0 0) (size 0.5 0.5) (layers "F.Cu" "F.Mask") ${net("GND")} (options (clearance outline) (anchor circle)) (primitives (gr_line (start 0 0) (end 3 0) (width 0.4))))`)}
+  ${part("NT1", 40, 20, pad("1", 0, 0, "TIE_A") + pad("2", 4, 0, "TIE_B") + `(fp_line (start 0 0) (end 4 0) (stroke (width 0.4) (type solid)) (layer "F.Cu"))`, `(net_tie_pad_groups "1, 2")`)}
+  ${part("H1", 25, 20, `(pad "" np_thru_hole circle (at 0 0) (size 2 2) (drill 2) (layers "*.Cu" "*.Mask"))`)}
+  ${part("FID1", 55, 5, `(pad "" smd circle (at 0 0) (size 1 1) (layers "F.Cu" "F.Mask") (clearance 0.6))`)}
+  ${box("Edge.Cuts", 0, 0, 60, 45)}
+  ${box("Edge.Cuts", 28, 26, 32, 28)}
+  ${line("F.Cu", 5, 40, 9, 40, 0.5)}
+  ${box("F.Mask", 48, 38, 52, 42, "yes")}
+  (barcode (at 50 30 0) (layer "F.SilkS") (size 4 4) (text "x") (text_height 1) (type qr) (ecc_level L) (hide yes))
+  ${area("QUIET", 2, 34, 20, 44, [])}
+  ${area("KEEP", 33, 35, 38, 40, ["tracks", "vias"])}
+  (zone ${net("GND").replace(/ "GND"/, "")} (net_name "GND") (layer "B.Cu") (name "") (hatch edge 0.5) (priority 3) (connect_pads (clearance 0.3)) (min_thickness 0.25) (fill yes (thermal_gap 0.4) (thermal_bridge_width 0.6))
+    (polygon (pts (xy 1 1) (xy 59 1) (xy 59 44) (xy 1 44))))
+  (zone ${net("GND").replace(/ "GND"/, "")} (net_name "GND") (layer "F.Cu") (name "") (hatch edge 0.5) (connect_pads (clearance 0.3)) (min_thickness 0.25) (fill yes (thermal_gap 0.4) (thermal_bridge_width 0.6))
+    (polygon (pts (xy 1 1) (xy 59 1) (xy 59 44) (xy 1 44))))
+)`;
+const SMALL_RULES = `(version 1)
+(rule "high voltage" (constraint clearance (min 2mm)) (condition "A.NetName == 'HV*' && B.NetName != 'HV*'"))
+(rule "quiet" (constraint clearance (min 0.8mm)) (condition "A.intersectsArea('QUIET')"))
+(rule "wide" (layer "B.Cu") (constraint track_width (min 0.4mm) (opt 0.5mm)) (condition "A.NetName == 'SIG'"))
+(rule "one side" (layer "B.Cu") (constraint disallow track) (condition "A.NetName == 'USB_*'"))
+(rule "no vias" (constraint disallow via) (condition "A.NetName == 'USB_*'"))
+(rule "edge" (constraint edge_clearance (min 0.7mm)))
+(rule "via" (constraint hole_size (min 0.35mm)))
+(rule "codes" (constraint physical_clearance (min 0.4mm)) (condition "A.Type == 'Barcode'"))
+(rule "far" (constraint creepage (min 3mm)) (condition "A.NetName == 'HV1'"))
+`;
+const smallBoard = (rules: string) => ({ pcb: new TextEncoder().encode(small), pro: new TextEncoder().encode(core.projectFileWithRules(project, rules)), stem: "small", seq: 0 });
+const got = (await side.exportDsn(smallBoard(SMALL_RULES), { keepExisting: true, boardMinimums: true })).rules as BoardRules;
+const plain = (await side.exportDsn(smallBoard(""), { keepExisting: true, boardMinimums: true })).rules as BoardRules;
+if (values.dump) writeFileSync(values.dump, JSON.stringify({ got, plain }, null, 1));
+const near = (a: number | undefined, b: number, by = 0.002) => a !== undefined && Math.abs(a - b) <= by;
+const names = (of?: string[]) => [...(of ?? ["all"])].sort().join();
+const its = (of: BoardRules, name: string, pin: string) => of.pads.find((p) => p.part === name && p.pin === pin);
+const inside = (p: BoardPiece, [x0, y0, x1, y1]: number[]) => p.points.every(([x, y]) => x >= x0 && x <= x1 && y >= y0 && y <= y1);
+const around = (of: BoardRules, where: number[]) => of.keepouts.filter((k) => inside(k, where));
+
+check("C1 without custom rules, none of their clearances, widths, or bans", !plain.gaps.length && !plain.widths.length && !plain.noTracks.length && !plain.noVias.length && !plain.notKept.length && plain.customRules === 0, plain.gaps);
+const high = got.gaps.filter((g) => g.clearance === 2);
+check("C2 a clearance between some nets and the rest", high.length === 1 && !high[0].area && !high[0].layers && [names(high[0].nets), names(high[0].from)].sort().join("|") === "GND,SIG,TIE_A,TIE_B,USB_N,USB_P|HV1,HV2", high);
+const quiet = got.gaps.filter((g) => g.area);
+check("C3 a clearance in an area, for what touches it", quiet.length > 0 && quiet.every((g) => g.clearance === 0.8 && g.area!.length === 4 && g.both === false), quiet);
+check("C4 a width on a layer, with its least", got.widths.length === 1 && names(got.widths[0].nets) === "SIG" && names(got.widths[0].layers) === "B.Cu" && got.widths[0].width === 0.5 && got.widths[0].least === 0.4, got.widths);
+check("C5 nets without tracks on a layer, and without vias", got.noTracks.length === 1 && names(got.noTracks[0].nets) === "USB_N,USB_P" && names(got.noTracks[0].layers) === "B.Cu" && names(got.noVias) === "USB_N,USB_P", { tracks: got.noTracks, vias: got.noVias });
+check("C6 limits from the rules, and else from Board Setup", got.edgeClearance === 0.7 && got.leastVia.drill === 0.35 && plain.edgeClearance !== 0.7 && plain.leastVia.drill !== 0.35 && plain.holeToHole > 0, { got: [got.edgeClearance, got.leastVia], plain: [plain.edgeClearance, plain.leastVia] });
+check("C7 rules that no router keeps to are named", got.notKept.length === 1 && /"far".*creepage/.test(got.notKept[0]) && got.customRules === 9, { notKept: got.notKept, n: got.customRules });
+const code = (of: BoardRules) => of.ruleAreas.filter((a) => a.outline.every(([x]) => x > 45)).map((a) => ({ ...a, reach: Math.max(...a.outline.map(([x]) => x)) - 52 }));
+check("C8 vias stay 1 mm from a barcode", code(plain).length === 1 && near(code(plain)[0].reach, 1, 0.3) && code(plain)[0].tracks && !code(plain)[0].vias && names(code(plain)[0].layers) === "F.Cu", plain.ruleAreas);
+check("C9 or as far as a custom rule says", code(got).length === 1 && near(code(plain)[0].reach - code(got)[0].reach, 0.6), got.ruleAreas);
+check("C10 a rule area", got.ruleAreas.some((a) => !a.tracks && !a.vias && a.outline.length === 4 && a.layers.length === 2 && a.outline.every(([x, y]) => x >= 33 && x <= 38 && y >= 35 && y <= 40)), got.ruleAreas);
+check("C11 a pad's own clearance, and how zones join it", its(got, "U1", "2")?.clearance === 0.7 && its(got, "U1", "3")?.zones === "solid" && its(got, "U1", "1")?.zones === undefined, got.pads);
+const hole = around(got, [24, 19, 26, 21]);
+check("C12 a hole without copper", hole.length > 0 && hole.every((k) => k.width === 2 && k.points.length === 1 && (k.clearance ?? 0) > 0), hole);
+const cut = around(got, [27, 25, 33, 29]);
+check("C13 a cutout keeps copper as far away as an edge", cut.length === 6 && cut.every((k) => k.clearance === 0.7), cut);
+check("C14 the outline that the design has is not sent again", got.keepouts.every((k) => !k.points.every(([x, y]) => x < 0.1 || x > 59.9 || y < 0.1 || y > 44.9)));
+const tie = around(got, [39, 19, 45, 21]);
+check("C15 copper that ties two nets is halved between them", tie.length === 2 && names(tie.map((k) => k.net!)) === "TIE_A,TIE_B" && tie.every((k) => k.ownHoles !== undefined && Math.abs(k.points[0][0] - k.points[1][0]) === 2), tie);
+check("C16 drawn copper", got.copper.length === 1 && got.copper[0].width === 0.5 && !got.copper[0].net && JSON.stringify(got.copper[0].points) === "[[5,40],[9,40]]", got.copper);
+const open = around(got, [47, 37, 53, 43]);
+check("C17 an opening in the mask that bares no pad is for no net", open.length === 1 && !open[0].net && open[0].width === undefined && names(open[0].layers) === "F.Cu", open);
+check("C18 a pad's mask opening that reaches further than its clearance", around(got, [24, 9, 26, 11]).some((k) => k.net === "GND" && near(k.clearance, 0.601)), around(got, [24, 9, 26, 11]));
+check("C19 a pad without a name keeps its clearance", around(got, [54, 4, 56, 6]).some((k) => k.clearance === 0.6 && k.width === 1), around(got, [54, 4, 56, 6]));
+const shape = got.padShapes.find((p) => p.part === "C1");
+check("C20 a pad's own shape", got.padShapes.length === 1 && shape?.pieces.length === 2 && shape.pieces.some((p) => p.width === 0.4 && p.points.length === 2), got.padShapes);
+check("C21 a zone's settings", got.zones.length === 2 && got.zones.some((z) => z.priority === 3 && z.thermalGap === 0.4 && z.thermalWidth === 0.6 && z.pads === "thermal" && JSON.stringify(z.bounds) === "[1,1,59,44]"), got.zones);
+check("C22 how deep the layers lie", got.layerDepths.length === 2 && got.layerDepths[0] === 0 && got.layerDepths[1] > 1.4 && got.layerDepths[1] < 1.65, got.layerDepths);
+const bad = '(version 1)\n(rule "good" (constraint clearance (min 1mm)))\n(rule "x"\n  (constraint lenght (max 1mm)))\n';
+const stopped = (await side.exportDsn(smallBoard(bad), { keepExisting: true })).rules as { error?: string };
+check("C23 rules that do not parse: which one, and where", /^rule "x", line 4: /.test(stopped.error ?? ""), stopped);
+const mistaken = (await side.exportDsn(smallBoard('(version 1)\n(rule "y"\n  (condition "A.NetNam == 1 &&")\n  (constraint clearance (min 1mm)))\n'), { keepExisting: true })).rules as { error?: string };
+check("C28 a condition that does not compile is an error too", /^rule "y", line 3: /.test(mistaken.error ?? ""), mistaken);
+const skipped = (await side.exportDsn(smallBoard(bad), { keepExisting: true, skipBrokenRules: true })).rules as BoardRules;
+check("C24 left out where the run says so, all of them", /^rule "x", line 4: /.test(skipped.brokenRules ?? "") && skipped.customRules === 0 && !skipped.gaps.length && skipped.edgeClearance === plain.edgeClearance && skipped.keepouts.length === plain.keepouts.length, skipped.brokenRules);
+
+if (values["router-bin"]) {
+  const router = sharedCopperRouterFromEnv({ SHAREDCOPPER_ROUTER: resolve(values["router-bin"]) }, 4)!;
+  const run = (rules: string, options = {}) => autoroute(side, router, () => smallBoard(rules), { timeLimit: 15, ...options }, () => undefined, new AbortController().signal, { save: true }).catch((e: Error) => e);
+  const r = await run(SMALL_RULES);
+  check("C25 SharedCopper Router takes all of it, and routes", !(r instanceof Error) && r.imported.added > 0 && r.warnings.some((w) => /creepage/.test(w)), r instanceof Error ? r.message : r.warnings);
+  if (!(r instanceof Error)) {
+    console.log(`     ${r.imported.added} tracks and vias, ${r.imported.unconnected} unconnected`);
+    if (values.dump) writeFileSync(`${values.dump}.kicad_pcb`, r.imported.pcb!);
+    const h = core.loadBoardNamed(r.imported.pcb!, smallBoard(SMALL_RULES).pro, "small");
+    core.zoneFill(h, "[]", false);
+    const found = (JSON.parse(core.runDrc(h, "{}")) as { report: { violations: { type: string; severity: string; description: string }[] } }).report.violations;
+    core.freeBoard(h);
+    // (creepage: the rule it does not keep to)
+    const errors = found.filter((v) => v.severity === "error" && v.type !== "creepage").map((v) => v.description);
+    check("C29 and KiCad's DRC finds nothing wrong with the copper", !errors.length, errors);
+  }
+  const b = await run(bad);
+  check("C26 a broken rule stops the run", b instanceof Error && /error in custom rules \(rule "x", line 4/.test(b.message), b);
+  const s = await run(bad, { skipBrokenRules: true });
+  check("C27 and a run without them says so", !(s instanceof Error) && /^Skipped custom rules/.test(s.warnings[0]), s instanceof Error ? s.message : s.warnings);
 }
 process.exit(failed ? 1 : 0);

@@ -17,7 +17,7 @@ parentPort!.on("message", (msg: { id: number; kind: string; stem: string; ses?: 
     if (msg.stem === "fail") throw new Error("KiCad refused");
     if (msg.stem === "exit") process.exit(3);
     const result =
-      msg.kind === "autorouteExport" ? { nets: msg.stem === "empty" ? 0 : 60 } : msg.kind === "autorouteImport" ? { unconnected: Number(msg.ses) || 0 } : { threadId };
+      msg.kind === "autorouteExport" ? { nets: msg.stem === "empty" ? 0 : 60, rules: {} } : msg.kind === "autorouteImport" ? { unconnected: Number(msg.ses) || 0 } : { threadId };
     parentPort!.postMessage({ id: msg.id, ok: true, result, ms: 5 });
   } catch (e) {
     parentPort!.postMessage({ ...jobFailure(msg.id, e), ms: 5 });

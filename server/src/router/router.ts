@@ -34,12 +34,72 @@ export interface BoardRules {
   diffPairs: { positive: string; negative: string; width?: number; gap?: number }[];
   lengths: { net: string; min?: number; max?: number }[];
   skewGroups: { name: string; nets: string[]; maxSkew: number }[];
-  zones: { net: string; layers: string[]; clearance: number; minWidth: number }[];
+  zones: {
+    net: string;
+    layers: string[];
+    clearance: number;
+    minWidth: number;
+    priority: number;
+    /** How it joins pads. */
+    pads?: PadJoint | "thermal_holes";
+    thermalGap: number;
+    thermalWidth: number;
+    /** Around its outline: least x and y, and most. */
+    bounds: [number, number, number, number];
+  }[];
   /** Areas that no zone fills. */
-  noPour: { layers: string[]; outline: [number, number][]; holes: [number, number][][] }[];
+  noPour: { layers: string[]; outline: BoardPoint[]; holes: BoardPoint[][] }[];
+  edgeClearance: number;
+  holeClearance: number;
+  holeToHole: number;
+  /** How many spokes a pad that they join to a zone has. */
+  leastSpokes: number;
+  leastVia: { diameter: number; drill: number; ring: number };
+  /** Clearances from custom rules, where they are not the net classes': of those that hold in a place, the last counts. */
+  gaps: { nets?: string[]; from?: string[]; clearance: number; layers?: string[]; area?: BoardPoint[]; both?: boolean; tracksOnly?: boolean }[];
+  /** Track widths from custom rules. */
+  widths: { nets: string[]; layers: string[]; width: number; least?: number }[];
+  noTracks: { nets: string[]; layers: string[] }[];
+  noVias: string[];
+  /** Areas, and whether tracks and vias may be in them. */
+  ruleAreas: { layers: string[]; outline: BoardPoint[]; tracks: boolean; vias: boolean }[];
+  /** Where only `net`, if any, may be: holes, cutouts, openings in the solder mask, copper over pads. */
+  keepouts: (BoardPiece & { layers: string[]; net?: string; clearance?: number; ownHoles?: number })[];
+  /** Copper that is drawn. */
+  copper: (BoardPiece & { layers: string[]; net?: string })[];
+  /** Pads that do otherwise than their nets, zones, and shapes say (angles in degrees). */
+  pads: {
+    part: string;
+    pin: string;
+    clearance?: number;
+    trackClearance?: number;
+    holeClearance?: number;
+    zones?: PadJoint;
+    spokes?: { angle?: number; gap?: number; width?: number; widest?: number };
+  }[];
+  /** Pads with shapes of their own. */
+  padShapes: { part: string; at: BoardPoint; middle: BoardPoint; pieces: BoardPiece[] }[];
+  /** How deep each copper layer lies, front to back; none if vias add no length. */
+  layerDepths: number[];
+  /** How many custom rules are checked. */
+  customRules: number;
   /** Length and skew rules with no form here, and why. */
   notSent: string[];
+  /** Custom rules a router that gets all this does not keep to, or not everywhere, and why. */
+  notKept: string[];
+  /** Why the custom rules were left out (`skipBrokenRules`). */
+  brokenRules?: string;
 }
+
+export type BoardPoint = [number, number];
+
+/** A filled outline, or with a width a line, or a disc at the only point. */
+export interface BoardPiece {
+  points: BoardPoint[];
+  width?: number;
+}
+
+type PadJoint = "none" | "thermal" | "solid";
 
 /** A swap the router is offered, and the nets its units' pads have at the export. */
 export type BoardSwap = AutorouteSwap & { nets: string[][] };
@@ -55,7 +115,7 @@ export interface DsnExport {
   nets: number;
   /** The board's minimum track width (mm). */
   minTrackWidth: number;
-  /** The rules the design leaves out; an error if the board's custom rules do not parse. */
+  /** The rules the design leaves out; an error (which rule, and why) if the board's custom rules do not parse. */
   rules: BoardRules | { error: string };
   /** The options' swaps as the board allows them (without units that have a net not to route), with their nets. */
   swaps: BoardSwap[];
@@ -83,6 +143,8 @@ export interface ExportOptions {
   nets?: string[];
   boardMinimums?: boolean;
   swaps?: AutorouteSwap[];
+  /** Custom rules that do not parse are left out, not an error. */
+  skipBrokenRules?: boolean;
 }
 
 export interface ImportOptions {
@@ -106,7 +168,7 @@ export interface RouteInput {
   /** The board's minimum track width (mm): a design has only its net classes' widths. */
   minTrackWidth: number;
   /** The other rules a design leaves out. */
-  rules: DsnExport["rules"];
+  rules: BoardRules;
   /** Pins whose nets it may trade. */
   swaps: BoardSwap[];
   /** The board's .kicad_pro and .kicad_pcb at the export's seq (Freerouting reads KiCad's
@@ -156,6 +218,8 @@ export interface Router extends Readonly<AutorouterInfo> {
   timeLimit(options: AutorouteOptions): number;
   /** The most memory a run is expected to take, bytes. */
   readonly memory: number;
+  /** The board's rules this router does not keep to, for the user. */
+  warnings(rules: BoardRules): string[];
   /** Route a design. Rejects with AbortError when @a signal aborts (the router process is stopped). */
   route(
     input: RouteInput,
@@ -247,12 +311,17 @@ export interface Autorouted {
   imported: SesImport;
   /** The seq the board was exported at. */
   from: number;
+  /** The board's rules the routes may break, and why. */
+  warnings: string[];
 }
 
 /**
  * Route a board: export at the snapshot @a at() gives now, route, then import the session onto the
  * snapshot @a at() gives after routing. Removes are limited to what the export let the router
  * replace, so a track drawn meanwhile stays. Returns the import (ops against its seq) and the route.
+ *
+ * Custom rules that do not parse stop the run, whichever router it is for, unless its options say to go on
+ * without them: the board would not be what its designer thinks the rules make of it.
  */
 export async function autoroute(
   side: BoardSide,
@@ -267,17 +336,21 @@ export async function autoroute(
   const start = at();
   onProgress({ stage: "export", message: "Exporting the board for the router" });
   // The board's minimum clearance and width go to the router as KiCad's DRC applies them
-  const exported = await side.exportDsn(start, { keepExisting: options.keepExisting, nets: options.nets, boardMinimums: true, swaps: options.swaps });
+  const exported = await side.exportDsn(start, { keepExisting: options.keepExisting, nets: options.nets, boardMinimums: true, swaps: options.swaps, skipBrokenRules: options.skipBrokenRules === true });
   if (signal.aborted) throw new AutorouteCancelled();
   watch?.exported(exported.nets);
+  const { rules } = exported;
+  if ("error" in rules) throw new Error(`error in custom rules (${rules.error}). Fix them in Board Setup, or skip custom rules`);
   if (exported.nets === 0) throw new Error(options.nets?.length ? "none of the selected nets is on the board" : "the board has no nets to route");
+  const warnings = [...(rules.brokenRules ? [`Skipped custom rules due to error (${rules.brokenRules})`] : []), ...router.warnings(rules)];
+  for (const warning of warnings) onProgress({ stage: "starting", message: `Warning: ${warning}` });
   const route = await router.route(
     {
       stem: start.stem,
       dsn: exported.dsn,
       ignoreClasses: exported.ignoreClasses,
       minTrackWidth: exported.minTrackWidth,
-      rules: exported.rules,
+      rules,
       swaps: exported.swaps,
       pro: start.pro,
       pcb: start.pcb,
@@ -291,5 +364,5 @@ export async function autoroute(
   if (signal.aborted) throw new AutorouteCancelled();
   onProgress({ stage: "import", message: "Applying the routes to the board" });
   const imported = await side.importSes(at(), route.ses, { routable: exported.routable, swaps: exported.swaps, ...importOptions });
-  return { exported, route, imported, from: start.seq };
+  return { exported, route, imported, from: start.seq, warnings };
 }

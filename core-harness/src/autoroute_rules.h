@@ -28,12 +28,29 @@ namespace SHAREDCOPPER
  *  "lengths": [{"net", "min"?, "max"?}]  of the net's tracks: pad-to-die lengths are taken off; vias are not
  *                                       (KiCad's DRC counts both),
  *  "skewGroups": [{"name", "nets", "maxSkew"}],
- *  "zones": [{"net", "layers", "clearance", "minWidth"}]   the zones' own settings,
+ *  "zones": [{"net", "layers", "clearance", "minWidth", "priority", "pads"?, "thermalGap", "thermalWidth",
+ *             "bounds": [x0, y0, x1, y1]}]   the zones' own settings; "pads": none, thermal, thermal_holes, or solid,
  *  "noPour": [{"layers", "outline": [[x, y], ...], "holes": [[[x, y], ...], ...]}]   rule areas without fills,
- *  "notSent": [text]}                   length and skew rules that have no form here, and why
- * or {"error": text}: the custom rules do not parse.
+ *  "edgeClearance", "holeClearance", "holeToHole", "leastSpokes", "leastVia": {"diameter", "drill", "ring"},
+ *  "gaps": [{"nets"?, "from"?, "clearance", "layers"?, "area"?, "both"?, "tracksOnly"?}]   custom rules' clearances,
+ *                                       where they are not the classes': of those that hold, the last counts,
+ *  "widths": [{"nets", "layers", "width", "least"?}], "noTracks": [{"nets", "layers"}], "noVias": [net],
+ *  "ruleAreas": [{"layers", "outline", "tracks", "vias"}]   whether tracks and vias may be there; around barcodes too,
+ *  "keepouts": [{"layers", "points", "width"?, "net"?, "clearance"?, "ownHoles"?}]   only for the net, if any: holes,
+ *                                       cutouts, openings in the solder mask, copper over pads,
+ *  "copper": [{"layers", "points", "width"?, "net"?}]   what is drawn in copper,
+ *  "pads": [{"part", "pin", "clearance"?, "trackClearance"?, "holeClearance"?, "zones"?, "spokes"?: {"angle"?, "gap"?,
+ *            "width"?, "widest"?}}]     where they differ from their nets, zones, and shapes; angles in degrees,
+ *  "padShapes": [{"part", "at", "middle", "pieces": [{"points", "width"?}]}]   pads with shapes of their own,
+ *  "layerDepths": [mm]                  of each copper layer, front to back; none if vias add no length,
+ *  "customRules": n                     how many custom rules the board has that are checked,
+ *  "notSent": [text]                    length and skew rules that have no form here, and why,
+ *  "notKept": [text]                    custom rules that no router here keeps to, or not everywhere,
+ *  "brokenRules"?: text}                why the custom rules were left out (@a aSkipBroken)
+ * or {"error": text}: the custom rules do not parse; which rule, and why.
  */
-nlohmann::json AutorouteRules( BOARD* aBoard, const std::string& aDsn, const std::set<int>& aLeftOut );
+nlohmann::json AutorouteRules( BOARD* aBoard, const std::string& aDsn, const std::set<int>& aLeftOut,
+                               bool aSkipBroken );
 } // namespace SHAREDCOPPER
 
 #endif

@@ -14,10 +14,11 @@
 //     [--router freerouting|sharedcopper]  (default: the server's default, Freerouting with --local)
 //     [--pro <board.kicad_pro>]  (default: next to the board, if there)
 //     [--passes N] [--time-limit <seconds>] [--nets A,B,...] [--reroute] [--no-optimize]
-//     [--threads N] [--heap 4g] [--result <result.json>] [--require-complete]
+//     [--threads N] [--heap 4g] [--result <result.json>] [--require-complete] [--skip-broken-rules]
 //
 // --reroute: the existing tracks may be replaced (default: they stay as they are). SharedCopper Router has
-// no --reroute, --passes or --no-optimize: asking it for one is an error. Progress goes to
+// no --reroute, --passes or --no-optimize: asking it for one is an error. Custom rules that KiCad can't
+// read are an error too, unless --skip-broken-rules says to route without them. Progress goes to
 // stderr. Exit status: 0 routed (the board written), 3 routed but connections are left
 // (--require-complete), 1 failed, 2 bad arguments.
 //
@@ -51,6 +52,7 @@ const { values, positionals } = parseArgs({
     heap: { type: "string", default: "4g" },
     result: { type: "string" },
     "require-complete": { type: "boolean", default: false },
+    "skip-broken-rules": { type: "boolean", default: false },
   },
 });
 
@@ -77,6 +79,7 @@ const options: AutorouteOptions = {
   nets: values.nets ? values.nets.split(",").map((n) => n.trim()).filter(Boolean) : undefined,
   keepExisting: !values.reroute,
   optimize: !values["no-optimize"],
+  skipBrokenRules: values["skip-broken-rules"],
 };
 const pcb = readFileSync(input);
 const proPath = values.pro ?? join(dirname(input), basename(input).replace(/\.kicad_pcb$/i, ".kicad_pro"));
@@ -95,6 +98,7 @@ interface Done {
   skipped: number;
   unconnected: number;
   router: string;
+  warnings: string[];
   ms: number;
   last: AutorouteProgress | null;
 }
@@ -151,7 +155,7 @@ async function locally(): Promise<{ done: Done; pcb: Uint8Array }> {
   const board = { pcb: new Uint8Array(pcb), pro: pro ? new Uint8Array(pro) : null, stem, seq: 0 };
   const r = await autoroute(coreBoardSide(core), router, () => board, options, progress, abort.signal, { save: true });
   const { added, removed, kept, skipped, unconnected } = r.imported;
-  return { done: { added, removed, kept, skipped, unconnected, router: router.name, ms: r.route.ms, last: r.route.last }, pcb: r.imported.pcb! };
+  return { done: { added, removed, kept, skipped, unconnected, router: router.name, warnings: r.warnings, ms: r.route.ms, last: r.route.last }, pcb: r.imported.pcb! };
 }
 
 try {

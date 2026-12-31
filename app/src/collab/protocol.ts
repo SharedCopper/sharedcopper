@@ -566,6 +566,8 @@ export interface AutorouteOptions {
   optimize?: boolean;
   /** Pins whose nets the router may trade (SharedCopper Router only). The client that asks makes the schematic follow. */
   swaps?: AutorouteSwap[];
+  /** Route without the board's custom rules if they do not parse (default: that is an error). */
+  skipBrokenRules?: boolean;
 }
 
 /** Pins or whole units of a part whose nets the router may trade, by pad number (core-harness/src/project_swap.h):
@@ -615,6 +617,8 @@ export interface AutorouteResult {
   unconnected: number;
   /** The nets it traded between pads: `ops` change them on the board, the schematic is to follow. */
   swapped: AutorouteSwapped[];
+  /** The board's rules the routes may break, and why. */
+  warnings: string[];
   last: AutorouteProgress | null;
   ms: number;
 }

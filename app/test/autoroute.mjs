@@ -11,6 +11,7 @@
 //      (--server) and in its own process (--local)
 //   5. a router the server does not have, or does not know, is an error, on a board and in the API
 //   6. the metrics (METRICS_PORT) count 1, 3 and 4's run through the server, and are not on the public port
+//   7. custom rules KiCad can't read: the menu says so, a run stops and names the rule, and one without them says that
 // With --router-bin (SharedCopper Router's program) the server has both routers: the menu offers the choice, and 1-4
 // run on SharedCopper Router. Without it the menu offers none, and they run on Freerouting.
 //
@@ -286,6 +287,35 @@ try {
   check("the metrics do not name the board", !metrics.includes(stem) && !metrics.includes(basename(opt("cli-board"), ".kicad_pcb")));
   const open = await fetch(`${base}/metrics`);
   check("the metrics are not on the public port", !(await open.text()).includes("sharedcopper_autoroute"), { status: open.status });
+
+  // ---- 7. broken custom rules
+  const setRules = (text) =>
+    ev(A, (rules) => window.sharedcopper.collab.session.edit(() => window.sharedcopper.collab.client.request("sharedcopper.boardsetup.v1.Set", { kiid: "design-rules", changes: { "/sharedcopper/design_rules": rules } })), text);
+  await setRules('(version 1)\n(rule "typo"\n  (constraint lenght (max 1mm)))\n');
+  await converged("after the rules");
+  await menuChoose(A, "Route All Nets");
+  const stopped = await until("the run stops", async () => ((await job(A))?.status === "running" ? null : await job(A)), 60000);
+  check("a run stops at a broken rule, and names it", stopped.status === "error" && /rule "typo", line 3/.test(stopped.error), stopped.error);
+  await A.page.click("#autoroute");
+  const without = A.page.getByRole("menuitemradio", { name: "Skip Custom Rules" });
+  await without.waitFor();
+  check("the menu says the rules are broken, and does not go on without them by itself", /custom rules/i.test(await A.page.textContent(".popup-menu-header")) && (await without.getAttribute("aria-checked")) === "false");
+  await without.click();
+  check("its labels show whole", await radios(A).evaluateAll((bs) => bs.every((b) => b.scrollWidth <= b.clientWidth)));
+  await A.page.locator(".popup-menu").screenshot({ path: join(out, "menu-broken-rules.png") });
+  await A.page.getByRole("menuitem", { name: "Route All Nets" }).click();
+  const went = await until("the run without them", async () => {
+    const j = await job(A);
+    return j?.status === "running" || (j?.status === "done" && j.applied === undefined) ? null : j;
+  }, 15 * 60 * 1000);
+  check("a run without them goes on, and says so", went.status === "done" && /rule "typo", line 3/.test(went.result.warnings[0]), went.error ?? went.result?.warnings);
+  const row = await B.page.textContent("#autoroute-summary");
+  check("everyone sees the warning", /Warnings?: .*rule "typo"/.test(row), row);
+  await setRules("");
+  await A.page.click("#autoroute");
+  await A.page.getByRole("menuitem", { name: "Route All Nets" }).waitFor();
+  check("without broken rules the menu has no such choice", (await without.count()) === 0);
+  await A.page.keyboard.press("Escape");
 } catch (e) {
   check("ran to the end", false, String(e?.stack ?? e));
 } finally {

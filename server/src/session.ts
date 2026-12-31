@@ -253,7 +253,7 @@ export class DocSession {
   /** The board's autoroute run (one at a time), and the last finished one's session (kept so its
    *  routes can be planned again against a newer seq, `autoroutePlan`). */
   private autorouteRun: { jid: string; by: string; abort: AbortController; progress: AutorouteProgress | null } | null = null;
-  private autorouteDone: { jid: string; by: string; ses: string; routable: string[]; swaps: BoardSwap[]; from: number; router: string; last: AutorouteProgress | null; ms: number; at: number } | null = null;
+  private autorouteDone: { jid: string; by: string; ses: string; routable: string[]; swaps: BoardSwap[]; from: number; router: string; warnings: string[]; last: AutorouteProgress | null; ms: number; at: number } | null = null;
   /** Recent plans' result boards (B1b), by plan id, oldest first. */
   private readonly plans = new Map<string, { data: Uint8Array; at: number }>();
 
@@ -1051,7 +1051,7 @@ export class DocSession {
         progress({ stage: "queued", message: "Waiting for the router" });
         const result = await this.jobs.autoroute(router, () => this.snapshot(), options, progress, run.abort.signal);
         if (this.closed) return;
-        this.autorouteDone = { jid, by, ses: result.route.ses, routable: result.exported.routable, swaps: result.exported.swaps, from: result.from, router: router.name, last: result.route.last, ms: result.route.ms, at: Date.now() };
+        this.autorouteDone = { jid, by, ses: result.route.ses, routable: result.exported.routable, swaps: result.exported.swaps, from: result.from, router: router.name, warnings: result.warnings, last: result.route.last, ms: result.route.ms, at: Date.now() };
         const done = this.autorouteResult(result.imported);
         // The routes go to the client that asked (it applies them as its own group); the others get the summary
         for (const o of this.clients)
@@ -1104,6 +1104,7 @@ export class DocSession {
       skipped: imported.skipped,
       unconnected: imported.unconnected,
       swapped: imported.swapped,
+      warnings: done.warnings,
       last: done.last,
       ms: done.ms,
     };

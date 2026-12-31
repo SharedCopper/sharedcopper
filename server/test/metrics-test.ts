@@ -34,6 +34,7 @@ const standIn = (id: "freerouting" | "sharedcopper"): Router => ({
   refusal: () => null,
   timeLimit: (o) => o.timeLimit ?? 300,
   memory: 0,
+  warnings: () => [],
   route: async (_input, _options, _progress, signal, onExit) => {
     const { open = 0, ms = 1000, error, hang } = next;
     if (hang) await new Promise<void>((r) => signal.addEventListener("abort", () => r(), { once: true }));

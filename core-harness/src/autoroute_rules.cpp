@@ -5,10 +5,11 @@
  */
 
 #include "autoroute_rules.h"
+#include "autoroute_shapes.h"
 
-#include <base_units.h>
 #include <board.h>
 #include <board_design_settings.h>
+#include <board_stackup_manager/board_stackup.h>
 #include <drc/drc_engine.h>
 #include <drc/drc_rule.h>
 #include <footprint.h>
@@ -25,68 +26,22 @@
 
 using json = nlohmann::json;
 
+using namespace SHAREDCOPPER;
+
 namespace
 {
 
-std::string utf8( const wxString& aStr )
+/// How a zone joins pads, "" if it does not say.
+std::string jointOf( ZONE_CONNECTION aKind )
 {
-    return std::string( aStr.utf8_str() );
-}
-
-
-double mm( double aIu )
-{
-    return aIu / pcbIUScale.IU_PER_MM;
-}
-
-
-/// A net's name as the Specctra export writes it (sanitizeForDSNString()).
-std::string dsnName( const NETINFO_ITEM* aNet )
-{
-    wxString name = aNet->GetNetname();
-    name.Replace( wxT( "\"" ), wxT( "''" ) );
-    return utf8( name );
-}
-
-
-/// The nets the design's network lists: those with pins, "(net <name> (pins ...". A wire's "(net <name>)" is not one.
-std::set<std::string> netsOf( const std::string& aDsn )
-{
-    static const std::string start = "(net ";
-    static const std::string space = " \t\r\n";
-    std::set<std::string>    nets;
-
-    for( size_t at = aDsn.find( start ); at != std::string::npos; at = aDsn.find( start, at ) )
+    switch( aKind )
     {
-        at += start.size();
-
-        const bool   quoted = at < aDsn.size() && aDsn[at] == '"';
-        const size_t from = quoted ? at + 1 : at;
-        const size_t to = quoted ? aDsn.find( '"', from ) : aDsn.find_first_of( space + "()", from );
-
-        if( to == std::string::npos )
-            break;
-
-        const size_t next = aDsn.find_first_not_of( space, quoted ? to + 1 : to );
-
-        if( next != std::string::npos && aDsn.compare( next, 5, "(pins" ) == 0 )
-            nets.insert( aDsn.substr( from, to - from ) );
-
-        at = to;
+    case ZONE_CONNECTION::NONE: return "none";
+    case ZONE_CONNECTION::THERMAL: return "thermal";
+    case ZONE_CONNECTION::THT_THERMAL: return "thermal_holes";
+    case ZONE_CONNECTION::FULL: return "solid";
+    default: return "";
     }
-
-    return nets;
-}
-
-
-json pointsOf( const SHAPE_LINE_CHAIN& aChain )
-{
-    json points = json::array();
-
-    for( int i = 0; i < aChain.PointCount(); ++i )
-        points.push_back( json::array( { mm( aChain.CPoint( i ).x ), mm( aChain.CPoint( i ).y ) } ) );
-
-    return points;
 }
 
 
@@ -100,7 +55,8 @@ struct SKEW_NETS
 } // namespace
 
 
-json SHAREDCOPPER::AutorouteRules( BOARD* aBoard, const std::string& aDsn, const std::set<int>& aLeftOut )
+json SHAREDCOPPER::AutorouteRules( BOARD* aBoard, const std::string& aDsn, const std::set<int>& aLeftOut,
+                                   bool aSkipBroken )
 {
     BOARD_DESIGN_SETTINGS&      bds = aBoard->GetDesignSettings();
     std::shared_ptr<DRC_ENGINE> engine = bds.m_DRCEngine;
@@ -108,20 +64,30 @@ json SHAREDCOPPER::AutorouteRules( BOARD* aBoard, const std::string& aDsn, const
     if( !engine )
         return { { "error", "the board has no DRC engine" } };
 
+    std::string customRules = CustomRulesText( aBoard );
+    std::string broken;
+
     if( !engine->RulesValid() )
     {
         try
         {
             engine->InitEngine( aBoard->GetDesignRulesPath() );
         }
-        catch( const PARSE_ERROR& e )
+        catch( PARSE_ERROR& e )
         {
-            return { { "error", utf8( e.What() ) } };
+            // DRC_ENGINE::loadRules() puts an empty line after each of the file's
+            broken = CustomRulesError( customRules, e.ParseProblem(), ( e.lineNumber + 1 ) / 2 );
+
+            if( !aSkipBroken )
+                return { { "error", broken } };
+
+            // The engine has the board's own constraints then, and reads the rules again when it is next asked to
+            customRules.clear();
         }
     }
 
-    const std::set<std::string> inDesign = netsOf( aDsn );
-    const LSET                  copper = LSET::AllCuMask( aBoard->GetCopperLayerCount() );
+    const ROUTER_DESIGN         design( aBoard, engine.get(), aDsn, aLeftOut );
+    const LSET&                 copper = design.copper;
     json                        diffPairs = json::array();
     json                        lengths = json::array();
     json                        skewGroups = json::array();
@@ -136,20 +102,7 @@ json SHAREDCOPPER::AutorouteRules( BOARD* aBoard, const std::string& aDsn, const
             notSent.push_back( aText );
     };
 
-    auto layerNames = [&]( const ZONE* aZone )
-    {
-        json names = json::array();
-
-        for( PCB_LAYER_ID layer : LSET( aZone->GetLayerSet() & copper ) )
-            names.push_back( utf8( aBoard->GetLayerName( layer ) ) );
-
-        return names;
-    };
-
-    auto isRouted = [&]( const NETINFO_ITEM* aNet )
-    {
-        return aNet && !aLeftOut.count( aNet->GetNetCode() ) && inDesign.count( dsnName( aNet ) );
-    };
+    auto isRouted = [&]( const NETINFO_ITEM* aNet ) { return design.IsRouted( aNet ); };
 
     /// The other net of the pair whose positive net is @a aNet, or null. KiCad's pairs: names that differ in P and N, or + and -.
     auto negativeOf = [&]( const NETINFO_ITEM* aNet ) -> NETINFO_ITEM*
@@ -192,7 +145,7 @@ json SHAREDCOPPER::AutorouteRules( BOARD* aBoard, const std::string& aDsn, const
 
     for( NETINFO_ITEM* net : aBoard->GetNetInfo() )
     {
-        if( net->GetNetCode() <= 0 || !inDesign.count( dsnName( net ) ) )
+        if( !design.Net( net->GetNetCode() ) )
             continue;
 
         track.SetNet( net );
@@ -222,18 +175,18 @@ json SHAREDCOPPER::AutorouteRules( BOARD* aBoard, const std::string& aDsn, const
 
             if( length.GetOption( DRC_CONSTRAINT::OPTIONS::TIME_DOMAIN ) )
             {
-                leaveOut( "length rule \"" + utf8( length.GetName() ) + "\": it is a delay" );
+                leaveOut( "length rule \"" + DsnUtf8( length.GetName() ) + "\": it is a delay" );
             }
             else if( value.HasMin() || value.HasMax() )
             {
                 const double die = static_cast<double>( dieLength[net->GetNetCode()] );
-                json         entry = { { "net", dsnName( net ) } };
+                json         entry = { { "net", DsnName( net ) } };
 
                 if( value.HasMin() )
-                    entry["min"] = mm( std::max( 0.0, value.Min() - die ) );
+                    entry["min"] = DsnMm( std::max( 0.0, value.Min() - die ) );
 
                 if( value.HasMax() )
-                    entry["max"] = mm( std::max( 0.0, value.Max() - die ) );
+                    entry["max"] = DsnMm( std::max( 0.0, value.Max() - die ) );
 
                 lengths.push_back( entry );
             }
@@ -255,15 +208,15 @@ json SHAREDCOPPER::AutorouteRules( BOARD* aBoard, const std::string& aDsn, const
         coupled.SetNet( negative );
 
         // As the interactive router sizes a pair (updateSizesAfterRouterEvent); no value: the net class decides
-        json           pair = { { "positive", dsnName( net ) }, { "negative", dsnName( negative ) } };
+        json           pair = { { "positive", DsnName( net ) }, { "negative", DsnName( negative ) } };
         DRC_CONSTRAINT width = engine->EvalRules( TRACK_WIDTH_CONSTRAINT, &track, &coupled, F_Cu );
         DRC_CONSTRAINT gap = engine->EvalRules( DIFF_PAIR_GAP_CONSTRAINT, &track, &coupled, F_Cu );
 
         if( !width.IsNull() && width.GetValue().HasOpt() )
-            pair["width"] = mm( std::max( bds.m_TrackMinWidth, width.GetValue().PinnedOpt() ) );
+            pair["width"] = DsnMm( std::max( bds.m_TrackMinWidth, width.GetValue().PinnedOpt() ) );
 
         if( !gap.IsNull() && gap.GetValue().HasOpt() )
-            pair["gap"] = mm( std::max( bds.m_MinClearance, gap.GetValue().PinnedOpt() ) );
+            pair["gap"] = DsnMm( std::max( bds.m_MinClearance, gap.GetValue().PinnedOpt() ) );
 
         diffPairs.push_back( pair );
     }
@@ -271,7 +224,7 @@ json SHAREDCOPPER::AutorouteRules( BOARD* aBoard, const std::string& aDsn, const
     // ---- skew: a rule's nets are one group, or one per pair (DRC_PROVIDER_MATCHED_LENGTH::checkSkews)
     for( const SKEW_NETS& skew : skews )
     {
-        const std::string name = utf8( skew.constraint.GetName() );
+        const std::string name = DsnUtf8( skew.constraint.GetName() );
 
         if( skew.constraint.GetOption( DRC_CONSTRAINT::OPTIONS::TIME_DOMAIN ) )
         {
@@ -320,11 +273,11 @@ json SHAREDCOPPER::AutorouteRules( BOARD* aBoard, const std::string& aDsn, const
             json names = json::array();
 
             for( NETINFO_ITEM* net : group )
-                names.push_back( dsnName( net ) );
+                names.push_back( DsnName( net ) );
 
             skewGroups.push_back( { { "name", name },
                                     { "nets", names },
-                                    { "maxSkew", mm( skew.constraint.GetValue().Max() ) } } );
+                                    { "maxSkew", DsnMm( skew.constraint.GetValue().Max() ) } } );
         }
     }
 
@@ -341,21 +294,33 @@ json SHAREDCOPPER::AutorouteRules( BOARD* aBoard, const std::string& aDsn, const
     // ---- the zones the design has (SPECCTRA_DB::FromBOARD(): the board's own, not those in footprints)
     for( ZONE* zone : aBoard->Zones() )
     {
-        if( zone->GetIsRuleArea() || !zone->IsOnCopperLayer() || !zone->GetNet() || zone->GetNetCode() <= 0
-            || !inDesign.count( dsnName( zone->GetNet() ) ) || zone->Outline()->FullPointCount() < 3 )
+        if( zone->GetIsRuleArea() || !zone->IsOnCopperLayer() || !design.Net( zone->GetNetCode() )
+            || zone->Outline()->FullPointCount() < 3 )
         {
             continue;
         }
 
-        json layers = layerNames( zone );
+        json layers = design.LayerNames( zone->GetLayerSet() );
 
         if( layers.empty() )
             continue;
 
-        zones.push_back( { { "net", dsnName( zone->GetNet() ) },
-                           { "layers", layers },
-                           { "clearance", mm( zone->GetLocalClearance().value_or( 0 ) ) },
-                           { "minWidth", mm( zone->GetMinThickness() ) } } );
+        const BOX2I       box = zone->Outline()->BBox();
+        const std::string joint = jointOf( zone->GetPadConnection() );
+        json              its = { { "net", DsnName( zone->GetNet() ) },
+                                  { "layers", layers },
+                                  { "clearance", DsnMm( zone->GetLocalClearance().value_or( 0 ) ) },
+                                  { "minWidth", DsnMm( zone->GetMinThickness() ) },
+                                  { "priority", zone->GetAssignedPriority() },
+                                  { "thermalGap", DsnMm( zone->GetThermalReliefGap() ) },
+                                  { "thermalWidth", DsnMm( zone->GetThermalReliefSpokeWidth() ) },
+                                  { "bounds", { DsnMm( box.GetLeft() ), DsnMm( box.GetTop() ), DsnMm( box.GetRight() ),
+                                                DsnMm( box.GetBottom() ) } } };
+
+        if( !joint.empty() )
+            its["pads"] = joint;
+
+        zones.push_back( its );
     }
 
     // ---- where no zone fills: rule areas, those in footprints too
@@ -364,7 +329,7 @@ json SHAREDCOPPER::AutorouteRules( BOARD* aBoard, const std::string& aDsn, const
         if( !aArea->GetIsRuleArea() || !aArea->GetDoNotAllowZoneFills() )
             return;
 
-        json layers = layerNames( aArea );
+        json layers = design.LayerNames( aArea->GetLayerSet() );
 
         if( layers.empty() )
             return;
@@ -381,28 +346,57 @@ json SHAREDCOPPER::AutorouteRules( BOARD* aBoard, const std::string& aDsn, const
             for( int h = 0; h < outline.HoleCount( i ); ++h )
             {
                 if( outline.CHole( i, h ).PointCount() >= 3 )
-                    holes.push_back( pointsOf( outline.CHole( i, h ) ) );
+                    holes.push_back( DsnPoints( outline.CHole( i, h ).CPoints() ) );
             }
 
             noPour.push_back(
-                    { { "layers", layers }, { "outline", pointsOf( outline.COutline( i ) ) }, { "holes", holes } } );
+                    { { "layers", layers }, { "outline", DsnPoints( outline.COutline( i ).CPoints() ) }, { "holes", holes } } );
         }
     };
 
-    for( const ZONE* area : aBoard->Zones() )
+    for( const ZONE* area : RuleAreas( aBoard ) )
         addNoPour( area );
 
-    for( FOOTPRINT* fp : aBoard->Footprints() )
+    json out = { { "minViaDiameter", DsnMm( minVia ) },
+                 { "diffPairs", diffPairs },
+                 { "lengths", lengths },
+                 { "skewGroups", skewGroups },
+                 { "zones", zones },
+                 { "noPour", noPour } };
+
+    // ---- what the board's constraints ask, and what is on it
+    json notKept = json::array();
+
+    CUSTOM_LIMITS limits( design, customRules,
+                          [&]( const std::string& aText )
+                          {
+                              if( told.insert( aText ).second )
+                                  notKept.push_back( aText );
+                          } );
+
+    limits.AddLimits( out );
+    limits.AddNetRules( out );
+    limits.NoteNotKept();
+    AddRouterShapes( design, limits, out );
+
+    // ---- how deep each copper layer lies, unless vias count for no length here
+    json depths = json::array();
+
+    if( bds.m_UseHeightForLengthCalcs )
     {
-        for( const ZONE* area : fp->Zones() )
-            addNoPour( area );
+        const BOARD_STACKUP stackup = aBoard->GetStackupOrDefault();
+
+        for( PCB_LAYER_ID layer : design.layers )
+            depths.push_back( DsnMm( layer == F_Cu ? 0 : stackup.GetLayerDistance( F_Cu, layer ) ) );
     }
 
-    return { { "minViaDiameter", mm( minVia ) },
-             { "diffPairs", diffPairs },
-             { "lengths", lengths },
-             { "skewGroups", skewGroups },
-             { "zones", zones },
-             { "noPour", noPour },
-             { "notSent", notSent } };
+    out["layerDepths"] = depths;
+    out["customRules"] = limits.RuleCount();
+    out["notSent"] = notSent;
+    out["notKept"] = notKept;
+
+    if( !broken.empty() )
+        out["brokenRules"] = broken;
+
+    return out;
 }

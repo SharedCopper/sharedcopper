@@ -29,6 +29,16 @@ function pickedRouter(): string | null {
 /** The most moved pins the row names. */
 const MOVES_SHOWN = 8;
 
+/** The most warnings it shows. */
+const WARNINGS_SHOWN = 3;
+
+/** The board's rules a run may have broken. */
+function warningsText(warnings: string[]): string {
+  if (!warnings.length) return "";
+  const more = warnings.length - WARNINGS_SHOWN;
+  return `. Warning${warnings.length === 1 ? "" : "s"}: ${warnings.slice(0, WARNINGS_SHOWN).join("; ")}${more > 0 ? `; and ${more} more` : ""}`;
+}
+
 /** Which nets moved: "U1 A3→B4" is the net that was at A3 and is at B4 now, "U1 A3↔B4" two that traded. */
 function movesText(swapped: AutorouteSwapped[]): string {
   const all = swapped.flatMap(({ part, moves }) => {
@@ -94,6 +104,14 @@ export class AutorouteControl {
     return [...nets].sort();
   }
 
+  /** Whether KiCad can't read the board's custom rules. That stops a run, unless the user says to route without them. */
+  private async rulesBroken(): Promise<boolean> {
+    const { client } = this.deps;
+    const page = (await client.request("sharedcopper.boardsetup.v1.Get", {})).pages["design-rules"] as { sharedcopper?: { design_rules?: string } };
+    const rules = page?.sharedcopper?.design_rules;
+    return !!rules && !(await client.request("sharedcopper.boardsetup.v1.CheckRules", { rules })).ok;
+  }
+
   private async open() {
     const { session } = this.deps;
     const job = session.autorouteJob;
@@ -116,6 +134,8 @@ export class AutorouteControl {
       return;
     }
     const nets = await this.selectedNets().catch(() => [] as string[]);
+    const broken = await this.rulesBroken().catch(() => false);
+    let skipBrokenRules = false;
     const routers = session.autorouters;
     const picked = pickedRouter();
     let router: AutorouterId | undefined = (routers.find((r) => r.id === picked) ?? routers[0])?.id;
@@ -137,10 +157,25 @@ export class AutorouteControl {
         },
         "separator",
       );
+    if (broken)
+      choice.push(
+        {
+          choice: "Custom rules",
+          options: [
+            ["stop", "Stop on Error"],
+            ["skip", "Skip Custom Rules"],
+          ],
+          value: "stop",
+          onChange: (id) => {
+            skipBrokenRules = id === "skip";
+          },
+        },
+        "separator",
+      );
     this.menu.open({
       at: { x: r.right, y: r.bottom + 2 },
       label: "Autoroute",
-      header: "Existing tracks stay as they are",
+      header: broken ? "Custom rules have an error" : "Existing tracks stay as they are",
       returnFocus: this.button,
       items: [
         ...choice,
@@ -149,7 +184,7 @@ export class AutorouteControl {
       ],
       onChoose: (id) => {
         done();
-        const options = { ...RUN_OPTIONS, router };
+        const options = { ...RUN_OPTIONS, router, ...(skipBrokenRules ? { skipBrokenRules } : {}) };
         void this.start(id === "selected" ? { ...options, nets } : options);
       },
       onCancel: done,
@@ -210,7 +245,7 @@ export class AutorouteControl {
       this.summary.textContent =
         `Added ${r.added} track${r.added === 1 ? "" : "s"} and vias` +
         (r.removed ? `, replaced ${r.removed}` : "") +
-        `; ${r.unconnected} unconnected (${r.router}, ${took})${applied}${who}${movesText(r.swapped)}${notes}`;
+        `; ${r.unconnected} unconnected (${r.router}, ${took})${applied}${who}${movesText(r.swapped)}${notes}${warningsText(r.warnings)}`;
       this.badge.hidden = false;
       this.badge.className = `drc-badge ${r.unconnected === 0 ? "ok" : ""}`;
       this.badge.textContent = String(r.unconnected);

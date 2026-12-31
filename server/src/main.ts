@@ -1096,7 +1096,7 @@ async function historyApi(
  * POST /api/autoroute (multipart: pcb, pro?, options? (JSON AutorouteOptions)): route a board file once,
  * outside any document (the headless path: scripts/autoroute/route.ts). Answers NDJSON as it goes: a
  * {"progress": {...}} line per step, then {"done": {added, removed, kept, skipped, unconnected, router,
- * ms, last}, "pcb": "<base64 of the routed .kicad_pcb>"} or {"error": "..."}. Closing the request
+ * warnings, ms, last}, "pcb": "<base64 of the routed .kicad_pcb>"} or {"error": "..."}. Closing the request
  * cancels the run.
  */
 async function autorouteApi(req: IncomingMessage, res: ServerResponse) {
@@ -1138,7 +1138,7 @@ async function autorouteApi(req: IncomingMessage, res: ServerResponse) {
     progress(last);
     const r = await runs.autoroute(router, () => board, options, progress, abort.signal, { save: true });
     const { added, removed, kept, skipped, unconnected } = r.imported;
-    line({ done: { added, removed, kept, skipped, unconnected, router: router.name, ms: r.route.ms, last: r.route.last }, pcb: Buffer.from(r.imported.pcb!).toString("base64") });
+    line({ done: { added, removed, kept, skipped, unconnected, router: router.name, warnings: r.warnings, ms: r.route.ms, last: r.route.last }, pcb: Buffer.from(r.imported.pcb!).toString("base64") });
   } catch (e) {
     if (!abort.signal.aborted) line({ error: String((e as Error)?.message ?? e) });
   } finally {

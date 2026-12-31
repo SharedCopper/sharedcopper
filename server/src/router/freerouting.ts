@@ -16,6 +16,7 @@ import {
   timeLimitOf,
   type AutorouteOptions,
   type AutorouteProgress,
+  type BoardRules,
   type RouteInput,
   type RouteResult,
   type RouterProcess,
@@ -116,6 +117,11 @@ export class FreeroutingRouter implements Router {
   get memory(): number {
     const [, n, unit] = /^(\d+)([mg])$/.exec(this.cfg.maxHeap)!;
     return Number(n) * (unit === "g" ? 2 ** 30 : 2 ** 20) + 2 ** 29;
+  }
+
+  /** It gets the design, with the net classes and the board's minimums, and nothing of the custom rules. */
+  warnings(rules: BoardRules): string[] {
+    return rules.customRules ? ["Freerouting doesn't follow custom rules: run DRC to check them"] : [];
   }
 
   timeLimit(options: AutorouteOptions): number {

@@ -132,15 +132,26 @@ one would have helped (Cameron, same day). Using a bigger one stays parked (Came
 
 - Sent: differential pairs (KiCad's P/N and +/- names, sized as the interactive router does), length and skew rules,
   the smallest via diameter, each zone's clearance and minimum width, and rule areas without fills (footprints' too).
+- Sent since 2026-12-30, for `build-6de937f` and later: Board Setup's limits (edge, hole, hole to hole, smallest via,
+  spokes), rule areas and keepouts in place of the design's own, drawn copper, solder mask openings, pads' own clearances,
+  joints, and shapes, zones' priorities and joints, custom rules' clearances, widths, and bans, barcodes, and layer depths.
+- KiCad's engine answers for a track or a via of each net, inside and outside the areas the rules name
+  (`autoroute_custom.cpp`): no parser of rule conditions here. Nets that no rule tells apart are asked about once.
+- **Broken custom rules stop a run on either router**, naming the rule (Cameron, 2026-12-30: "for real use, throw an error
+  normally. you can offer a flag or option to turn it into a warning"). The option is `skipBrokenRules`: a choice in the
+  menu that is there only when the rules are broken and is not remembered, and `--skip-broken-rules`.
+- The distance from a barcode is a design rule (Cameron, 2026-12-30: "this should be a design rule that can be
+  customized"): KiCad's 1 mm, unless a custom `physical_clearance` rule with `A.Type == 'Barcode'` says otherwise.
+- Rules it does not keep to (creepage, track angles, and the like) are warnings with the result, for everyone to see.
+- KiCad's DRC of the routed demos, before and after: in the private results.
 - The router refuses a name, layer, or zone that the design does not have, so only those are sent (a net without pins
   is not in KiCad's DSN network).
-- Not sent, and the run's progress says so: rules given as delays, skew without a maximum, skew between nets with
+- Not sent, and the result's warnings say so: rules given as delays, skew without a maximum, skew between nets with
   different pad-to-die lengths, and rules that match no net's tracks (from-to paths, net chains).
-- KiCad's DRC counts vias in a net's length; the router does not. A net that changes layers can come out too long for
-  its rule by the height of its vias.
-- **A server's router program must know `zones`, `no_pour`, `swaps`, and `--min-via`.** `build-d04fba6`, the release made
-  for app.sharedcopper.com, fails on them, so the staged ops change must not land with that pin. A new release and its
-  pin need Cameron's yes. The public image has no router program, so `master` alone changes nothing on the live site.
+- The engine reads the rules file with an empty line after each line, so its error lines are halved to get the file's.
+- Stripping a board's tracks for a test leaves its teardrops (zones), which look like copper that joins: strip them too.
+- **A server's router program must know every key of the file**: it refuses one it does not know. This version needs
+  `build-6de937f` or later. The ops repo has that pin since 2026-12-30, before this version, so any deploy brings both.
 
 ## Pin swaps
 
@@ -192,8 +203,8 @@ Tests: `scripts/project-sync/smoke.sh` with `STEPS=scripts/project-sync/swap` (t
   `(plane ...)`, and a rule area with a hole as a keepout with a `(window ...)`. A Specctra router that takes the first
   for solid copper, or skips the second, routes nothing on a board covered by a GND zone. Not worked around here: a
   router should read what KiCad writes.
-- KiCad's DSN has no copper text, so a router can run tracks over it (esp-xb2-head: J2's "+"). Freerouting also gets
-  the `.kicad_pcb`. Logged in `ISSUES.md`.
+- KiCad's DSN has no copper text, so a router can run tracks over it (esp-xb2-head: J2's "+"). SharedCopper Router gets
+  it as `copper`; Freerouting gets the `.kicad_pcb`.
 - A DSN has only the classes' track widths, not the board's minimum: the export gives it beside the design
   (`minTrackWidth`), and SharedCopper Router gets it as `--min-width`.
 - Freerouting on esp-xb2-head, 2026-12-22 (300 s limit, 8 threads, loaded host): unconnected 107 → 20, 72 vias, DRC
@@ -267,6 +278,11 @@ Tests: `scripts/project-sync/smoke.sh` with `STEPS=scripts/project-sync/swap` (t
 - [x] Board rules (2026-12-28; `server/test/router-rules-test.ts`, the wasm core and the real router)
 - [x] Pin swaps (2026-12-28; `scripts/pin-swap-test.sh`, both routers)
 - [x] A router release that knows both, and its pin in ops (Cameron, 2026-12-28: yes): `build-5e2a921`
+- [x] `build-6de937f` released and pinned in ops (Cameron, 2026-12-30: yes)
+- [ ] `build-6de937f` live, and then this version. The ops repo's deploys are paused until 2026-12-31 4:00 PM PST
+  (2027-01-01 00:00Z); starting them sooner needs Cameron's yes
+- [x] More constraints, broken rules as errors, and warnings (2026-12-30; `server/test/router-rules-test.ts` C1 to C29,
+  `server/test/router-test.ts` S11 to S16, `scripts/autoroute-test.sh` step 7)
 
 ## ESP-XB2 hand-off (read-only look at `tools/autoroute.py`, 2026-11-27)
 
@@ -283,7 +299,8 @@ None. Using a bigger machine stays parked until an alert says the site needs one
 
 ## A new SharedCopper Router version on the live site
 
-Each release and each ops push needs Cameron's yes. The release's token is a secret of the ops repo (reads that one repo
+Better versions can always ship (Cameron, 2026-12-30: "yes. you can always ship if you've got improvements"): that covers
+the release and its pin in ops, nothing else there. The release's token is a secret of the ops repo (reads that one repo
 only, expires 2027-12-28).
 
 1. The build passes `scripts/pin-swap-test.sh`, `scripts/autoroute-test.sh`, and `router-rules-test.ts`; then the release.

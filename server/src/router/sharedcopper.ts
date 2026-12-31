@@ -20,6 +20,8 @@ import {
   timeLimitOf,
   type AutorouteOptions,
   type AutorouteProgress,
+  type BoardPiece,
+  type BoardPoint,
   type BoardRules,
   type BoardSwap,
   type RouteInput,
@@ -43,14 +45,49 @@ export const DEFAULT_TIME_LIMIT_S = 5 * 60;
 
 /** The rules and the pins it may swap as the router's --constraints file: mm, in the design's axes (y up). */
 export function constraintsOf(rules: BoardRules, swaps: BoardSwap[] = []): object {
-  const points = (ps: [number, number][]) => ps.map(([x, y]) => [x, 0 - y]);
+  const up = ([x, y]: BoardPoint): BoardPoint => [x, 0 - y];
+  const points = (ps: BoardPoint[]) => ps.map(up);
+  const piece = ({ points: ps, width }: BoardPiece) => ({ points: points(ps), width });
   return {
     diff_pairs: rules.diffPairs,
     lengths: rules.lengths.map(({ net, min, max }) => ({ nets: [net], min, max })),
     swaps: swaps.map(({ name, part, units }) => ({ name, part, units })),
     skew_groups: rules.skewGroups.map(({ name, nets, maxSkew }) => ({ name, nets, max_skew: maxSkew })),
-    zones: rules.zones.map(({ net, layers, clearance, minWidth }) => ({ net, layers, clearance, min_width: minWidth })),
+    zones: rules.zones.map(({ net, layers, clearance, minWidth, priority, pads, thermalGap, thermalWidth, bounds: [x0, y0, x1, y1] }) => ({
+      net,
+      layers,
+      clearance,
+      min_width: minWidth,
+      priority,
+      pads,
+      thermal_gap: thermalGap,
+      thermal_width: thermalWidth,
+      bounds: [...up([x0, y1]), ...up([x1, y0])],
+    })),
     no_pour: rules.noPour.map(({ layers, outline, holes }) => ({ layers, outline: points(outline), holes: holes.map(points) })),
+    edge_clearance: rules.edgeClearance,
+    hole_clearance: rules.holeClearance,
+    hole_to_hole: rules.holeToHole,
+    least_spokes: rules.leastSpokes,
+    least_via: rules.leastVia,
+    gaps: rules.gaps.map(({ nets, from, clearance, layers, area, both, tracksOnly }) => ({ nets, from, clearance, layers, area: area && points(area), both, tracks_only: tracksOnly })),
+    widths: rules.widths,
+    no_tracks: rules.noTracks,
+    no_vias: rules.noVias,
+    rule_areas: rules.ruleAreas.map(({ layers, outline, tracks, vias }) => ({ layers, outline: points(outline), tracks, vias })),
+    keepouts: rules.keepouts.map(({ layers, net, clearance, ownHoles, ...its }) => ({ layers, ...piece(its), net, clearance, own_holes: ownHoles })),
+    copper: rules.copper.map(({ layers, net, ...its }) => ({ layers, ...piece(its), net })),
+    pads: rules.pads.map(({ part, pin, clearance, trackClearance, holeClearance, zones, spokes }) => ({
+      part,
+      pin,
+      clearance,
+      track_clearance: trackClearance,
+      hole_clearance: holeClearance,
+      zones,
+      spokes,
+    })),
+    pad_shapes: rules.padShapes.map(({ part, at, middle, pieces }) => ({ part, at: up(at), middle: up(middle), pieces: pieces.map(piece) })),
+    layer_depths: rules.layerDepths,
   };
 }
 
@@ -58,7 +95,7 @@ export function constraintsOf(rules: BoardRules, swaps: BoardSwap[] = []): objec
 export function sharedCopperArgs(
   cfg: SharedCopperRouterConfig,
   options: AutorouteOptions,
-  input: Pick<RouteInput, "ignoreClasses" | "minTrackWidth"> & { rules: BoardRules },
+  input: Pick<RouteInput, "ignoreClasses" | "minTrackWidth" | "rules">,
   files: { dsn: string; ses: string; constraints: string },
 ): string[] {
   const args = [files.dsn, files.ses, `--constraints=${files.constraints}`, "--progress", `--threads=${cfg.threads}`, `--time-limit=${timeLimitOf(options, DEFAULT_TIME_LIMIT_S)}`];
@@ -109,10 +146,13 @@ export class SharedCopperRouter implements Router {
     return timeLimitOf(options, DEFAULT_TIME_LIMIT_S);
   }
 
+  warnings(rules: BoardRules): string[] {
+    return [...rules.notSent, ...rules.notKept];
+  }
+
   async route(input: RouteInput, options: AutorouteOptions, onProgress: (p: AutorouteProgress) => void, signal: AbortSignal, onExit?: (usage: RouterUsage) => void, onStart?: (process: RouterProcess) => void): Promise<RouteResult> {
     if (signal.aborted) throw new AutorouteCancelled();
     const { rules } = input;
-    if ("error" in rules) throw new Error(`the board's custom rules have an error: ${rules.error}`);
     const t0 = performance.now();
     const dir = await mkdtemp(join(tmpdir(), "sharedcopper-route-"));
     try {
@@ -121,9 +161,8 @@ export class SharedCopperRouter implements Router {
       const constraints = join(dir, "constraints.json");
       await writeFile(dsn, input.dsn);
       await writeFile(constraints, JSON.stringify(constraintsOf(rules, input.swaps)));
-      for (const rule of rules.notSent) onProgress({ stage: "starting", message: `Not given to the router: ${rule}` });
       onProgress({ stage: "starting", message: `Starting ${this.name}` });
-      const args = sharedCopperArgs(this.cfg, options, { ...input, rules }, { dsn, ses, constraints });
+      const args = sharedCopperArgs(this.cfg, options, input, { dsn, ses, constraints });
       const { code, tail, last } = await runRouter(this.cfg.bin, args, dir, parseSharedCopperLine, onProgress, signal, onExit, onStart);
       const text = await readFile(ses, "utf8").catch(() => null);
       if (code !== 0 || !text)

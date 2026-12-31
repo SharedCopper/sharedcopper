@@ -312,7 +312,10 @@ configure_file( src/constraint_icons.inc.in ${CMAKE_CURRENT_BINARY_DIR}/generate
 
 add_library( core_harness_common STATIC
     src/autoroute.cpp
+    src/autoroute_custom.cpp
+    src/autoroute_design.cpp
     src/autoroute_rules.cpp
+    src/autoroute_shapes.cpp
     src/autoroute_swap.cpp
     src/basics.cpp
     src/board_file_setup.cpp

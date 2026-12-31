@@ -834,11 +834,20 @@ SharedCopper Router (`SHAREDCOPPER_ROUTER`) runs the same way, as a separate pro
 existing tracks, always optimizes, and has no pass limit. A run with `--reroute`, `--no-optimize`, or `--passes` fails
 with an error. Naming a router the server does not have also fails. The server never falls back to another router.
 
-It also gets what a DSN leaves out, in a file (`--constraints`): differential pairs, length and skew rules, zones'
-clearances and minimum widths, and rule areas without fills, read as KiCad's DRC reads them; and the pins that the
+It also gets what a DSN leaves out, in a file (`--constraints`), read as KiCad's DRC reads it: differential pairs, length
+and skew rules, Board Setup's limits, custom rules for clearances, track widths, and where tracks and vias may not be,
+zones' settings and how they join pads, rule areas, holes and cutouts, drawn copper, solder mask openings, barcodes, and
+the depth of each layer; and the pins that the
 schematic's `Swap` fields let it swap ([the guide](guide/sync.md#swap-pins-while-routing)). The page that started the run
 reads the fields and makes the schematic follow, so `POST /api/autoroute` and the command line refuse swaps. The program
 must be a build that knows that file.
+
+Vias stay 1 mm from a barcode, KiCad's default. A custom rule changes that:
+`(rule "codes" (constraint physical_clearance (min 0.4mm)) (condition "A.Type == 'Barcode'"))`.
+
+Rules that SharedCopper Router can't follow (creepage, for example) are warnings beside the result. Freerouting follows
+no custom rules, and says so. If KiCad can't read the custom rules, a run on either router stops and names the rule.
+To route without them, choose *Skip Custom Rules* in the Autoroute menu, which offers it only then, or pass `--skip-broken-rules`.
 
 Routing without a browser (the ESP-XB2 board generator's path):
 
@@ -855,7 +864,7 @@ node scripts/autoroute/route.ts board.kicad_pcb --out routed.kicad_pcb --local \
 
 Options: `--router freerouting|sharedcopper` (default: the server's default), `--passes N` (default `100`),
 `--time-limit <seconds>` (default `900`, SharedCopper Router `300`), `--nets A,B`, `--reroute` (existing
-tracks may be replaced), `--no-optimize`, `--result <json>`, and `--require-complete` (exit `3` if connections remain).
+tracks may be replaced), `--no-optimize`, `--skip-broken-rules`, `--result <json>`, and `--require-complete` (exit `3` if connections remain).
 The `.kicad_pro` next to the board is sent along. The server's endpoint is `POST /api/autoroute` (multipart `pcb`,
 `pro`, and `options` JSON), answering NDJSON progress lines followed by the routed board.
 

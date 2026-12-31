@@ -10,7 +10,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FreeroutingRouter } from "../src/router/freerouting.ts";
-import { Routers, type AutorouteOptions, type AutorouteProgress, type BoardRules, type BoardSwap, type RouteInput, type RouterProcess, type RouterUsage } from "../src/router/router.ts";
+import { autoroute, Routers, type AutorouteOptions, type AutorouteProgress, type BoardRules, type BoardSide, type BoardSwap, type DsnExport, type ExportOptions, type RouteInput, type Router, type RouterProcess, type RouterUsage } from "../src/router/router.ts";
 import { parseSharedCopperLine, SharedCopperRouter, sharedCopperRouterFromEnv } from "../src/router/sharedcopper.ts";
 
 let failed = 0;
@@ -72,9 +72,26 @@ const rules: BoardRules = {
   diffPairs: [{ positive: "D+", negative: "D-", width: 0.2, gap: 0.15 }],
   lengths: [{ net: "CLK", min: 20 }],
   skewGroups: [{ name: "ddr", nets: ["A", "B"], maxSkew: 0.5 }],
-  zones: [{ net: "GND", layers: ["F.Cu"], clearance: 0.25, minWidth: 0.2 }],
+  zones: [{ net: "GND", layers: ["F.Cu"], clearance: 0.25, minWidth: 0.2, priority: 1, pads: "thermal", thermalGap: 0.5, thermalWidth: 0.4, bounds: [1, 2, 3, 4] }],
   noPour: [{ layers: ["B.Cu"], outline: [[1, 2], [3, 0], [3, -4]], holes: [[[2, 1], [2, 2], [1, 1]]] }],
+  edgeClearance: 0.5,
+  holeClearance: 0.25,
+  holeToHole: 0.45,
+  leastSpokes: 2,
+  leastVia: { diameter: 0.5, drill: 0.3, ring: 0.1 },
+  gaps: [{ nets: ["CLK"], from: ["GND"], clearance: 1, layers: ["F.Cu"], area: [[1, 2], [3, 0], [3, -4]], both: false, tracksOnly: true }, { clearance: 2 }],
+  widths: [{ nets: ["CLK"], layers: ["F.Cu"], width: 0.3, least: 0.2 }],
+  noTracks: [{ nets: ["CLK"], layers: ["B.Cu"] }],
+  noVias: ["CLK"],
+  ruleAreas: [{ layers: ["F.Cu"], outline: [[1, 2], [3, 0], [3, -4]], tracks: true, vias: false }],
+  keepouts: [{ layers: ["F.Cu"], points: [[1, 2]], width: 3, net: "GND", clearance: 0.2, ownHoles: 0.25 }],
+  copper: [{ layers: ["F.Cu"], points: [[1, 2], [3, 4]], width: 0.2 }],
+  pads: [{ part: "U1", pin: "1", clearance: 0.3, trackClearance: 0.4, holeClearance: 0.5, zones: "solid", spokes: { angle: 45, gap: 0.2 } }],
+  padShapes: [{ part: "U1", at: [1, 2], middle: [1, 3], pieces: [{ points: [[1, 2]], width: 1 }] }],
+  layerDepths: [0, 1.5],
+  customRules: 2,
   notSent: ["length rule x"],
+  notKept: ["rule y"],
 };
 const swaps: BoardSwap[] = [{ name: "U1 1", part: "U1", kind: "pins", units: [["A3"], ["B4"]], nets: [["DQ0"], ["DQ1"]] }];
 const input: RouteInput = { stem: "a/b c", dsn: "(pcb x)", ignoreClasses: ["ignore_1", "ignore_2"], minTrackWidth: 0.15, rules, swaps, pro: null, pcb: null };
@@ -99,19 +116,54 @@ const r = await route(good, { timeLimit: 42 }, undefined, (p) => seen.push(`${p.
 const ran = JSON.parse(readFileSync(join(dir, "ran.json"), "utf8")) as { args: string[]; cwd: string; dsn: string; constraints: unknown };
 check("S1 the session comes back", r.ses === "(session x)" && ran.dsn === "(pcb x)", r);
 check("S2 its arguments", ran.args.slice(3).join(" ") === "--progress --threads=2 --time-limit=42 --min-width=0.15 --min-via=0.45 --ignore-net-classes=ignore_1,ignore_2", ran.args);
-check("S3 progress, across split writes", seen.join(", ") === "starting undefined, starting undefined, route 5, optimize 0" && r.last?.stage === "optimize", seen);
+check("S3 progress, across split writes", seen.join(", ") === "starting undefined, route 5, optimize 0" && r.last?.stage === "optimize", seen);
 check("S4 its directory is gone after", !existsSync(ran.cwd), ran.cwd);
 const wanted = {
   diff_pairs: [{ positive: "D+", negative: "D-", width: 0.2, gap: 0.15 }],
   lengths: [{ nets: ["CLK"], min: 20 }],
   swaps: [{ name: "U1 1", part: "U1", units: [["A3"], ["B4"]] }],
   skew_groups: [{ name: "ddr", nets: ["A", "B"], max_skew: 0.5 }],
-  zones: [{ net: "GND", layers: ["F.Cu"], clearance: 0.25, min_width: 0.2 }],
+  zones: [{ net: "GND", layers: ["F.Cu"], clearance: 0.25, min_width: 0.2, priority: 1, pads: "thermal", thermal_gap: 0.5, thermal_width: 0.4, bounds: [1, -4, 3, -2] }],
   no_pour: [{ layers: ["B.Cu"], outline: [[1, -2], [3, 0], [3, 4]], holes: [[[2, -1], [2, -2], [1, -1]]] }],
+  edge_clearance: 0.5,
+  hole_clearance: 0.25,
+  hole_to_hole: 0.45,
+  least_spokes: 2,
+  least_via: { diameter: 0.5, drill: 0.3, ring: 0.1 },
+  gaps: [{ nets: ["CLK"], from: ["GND"], clearance: 1, layers: ["F.Cu"], area: [[1, -2], [3, 0], [3, 4]], both: false, tracks_only: true }, { clearance: 2 }],
+  widths: [{ nets: ["CLK"], layers: ["F.Cu"], width: 0.3, least: 0.2 }],
+  no_tracks: [{ nets: ["CLK"], layers: ["B.Cu"] }],
+  no_vias: ["CLK"],
+  rule_areas: [{ layers: ["F.Cu"], outline: [[1, -2], [3, 0], [3, 4]], tracks: true, vias: false }],
+  keepouts: [{ layers: ["F.Cu"], points: [[1, -2]], width: 3, net: "GND", clearance: 0.2, own_holes: 0.25 }],
+  copper: [{ layers: ["F.Cu"], points: [[1, -2], [3, -4]], width: 0.2 }],
+  pads: [{ part: "U1", pin: "1", clearance: 0.3, track_clearance: 0.4, hole_clearance: 0.5, zones: "solid", spokes: { angle: 45, gap: 0.2 } }],
+  pad_shapes: [{ part: "U1", at: [1, -2], middle: [1, -3], pieces: [{ points: [[1, -2]], width: 1 }] }],
+  layer_depths: [0, 1.5],
 };
 check("S11 the rules a design leaves out, in the router's format and axes", JSON.stringify(ran.constraints) === JSON.stringify(wanted), ran.constraints);
-const broken = await route(good, {}, undefined, undefined, { ...input, rules: { error: "line 3" } }).catch((e: Error) => e.message);
-check("S12 custom rules that do not parse are a failure", typeof broken === "string" && /custom rules have an error: line 3/.test(broken), broken);
+
+// ---- the whole run, on a board side that has rules to say something about
+const sideWith = (given: DsnExport["rules"], asked: ExportOptions[] = []): BoardSide => ({
+  exportDsn: async (_, options) => {
+    asked.push(options);
+    return { dsn: "(pcb x)", ignoreClasses: [], routable: [], nets: 1, minTrackWidth: 0, rules: given, swaps: [], report: [] };
+  },
+  importSes: async () => ({ seq: 0, ops: [], added: 1, removed: 0, kept: 0, skipped: 0, unconnected: 0, swapped: [], report: [] }),
+});
+const whole = (side: BoardSide, router: Router, options: AutorouteOptions = {}) =>
+  autoroute(side, router, () => ({ pcb: new Uint8Array(), pro: null, stem: "b", seq: 0 }), options, () => undefined, new AbortController().signal);
+const us = new SharedCopperRouter({ bin: good, version: "1.2.3", threads: 2 });
+const them: Router = Object.assign(Object.create(freerouting) as Router, { route: async () => ({ ses: "(session x)", last: null, ms: 1 }) });
+for (const router of [us, them]) {
+  const stopped = await whole(sideWith({ error: 'rule "x", line 3: no' }), router).catch((e: Error) => e.message);
+  check(`S12 custom rules that do not parse stop ${router.label}`, typeof stopped === "string" && /error in custom rules \(rule "x", line 3: no\)/.test(stopped), stopped);
+}
+const asked: ExportOptions[] = [];
+const without = await whole(sideWith({ ...rules, customRules: 0, brokenRules: 'rule "x": no' }, asked), us, { skipBrokenRules: true });
+check("S14 unless the run says to go on without them, which is a warning", asked[0]?.skipBrokenRules === true && /^Skipped custom rules.*rule "x": no/.test(without.warnings[0]), { asked, warnings: without.warnings });
+check("S15 the rules it does not keep to are warnings", without.warnings.slice(1).join() === "length rule x,rule y", without.warnings);
+check("S16 Freerouting keeps to no custom rules, and says so where there are some", (await whole(sideWith(rules), them)).warnings.length === 1 && !(await whole(sideWith({ ...rules, customRules: 0 }), them)).warnings.length);
 await route(good, {});
 check("S5 five minutes by default", (JSON.parse(readFileSync(join(dir, "ran.json"), "utf8")) as typeof ran).args.includes("--time-limit=300"));
 

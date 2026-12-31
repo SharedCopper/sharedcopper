@@ -396,7 +396,7 @@ std::string SHAREDCOPPER::AutorouteExportDsn( int aBoard, const std::string& aOp
                { "ms", msSince( start ) } };
 
     if( opts.value( "rules", false ) )
-        r["rules"] = SHAREDCOPPER::AutorouteRules( board, dsn, leftOut );
+        r["rules"] = SHAREDCOPPER::AutorouteRules( board, dsn, leftOut, opts.value( "skipBrokenRules", false ) );
 
     if( opts.contains( "swaps" ) )
     {

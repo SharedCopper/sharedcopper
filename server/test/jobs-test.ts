@@ -89,6 +89,7 @@ const router: Router = {
   refusal: () => null,
   timeLimit: () => 60,
   memory: 0,
+  warnings: () => [],
   route: async () => {
     await new Promise((r) => setTimeout(r, 30));
     return { ses: "(session)", last: null, ms: 30 };
