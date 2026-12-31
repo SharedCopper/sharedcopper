@@ -1,0 +1,1987 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Wed, 30 Dec 2026 18:07:21 -0800
+Subject: [PATCH] pcbnew: microwave: the shapes' footprints without the frame
+ and its dialogs
+
+MICROWAVE_TOOL asked for sizes and built the footprint in the same functions. The building
+is now microwave/microwave_shapes.cpp: a gap, a stub, an arc stub, a polygon from a
+description file (and the file's reader), and an inductor, from their sizes and a board.
+The tool and its dialogs call it.
+
+PCB_BASE_FRAME::CreateNewFootprint()'s footprint with the default texts is
+NewDefaultFootprint(), which takes the design settings.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ pcbnew/CMakeLists.txt                    |   3 +
+ pcbnew/footprint_libraries_utils.cpp     |  70 +--
+ pcbnew/footprint_utils.cpp               |  77 +++
+ pcbnew/footprint_utils.h                 |  13 +-
+ pcbnew/microwave/microwave_footprint.cpp | 148 +----
+ pcbnew/microwave/microwave_inductor.cpp  | 361 +-----------
+ pcbnew/microwave/microwave_polygon.cpp   | 184 +------
+ pcbnew/microwave/microwave_shapes.cpp    | 671 +++++++++++++++++++++++
+ pcbnew/microwave/microwave_shapes.h      | 113 ++++
+ pcbnew/microwave/microwave_tool.h        |  27 +-
+ 10 files changed, 917 insertions(+), 750 deletions(-)
+ create mode 100644 pcbnew/microwave/microwave_shapes.cpp
+ create mode 100644 pcbnew/microwave/microwave_shapes.h
+
+diff --git a/pcbnew/CMakeLists.txt b/pcbnew/CMakeLists.txt
+index b1feff37f1a5f7e851edb9b8c5a24803d49fe9f6..4b58d9fc47ca15b320e64b863e7c8835cf5abeee 100644
+--- a/pcbnew/CMakeLists.txt
++++ b/pcbnew/CMakeLists.txt
+@@ -321,6 +321,7 @@ set( PCBNEW_MICROWAVE_SRCS
+     microwave/microwave_footprint.cpp
+     microwave/microwave_inductor.cpp
+     microwave/microwave_polygon.cpp
++    microwave/microwave_shapes.cpp
+     microwave/microwave_tool.cpp
+     )
+ 
+@@ -800,6 +801,8 @@ if( KICAD_WEB_CORE )
+     list( APPEND PCBNEW_SRCS ${PCBNEW_GENERATOR_DIALOGS} )
+     # Update PCB from Schematic spreads the new footprints with the autorouter's spreader (no UI)
+     list( APPEND PCBNEW_SRCS autorouter/spread_footprints.cpp )
++    # The microwave shapes' footprints (no UI)
++    list( APPEND PCBNEW_SRCS microwave/microwave_shapes.cpp )
+     # Specctra DSN export and session import (no UI: the frame's wrappers are in files.cpp), for
+     # routing a board with an external autorouter
+     list( APPEND PCBNEW_SRCS
+diff --git a/pcbnew/footprint_libraries_utils.cpp b/pcbnew/footprint_libraries_utils.cpp
+index 0a27436ad88f97979e1876e12eec72d16e4cea53..d32e768c888161ef115ec906d4fca3e8989d3150 100644
+--- a/pcbnew/footprint_libraries_utils.cpp
++++ b/pcbnew/footprint_libraries_utils.cpp
+@@ -36,6 +36,7 @@
+ #include <tools/pcb_actions.h>
+ #include <tools/board_editor_control.h>
+ #include <footprint.h>
++#include <footprint_utils.h>
+ #include <zone.h>
+ #include <pcb_group.h>
+ #include <footprint_edit_frame.h>
+@@ -1331,76 +1332,9 @@ FOOTPRINT* PCB_BASE_FRAME::CreateNewFootprint( wxString aFootprintName, const wx
+         }
+     }
+ 
+-    // Create the new footprint and add it to the head of the linked list of footprints
+-    FOOTPRINT* footprint = new FOOTPRINT( GetBoard() );
+-
+-    // Update its name in lib
+-    footprint->SetFPID( LIB_ID( wxEmptyString, aFootprintName ) );
+-
++    FOOTPRINT* footprint = NewDefaultFootprint( GetBoard(), GetDesignSettings(), aFootprintName ).release();
+     footprint->SetAttributes( footprintAttrs );
+ 
+-    PCB_LAYER_ID txt_layer;
+-    VECTOR2I     default_pos;
+-    BOARD_DESIGN_SETTINGS& settings = GetDesignSettings();
+-
+-    if( settings.m_DefaultFPTextItems.size() > 0 )
+-    {
+-        footprint->Reference().SetText( settings.m_DefaultFPTextItems[0].m_Text );
+-        footprint->Reference().SetVisible( settings.m_DefaultFPTextItems[0].m_Visible );
+-    }
+-
+-    txt_layer = settings.m_DefaultFPTextItems.size() > 0 ? settings.m_DefaultFPTextItems[0].m_Layer : F_SilkS;
+-    footprint->Reference().SetLayer( txt_layer );
+-    default_pos.y -= settings.GetTextSize( txt_layer ).y / 2;
+-    footprint->Reference().SetPosition( default_pos );
+-    default_pos.y += settings.GetTextSize( txt_layer ).y;
+-
+-    if( settings.m_DefaultFPTextItems.size() > 1 )
+-    {
+-        footprint->Value().SetText( settings.m_DefaultFPTextItems[1].m_Text );
+-        footprint->Value().SetVisible( settings.m_DefaultFPTextItems[1].m_Visible );
+-    }
+-
+-    txt_layer = settings.m_DefaultFPTextItems.size() > 1 ? settings.m_DefaultFPTextItems[1].m_Layer : F_Fab;
+-    footprint->Value().SetLayer( txt_layer );
+-    default_pos.y += settings.GetTextSize( txt_layer ).y / 2;
+-    footprint->Value().SetPosition( default_pos );
+-    default_pos.y += settings.GetTextSize( txt_layer ).y;
+-
+-    for( size_t i = 2; i < settings.m_DefaultFPTextItems.size(); ++i )
+-    {
+-        PCB_TEXT* textItem = new PCB_TEXT( footprint );
+-        textItem->SetText( settings.m_DefaultFPTextItems[i].m_Text );
+-        txt_layer = (PCB_LAYER_ID) settings.m_DefaultFPTextItems[i].m_Layer;
+-        textItem->SetLayer( txt_layer );
+-        default_pos.y += settings.GetTextSize( txt_layer ).y / 2;
+-        textItem->SetPosition( default_pos );
+-        default_pos.y += settings.GetTextSize( txt_layer ).y;
+-        footprint->GraphicalItems().push_back( textItem );
+-    }
+-
+-    if( footprint->GetReference().IsEmpty() )
+-        footprint->SetReference( aFootprintName );
+-
+-    if( footprint->GetValue().IsEmpty() )
+-        footprint->SetValue( aFootprintName );
+-
+-    footprint->RunOnChildren(
+-            [&]( BOARD_ITEM* aChild )
+-            {
+-                if( aChild->Type() == PCB_FIELD_T || aChild->Type() == PCB_TEXT_T )
+-                {
+-                    PCB_TEXT*    textItem = static_cast<PCB_TEXT*>( aChild );
+-                    PCB_LAYER_ID layer = textItem->GetLayer();
+-
+-                    textItem->SetTextThickness( settings.GetTextThickness( layer ) );
+-                    textItem->SetTextSize( settings.GetTextSize( layer ) );
+-                    textItem->SetItalic( settings.GetTextItalic( layer ) );
+-                    textItem->SetKeepUpright( settings.GetTextUpright( layer ) );
+-                }
+-            },
+-            RECURSE_MODE::RECURSE );
+-
+     SetMsgPanel( footprint );
+     return footprint;
+ }
+diff --git a/pcbnew/footprint_utils.cpp b/pcbnew/footprint_utils.cpp
+index d61d90326ed2e9f9a8314b2f3e27f316965db44b..5753405f81edb766dff3db279da1926149f01568 100644
+--- a/pcbnew/footprint_utils.cpp
++++ b/pcbnew/footprint_utils.cpp
+@@ -27,6 +27,7 @@
+ #include <wx/intl.h>
+ 
+ #include <board.h>
++#include <board_design_settings.h>
+ #include <core/kicad_algo.h>
+ #include <core/mirror.h>
+ #include <drc/drc_item.h>
+@@ -36,6 +37,7 @@
+ #include <pad.h>
+ #include <pad_utils.h>
+ #include <pcb_field.h>
++#include <pcb_text.h>
+ #include <trigo.h>
+ #include <zone.h>
+ 
+@@ -500,3 +502,78 @@ void FOOTPRINT_UTILS::CheckClippedSilk(
+             checkColliding( item, pad );
+     }
+ }
++
++
++std::unique_ptr<FOOTPRINT> NewDefaultFootprint( BOARD* aBoard, const BOARD_DESIGN_SETTINGS& aSettings,
++                                                const wxString& aName )
++{
++    std::unique_ptr<FOOTPRINT> footprint = std::make_unique<FOOTPRINT>( aBoard );
++
++    // Update its name in lib
++    footprint->SetFPID( LIB_ID( wxEmptyString, aName ) );
++
++    footprint->SetAttributes( FP_SMD );
++
++    PCB_LAYER_ID txt_layer;
++    VECTOR2I     default_pos;
++
++    if( aSettings.m_DefaultFPTextItems.size() > 0 )
++    {
++        footprint->Reference().SetText( aSettings.m_DefaultFPTextItems[0].m_Text );
++        footprint->Reference().SetVisible( aSettings.m_DefaultFPTextItems[0].m_Visible );
++    }
++
++    txt_layer = aSettings.m_DefaultFPTextItems.size() > 0 ? aSettings.m_DefaultFPTextItems[0].m_Layer : F_SilkS;
++    footprint->Reference().SetLayer( txt_layer );
++    default_pos.y -= aSettings.GetTextSize( txt_layer ).y / 2;
++    footprint->Reference().SetPosition( default_pos );
++    default_pos.y += aSettings.GetTextSize( txt_layer ).y;
++
++    if( aSettings.m_DefaultFPTextItems.size() > 1 )
++    {
++        footprint->Value().SetText( aSettings.m_DefaultFPTextItems[1].m_Text );
++        footprint->Value().SetVisible( aSettings.m_DefaultFPTextItems[1].m_Visible );
++    }
++
++    txt_layer = aSettings.m_DefaultFPTextItems.size() > 1 ? aSettings.m_DefaultFPTextItems[1].m_Layer : F_Fab;
++    footprint->Value().SetLayer( txt_layer );
++    default_pos.y += aSettings.GetTextSize( txt_layer ).y / 2;
++    footprint->Value().SetPosition( default_pos );
++    default_pos.y += aSettings.GetTextSize( txt_layer ).y;
++
++    for( size_t i = 2; i < aSettings.m_DefaultFPTextItems.size(); ++i )
++    {
++        PCB_TEXT* textItem = new PCB_TEXT( footprint.get() );
++        textItem->SetText( aSettings.m_DefaultFPTextItems[i].m_Text );
++        txt_layer = (PCB_LAYER_ID) aSettings.m_DefaultFPTextItems[i].m_Layer;
++        textItem->SetLayer( txt_layer );
++        default_pos.y += aSettings.GetTextSize( txt_layer ).y / 2;
++        textItem->SetPosition( default_pos );
++        default_pos.y += aSettings.GetTextSize( txt_layer ).y;
++        footprint->GraphicalItems().push_back( textItem );
++    }
++
++    if( footprint->GetReference().IsEmpty() )
++        footprint->SetReference( aName );
++
++    if( footprint->GetValue().IsEmpty() )
++        footprint->SetValue( aName );
++
++    footprint->RunOnChildren(
++            [&]( BOARD_ITEM* aChild )
++            {
++                if( aChild->Type() == PCB_FIELD_T || aChild->Type() == PCB_TEXT_T )
++                {
++                    PCB_TEXT*    textItem = static_cast<PCB_TEXT*>( aChild );
++                    PCB_LAYER_ID layer = textItem->GetLayer();
++
++                    textItem->SetTextThickness( aSettings.GetTextThickness( layer ) );
++                    textItem->SetTextSize( aSettings.GetTextSize( layer ) );
++                    textItem->SetItalic( aSettings.GetTextItalic( layer ) );
++                    textItem->SetKeepUpright( aSettings.GetTextUpright( layer ) );
++                }
++            },
++            RECURSE_MODE::RECURSE );
++
++    return footprint;
++}
+diff --git a/pcbnew/footprint_utils.h b/pcbnew/footprint_utils.h
+index 93d34fdbd2776830c7fb6b8d0a991c1e6bce9ae5..863ddb7fd77528fce4a10f5ff9ac18ae9fd2e15b 100644
+--- a/pcbnew/footprint_utils.h
++++ b/pcbnew/footprint_utils.h
+@@ -26,6 +26,7 @@
+ #pragma once
+ 
+ #include <functional>
++#include <memory>
+ 
+ #include <wx/string.h>
+ 
+@@ -33,6 +34,8 @@
+ #include <math/vector2d.h>
+ #include <pad_utils.h>
+ 
++class BOARD;
++class BOARD_DESIGN_SETTINGS;
+ class BOARD_ITEM;
+ class FOOTPRINT;
+ class PAD;
+@@ -146,4 +149,12 @@ void CheckClippedSilk( const FOOTPRINT& aFootprint,
+                        const std::function<void( BOARD_ITEM*, BOARD_ITEM*,
+                                                  const VECTOR2I& )>& aErrorHandler );
+ 
+-} // namespace FOOTPRINT_UTILS
+\ No newline at end of file
++} // namespace FOOTPRINT_UTILS
++
++
++/**
++ * Create a footprint with the default texts of @a aSettings: a new footprint's in the footprint editor, or a board's
++ * for one made on it.
++ */
++std::unique_ptr<FOOTPRINT> NewDefaultFootprint( BOARD* aBoard, const BOARD_DESIGN_SETTINGS& aSettings,
++                                                const wxString& aName );
+diff --git a/pcbnew/microwave/microwave_footprint.cpp b/pcbnew/microwave/microwave_footprint.cpp
+index 4da89493b93f1cf5ac3f517ae17402bde896f789..45945dea540164fa9d551b467a9896c7eeadc684 100644
+--- a/pcbnew/microwave/microwave_footprint.cpp
++++ b/pcbnew/microwave/microwave_footprint.cpp
+@@ -18,59 +18,31 @@
+  */
+ 
+ 
++#include <board.h>
+ #include <board_design_settings.h>
+ #include <footprint.h>
+-#include <pad.h>
+ #include <confirm.h>
+ #include <dialogs/dialog_text_entry.h>
+ #include <microwave/microwave_tool.h>
+-#include <trigo.h>
+ 
+ 
+ FOOTPRINT* MICROWAVE_TOOL::createFootprint( MICROWAVE_FOOTPRINT_SHAPE aFootprintShape )
+ {
+-    int        offsetX;
+-    int        offsetY;
+-    PAD*       pad;
+-    FOOTPRINT* footprint;
+-    wxString   msg;
+-    wxString   cmp_name;
+-    int        pad_count = 2;
+-    EDA_ANGLE  angle     = ANGLE_0;
++    wxString  msg;
++    EDA_ANGLE angle = ANGLE_0;
+ 
+     PCB_EDIT_FRAME* editFrame = getEditFrame<PCB_EDIT_FRAME>();
+ 
+-    // Ref and value text size (O = use board default value.
+-    // will be set to a value depending on the footprint size, if possible
+-    int text_size = 0;
+-
+     // Enter the size of the gap or stub
+-    int gap_size = editFrame->GetDesignSettings().GetCurrentTrackWidth();
++    int track_width = editFrame->GetDesignSettings().GetCurrentTrackWidth();
++    int gap_size = track_width;
+ 
+     switch( aFootprintShape )
+     {
+-    case MICROWAVE_FOOTPRINT_SHAPE::GAP:
+-        msg       = _( "Gap Size:" );
+-        cmp_name  = wxT( "muwave_gap" );
+-        text_size = gap_size;
+-        break;
+-
+-    case MICROWAVE_FOOTPRINT_SHAPE::STUB:
+-        msg       = _( "Stub Size:" );
+-        cmp_name  = wxT( "muwave_stub" );
+-        text_size = gap_size;
+-        pad_count = 2;
+-        break;
+-
+-    case MICROWAVE_FOOTPRINT_SHAPE::STUB_ARC:
+-        msg       = _( "Arc Stub Radius Value:" );
+-        cmp_name  = wxT( "muwave_arcstub" );
+-        pad_count = 1;
+-        break;
+-
+-    default:
+-        msg = wxT( "???" );
+-        break;
++    case MICROWAVE_FOOTPRINT_SHAPE::GAP:      msg = _( "Gap Size:" );              break;
++    case MICROWAVE_FOOTPRINT_SHAPE::STUB:     msg = _( "Stub Size:" );             break;
++    case MICROWAVE_FOOTPRINT_SHAPE::STUB_ARC: msg = _( "Arc Stub Radius Value:" ); break;
++    default:                                  msg = wxT( "???" );                  break;
+     }
+ 
+     wxString             value = editFrame->StringFromValue( gap_size );
+@@ -117,112 +89,28 @@ FOOTPRINT* MICROWAVE_TOOL::createFootprint( MICROWAVE_FOOTPRINT_SHAPE aFootprint
+     if( abort )
+         return nullptr;
+ 
+-    footprint = createBaseFootprint( cmp_name, text_size, pad_count );
+-    auto it = footprint->Pads().begin();
+-    pad = *it;
++    std::unique_ptr<FOOTPRINT> footprint;
+ 
+     switch( aFootprintShape )
+     {
+-    case MICROWAVE_FOOTPRINT_SHAPE::GAP:     //Gap :
+-        offsetX = -( gap_size + pad->GetSize( PADSTACK::ALL_LAYERS ).x ) / 2;
+-
+-        pad->SetX( pad->GetPosition().x + offsetX );
+-
+-        pad = *( it + 1 );
+-
+-        pad->SetX( pad->GetPosition().x + offsetX + gap_size + pad->GetSize( PADSTACK::ALL_LAYERS ).x );
++    case MICROWAVE_FOOTPRINT_SHAPE::GAP:
++        footprint = MakeMicrowaveGap( *board(), track_width, gap_size );
+         break;
+ 
+-    case MICROWAVE_FOOTPRINT_SHAPE::STUB:     //Stub :
+-        pad->SetNumber( wxT( "1" ) );
+-        offsetY = -( gap_size + pad->GetSize( PADSTACK::ALL_LAYERS ).y ) / 2;
+-
+-        pad = *( it + 1 );
+-        pad->SetSize( PADSTACK::ALL_LAYERS, VECTOR2I( pad->GetSize( PADSTACK::ALL_LAYERS ).x, gap_size ) );
+-        pad->SetY( pad->GetPosition().y + offsetY );
++    case MICROWAVE_FOOTPRINT_SHAPE::STUB:
++        footprint = MakeMicrowaveStub( *board(), track_width, gap_size );
+         break;
+ 
+-    case MICROWAVE_FOOTPRINT_SHAPE::STUB_ARC:     // Arc Stub created by a polygonal approach:
+-    {
+-        pad->SetShape( PADSTACK::ALL_LAYERS, PAD_SHAPE::CUSTOM );
+-        pad->SetAnchorPadShape( PADSTACK::ALL_LAYERS, PAD_SHAPE::RECTANGLE );
+-
+-        int numPoints = ( angle.AsDegrees() / 5.0 ) + 3;
+-        std::vector<VECTOR2I> polyPoints;
+-        polyPoints.reserve( numPoints );
+-
+-        polyPoints.emplace_back( VECTOR2I( 0, 0 ) );
+-
+-        EDA_ANGLE theta = -angle / 2;
+-
+-        for( int ii = 1; ii < numPoints - 1; ii++ )
+-        {
+-            VECTOR2I pt( 0, -gap_size );
+-            RotatePoint( &pt.x, &pt.y, theta );
+-            polyPoints.push_back( pt );
+-
+-            theta += EDA_ANGLE( 5.0, DEGREES_T );
+-
+-            if( theta > angle / 2 )
+-                theta = angle / 2;
+-        }
+-
+-        // Close the polygon:
+-        polyPoints.push_back( polyPoints[0] );
+-
+-        pad->AddPrimitivePoly( PADSTACK::ALL_LAYERS, polyPoints, 0, true ); // add a polygonal basic shape
++    case MICROWAVE_FOOTPRINT_SHAPE::STUB_ARC:
++        footprint = MakeMicrowaveArcStub( *board(), track_width, gap_size, angle );
+         break;
+-    }
+ 
+     default:
+-        break;
++        return nullptr;
+     }
+ 
+     // Update the footprint and board
+     editFrame->OnModify();
+ 
+-    return footprint;
+-}
+-
+-
+-FOOTPRINT* MICROWAVE_TOOL::createBaseFootprint( const wxString& aValue, int aTextSize, int aPadCount )
+-{
+-    PCB_EDIT_FRAME& editFrame = *getEditFrame<PCB_EDIT_FRAME>();
+-
+-    FOOTPRINT* footprint = editFrame.CreateNewFootprint( aValue, wxEmptyString );
+-
+-    footprint->SetAttributes( FP_EXCLUDE_FROM_POS_FILES | FP_EXCLUDE_FROM_BOM );
+-
+-    if( aTextSize > 0 )
+-    {
+-        footprint->Reference().SetTextSize( VECTOR2I( aTextSize, aTextSize ) );
+-        footprint->Reference().SetTextThickness( aTextSize / 5 );
+-        footprint->Value().SetTextSize( VECTOR2I( aTextSize, aTextSize ) );
+-        footprint->Value().SetTextThickness( aTextSize / 5 );
+-    }
+-
+-    // Create 2 pads used in gaps and stubs.  The gap is between these 2 pads
+-    // the stub is the pad 2
+-    int pad_num = 1;
+-
+-    while( aPadCount-- )
+-    {
+-        PAD* pad = new PAD( footprint );
+-        pad->SetPadstackMode( PADSTACK::MODE::NORMAL );
+-
+-        footprint->Add( pad, ADD_MODE::INSERT );
+-
+-        int tw = editFrame.GetDesignSettings().GetCurrentTrackWidth();
+-        pad->SetSize( PADSTACK::ALL_LAYERS, VECTOR2I( tw, tw ) );
+-
+-        pad->SetPosition( footprint->GetPosition() );
+-        pad->SetShape( PADSTACK::ALL_LAYERS, PAD_SHAPE::RECTANGLE );
+-        pad->SetAttribute( PAD_ATTRIB::SMD );
+-        pad->SetLayerSet( { F_Cu } );
+-
+-        pad->SetNumber( wxString::Format( wxT( "%d" ), pad_num ) );
+-        pad_num++;
+-    }
+-
+-    return footprint;
++    return footprint.release();
+ }
+diff --git a/pcbnew/microwave/microwave_inductor.cpp b/pcbnew/microwave/microwave_inductor.cpp
+index 9f0849aa9ec1a1e8828b73fb175711073561676b..7ab81e685d29757018c3416217156189011bce27 100644
+--- a/pcbnew/microwave/microwave_inductor.cpp
++++ b/pcbnew/microwave/microwave_inductor.cpp
+@@ -33,254 +33,6 @@
+ #include <pcb_edit_frame.h>
+ #include <validators.h>
+ 
+-/**
+- * Function  gen_arc
+- * generates an arc using arc approximation by lines:
+- * Center aCenter
+- * Angle "angle" (in 0.1 deg)
+- * @param  aBuffer = a buffer to store points.
+- * @param  aStartPoint = starting point of arc.
+- * @param  aCenter = arc centre.
+- * @param  a_ArcAngle = arc length in 0.1 degrees.
+- */
+-static void gen_arc( std::vector<VECTOR2I>& aBuffer, const VECTOR2I& aStartPoint, const VECTOR2I& aCenter,
+-                     const EDA_ANGLE& a_ArcAngle )
+-{
+-    VECTOR2D first_point = VECTOR2D( aStartPoint ) - aCenter;
+-    double   radius = first_point.EuclideanNorm();
+-    int      seg_count = GetArcToSegmentCount( radius, ARC_HIGH_DEF, a_ArcAngle );
+-
+-    double increment_angle = a_ArcAngle.AsRadians() / seg_count;
+-
+-    // Creates nb_seg point to approximate arc by segments:
+-    for( int ii = 1; ii <= seg_count; ii++ )
+-    {
+-        double  rot_angle = increment_angle * ii;
+-        double  fcos = cos( rot_angle );
+-        double  fsin = sin( rot_angle );
+-        VECTOR2I currpt;
+-
+-        // Rotate current point:
+-        currpt.x = KiROUND( ( first_point.x * fcos + first_point.y * fsin ) );
+-        currpt.y = KiROUND( ( first_point.y * fcos - first_point.x * fsin ) );
+-
+-        auto corner = aCenter + currpt;
+-        aBuffer.push_back( corner );
+-    }
+-}
+-
+-
+-enum class INDUCTOR_S_SHAPE_RESULT
+-{
+-    OK,        /// S-shape constructed
+-    TOO_LONG,  /// Requested length too long
+-    TOO_SHORT, /// Requested length too short
+-    NO_REPR,   /// Requested length can't be represented
+-};
+-
+-
+-/**
+- * Function BuildCornersList_S_Shape
+- * Create a path like a S-shaped coil
+- * @param  aBuffer =  a buffer where to store points (ends of segments)
+- * @param  aStartPoint = starting point of the path
+- * @param  aEndPoint = ending point of the path
+- * @param  aLength = full length of the path
+- * @param  aWidth = segment width
+- */
+-static INDUCTOR_S_SHAPE_RESULT BuildCornersList_S_Shape( std::vector<VECTOR2I>& aBuffer,
+-                                                         const VECTOR2I& aStartPoint, const VECTOR2I& aEndPoint,
+-                                                         int aLength, int aWidth )
+-{
+-    /*
+-     * We must determine:
+-     * segm_count = number of segments perpendicular to the direction
+-     * segm_len = length of a strand
+-     * radius = radius of rounded parts of the coil
+-     * stubs_len = length of the 2 stubs( segments parallel to the direction)
+-     *         connecting the start point to the start point of the S shape
+-     *         and the ending point to the end point of the S shape
+-     * The equations are (assuming the area size of the entire shape is Size:
+-     * Size.x = 2 * radius + segm_len
+-     * Size.y = (segm_count + 2 ) * 2 * radius + 2 * stubs_len
+-     * aInductorPattern.m_length = 2 * delta // connections to the coil
+-     *             + (segm_count-2) * segm_len      // length of the strands except 1st and last
+-     *             + (segm_count) * (PI * radius)   // length of rounded
+-     * segm_len + / 2 - radius * 2)                 // length of 1st and last bit
+-     *
+-     * The constraints are:
+-     * segm_count >= 2
+-     * radius < m_Size.x
+-     * Size.y = (radius * 4) + (2 * stubs_len)
+-     * segm_len > radius * 2
+-     *
+-     * The calculation is conducted in the following way:
+-     * first:
+-     * segm_count = 2
+-     * radius = 4 * Size.x (arbitrarily fixed value)
+-     * Then:
+-     * Increasing the number of segments to the desired length
+-     * (radius decreases if necessary)
+-     */
+-    wxPoint size;
+-
+-    // This scale factor adjusts the arc length to handle
+-    // the arc to segment approximation.
+-    // because we use SEGM_COUNT_PER_360DEG segment to approximate a circle,
+-    // the trace len must be corrected when calculated using arcs
+-    // this factor adjust calculations and must be changed if SEGM_COUNT_PER_360DEG is modified
+-    // because trace using segment is shorter the corresponding arc
+-    // ADJUST_SIZE is the ratio between tline len and the arc len for an arc
+-    // of 360/ADJUST_SIZE angle
+-    #define ADJUST_SIZE 0.988
+-
+-    auto      pt  = aEndPoint - aStartPoint;
+-    EDA_ANGLE angle( pt );
+-    int       min_len = pt.EuclideanNorm();
+-    int       segm_len = 0;       // length of segments
+-    int       full_len;           // full len of shape (sum of length of all segments + arcs)
+-
+-    angle = -angle;
+-
+-    /*
+-     * Note: calculations are made for a vertical coil (more easy calculations)
+-     * and after points are rotated to their actual position
+-     * So the main direction is the Y axis.
+-     * the 2 stubs are on the Y axis
+-     * the others segments are parallel to the X axis.
+-     */
+-
+-    // Calculate the size of area (for a vertical shape)
+-    size.x = min_len / 2;
+-    size.y = min_len;
+-
+-    // Choose a reasonable starting value for the radius of the arcs.
+-    int radius = std::min( aWidth * 5, size.x / 4 );
+-
+-    int segm_count;     // number of full len segments
+-                        // the half size segments (first and last segment) are not counted here
+-    int stubs_len = 0;  // length of first or last segment (half size of others segments)
+-
+-    for( segm_count = 0; ; segm_count++ )
+-    {
+-        stubs_len = ( size.y - ( radius * 2 * (segm_count + 2 ) ) ) / 2;
+-
+-        if( stubs_len < size.y / 10 ) // Reduce radius.
+-        {
+-            stubs_len = size.y / 10;
+-            radius    = ( size.y - (2 * stubs_len) ) / ( 2 * (segm_count + 2) );
+-
+-            if( radius < aWidth ) // Radius too small.
+-            {
+-                // Unable to create line: Requested length value is too large for room
+-                return INDUCTOR_S_SHAPE_RESULT::TOO_LONG;
+-            }
+-        }
+-
+-        segm_len  = size.x - ( radius * 2 );
+-        full_len  = 2 * stubs_len;               // Length of coil connections.
+-        full_len += segm_len * segm_count;       // Length of full length segments.
+-        full_len += KiROUND( ( segm_count + 2 ) * M_PI * ADJUST_SIZE * radius );    // Ard arcs len
+-        full_len += segm_len - (2 * radius);     // Length of first and last segments
+-                                                 // (half size segments len = segm_len/2 - radius).
+-
+-        if( full_len >= aLength )
+-            break;
+-    }
+-
+-    // Adjust len by adjusting segm_len:
+-    int delta_size = full_len - aLength;
+-
+-    // reduce len of the segm_count segments + 2 half size segments (= 1 full size segment)
+-    segm_len -= delta_size / (segm_count + 1);
+-
+-    // at this point, it could still be that the requested length is too
+-    // short (because 4 quarter-circles are too long)
+-    // to fix this is a relatively complex numerical problem which probably
+-    // needs a refactor in this area. For now, just reject these cases:
+-    {
+-        const int min_total_length = 2 * stubs_len + 2 * M_PI * ADJUST_SIZE * radius;
+-        if( min_total_length > aLength )
+-        {
+-            // we can't express this inductor with 90-deg arcs of this radius
+-            return INDUCTOR_S_SHAPE_RESULT::TOO_SHORT;
+-        }
+-    }
+-
+-    if( segm_len - 2 * radius < 0 )
+-    {
+-        // we can't represent this exact requested length with this number
+-        // of segments (using the current algorithm). This stems from when
+-        // you add a segment, you also add another half-circle, so there's a
+-        // little bit of "dead" space.
+-        // It's a bit ugly to just reject the input, as it might be possible
+-        // to tweak the radius, but, again, that probably needs a refactor.
+-        return INDUCTOR_S_SHAPE_RESULT::NO_REPR;
+-    }
+-
+-    // Generate first line (the first stub) and first arc (90 deg arc)
+-    pt = aStartPoint;
+-    aBuffer.push_back( pt );
+-    pt.y += stubs_len;
+-    aBuffer.push_back( pt );
+-
+-    auto centre = pt;
+-    centre.x -= radius;
+-    gen_arc( aBuffer, pt, centre, -ANGLE_90 );
+-    pt = aBuffer.back();
+-
+-    int half_size_seg_len = segm_len / 2 - radius;
+-
+-    if( half_size_seg_len )
+-    {
+-        pt.x -= half_size_seg_len;
+-        aBuffer.push_back( pt );
+-    }
+-
+-    // Create shape.
+-    int ii;
+-    int sign = 1;
+-    segm_count += 1;    // increase segm_count to create the last half_size segment
+-
+-    for( ii = 0; ii < segm_count; ii++ )
+-    {
+-        if( ii & 1 ) // odd order arcs are greater than 0
+-            sign = -1;
+-        else
+-            sign = 1;
+-
+-        centre    = pt;
+-        centre.y += radius;
+-        gen_arc( aBuffer, pt, centre, ANGLE_180 * sign );
+-        pt    = aBuffer.back();
+-        pt.x += segm_len * sign;
+-        aBuffer.push_back( pt );
+-    }
+-
+-    // The last point is false:
+-    // it is the end of a full size segment, but must be
+-    // the end of the second half_size segment. Change it.
+-    sign *= -1;
+-    aBuffer.back().x = aStartPoint.x + radius * sign;
+-
+-    // create last arc
+-    pt        = aBuffer.back();
+-    centre    = pt;
+-    centre.y += radius;
+-    gen_arc( aBuffer, pt, centre, ANGLE_90 * sign );
+-
+-    // Rotate point
+-    angle += ANGLE_90;
+-
+-    for( unsigned jj = 0; jj < aBuffer.size(); jj++ )
+-        RotatePoint( aBuffer[jj], aStartPoint, angle );
+-
+-    // push last point (end point)
+-    aBuffer.push_back( aEndPoint );
+-
+-    return INDUCTOR_S_SHAPE_RESULT::OK;
+-}
+-
+ 
+ void MICROWAVE_TOOL::createInductorBetween( const VECTOR2I& aStart, const VECTOR2I& aEnd )
+ {
+@@ -318,40 +70,6 @@ void MICROWAVE_TOOL::createInductorBetween( const VECTOR2I& aStart, const VECTOR
+ FOOTPRINT* MICROWAVE_TOOL::createMicrowaveInductor( MICROWAVE_INDUCTOR_PATTERN& aInductorPattern,
+                                                     wxString& aErrorMessage )
+ {
+-    /* Build a microwave inductor footprint.
+-     * - Length Mself.lng
+-     * - Extremities Mself.m_Start and Mself.m_End
+-     * We must determine:
+-     * Mself.nbrin = number of segments perpendicular to the direction
+-     * (The coil nbrin will demicercles + 1 + 2 1 / 4 circle)
+-     * Mself.lbrin = length of a strand
+-     * Mself.radius = radius of rounded parts of the coil
+-     * Mself.delta = segments extremities connection between him and the coil even
+-     *
+-     * The equations are
+-     * Mself.m_Size.x = 2 * Mself.radius + Mself.lbrin
+-     * Mself.m_Size.y * Mself.delta = 2 + 2 * Mself.nbrin * Mself.radius
+-     * Mself.lng = 2 * Mself.delta / / connections to the coil
+-     + (Mself.nbrin-2) * Mself.lbrin / / length of the strands except 1st and last
+-     + (Mself.nbrin 1) * (PI * Mself.radius) / / length of rounded
+-     * Mself.lbrin + / 2 - Melf.radius * 2) / / length of 1st and last bit
+-     *
+-     * The constraints are:
+-     * Nbrin >= 2
+-     * Mself.radius < Mself.m_Size.x
+-     * Mself.m_Size.y = Mself.radius * 4 + 2 * Mself.raccord
+-     * Mself.lbrin> Mself.radius * 2
+-     *
+-     * The calculation is conducted in the following way:
+-     * Initially:
+-     * Nbrin = 2
+-     * Radius = 4 * m_Size.x (arbitrarily fixed value)
+-     * Then:
+-     * Increasing the number of segments to the desired length
+-     * (Radius decreases if necessary)
+-     */
+-
+-    PAD*            pad;
+     PCB_EDIT_FRAME* editFrame = getEditFrame<PCB_EDIT_FRAME>();
+ 
+     VECTOR2I pt = aInductorPattern.m_End - aInductorPattern.m_Start;
+@@ -375,29 +93,7 @@ FOOTPRINT* MICROWAVE_TOOL::createMicrowaveInductor( MICROWAVE_INDUCTOR_PATTERN&
+         return nullptr;
+     }
+ 
+-    // Calculate the elements.
+-    std::vector<VECTOR2I>         buffer;
+-    const INDUCTOR_S_SHAPE_RESULT res = BuildCornersList_S_Shape( buffer, aInductorPattern.m_Start,
+-                                                                  aInductorPattern.m_End,
+-                                                                  aInductorPattern.m_Length,
+-                                                                  aInductorPattern.m_Width );
+-
+-    switch( res )
+-    {
+-    case INDUCTOR_S_SHAPE_RESULT::TOO_LONG:
+-        aErrorMessage = _( "Requested length too large" );
+-        return nullptr;
+-    case INDUCTOR_S_SHAPE_RESULT::TOO_SHORT:
+-        aErrorMessage = _( "Requested length too small" );
+-        return nullptr;
+-    case INDUCTOR_S_SHAPE_RESULT::NO_REPR:
+-        aErrorMessage = _( "Requested length can't be represented" );
+-        return nullptr;
+-    case INDUCTOR_S_SHAPE_RESULT::OK:
+-        break;
+-    }
+-
+-    // Generate footprint. the value is also used as footprint name.
++    // The value is also used as footprint name.
+     msg = wxT( "L" );
+     WX_TEXT_ENTRY_DIALOG cmpdlg( editFrame, _( "Component value:" ), _( "Create Microwave Footprint" ), msg );
+     cmpdlg.SetTextValidator( FOOTPRINT_NAME_VALIDATOR( &msg ) );
+@@ -406,58 +102,5 @@ FOOTPRINT* MICROWAVE_TOOL::createMicrowaveInductor( MICROWAVE_INDUCTOR_PATTERN&
+     if( ( cmpdlg.ShowQuasiModal() != wxID_OK ) || msg.IsEmpty() )
+         return nullptr;    //  Aborted by user
+ 
+-    FOOTPRINT* footprint = editFrame->CreateNewFootprint( msg, wxEmptyString );
+-
+-    footprint->SetFPID( LIB_ID( wxEmptyString, wxT( "mw_inductor" ) ) );
+-    footprint->SetAttributes( FP_EXCLUDE_FROM_POS_FILES | FP_EXCLUDE_FROM_BOM );
+-    footprint->ClearFlags();
+-    footprint->SetPosition( aInductorPattern.m_End );
+-
+-    // Generate segments
+-    for( unsigned jj = 1; jj < buffer.size(); jj++ )
+-    {
+-        PCB_SHAPE* seg = new PCB_SHAPE( footprint, SHAPE_T::SEGMENT );
+-        seg->SetStart( buffer[jj - 1] );
+-        seg->SetEnd( buffer[jj] );
+-        seg->SetStroke( STROKE_PARAMS( aInductorPattern.m_Width, LINE_STYLE::SOLID ) );
+-        seg->SetLayer( footprint->GetLayer() );
+-        footprint->Add( seg );
+-    }
+-
+-    // Place a pad on each end of coil.
+-    pad = new PAD( footprint );
+-
+-    footprint->Add( pad );
+-
+-    pad->SetNumber( wxT( "1" ) );
+-    pad->SetPosition( aInductorPattern.m_End );
+-    pad->SetPadstackMode( PADSTACK::MODE::NORMAL );
+-
+-    pad->SetSize( PADSTACK::ALL_LAYERS, VECTOR2I( aInductorPattern.m_Width, aInductorPattern.m_Width ) );
+-
+-    pad->SetLayerSet( LSET( { footprint->GetLayer() } ) );
+-    pad->SetAttribute( PAD_ATTRIB::SMD );
+-    pad->SetShape( PADSTACK::ALL_LAYERS, PAD_SHAPE::CIRCLE );
+-
+-    PAD* newpad = new PAD( *pad );
+-    newpad->ResetUuidDirect();
+-
+-    footprint->Add( newpad );
+-
+-    pad = newpad;
+-    pad->SetNumber( wxT( "2" ) );
+-    pad->SetPosition( aInductorPattern.m_Start );
+-
+-    // Modify text positions.
+-    VECTOR2I refPos( ( aInductorPattern.m_Start.x + aInductorPattern.m_End.x ) / 2,
+-                     ( aInductorPattern.m_Start.y + aInductorPattern.m_End.y ) / 2 );
+-
+-    VECTOR2I valPos = refPos;
+-
+-    refPos.y -= footprint->Reference().GetTextSize().y;
+-    footprint->Reference().SetPosition( refPos );
+-    valPos.y += footprint->Value().GetTextSize().y;
+-    footprint->Value().SetPosition( valPos );
+-
+-    return footprint;
++    return MakeMicrowaveInductor( *board(), aInductorPattern, msg, aErrorMessage ).release();
+ }
+diff --git a/pcbnew/microwave/microwave_polygon.cpp b/pcbnew/microwave/microwave_polygon.cpp
+index d647dbc8dd44efe5816cb0d5f2932b0e0b073f14..fb4acbb92c36031131ec6286e4f70b77f8a98684 100644
+--- a/pcbnew/microwave/microwave_polygon.cpp
++++ b/pcbnew/microwave/microwave_polygon.cpp
+@@ -24,15 +24,12 @@
+ #include <widgets/unit_binder.h>
+ #include <pcb_edit_frame.h>
+ #include <dialog_shim.h>
+-#include <locale_io.h>
+ #include <filter_reader.h>
+ #include <dialogs/dialog_text_entry.h>
+ #include <board.h>
++#include <board_design_settings.h>
+ #include <footprint.h>
+-#include <pcb_shape.h>
+ #include <microwave/microwave_tool.h>
+-#include <pad.h>
+-#include <math/util.h>      // for KiROUND
+ 
+ #include <wx/button.h>
+ #include <wx/dialog.h>
+@@ -41,10 +38,8 @@
+ #include <wx/sizer.h>
+ #include <wx/statbox.h>
+ 
+-static std::vector< wxRealPoint > g_PolyEdges;
+-static double  g_ShapeScaleX, g_ShapeScaleY;
+-static wxSize  g_ShapeSize;
+-static int     g_PolyShapeType;
++static MICROWAVE_SHAPE_DESCR  g_Shape;
++static MICROWAVE_POLYGON_TYPE g_PolyShapeType;
+ 
+ 
+ enum id_mw_cmd {
+@@ -68,22 +63,7 @@ public:
+ private:
+     void OnCancelClick( wxCommandEvent& event );
+ 
+-    /**
+-     * Read a description shape file.
+-     *
+-     *  File format is
+-     *  Unit=MM
+-     *  XScale=271.501
+-     *  YScale=1.00133
+-     *
+-     *  $COORD
+-     *  0                      0.6112600148417837
+-     *  0.001851851851851852   0.6104800531118608
+-     *  ....
+-     *  $ENDCOORD
+-     *
+-     *  Each line is the X Y coord (normalized units from 0 to 1)
+-     */
++    /// Read a description shape file (see ReadMicrowaveShapeDescr()).
+     void ReadDataShapeDescr( wxCommandEvent& event );
+ 
+     DECLARE_EVENT_TABLE()
+@@ -110,7 +90,7 @@ MWAVE_POLYGONAL_SHAPE_DLG::MWAVE_POLYGONAL_SHAPE_DLG( PCB_EDIT_FRAME* parent,
+ {
+     m_frame = parent;
+ 
+-    g_PolyEdges.clear();
++    g_Shape = {};
+ 
+     wxBoxSizer* mainBoxSizer = new wxBoxSizer( wxVERTICAL );
+     SetSizer( mainBoxSizer );
+@@ -178,7 +158,7 @@ MWAVE_POLYGONAL_SHAPE_DLG::MWAVE_POLYGONAL_SHAPE_DLG( PCB_EDIT_FRAME* parent,
+ 
+ void MWAVE_POLYGONAL_SHAPE_DLG::OnCancelClick( wxCommandEvent& event )
+ {
+-    g_PolyEdges.clear();
++    g_Shape = {};
+     event.Skip();
+ }
+ 
+@@ -188,9 +168,7 @@ bool MWAVE_POLYGONAL_SHAPE_DLG::TransferDataFromWindow()
+     if( !wxDialog::TransferDataFromWindow() )
+         return false;
+ 
+-    g_ShapeSize.x = m_sizeX->GetValue();
+-    g_ShapeSize.y = m_sizeY->GetValue();
+-    g_PolyShapeType = m_shapeOptionCtrl->GetSelection();
++    g_PolyShapeType = static_cast<MICROWAVE_POLYGON_TYPE>( m_shapeOptionCtrl->GetSelection() );
+ 
+     return true;
+ }
+@@ -210,7 +188,7 @@ void MWAVE_POLYGONAL_SHAPE_DLG::ReadDataShapeDescr( wxCommandEvent& event )
+ 
+     wxFileName fn( fullFileName );
+     s_lastpath = fn.GetPath();
+-    g_PolyEdges.clear();
++    g_Shape = {};
+ 
+     FILE* File = wxFopen( fullFileName, wxT( "rt" ) );
+ 
+@@ -220,72 +198,16 @@ void MWAVE_POLYGONAL_SHAPE_DLG::ReadDataShapeDescr( wxCommandEvent& event )
+         return;
+     }
+ 
+-    double unitconv = pcbIUScale.IU_PER_MM;
+-    g_ShapeScaleX = g_ShapeScaleY = 1.0;
+-
+     FILE_LINE_READER fileReader( File, fullFileName );
+-    FILTER_READER reader( fileReader );
+-
+-    LOCALE_IO   toggle;
++    g_Shape = ReadMicrowaveShapeDescr( fileReader );
+ 
+-    while( reader.ReadLine() )
+-    {
+-        char* Line = reader.Line();
+-        char* param1 = strtok( Line, " =\n\r" );
+-        char* param2 = strtok( nullptr, " \t\n\r" );
+-
+-        if( strncasecmp( param1, "Unit", 4 ) == 0 )
+-        {
+-            if( strncasecmp( param2, "inch", 4 ) == 0 )
+-                unitconv = pcbIUScale.IU_PER_MILS*1000;
+-
+-            if( strncasecmp( param2, "mm", 2 ) == 0 )
+-                unitconv = pcbIUScale.IU_PER_MM;
+-        }
+-
+-        if( strncasecmp( param1, "$ENDCOORD", 8 ) == 0 )
+-            break;
+-
+-        if( strncasecmp( param1, "$COORD", 6 ) == 0 )
+-        {
+-            while( reader.ReadLine() )
+-            {
+-                Line = reader.Line();
+-                param1 = strtok( Line, " \t\n\r" );
+-                param2 = strtok( nullptr, " \t\n\r" );
+-
+-                if( strncasecmp( param1, "$ENDCOORD", 8 ) == 0 )
+-                    break;
+-
+-                wxRealPoint coord( atof( param1 ), atof( param2 ) );
+-                g_PolyEdges.push_back( coord );
+-            }
+-        }
+-
+-        if( strncasecmp( Line, "XScale", 6 ) == 0 )
+-            g_ShapeScaleX = atof( param2 );
+-
+-        if( strncasecmp( Line, "YScale", 6 ) == 0 )
+-            g_ShapeScaleY = atof( param2 );
+-    }
+-
+-    g_ShapeScaleX *= unitconv;
+-    g_ShapeScaleY *= unitconv;
+-
+-    m_sizeX->SetValue( (int) g_ShapeScaleX );
+-    m_sizeY->SetValue( (int) g_ShapeScaleY );
++    m_sizeX->SetValue( g_Shape.m_Size.x );
++    m_sizeY->SetValue( g_Shape.m_Size.y );
+ }
+ 
+ 
+ FOOTPRINT* MICROWAVE_TOOL::createPolygonShape()
+ {
+-    PAD*       pad1;
+-    PAD*       pad2;
+-    FOOTPRINT* footprint;
+-    wxString   cmp_name;
+-    int        pad_count = 2;
+-    PCB_SHAPE* shape;
+-
+     PCB_EDIT_FRAME& editFrame  = *getEditFrame<PCB_EDIT_FRAME>();
+ 
+     MWAVE_POLYGONAL_SHAPE_DLG dlg( &editFrame, wxDefaultPosition );
+@@ -294,97 +216,27 @@ FOOTPRINT* MICROWAVE_TOOL::createPolygonShape()
+ 
+     if( ret != wxID_OK )
+     {
+-        g_PolyEdges.clear();
++        g_Shape = {};
+         return nullptr;
+     }
+ 
+-    if( g_PolyShapeType == 2 )  // mirrored
+-        g_ShapeScaleY = -g_ShapeScaleY;
+-
+-    g_ShapeSize.x = KiROUND( g_ShapeScaleX );
+-    g_ShapeSize.y = KiROUND( g_ShapeScaleY );
+-
+-    if(( g_ShapeSize.x ) == 0 || ( g_ShapeSize.y == 0 ) )
++    if( g_Shape.m_Size.x == 0 || g_Shape.m_Size.y == 0 )
+     {
+         editFrame.ShowInfoBarError( _( "Shape has a null size." ) );
+         return nullptr;
+     }
+ 
+-    if( g_PolyEdges.size() == 0 )
++    if( g_Shape.m_Points.empty() )
+     {
+         editFrame.ShowInfoBarError( _( "Shape has no points." ) );
+         return nullptr;
+     }
+ 
+-    cmp_name = wxT( "muwave_polygon" );
+-
+-    // Create a footprint with 2 pads, orientation = 0, pos 0
+-    footprint = createBaseFootprint( cmp_name, 0, pad_count );
+-
+-    // We try to place the footprint anchor to the middle of the shape len
+-    VECTOR2I offset;
+-    offset.x = -g_ShapeSize.x / 2;
+-
+-    auto it = footprint->Pads().begin();
+-
+-    pad1 = *it;
+-    pad1->SetX( offset.x );
+-
+-    pad2 = *( ++it );
+-    pad2->SetX( offset.x + g_ShapeSize.x );
+-
+-    // Add a polygonal edge (corners will be added later) on copper layer
+-    shape = new PCB_SHAPE( footprint, SHAPE_T::POLY );
+-    shape->SetFilled( true );
+-    shape->SetLayer( F_Cu );
+-
+-    footprint->Add( shape, ADD_MODE::INSERT );
+-
+-    // Get the corner buffer of the polygonal edge
+-    std::vector<VECTOR2I> polyPoints;
+-    polyPoints.reserve( g_PolyEdges.size() + 2 );
+-
+-    // Init start point coord:
+-    polyPoints.emplace_back( VECTOR2I( offset.x, 0 ) );
+-
+-    VECTOR2I last_coordinate;
+-
+-    for( wxRealPoint& pt: g_PolyEdges )  // Copy points
+-    {
+-        last_coordinate.x = KiROUND( pt.x * g_ShapeScaleX );
+-        last_coordinate.y = -KiROUND( pt.y * g_ShapeScaleY );
+-        last_coordinate += offset;
+-        polyPoints.push_back( last_coordinate );
+-    }
+-
+-    // finish the polygonal shape
+-    if( last_coordinate.y != 0 )
+-        polyPoints.emplace_back( VECTOR2I( last_coordinate.x, 0 ) );
+-
+-    switch( g_PolyShapeType )
+-    {
+-    case 0:     // shape from file
+-    case 2:     // shape from file, mirrored (the mirror is already done)
+-        break;
+-
+-    case 1:     // Symmetric shape: add the symmetric (mirrored) shape
+-        for( int ndx = (int) polyPoints.size() - 1; ndx >= 0; --ndx )
+-        {
+-            VECTOR2I pt = polyPoints[ndx];
+-            pt.y = -pt.y;   // mirror about X axis
+-            polyPoints.push_back( pt );
+-        }
+-
+-        break;
+-    }
+-
+-    shape->SetPolyPoints( polyPoints );
++    std::unique_ptr<FOOTPRINT> footprint = MakeMicrowavePolygon(
++            *board(), editFrame.GetDesignSettings().GetCurrentTrackWidth(), g_Shape, g_PolyShapeType );
+ 
+-    // Set the polygon outline thickness to 0, only the polygonal shape is filled
+-    // without extra thickness.
+-    shape->SetStroke( STROKE_PARAMS( 0, LINE_STYLE::SOLID ) );
+-    g_PolyEdges.clear();
++    g_Shape = {};
+ 
+     editFrame.OnModify();
+-    return footprint;
++    return footprint.release();
+ }
+diff --git a/pcbnew/microwave/microwave_shapes.cpp b/pcbnew/microwave/microwave_shapes.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..0fd81de9e0ff2ce2197aadfabce4e75bb3791107
+--- /dev/null
++++ b/pcbnew/microwave/microwave_shapes.cpp
+@@ -0,0 +1,671 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#include <microwave/microwave_shapes.h>
++
++#include <cstdlib>
++#include <cstring>
++
++#include <board.h>
++#include <board_design_settings.h>
++#include <filter_reader.h>
++#include <footprint.h>
++#include <footprint_utils.h>
++#include <geometry/geometry_utils.h>
++#include <locale_io.h>
++#include <math/util.h>      // for KiROUND
++#include <pad.h>
++#include <pcb_shape.h>
++#include <richio.h>
++#include <trigo.h>
++
++
++/**
++ * Create a basic footprint for microwave applications.
++ *
++ * The default pad settings are:
++ *  PAD_ATTRIB::SMD, rectangular, H size = V size = the track width.
++ *
++ * @param aValue is the text value.
++ * @param aTextSize is the size of ref and value texts ( <= 0 to use board default values ).
++ * @param aPadCount is number of pads.
++ * @return the new footprint.
++ */
++static std::unique_ptr<FOOTPRINT> createBaseFootprint( BOARD& aBoard, int aTrackWidth, const wxString& aValue,
++                                                       int aTextSize, int aPadCount )
++{
++    std::unique_ptr<FOOTPRINT> footprint = NewDefaultFootprint( &aBoard, aBoard.GetDesignSettings(), aValue );
++
++    footprint->SetAttributes( FP_EXCLUDE_FROM_POS_FILES | FP_EXCLUDE_FROM_BOM );
++
++    if( aTextSize > 0 )
++    {
++        footprint->Reference().SetTextSize( VECTOR2I( aTextSize, aTextSize ) );
++        footprint->Reference().SetTextThickness( aTextSize / 5 );
++        footprint->Value().SetTextSize( VECTOR2I( aTextSize, aTextSize ) );
++        footprint->Value().SetTextThickness( aTextSize / 5 );
++    }
++
++    // Create 2 pads used in gaps and stubs.  The gap is between these 2 pads
++    // the stub is the pad 2
++    int pad_num = 1;
++
++    while( aPadCount-- )
++    {
++        PAD* pad = new PAD( footprint.get() );
++        pad->SetPadstackMode( PADSTACK::MODE::NORMAL );
++
++        footprint->Add( pad, ADD_MODE::INSERT );
++
++        pad->SetSize( PADSTACK::ALL_LAYERS, VECTOR2I( aTrackWidth, aTrackWidth ) );
++
++        pad->SetPosition( footprint->GetPosition() );
++        pad->SetShape( PADSTACK::ALL_LAYERS, PAD_SHAPE::RECTANGLE );
++        pad->SetAttribute( PAD_ATTRIB::SMD );
++        pad->SetLayerSet( { F_Cu } );
++
++        pad->SetNumber( wxString::Format( wxT( "%d" ), pad_num ) );
++        pad_num++;
++    }
++
++    return footprint;
++}
++
++
++std::unique_ptr<FOOTPRINT> MakeMicrowaveGap( BOARD& aBoard, int aTrackWidth, int aGapSize )
++{
++    std::unique_ptr<FOOTPRINT> footprint =
++            createBaseFootprint( aBoard, aTrackWidth, wxT( "muwave_gap" ), aGapSize, 2 );
++
++    auto it = footprint->Pads().begin();
++    PAD* pad = *it;
++    int  offsetX = -( aGapSize + pad->GetSize( PADSTACK::ALL_LAYERS ).x ) / 2;
++
++    pad->SetX( pad->GetPosition().x + offsetX );
++
++    pad = *( it + 1 );
++
++    pad->SetX( pad->GetPosition().x + offsetX + aGapSize + pad->GetSize( PADSTACK::ALL_LAYERS ).x );
++
++    return footprint;
++}
++
++
++std::unique_ptr<FOOTPRINT> MakeMicrowaveStub( BOARD& aBoard, int aTrackWidth, int aStubSize )
++{
++    std::unique_ptr<FOOTPRINT> footprint =
++            createBaseFootprint( aBoard, aTrackWidth, wxT( "muwave_stub" ), aStubSize, 2 );
++
++    auto it = footprint->Pads().begin();
++    PAD* pad = *it;
++
++    pad->SetNumber( wxT( "1" ) );
++    int offsetY = -( aStubSize + pad->GetSize( PADSTACK::ALL_LAYERS ).y ) / 2;
++
++    pad = *( it + 1 );
++    pad->SetSize( PADSTACK::ALL_LAYERS, VECTOR2I( pad->GetSize( PADSTACK::ALL_LAYERS ).x, aStubSize ) );
++    pad->SetY( pad->GetPosition().y + offsetY );
++
++    return footprint;
++}
++
++
++std::unique_ptr<FOOTPRINT> MakeMicrowaveArcStub( BOARD& aBoard, int aTrackWidth, int aRadius,
++                                                 const EDA_ANGLE& aAngle )
++{
++    std::unique_ptr<FOOTPRINT> footprint =
++            createBaseFootprint( aBoard, aTrackWidth, wxT( "muwave_arcstub" ), 0, 1 );
++
++    // Arc Stub created by a polygonal approach:
++    PAD* pad = footprint->Pads().front();
++    pad->SetShape( PADSTACK::ALL_LAYERS, PAD_SHAPE::CUSTOM );
++    pad->SetAnchorPadShape( PADSTACK::ALL_LAYERS, PAD_SHAPE::RECTANGLE );
++
++    int numPoints = ( aAngle.AsDegrees() / 5.0 ) + 3;
++    std::vector<VECTOR2I> polyPoints;
++    polyPoints.reserve( numPoints );
++
++    polyPoints.emplace_back( VECTOR2I( 0, 0 ) );
++
++    EDA_ANGLE theta = -aAngle / 2;
++
++    for( int ii = 1; ii < numPoints - 1; ii++ )
++    {
++        VECTOR2I pt( 0, -aRadius );
++        RotatePoint( &pt.x, &pt.y, theta );
++        polyPoints.push_back( pt );
++
++        theta += EDA_ANGLE( 5.0, DEGREES_T );
++
++        if( theta > aAngle / 2 )
++            theta = aAngle / 2;
++    }
++
++    // Close the polygon:
++    polyPoints.push_back( polyPoints[0] );
++
++    pad->AddPrimitivePoly( PADSTACK::ALL_LAYERS, polyPoints, 0, true ); // add a polygonal basic shape
++
++    return footprint;
++}
++
++
++MICROWAVE_SHAPE_DESCR ReadMicrowaveShapeDescr( LINE_READER& aReader )
++{
++    MICROWAVE_SHAPE_DESCR descr;
++    double                unitconv = pcbIUScale.IU_PER_MM;
++    double                scaleX = 1.0;
++    double                scaleY = 1.0;
++
++    FILTER_READER reader( aReader );
++    LOCALE_IO     toggle;
++
++    auto is =
++            []( const char* aToken, const char* aName )
++            {
++                return aToken && strncasecmp( aToken, aName, strlen( aName ) ) == 0;
++            };
++
++    while( reader.ReadLine() )
++    {
++        char* param1 = strtok( reader.Line(), " =\n\r" );
++        char* param2 = strtok( nullptr, " \t\n\r" );
++
++        if( is( param1, "Unit" ) )
++        {
++            if( is( param2, "inch" ) )
++                unitconv = pcbIUScale.IU_PER_MILS * 1000;
++
++            if( is( param2, "mm" ) )
++                unitconv = pcbIUScale.IU_PER_MM;
++        }
++
++        if( is( param1, "$ENDCOORD" ) )
++            break;
++
++        if( is( param1, "$COORD" ) )
++        {
++            while( reader.ReadLine() )
++            {
++                param1 = strtok( reader.Line(), " \t\n\r" );
++                param2 = strtok( nullptr, " \t\n\r" );
++
++                if( is( param1, "$ENDCOORD" ) )
++                    break;
++
++                if( param1 && param2 )
++                    descr.m_Points.emplace_back( atof( param1 ), atof( param2 ) );
++            }
++
++            continue;
++        }
++
++        if( is( param1, "XScale" ) && param2 )
++            scaleX = atof( param2 );
++
++        if( is( param1, "YScale" ) && param2 )
++            scaleY = atof( param2 );
++    }
++
++    descr.m_Size.x = KiROUND( scaleX * unitconv );
++    descr.m_Size.y = KiROUND( scaleY * unitconv );
++
++    return descr;
++}
++
++
++std::unique_ptr<FOOTPRINT> MakeMicrowavePolygon( BOARD& aBoard, int aTrackWidth, const MICROWAVE_SHAPE_DESCR& aDescr,
++                                                 MICROWAVE_POLYGON_TYPE aType )
++{
++    VECTOR2I size = aDescr.m_Size;
++
++    if( aType == MICROWAVE_POLYGON_TYPE::MIRRORED )
++        size.y = -size.y;
++
++    // Create a footprint with 2 pads, orientation = 0, pos 0
++    std::unique_ptr<FOOTPRINT> footprint =
++            createBaseFootprint( aBoard, aTrackWidth, wxT( "muwave_polygon" ), 0, 2 );
++
++    // We try to place the footprint anchor to the middle of the shape len
++    VECTOR2I offset;
++    offset.x = -size.x / 2;
++
++    auto it = footprint->Pads().begin();
++
++    PAD* pad1 = *it;
++    pad1->SetX( offset.x );
++
++    PAD* pad2 = *( ++it );
++    pad2->SetX( offset.x + size.x );
++
++    // Add a polygonal edge (corners will be added later) on copper layer
++    PCB_SHAPE* shape = new PCB_SHAPE( footprint.get(), SHAPE_T::POLY );
++    shape->SetFilled( true );
++    shape->SetLayer( F_Cu );
++
++    footprint->Add( shape, ADD_MODE::INSERT );
++
++    // Get the corner buffer of the polygonal edge
++    std::vector<VECTOR2I> polyPoints;
++    polyPoints.reserve( 2 * ( aDescr.m_Points.size() + 2 ) );
++
++    // Init start point coord:
++    polyPoints.emplace_back( VECTOR2I( offset.x, 0 ) );
++
++    VECTOR2I last_coordinate;
++
++    for( const VECTOR2D& pt : aDescr.m_Points )  // Copy points
++    {
++        last_coordinate.x = KiROUND( pt.x * size.x );
++        last_coordinate.y = -KiROUND( pt.y * size.y );
++        last_coordinate += offset;
++        polyPoints.push_back( last_coordinate );
++    }
++
++    // finish the polygonal shape
++    if( last_coordinate.y != 0 )
++        polyPoints.emplace_back( VECTOR2I( last_coordinate.x, 0 ) );
++
++    // Symmetric shape: add the symmetric (mirrored) shape
++    if( aType == MICROWAVE_POLYGON_TYPE::SYMMETRICAL )
++    {
++        for( int ndx = (int) polyPoints.size() - 1; ndx >= 0; --ndx )
++        {
++            VECTOR2I pt = polyPoints[ndx];
++            pt.y = -pt.y;   // mirror about X axis
++            polyPoints.push_back( pt );
++        }
++    }
++
++    shape->SetPolyPoints( polyPoints );
++
++    // Set the polygon outline thickness to 0, only the polygonal shape is filled
++    // without extra thickness.
++    shape->SetStroke( STROKE_PARAMS( 0, LINE_STYLE::SOLID ) );
++
++    return footprint;
++}
++
++
++/**
++ * Function  gen_arc
++ * generates an arc using arc approximation by lines:
++ * Center aCenter
++ * Angle "angle" (in 0.1 deg)
++ * @param  aBuffer = a buffer to store points.
++ * @param  aStartPoint = starting point of arc.
++ * @param  aCenter = arc centre.
++ * @param  a_ArcAngle = arc length in 0.1 degrees.
++ */
++static void gen_arc( std::vector<VECTOR2I>& aBuffer, const VECTOR2I& aStartPoint, const VECTOR2I& aCenter,
++                     const EDA_ANGLE& a_ArcAngle )
++{
++    VECTOR2D first_point = VECTOR2D( aStartPoint ) - aCenter;
++    double   radius = first_point.EuclideanNorm();
++    int      seg_count = GetArcToSegmentCount( radius, ARC_HIGH_DEF, a_ArcAngle );
++
++    double increment_angle = a_ArcAngle.AsRadians() / seg_count;
++
++    // Creates nb_seg point to approximate arc by segments:
++    for( int ii = 1; ii <= seg_count; ii++ )
++    {
++        double  rot_angle = increment_angle * ii;
++        double  fcos = cos( rot_angle );
++        double  fsin = sin( rot_angle );
++        VECTOR2I currpt;
++
++        // Rotate current point:
++        currpt.x = KiROUND( ( first_point.x * fcos + first_point.y * fsin ) );
++        currpt.y = KiROUND( ( first_point.y * fcos - first_point.x * fsin ) );
++
++        auto corner = aCenter + currpt;
++        aBuffer.push_back( corner );
++    }
++}
++
++
++enum class INDUCTOR_S_SHAPE_RESULT
++{
++    OK,        /// S-shape constructed
++    TOO_LONG,  /// Requested length too long
++    TOO_SHORT, /// Requested length too short
++    NO_REPR,   /// Requested length can't be represented
++};
++
++
++/**
++ * Function BuildCornersList_S_Shape
++ * Create a path like a S-shaped coil
++ * @param  aBuffer =  a buffer where to store points (ends of segments)
++ * @param  aStartPoint = starting point of the path
++ * @param  aEndPoint = ending point of the path
++ * @param  aLength = full length of the path
++ * @param  aWidth = segment width
++ */
++static INDUCTOR_S_SHAPE_RESULT BuildCornersList_S_Shape( std::vector<VECTOR2I>& aBuffer,
++                                                         const VECTOR2I& aStartPoint, const VECTOR2I& aEndPoint,
++                                                         int aLength, int aWidth )
++{
++    /*
++     * We must determine:
++     * segm_count = number of segments perpendicular to the direction
++     * segm_len = length of a strand
++     * radius = radius of rounded parts of the coil
++     * stubs_len = length of the 2 stubs( segments parallel to the direction)
++     *         connecting the start point to the start point of the S shape
++     *         and the ending point to the end point of the S shape
++     * The equations are (assuming the area size of the entire shape is Size:
++     * Size.x = 2 * radius + segm_len
++     * Size.y = (segm_count + 2 ) * 2 * radius + 2 * stubs_len
++     * aInductorPattern.m_length = 2 * delta // connections to the coil
++     *             + (segm_count-2) * segm_len      // length of the strands except 1st and last
++     *             + (segm_count) * (PI * radius)   // length of rounded
++     * segm_len + / 2 - radius * 2)                 // length of 1st and last bit
++     *
++     * The constraints are:
++     * segm_count >= 2
++     * radius < m_Size.x
++     * Size.y = (radius * 4) + (2 * stubs_len)
++     * segm_len > radius * 2
++     *
++     * The calculation is conducted in the following way:
++     * first:
++     * segm_count = 2
++     * radius = 4 * Size.x (arbitrarily fixed value)
++     * Then:
++     * Increasing the number of segments to the desired length
++     * (radius decreases if necessary)
++     */
++    wxPoint size;
++
++    // This scale factor adjusts the arc length to handle
++    // the arc to segment approximation.
++    // because we use SEGM_COUNT_PER_360DEG segment to approximate a circle,
++    // the trace len must be corrected when calculated using arcs
++    // this factor adjust calculations and must be changed if SEGM_COUNT_PER_360DEG is modified
++    // because trace using segment is shorter the corresponding arc
++    // ADJUST_SIZE is the ratio between tline len and the arc len for an arc
++    // of 360/ADJUST_SIZE angle
++    #define ADJUST_SIZE 0.988
++
++    auto      pt  = aEndPoint - aStartPoint;
++    EDA_ANGLE angle( pt );
++    int       min_len = pt.EuclideanNorm();
++    int       segm_len = 0;       // length of segments
++    int       full_len;           // full len of shape (sum of length of all segments + arcs)
++
++    angle = -angle;
++
++    /*
++     * Note: calculations are made for a vertical coil (more easy calculations)
++     * and after points are rotated to their actual position
++     * So the main direction is the Y axis.
++     * the 2 stubs are on the Y axis
++     * the others segments are parallel to the X axis.
++     */
++
++    // Calculate the size of area (for a vertical shape)
++    size.x = min_len / 2;
++    size.y = min_len;
++
++    // Choose a reasonable starting value for the radius of the arcs.
++    int radius = std::min( aWidth * 5, size.x / 4 );
++
++    int segm_count;     // number of full len segments
++                        // the half size segments (first and last segment) are not counted here
++    int stubs_len = 0;  // length of first or last segment (half size of others segments)
++
++    for( segm_count = 0; ; segm_count++ )
++    {
++        stubs_len = ( size.y - ( radius * 2 * (segm_count + 2 ) ) ) / 2;
++
++        if( stubs_len < size.y / 10 ) // Reduce radius.
++        {
++            stubs_len = size.y / 10;
++            radius    = ( size.y - (2 * stubs_len) ) / ( 2 * (segm_count + 2) );
++
++            if( radius < aWidth ) // Radius too small.
++            {
++                // Unable to create line: Requested length value is too large for room
++                return INDUCTOR_S_SHAPE_RESULT::TOO_LONG;
++            }
++        }
++
++        segm_len  = size.x - ( radius * 2 );
++        full_len  = 2 * stubs_len;               // Length of coil connections.
++        full_len += segm_len * segm_count;       // Length of full length segments.
++        full_len += KiROUND( ( segm_count + 2 ) * M_PI * ADJUST_SIZE * radius );    // Ard arcs len
++        full_len += segm_len - (2 * radius);     // Length of first and last segments
++                                                 // (half size segments len = segm_len/2 - radius).
++
++        if( full_len >= aLength )
++            break;
++    }
++
++    // Adjust len by adjusting segm_len:
++    int delta_size = full_len - aLength;
++
++    // reduce len of the segm_count segments + 2 half size segments (= 1 full size segment)
++    segm_len -= delta_size / (segm_count + 1);
++
++    // at this point, it could still be that the requested length is too
++    // short (because 4 quarter-circles are too long)
++    // to fix this is a relatively complex numerical problem which probably
++    // needs a refactor in this area. For now, just reject these cases:
++    {
++        const int min_total_length = 2 * stubs_len + 2 * M_PI * ADJUST_SIZE * radius;
++        if( min_total_length > aLength )
++        {
++            // we can't express this inductor with 90-deg arcs of this radius
++            return INDUCTOR_S_SHAPE_RESULT::TOO_SHORT;
++        }
++    }
++
++    if( segm_len - 2 * radius < 0 )
++    {
++        // we can't represent this exact requested length with this number
++        // of segments (using the current algorithm). This stems from when
++        // you add a segment, you also add another half-circle, so there's a
++        // little bit of "dead" space.
++        // It's a bit ugly to just reject the input, as it might be possible
++        // to tweak the radius, but, again, that probably needs a refactor.
++        return INDUCTOR_S_SHAPE_RESULT::NO_REPR;
++    }
++
++    // Generate first line (the first stub) and first arc (90 deg arc)
++    pt = aStartPoint;
++    aBuffer.push_back( pt );
++    pt.y += stubs_len;
++    aBuffer.push_back( pt );
++
++    auto centre = pt;
++    centre.x -= radius;
++    gen_arc( aBuffer, pt, centre, -ANGLE_90 );
++    pt = aBuffer.back();
++
++    int half_size_seg_len = segm_len / 2 - radius;
++
++    if( half_size_seg_len )
++    {
++        pt.x -= half_size_seg_len;
++        aBuffer.push_back( pt );
++    }
++
++    // Create shape.
++    int ii;
++    int sign = 1;
++    segm_count += 1;    // increase segm_count to create the last half_size segment
++
++    for( ii = 0; ii < segm_count; ii++ )
++    {
++        if( ii & 1 ) // odd order arcs are greater than 0
++            sign = -1;
++        else
++            sign = 1;
++
++        centre    = pt;
++        centre.y += radius;
++        gen_arc( aBuffer, pt, centre, ANGLE_180 * sign );
++        pt    = aBuffer.back();
++        pt.x += segm_len * sign;
++        aBuffer.push_back( pt );
++    }
++
++    // The last point is false:
++    // it is the end of a full size segment, but must be
++    // the end of the second half_size segment. Change it.
++    sign *= -1;
++    aBuffer.back().x = aStartPoint.x + radius * sign;
++
++    // create last arc
++    pt        = aBuffer.back();
++    centre    = pt;
++    centre.y += radius;
++    gen_arc( aBuffer, pt, centre, ANGLE_90 * sign );
++
++    // Rotate point
++    angle += ANGLE_90;
++
++    for( unsigned jj = 0; jj < aBuffer.size(); jj++ )
++        RotatePoint( aBuffer[jj], aStartPoint, angle );
++
++    // push last point (end point)
++    aBuffer.push_back( aEndPoint );
++
++    return INDUCTOR_S_SHAPE_RESULT::OK;
++}
++
++
++std::unique_ptr<FOOTPRINT> MakeMicrowaveInductor( BOARD& aBoard, const MICROWAVE_INDUCTOR_PATTERN& aPattern,
++                                                  const wxString& aValue, wxString& aErrorMessage )
++{
++    /* Build a microwave inductor footprint.
++     * - Length Mself.lng
++     * - Extremities Mself.m_Start and Mself.m_End
++     * We must determine:
++     * Mself.nbrin = number of segments perpendicular to the direction
++     * (The coil nbrin will demicercles + 1 + 2 1 / 4 circle)
++     * Mself.lbrin = length of a strand
++     * Mself.radius = radius of rounded parts of the coil
++     * Mself.delta = segments extremities connection between him and the coil even
++     *
++     * The equations are
++     * Mself.m_Size.x = 2 * Mself.radius + Mself.lbrin
++     * Mself.m_Size.y * Mself.delta = 2 + 2 * Mself.nbrin * Mself.radius
++     * Mself.lng = 2 * Mself.delta / / connections to the coil
++     + (Mself.nbrin-2) * Mself.lbrin / / length of the strands except 1st and last
++     + (Mself.nbrin 1) * (PI * Mself.radius) / / length of rounded
++     * Mself.lbrin + / 2 - Melf.radius * 2) / / length of 1st and last bit
++     *
++     * The constraints are:
++     * Nbrin >= 2
++     * Mself.radius < Mself.m_Size.x
++     * Mself.m_Size.y = Mself.radius * 4 + 2 * Mself.raccord
++     * Mself.lbrin> Mself.radius * 2
++     *
++     * The calculation is conducted in the following way:
++     * Initially:
++     * Nbrin = 2
++     * Radius = 4 * m_Size.x (arbitrarily fixed value)
++     * Then:
++     * Increasing the number of segments to the desired length
++     * (Radius decreases if necessary)
++     */
++    // Control values (the shortest is a straight line)
++    if( aPattern.m_Length < ( aPattern.m_End - aPattern.m_Start ).EuclideanNorm() )
++    {
++        aErrorMessage = _( "Requested length < minimum length" );
++        return nullptr;
++    }
++
++    // Calculate the elements.
++    std::vector<VECTOR2I>         buffer;
++    const INDUCTOR_S_SHAPE_RESULT res = BuildCornersList_S_Shape( buffer, aPattern.m_Start, aPattern.m_End,
++                                                                  aPattern.m_Length, aPattern.m_Width );
++
++    switch( res )
++    {
++    case INDUCTOR_S_SHAPE_RESULT::TOO_LONG:
++        aErrorMessage = _( "Requested length too large" );
++        return nullptr;
++    case INDUCTOR_S_SHAPE_RESULT::TOO_SHORT:
++        aErrorMessage = _( "Requested length too small" );
++        return nullptr;
++    case INDUCTOR_S_SHAPE_RESULT::NO_REPR:
++        aErrorMessage = _( "Requested length can't be represented" );
++        return nullptr;
++    case INDUCTOR_S_SHAPE_RESULT::OK:
++        break;
++    }
++
++    // Generate footprint. the value is also used as footprint name.
++    std::unique_ptr<FOOTPRINT> footprint = NewDefaultFootprint( &aBoard, aBoard.GetDesignSettings(), aValue );
++
++    footprint->SetFPID( LIB_ID( wxEmptyString, wxT( "mw_inductor" ) ) );
++    footprint->SetAttributes( FP_EXCLUDE_FROM_POS_FILES | FP_EXCLUDE_FROM_BOM );
++    footprint->ClearFlags();
++    footprint->SetPosition( aPattern.m_End );
++
++    // Generate segments
++    for( unsigned jj = 1; jj < buffer.size(); jj++ )
++    {
++        PCB_SHAPE* seg = new PCB_SHAPE( footprint.get(), SHAPE_T::SEGMENT );
++        seg->SetStart( buffer[jj - 1] );
++        seg->SetEnd( buffer[jj] );
++        seg->SetStroke( STROKE_PARAMS( aPattern.m_Width, LINE_STYLE::SOLID ) );
++        seg->SetLayer( footprint->GetLayer() );
++        footprint->Add( seg );
++    }
++
++    // Place a pad on each end of coil.
++    PAD* pad = new PAD( footprint.get() );
++
++    footprint->Add( pad );
++
++    pad->SetNumber( wxT( "1" ) );
++    pad->SetPosition( aPattern.m_End );
++    pad->SetPadstackMode( PADSTACK::MODE::NORMAL );
++
++    pad->SetSize( PADSTACK::ALL_LAYERS, VECTOR2I( aPattern.m_Width, aPattern.m_Width ) );
++
++    pad->SetLayerSet( LSET( { footprint->GetLayer() } ) );
++    pad->SetAttribute( PAD_ATTRIB::SMD );
++    pad->SetShape( PADSTACK::ALL_LAYERS, PAD_SHAPE::CIRCLE );
++
++    PAD* newpad = new PAD( *pad );
++    newpad->ResetUuidDirect();
++
++    footprint->Add( newpad );
++
++    pad = newpad;
++    pad->SetNumber( wxT( "2" ) );
++    pad->SetPosition( aPattern.m_Start );
++
++    // Modify text positions.
++    VECTOR2I refPos( ( aPattern.m_Start.x + aPattern.m_End.x ) / 2, ( aPattern.m_Start.y + aPattern.m_End.y ) / 2 );
++
++    VECTOR2I valPos = refPos;
++
++    refPos.y -= footprint->Reference().GetTextSize().y;
++    footprint->Reference().SetPosition( refPos );
++    valPos.y += footprint->Value().GetTextSize().y;
++    footprint->Value().SetPosition( valPos );
++
++    return footprint;
++}
+diff --git a/pcbnew/microwave/microwave_shapes.h b/pcbnew/microwave/microwave_shapes.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..5ad70a9fc1d2a441bdfdfdeb07e76111cf3c9df6
+--- /dev/null
++++ b/pcbnew/microwave/microwave_shapes.h
+@@ -0,0 +1,113 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#ifndef MICROWAVE_SHAPES_H
++#define MICROWAVE_SHAPES_H
++
++#include <memory>
++#include <vector>
++
++#include <geometry/eda_angle.h>
++#include <math/vector2d.h>
++#include <wx/string.h>
++
++class BOARD;
++class FOOTPRINT;
++class LINE_READER;
++
++/*
++ * The footprints of microwave features, from their sizes: what MICROWAVE_TOOL places, apart from its dialogs.
++ *
++ * They are on the front of the board, at the origin (an inductor is where its ends are).  Pads are as wide as
++ * aTrackWidth, the width of the track they continue.
++ */
++
++/**
++ * Parameters for construction of a microwave inductor
++ */
++struct MICROWAVE_INDUCTOR_PATTERN
++{
++public:
++    VECTOR2I m_Start;
++    VECTOR2I m_End;
++    int      m_Length;       // full length trace.
++    int      m_Width;        // Trace width.
++};
++
++
++/**
++ * A shape read from a description file.
++ */
++struct MICROWAVE_SHAPE_DESCR
++{
++    std::vector<VECTOR2D> m_Points;    ///< The outline above the X axis, in units of m_Size
++    VECTOR2I              m_Size;
++};
++
++
++enum class MICROWAVE_POLYGON_TYPE
++{
++    NORMAL,
++    SYMMETRICAL,    ///< The shape, and its mirror image below the X axis
++    MIRRORED
++};
++
++
++/// Two pads with a gap of @a aGapSize between them.
++std::unique_ptr<FOOTPRINT> MakeMicrowaveGap( BOARD& aBoard, int aTrackWidth, int aGapSize );
++
++/// A pad on the track, and a stub of @a aStubSize on it.
++std::unique_ptr<FOOTPRINT> MakeMicrowaveStub( BOARD& aBoard, int aTrackWidth, int aStubSize );
++
++/// A pad in the shape of a circular sector.
++std::unique_ptr<FOOTPRINT> MakeMicrowaveArcStub( BOARD& aBoard, int aTrackWidth, int aRadius,
++                                                 const EDA_ANGLE& aAngle );
++
++/**
++ * Read a description shape file.
++ *
++ *  File format is
++ *  Unit=MM
++ *  XScale=271.501
++ *  YScale=1.00133
++ *
++ *  $COORD
++ *  0                      0.6112600148417837
++ *  0.001851851851851852   0.6104800531118608
++ *  ....
++ *  $ENDCOORD
++ *
++ *  Each line is the X Y coord (normalized units from 0 to 1)
++ */
++MICROWAVE_SHAPE_DESCR ReadMicrowaveShapeDescr( LINE_READER& aReader );
++
++/// A copper polygon between two pads.
++std::unique_ptr<FOOTPRINT> MakeMicrowavePolygon( BOARD& aBoard, int aTrackWidth, const MICROWAVE_SHAPE_DESCR& aDescr,
++                                                 MICROWAVE_POLYGON_TYPE aType );
++
++/**
++ * An S-shaped coil between two points, with a pad on each.
++ *
++ * @param aErrorMessage says why the length can't be made.
++ * @return the footprint, or null.
++ */
++std::unique_ptr<FOOTPRINT> MakeMicrowaveInductor( BOARD& aBoard, const MICROWAVE_INDUCTOR_PATTERN& aPattern,
++                                                  const wxString& aValue, wxString& aErrorMessage );
++
++#endif // MICROWAVE_SHAPES_H
+diff --git a/pcbnew/microwave/microwave_tool.h b/pcbnew/microwave/microwave_tool.h
+index edaa701e4510eb1b26aa231ab9f46cd284e52a96..59dfa21a7ad1570c050fb7d5dd30382a5a58ea24 100644
+--- a/pcbnew/microwave/microwave_tool.h
++++ b/pcbnew/microwave/microwave_tool.h
+@@ -20,6 +20,7 @@
+ #ifndef TOOLS_MICROWAVE_TOOL_H
+ #define TOOLS_MICROWAVE_TOOL_H
+ 
++#include <microwave/microwave_shapes.h>
+ #include <tools/pcb_tool_base.h>
+ 
+ #include <tool/tool_menu.h>
+@@ -33,19 +34,6 @@ enum class MICROWAVE_FOOTPRINT_SHAPE
+     FUNCTION_SHAPE,
+ };
+ 
+-/**
+- * Parameters for construction of a microwave inductor
+- */
+-struct MICROWAVE_INDUCTOR_PATTERN
+-{
+-public:
+-    VECTOR2I m_Start;
+-    VECTOR2I m_End;
+-    int      m_Length;       // full length trace.
+-    int      m_Width;        // Trace width.
+-};
+-
+-
+ /**
+  * Tool responsible for adding microwave features to PCBs
+  */
+@@ -90,19 +78,6 @@ private:
+      */
+     FOOTPRINT* createMicrowaveInductor( MICROWAVE_INDUCTOR_PATTERN& aPattern,
+                                         wxString& aErrorMessage );
+-
+-    /**
+-     * Create a basic footprint for micro wave applications.
+-     *
+-     * The default pad settings are:
+-     *  PAD_ATTRIB::SMD, rectangular, H size = V size = current track width.
+-     *
+-     * @param aValue is the text value.
+-     * @param aTextSize is the size of ref and value texts ( <= 0 to use board default values ).
+-     * @param aPadCount is number of pads.
+-     * @return the new footprint.
+-     */
+-    FOOTPRINT* createBaseFootprint( const wxString& aValue, int aTextSize, int aPadCount );
+ };
+ 
+ 

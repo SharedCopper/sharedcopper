@@ -5127,6 +5127,58 @@ body:has(.popup-menu:not([hidden])) .touch-bar {
   display: none;
 }
 
+/* A microwave shape's sizes (microwave-dialog.ts): the shape they make, over them */
+.mw-preview {
+  position: relative;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  overflow: hidden;
+}
+
+.mw-preview canvas {
+  display: block;
+  width: 100%;
+  aspect-ratio: 32 / 15;
+}
+
+.mw-preview canvas.none {
+  visibility: hidden;
+}
+
+.microwave-dialog .dlg-row {
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+}
+
+.mw-note {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  padding: 12px;
+  text-align: center;
+  color: var(--muted);
+}
+
+.mw-note:empty {
+  display: none;
+}
+
+.mw-file-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.mw-file-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+
 /* The properties of a table that follows the board, and Drill Symbols (board-table-dialogs.ts) */
 .board-table-dialog {
   width: min(620px, 94vw);

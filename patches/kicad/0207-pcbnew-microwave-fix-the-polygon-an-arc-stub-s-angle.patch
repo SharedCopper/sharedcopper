@@ -1,0 +1,230 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Wed, 30 Dec 2026 18:08:13 -0800
+Subject: [PATCH] pcbnew: microwave: fix the polygon, an arc stub's angle, and
+ net ties
+
+A polygon shape was empty as soon as it was moved to its place: its points were set after
+it was in the footprint, with SetPolyPoints(), which leaves the footprint's own copy empty.
+Its dialog's Size fields did nothing: the shape kept the size in its file.
+An arc stub whose angle isn't a multiple of 5 degrees was short of it: 20 degrees for 22.
+An inductor and a polygon are copper between their two pads, so using one between two nets
+was a short circuit for DRC. They are net ties now.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ pcbnew/microwave/microwave_polygon.cpp    |   2 +
+ pcbnew/microwave/microwave_shapes.cpp     |  18 ++--
+ qa/tests/pcbnew/CMakeLists.txt            |   1 +
+ qa/tests/pcbnew/test_microwave_shapes.cpp | 108 ++++++++++++++++++++++
+ 4 files changed, 123 insertions(+), 6 deletions(-)
+ create mode 100644 qa/tests/pcbnew/test_microwave_shapes.cpp
+
+diff --git a/pcbnew/microwave/microwave_polygon.cpp b/pcbnew/microwave/microwave_polygon.cpp
+index fb4acbb92c36031131ec6286e4f70b77f8a98684..12007e9a662fd7150e6a543f95ec356a2ad22715 100644
+--- a/pcbnew/microwave/microwave_polygon.cpp
++++ b/pcbnew/microwave/microwave_polygon.cpp
+@@ -168,6 +168,8 @@ bool MWAVE_POLYGONAL_SHAPE_DLG::TransferDataFromWindow()
+     if( !wxDialog::TransferDataFromWindow() )
+         return false;
+ 
++    g_Shape.m_Size.x = m_sizeX->GetIntValue();
++    g_Shape.m_Size.y = m_sizeY->GetIntValue();
+     g_PolyShapeType = static_cast<MICROWAVE_POLYGON_TYPE>( m_shapeOptionCtrl->GetSelection() );
+ 
+     return true;
+diff --git a/pcbnew/microwave/microwave_shapes.cpp b/pcbnew/microwave/microwave_shapes.cpp
+index 0fd81de9e0ff2ce2197aadfabce4e75bb3791107..b25776e9ef89103130d469ce4bb7e646ef99f4ce 100644
+--- a/pcbnew/microwave/microwave_shapes.cpp
++++ b/pcbnew/microwave/microwave_shapes.cpp
+@@ -19,6 +19,7 @@
+ 
+ #include <microwave/microwave_shapes.h>
+ 
++#include <cmath>
+ #include <cstdlib>
+ #include <cstring>
+ 
+@@ -137,7 +138,8 @@ std::unique_ptr<FOOTPRINT> MakeMicrowaveArcStub( BOARD& aBoard, int aTrackWidth,
+     pad->SetShape( PADSTACK::ALL_LAYERS, PAD_SHAPE::CUSTOM );
+     pad->SetAnchorPadShape( PADSTACK::ALL_LAYERS, PAD_SHAPE::RECTANGLE );
+ 
+-    int numPoints = ( aAngle.AsDegrees() / 5.0 ) + 3;
++    // (as many steps of 5 degrees as reach the far side, the last one shorter)
++    int numPoints = (int) std::ceil( aAngle.AsDegrees() / 5.0 - 1e-9 ) + 2;
+     std::vector<VECTOR2I> polyPoints;
+     polyPoints.reserve( numPoints );
+ 
+@@ -145,7 +147,7 @@ std::unique_ptr<FOOTPRINT> MakeMicrowaveArcStub( BOARD& aBoard, int aTrackWidth,
+ 
+     EDA_ANGLE theta = -aAngle / 2;
+ 
+-    for( int ii = 1; ii < numPoints - 1; ii++ )
++    for( int ii = 1; ii < numPoints; ii++ )
+     {
+         VECTOR2I pt( 0, -aRadius );
+         RotatePoint( &pt.x, &pt.y, theta );
+@@ -157,9 +159,6 @@ std::unique_ptr<FOOTPRINT> MakeMicrowaveArcStub( BOARD& aBoard, int aTrackWidth,
+             theta = aAngle / 2;
+     }
+ 
+-    // Close the polygon:
+-    polyPoints.push_back( polyPoints[0] );
+-
+     pad->AddPrimitivePoly( PADSTACK::ALL_LAYERS, polyPoints, 0, true ); // add a polygonal basic shape
+ 
+     return footprint;
+@@ -293,12 +292,16 @@ std::unique_ptr<FOOTPRINT> MakeMicrowavePolygon( BOARD& aBoard, int aTrackWidth,
+         }
+     }
+ 
+-    shape->SetPolyPoints( polyPoints );
++    // (the whole shape: SetPolyPoints() leaves the footprint's own copy as it was, and a move goes by that)
++    shape->SetPolyShape( SHAPE_POLY_SET( SHAPE_LINE_CHAIN( polyPoints, true ) ) );
+ 
+     // Set the polygon outline thickness to 0, only the polygonal shape is filled
+     // without extra thickness.
+     shape->SetStroke( STROKE_PARAMS( 0, LINE_STYLE::SOLID ) );
+ 
++    // The copper between the pads joins their nets on purpose
++    footprint->AddNetTiePadGroup( wxT( "1, 2" ) );
++
+     return footprint;
+ }
+ 
+@@ -657,6 +660,9 @@ std::unique_ptr<FOOTPRINT> MakeMicrowaveInductor( BOARD& aBoard, const MICROWAVE
+     pad->SetNumber( wxT( "2" ) );
+     pad->SetPosition( aPattern.m_Start );
+ 
++    // The coil joins the pads' nets on purpose
++    footprint->AddNetTiePadGroup( wxT( "1, 2" ) );
++
+     // Modify text positions.
+     VECTOR2I refPos( ( aPattern.m_Start.x + aPattern.m_End.x ) / 2, ( aPattern.m_Start.y + aPattern.m_End.y ) / 2 );
+ 
+diff --git a/qa/tests/pcbnew/CMakeLists.txt b/qa/tests/pcbnew/CMakeLists.txt
+index c8b51369a07c05bfd4ffb3b4e86a7167ea206b9d..8c3a3dedd763e4f169a179d87a7f3dbbe27464a2 100644
+--- a/qa/tests/pcbnew/CMakeLists.txt
++++ b/qa/tests/pcbnew/CMakeLists.txt
+@@ -68,6 +68,7 @@ set( QA_PCBNEW_SRCS
+     test_graphics_load_save.cpp
+     test_graphic_extend.cpp
+     test_graphic_trim.cpp
++    test_microwave_shapes.cpp
+     test_graphics_import_mgr.cpp
+     test_group_load_save.cpp
+     test_group_mirror.cpp
+diff --git a/qa/tests/pcbnew/test_microwave_shapes.cpp b/qa/tests/pcbnew/test_microwave_shapes.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..e4076adaa50aa05e8d1aad29b27234fb9f416d99
+--- /dev/null
++++ b/qa/tests/pcbnew/test_microwave_shapes.cpp
+@@ -0,0 +1,108 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
++ *
++ * This program is free software: you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License as published by the
++ * Free Software Foundation, either version 3 of the License, or (at your
++ * option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#include <boost/test/unit_test.hpp>
++
++#include <board.h>
++#include <footprint.h>
++#include <microwave/microwave_shapes.h>
++#include <pad.h>
++#include <pcb_shape.h>
++#include <richio.h>
++
++
++BOOST_AUTO_TEST_SUITE( MicrowaveShapes )
++
++
++static const int WIDTH = pcbIUScale.mmToIU( 0.5 );
++
++
++// An angle that isn't a multiple of the polygon's 5 degree steps is still drawn to its end
++BOOST_AUTO_TEST_CASE( ArcStubSpansItsAngle )
++{
++    BOARD     board;
++    const int radius = pcbIUScale.mmToIU( 10 );
++
++    for( double angle : { 5.0, 22.0, 60.0, 61.0, 180.0 } )
++    {
++        std::unique_ptr<FOOTPRINT> stub =
++                MakeMicrowaveArcStub( board, WIDTH, radius, EDA_ANGLE( angle, DEGREES_T ) );
++        BOOST_REQUIRE_EQUAL( stub->Pads().size(), 1u );
++
++        const auto& primitives = stub->Pads().front()->GetPrimitives( PADSTACK::ALL_LAYERS );
++        BOOST_REQUIRE_EQUAL( primitives.size(), 1u );
++
++        const BOX2I  box = primitives.front()->GetPolyShape().Outline( 0 ).BBox();
++        const double chord = 2 * radius * EDA_ANGLE( angle / 2, DEGREES_T ).Sin();
++        BOOST_CHECK_SMALL( box.GetWidth() - chord, 10.0 );
++    }
++}
++
++
++BOOST_AUTO_TEST_CASE( PolygonHasTheSizeGiven )
++{
++    BOARD              board;
++    STRING_LINE_READER reader( "# a comment\nUnit=MM\nXScale=20\nYScale=2\n\n$COORD\n0 0.5\n0.5 1\n1 0.5\n$ENDCOORD\n",
++                               wxS( "shape" ) );
++
++    MICROWAVE_SHAPE_DESCR descr = ReadMicrowaveShapeDescr( reader );
++    BOOST_CHECK_EQUAL( descr.m_Points.size(), 3u );
++    BOOST_CHECK( descr.m_Size == VECTOR2I( pcbIUScale.mmToIU( 20 ), pcbIUScale.mmToIU( 2 ) ) );
++
++    descr.m_Size = { pcbIUScale.mmToIU( 30 ), pcbIUScale.mmToIU( 4 ) };
++
++    std::unique_ptr<FOOTPRINT> polygon =
++            MakeMicrowavePolygon( board, WIDTH, descr, MICROWAVE_POLYGON_TYPE::SYMMETRICAL );
++    BOOST_REQUIRE_EQUAL( polygon->GraphicalItems().size(), 1u );
++
++    const PCB_SHAPE* shape = static_cast<PCB_SHAPE*>( polygon->GraphicalItems().front() );
++    const BOX2I      box = shape->GetPolyShape().Outline( 0 ).BBox();
++    BOOST_CHECK_EQUAL( box.GetWidth(), pcbIUScale.mmToIU( 30 ) );
++    BOOST_CHECK_EQUAL( box.GetHeight(), 2 * pcbIUScale.mmToIU( 4 ) );
++    BOOST_CHECK( polygon->IsNetTie() );
++
++    polygon->SetPosition( { pcbIUScale.mmToIU( 7 ), 0 } );
++    BOOST_REQUIRE( shape->IsPolyShapeValid() );
++    BOOST_CHECK_EQUAL( shape->GetPolyShape().Outline( 0 ).BBox().GetX(), box.GetX() + pcbIUScale.mmToIU( 7 ) );
++}
++
++
++BOOST_AUTO_TEST_CASE( InductorHasTheLengthGiven )
++{
++    BOARD                      board;
++    wxString                   error;
++    MICROWAVE_INDUCTOR_PATTERN pattern{ { 0, 0 }, { pcbIUScale.mmToIU( 10 ), 0 }, pcbIUScale.mmToIU( 30 ), WIDTH };
++    std::unique_ptr<FOOTPRINT> coil = MakeMicrowaveInductor( board, pattern, wxS( "L" ), error );
++    BOOST_REQUIRE( coil );
++
++    double length = 0;
++
++    for( BOARD_ITEM* item : coil->GraphicalItems() )
++        length += static_cast<PCB_SHAPE*>( item )->GetLength();
++
++    BOOST_CHECK_CLOSE( length, (double) pattern.m_Length, 2.0 );
++    BOOST_CHECK( coil->IsNetTie() );
++
++    pattern.m_Length = pcbIUScale.mmToIU( 9 );
++    BOOST_CHECK( !MakeMicrowaveInductor( board, pattern, wxS( "L" ), error ) );
++    BOOST_CHECK( !error.IsEmpty() );
++}
++
++
++BOOST_AUTO_TEST_SUITE_END()

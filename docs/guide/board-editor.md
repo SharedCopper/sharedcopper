@@ -672,6 +672,37 @@ double-click a result). **Open in Footprint Editor** opens it in its library, in
 
 To place a saved piece of layout, or to arrange parts as in one, see [Design blocks](libraries.md#design-blocks).
 
+### Microwave shapes
+
+**Microwave Shapes** in the **Draw** menu makes footprints whose copper is drawn from a few sizes. The dialog shows the
+shape as you type, with the board's current track width to start with. Click **Place**, move the shape with the pointer
+(`R` rotates it, `F` flips it, `Esc` cancels), and click to place it.
+
+- **Gap**: two pads with a gap between them.
+- **Stub**: a pad on the track, with a stub of the length you give.
+- **Arc Stub**: a stub in the shape of a fan, with a radius and an angle of up to 180°.
+- **Polygon**: an outline from a text file. **Outline** draws it on one side of the track, on both (**Symmetrical**), or
+  on the other (**Mirrored**).
+- **Inductor**: a winding track between two points. Click where it starts and where it ends first, then give the
+  **Track length** and a **Value**. It is placed between those points.
+
+The file of a polygon lists the outline from one end of the track to the other. **Size X** and **Size Y** start with the
+file's own scale, and each point is a fraction of them:
+
+```
+Unit=MM
+XScale=20
+YScale=2
+$COORD
+0      0.5
+0.25   1
+0.75   1
+1      0.5
+$ENDCOORD
+```
+
+The pads get their nets like any others. To change a shape's sizes later, place a new one.
+
 ### Adding another board
 
 Choose **Append Board…** in the **Draw** menu to add everything from another board to this one, for example to build a

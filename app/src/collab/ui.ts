@@ -69,6 +69,7 @@ import { SavedViews } from "./saved-views";
 import type { LayerPreset } from "../layer-presets";
 import { escape as escapePointer, NO_COLOR } from "../setup/panel";
 import { TextPropertiesDialog } from "./text-dialog";
+import { MicrowaveDialog, microwaveMenu, type MicrowaveKind } from "./microwave-dialog";
 import { ViaStackPropertiesDialog } from "./via-stack-dialog";
 import { ViaStitchPropertiesDialog } from "./via-stitch-dialog";
 import { PointEditor } from "./point-edit";
@@ -79,7 +80,7 @@ import { DrawingHint, toolMenuItems } from "./drawing-bar";
 import { TuningSettingsDialog } from "./tuning-dialog";
 import { ChangeFootprintDialog } from "./exchange-dialog";
 import { FootprintChooser } from "./footprint-chooser";
-import { FootprintLibrary, PlaceTool } from "./footprints";
+import { FootprintLibrary, PlaceTool, type NewFootprint } from "./footprints";
 import { ImportNetlistDialog, ImportSession } from "./board-imports";
 import { footprintsPlaced } from "./footprints-placed";
 import { DesignBlockChooser, saveDesignBlock, type BlockDialogDeps } from "./design-block-dialogs";
@@ -1044,7 +1045,6 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
   // ---- Footprints: chooser (A), placement, update from library, Change Footprint dialog
   const fplib = new FootprintLibrary(page.client, new URL("/fplib/", location.href).href);
   const placeTool = new PlaceTool(
-    page.client,
     view,
     session,
     snapToGrid,
@@ -1152,15 +1152,20 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     },
   });
 
+  /** A new footprint follows the pointer until a click places it. */
+  const startPlacing = (footprint: NewFootprint) => {
+    placeTool.start(footprint);
+    setTool("place");
+    page.status(`Placing ${footprint.name}: click to place[ ({board.rotateCcw} rotate, {board.flip} flip, Esc cancel)]`);
+  };
   // Add Footprint: the chooser, then the footprint follows the pointer
   const chooser = new FootprintChooser(fplib, page.footprintLibraryPages, "fp-chooser", "fp");
   const openChooser = async () => {
     try {
       const f = await chooser.choose({ title: "Add Footprint", ok: "Place" });
       if (!f) return;
-      placeTool.start(f.lib, f.name, f);
-      setTool("place");
-      page.status(`Placing ${f.lib}:${f.name}: click to place[ ({board.rotateCcw} rotate, {board.flip} flip, Esc cancel)]`);
+      const { lib, name } = f;
+      startPlacing({ name: `${lib}:${name}`, preview: f, add: (at) => page.client.request("sharedcopper.edit.v1.AddFootprint", { lib, name, ...at }) });
     } catch (e) {
       page.status(e instanceof Error ? e.message : String(e));
     }
@@ -1273,6 +1278,14 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     activeLayer,
     select: (kiids) => tool.select(kiids),
   });
+  const microwaveDialog = new MicrowaveDialog({
+    client: page.client,
+    session,
+    status: page.status,
+    pick: (kind, prompt, line) => picker.pick(kind, prompt, line),
+    select: (kiids) => tool.select(kiids),
+    place: (name, preview, shape) => startPlacing({ name, preview, add: (at) => page.client.request("sharedcopper.edit.v1.AddMicrowaveShape", { ...shape, ...at }) }),
+  });
   const openGrouping = () => void boardSetup.show("board-drill-chart");
   const drillSymbolsDialog = new DrillSymbolsDialog({ client: page.client, session, status: page.status, grouping: openGrouping, select: (kiids) => tool.select(kiids) });
   const boardTableDialog = new BoardTablePropertiesDialog({
@@ -1377,6 +1390,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
         "separator",
         { id: "design-block", label: "Design Block…", icon: "designBlock" },
         { id: "append-board", label: "Append Board…", icon: "appendBoard" },
+        microwaveMenu(),
         boardTableMenu(),
         constraintMenu(constraints.state, false),
       ],
@@ -1391,7 +1405,10 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
         else if (id === "drill-symbols") void drillSymbolsDialog.open();
         else if (id === "drill-map") void addDrillMap();
         else if (id.startsWith("board-table:")) void placeBoardTable(id.slice(12) as BoardTableKind);
-        else if (id === "barcode") {
+        else if (id.startsWith("microwave:")) {
+          setTool("select");
+          void microwaveDialog.open(id.slice(10) as MicrowaveKind);
+        } else if (id === "barcode") {
           setTool("select");
           void barcodeDialog.add();
         } else startDrawing(id as PcbDrawToolName);
@@ -2600,6 +2617,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     importDialog,
     viaStitchDialog,
     viaStackDialog,
+    microwaveDialog,
     padActions,
     boardSetup,
     pageSettings,

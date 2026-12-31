@@ -15,6 +15,9 @@
 #include <memory>
 #include <string>
 
+#include <math/vector2d.h>
+#include <wx/string.h>
+
 class FOOTPRINT;
 
 namespace SHAREDCOPPER
@@ -27,6 +30,13 @@ std::unique_ptr<FOOTPRINT> LoadLibraryFootprint( const std::string& aLibDir, con
 /// "bbox": [x, y, w, h] (around its origin, nm), "layers": {"copper"|"silk"|"fab"|"courtyard"|
 /// "back": [[x0, y0, x1, y1, ...] polygon outlines]}}. @a aLibDir is the .pretty directory.
 std::string FootprintPreview( const std::string& aLibDir, const std::string& aName );
+
+/// The same of a footprint at hand (without "lib" and "name").
+std::string FootprintShapes( FOOTPRINT& aFootprint );
+
+/// Put a new footprint on the board at @a aAt, with EditAddFootprint()'s "side" and "rotation": its answer.
+std::string PlaceNewFootprint( int aBoard, std::unique_ptr<FOOTPRINT> aFootprint, const VECTOR2I& aAt,
+                               const std::string& aOptsJson, const wxString& aMessage );
 
 /// pcbnew's Compare Footprint with Library for the footprint @a aKiid: {"ok", "reference", "lib", "name", "placed": it as
 /// FootprintPreview() has one, turned and flipped back, "library": what the page has to fetch first (LibNeed()), "missing"?:

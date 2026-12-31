@@ -125,9 +125,9 @@ try {
     await gone(alice, "#fp-chooser");
     await alice.page.waitForFunction(() => window.sharedcopper.collab.placeTool.pending, null, { timeout: 15000 });
     const pending = await collab(alice, () => {
-      const { lib, name } = window.sharedcopper.collab.placeTool.pending;
+      const { name } = window.sharedcopper.collab.placeTool.pending;
       window.sharedcopper.collab.placeTool.cancel();
-      return `${lib}:${name}`;
+      return name;
     });
     step("F1 Add Footprint: the arrow keys move the pick; typing and Enter at once places what was typed", {
       first: first.picked === first.ids[0] && first.drawn === first.picked,

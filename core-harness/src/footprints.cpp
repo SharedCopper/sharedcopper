@@ -188,6 +188,12 @@ std::string SHAREDCOPPER::FootprintPreview( const std::string& aLibDir, const st
 }
 
 
+std::string SHAREDCOPPER::FootprintShapes( FOOTPRINT& aFootprint )
+{
+    return previewJson( aFootprint ).dump();
+}
+
+
 std::string SHAREDCOPPER::CompareFootprint( int aBoard, int aSch, const std::string& aKiid, const std::string& aLibRoot )
 {
     BOARD*      board = GetBoard( aBoard );
@@ -269,21 +275,32 @@ std::string SHAREDCOPPER::EditAddFootprint( int aBoard, const std::string& aLibD
 
     // As BOARD_EDITOR_CONTROL::PlaceFootprint
     fp->SetLink( niluuid );
-    fp->SetParent( board );
 
     for( PAD* pad : fp->Pads() )
         pad->SetNetCode( 0 ); // library pads carry orphaned nets
-
-    VECTOR2I pos( KiROUND( aX ), KiROUND( aY ) );
 
     if( fp->IsFlipped() )
         fp->Flip( fp->GetPosition(), FLIP_DIRECTION::LEFT_RIGHT );
 
     fp->SetOrientation( ANGLE_0 );
-    fp->SetPosition( pos );
+    return PlaceNewFootprint( aBoard, std::move( fp ), VECTOR2I( KiROUND( aX ), KiROUND( aY ) ), aOptsJson, wxS( "Place Footprint" ) );
+}
+
+
+std::string SHAREDCOPPER::PlaceNewFootprint( int aBoard, std::unique_ptr<FOOTPRINT> aFootprint, const VECTOR2I& aAt,
+                                             const std::string& aOptsJson, const wxString& aMessage )
+{
+    BOARD*     board = GetBoard( aBoard );
+    const json opts = json::parse( aOptsJson, nullptr, false );
+
+    if( !board || !GetToolManager( aBoard ) )
+        return errorJson( "bad board handle" ).dump();
+
+    aFootprint->SetParent( board );
+    aFootprint->SetPosition( aAt );
 
     if( opts.is_object() && opts.contains( "rotation" ) && opts["rotation"].is_number() )
-        fp->SetOrientationDegrees( opts["rotation"].get<double>() );
+        aFootprint->SetOrientationDegrees( opts["rotation"].get<double>() );
 
     if( opts.is_object() && opts.value( "side", "front" ) == "back" )
     {
@@ -292,11 +309,11 @@ std::string SHAREDCOPPER::EditAddFootprint( int aBoard, const std::string& aLibD
         if( PCBNEW_SETTINGS* cfg = dynamic_cast<PCBNEW_SETTINGS*>( GetToolManager( aBoard )->GetSettings() ) )
             dir = cfg->m_FlipDirection;
 
-        fp->Flip( pos, dir );
+        aFootprint->Flip( aAt, dir );
     }
 
-    FOOTPRINT* added = fp.get();
-    json       r = SHAREDCOPPER::PushEdit( aBoard, [&]( BOARD_COMMIT& c ) { c.Add( fp.release() ); }, wxS( "Place Footprint" ) );
+    FOOTPRINT* added = aFootprint.get();
+    json       r = SHAREDCOPPER::PushEdit( aBoard, [&]( BOARD_COMMIT& c ) { c.Add( aFootprint.release() ); }, aMessage );
     r["kiid"] = utf8( added->m_Uuid.AsString() );
     return r.dump();
 }

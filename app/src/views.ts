@@ -17,7 +17,7 @@ export class Views {
   /** What is asked for: Split on a page too narrow for it shows one of the two. */
   private wanted: ViewMode = "board";
   beside: Beside = "sch";
-  /** Which canvas keys go to in Split: the one last pressed in. */
+  /** Which canvas keys go to in Split: the one last pressed in, or whose tool was last chosen. */
   private pressed: View = "board";
   private readonly offered = new Set<View>();
   private readonly listeners: ((byUser: boolean) => void)[] = [];
@@ -44,6 +44,8 @@ export class Views {
       });
     }
     for (const [view, id] of Object.entries(STAGES) as [View, string][]) document.getElementById(id)?.addEventListener("pointerdown", () => (this.pressed = view), true);
+    // (the toolbar's tools are the board's: with one chosen there, R turns the part being placed, not a symbol)
+    document.querySelector("#collab-tools .tool-group")?.addEventListener("click", () => (this.pressed = "board"), true);
     this.narrow.addEventListener("change", () => this.apply(false));
   }
 

@@ -375,7 +375,7 @@ try {
     await alice.page.waitForFunction(() => document.getElementById("fp-info").textContent.includes("pads"), null, { timeout: 30000 });
     await alice.page.click("#fp-ok");
     await alice.page.waitForFunction(() => !!window.sharedcopper.collab.placeTool.pending);
-    const pending = await ev(alice, () => ({ lib: window.sharedcopper.collab.placeTool.pending.lib, name: window.sharedcopper.collab.placeTool.pending.name }));
+    const pending = await ev(alice, () => window.sharedcopper.collab.placeTool.pending.name);
     const placedR = await ev(alice, () => window.sharedcopper.collab.placeTool.placeAt({ x: 250e6, y: 40e6 }).then((r) => ({ ok: r?.ok, error: r?.error })));
     const c1 = await converge([alice, bob]);
     const added = (await ev(bob, () => window.sharedcopper.collab.list("FOOTPRINT"))).filter((f) => f.ref === "REF**");
@@ -408,7 +408,7 @@ try {
     step({
       name: "U9 the project's own library on the board: the chooser lists it first (marked), places from it; Change Footprint to one of its footprints; Bob has both; undone",
       ok: listed[0]?.value === PROJ_FP && /· project$/.test(listed[0]?.text ?? "") && listed.some((o) => o.value === "Package_DIP:DIP-8_W7.62mm_LongPads") &&
-        pending.lib === "complex_hierarchy" && placedR.ok && c1.converged && fpsAfter === fpsBefore + 1 && addedInfo?.libId === PROJ_FP &&
+        pending === PROJ_FP && placedR.ok && c1.converged && fpsAfter === fpsBefore + 1 && addedInfo?.libId === PROJ_FP &&
         c2.converged && changed?.libId === TO && before.libId !== TO &&
         c3.converged && restored?.libId === before.libId && fpsUndone === fpsBefore,
       listed: listed.slice(0, 4),

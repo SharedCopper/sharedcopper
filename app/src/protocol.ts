@@ -3889,6 +3889,34 @@ export interface FootprintPreview {
   layers: Record<string, number[][]>;
 }
 
+/** A microwave shape's sizes (nm, degrees), for pcbnew's microwave tools (core-harness/src/microwave.h). */
+export interface MicrowaveShape {
+  shape: "gap" | "stub" | "arcStub" | "polygon" | "inductor";
+  /** The track's; without it, the board's current track width. */
+  width?: number;
+  /** A gap's width, a stub's length, an arc stub's radius. */
+  size?: number;
+  angle?: number;
+  /** A polygon's shape description file, as text, and its size in place of the file's own. */
+  file?: string;
+  scale?: [number, number];
+  type?: "normal" | "symmetrical" | "mirrored";
+  /** An inductor's ends, the length of its track, and its value. */
+  start?: [number, number];
+  end?: [number, number];
+  length?: number;
+  value?: string;
+}
+
+/** What a shape looks like, or why there is none. */
+export interface MicrowaveShapeInfo {
+  ok: boolean;
+  error?: string;
+  width: number;
+  scale?: [number, number];
+  preview?: Pick<FootprintPreview, "bbox" | "layers">;
+}
+
 /**
  * The "update/reset" options of pcbnew's Change Footprints / Update Footprints dialogs (KiCad's
  * FOOTPRINT_EXCHANGE_OPTIONS). Each one left out takes the dialog's initial value for the mode.
@@ -4847,6 +4875,9 @@ export interface Requests extends GerberRequests {
     { lib: string; name: string; x: number; y: number; rotation?: number; side?: "front" | "back" },
     EditResult & { kiid?: string },
   ];
+  "sharedcopper.board.v1.MicrowaveShape": [MicrowaveShape, MicrowaveShapeInfo];
+  /** Place one, as AddFootprint (an inductor is where its ends are). */
+  "sharedcopper.edit.v1.AddMicrowaveShape": [MicrowaveShape & { x?: number; y?: number; rotation?: number; side?: "front" | "back" }, EditResult & { kiid?: string }];
   /** pcbnew's Update Footprint from Library on one footprint (its library must be ensured). */
   "sharedcopper.edit.v1.UpdateFootprint": [{ kiid: string }, FootprintExchangeResult];
   /**

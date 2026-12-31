@@ -18,7 +18,7 @@
 import type { CoreClient } from "../client";
 import { keys } from "../keys/keys";
 import { LibraryList } from "../libraries";
-import type { FootprintPreview, FpIndex, LibraryScope } from "../protocol";
+import type { EditResult, FootprintPreview, FpIndex, LibraryScope } from "../protocol";
 import type { BoardView, ToolHandler } from "../view";
 import type { CollabSession } from "./session";
 import { modsOf } from "./route";
@@ -127,13 +127,29 @@ export function drawPreview(canvas: HTMLCanvasElement, p: Pick<FootprintPreview,
   }
 }
 
-/** Placing a chosen footprint: its outline follows the pointer until a click adds it. */
+export type PlacedPreview = Pick<FootprintPreview, "bbox" | "layers">;
+
+/** Where a click put a footprint. */
+export interface FootprintPlace {
+  x: number;
+  y: number;
+  rotation: number;
+  side: "front" | "back";
+}
+
+/** A new footprint, from a library or made from sizes (microwave-dialog.ts). */
+export interface NewFootprint {
+  name: string;
+  preview: PlacedPreview;
+  add(at: FootprintPlace): Promise<EditResult & { kiid?: string }>;
+}
+
+/** Placing a new footprint: its outline follows the pointer until a click adds it. */
 export class PlaceTool implements ToolHandler {
-  pending: { lib: string; name: string; preview: FootprintPreview; rotation: number; back: boolean } | null = null;
+  pending: (NewFootprint & { rotation: number; back: boolean }) | null = null;
   private at: Point | null = null;
 
   constructor(
-    private readonly core: CoreClient,
     private readonly view: BoardView,
     private readonly session: CollabSession,
     private readonly snap: (p: Point) => Point,
@@ -142,8 +158,8 @@ export class PlaceTool implements ToolHandler {
     private readonly onContextMenu?: (world: Point, css: Point, e: PointerEvent) => void,
   ) {}
 
-  start(lib: string, name: string, preview: FootprintPreview) {
-    this.pending = { lib, name, preview, rotation: 0, back: false };
+  start(footprint: NewFootprint) {
+    this.pending = { ...footprint, rotation: 0, back: false };
   }
 
   press() {
@@ -181,19 +197,10 @@ export class PlaceTool implements ToolHandler {
     if (!f) return null;
     this.pending = null;
     this.session.presence({ drag: null });
-    const r = await this.session.edit(() =>
-      this.core.request("sharedcopper.edit.v1.AddFootprint", {
-        lib: f.lib,
-        name: f.name,
-        x: p.x,
-        y: p.y,
-        rotation: f.rotation,
-        side: f.back ? "back" : "front",
-      }),
-    );
+    const r = await this.session.edit(() => f.add({ x: p.x, y: p.y, rotation: f.rotation, side: f.back ? "back" : "front" }));
     this.redraw();
     const kiid = (r as { kiid?: string }).kiid ?? null;
-    this.done(kiid, r.ok ? `Placed ${f.lib}:${f.name}` : `Can't place ${f.name}: ${r.error}`);
+    this.done(kiid, r.ok ? `Placed ${f.name}` : `Can't place ${f.name}: ${r.error}`);
     return r;
   }
 

@@ -126,6 +126,8 @@ step via-stitch-smoke bash "$S/via-stitch/smoke.sh"
 step via-stitch bash "$S/via-stitch-test.sh" cairo webgpu
 step via-stack-smoke bash "$S/via-stack/smoke.sh"
 step via-stack bash "$S/via-stack-test.sh" cairo webgpu
+step microwave-smoke bash "$S/microwave/smoke.sh"
+step microwave bash "$S/microwave-test.sh" cairo webgpu
 step generator-edit-smoke bash "$S/generator-edit/smoke.sh"
 step generator-edit bash "$S/generator-edit-test.sh" cairo webgpu
 step board-setup-smoke bash "$S/board-setup/smoke.sh"

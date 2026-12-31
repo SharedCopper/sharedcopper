@@ -87,6 +87,11 @@ Bugs a desktop user can hit, fixable on their own with no web code.
 - **0204** A microvia stack's API message loses its via size and hole on reading, and has no position at all: a stack read
   back has vias of no size at 0, 0, which shows as soon as something rebuilds it. (With a check in
   `test_via_stack_saveload.cpp`.)
+- **0207** The microwave polygon tool makes an empty footprint: the shape's points are set after it is in the footprint,
+  with `SetPolyPoints()`, which leaves the copy that a move uses empty (`PCB_SHAPE`'s `m_libPoly`; `SetPolyShape()` keeps
+  both, so other callers of `SetPolyPoints()` are worth a look). The Size fields of its dialog do nothing. An arc stub
+  whose angle isn't a multiple of 5° stops short of it (20° for 22°). An inductor and a polygon join two pads with copper
+  but aren't net ties, so DRC reports a short between their nets. (With `test_microwave_shapes.cpp`; needs 0206.)
 - **0192** `VisibilityLayerFromRenderLayer()`, `VisibilityLayerToString()` and `RenderLayerFromVisbilityString()`, the names
   of a layer preset's objects, aren't exported from kicommon, so only code inside it can call them.
 - **0193** How near an item has to be to a click, 5 pixels, is a constant in four places, and counts the screen's own
@@ -294,7 +299,9 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
   info bar's messages and the constraint panel are the host's without a frame, and its commits come from a factory the
   host may set), 0205 (Place Microvia Stack as a run like the other drawing tools', with `HostItems()` for what follows the
   pointer; without a frame and without presets it waits for the host's dialog, and what that dialog changes on a stack is a
-  function on the caller's commit).
+  function on the caller's commit), 0206 (the microwave shapes' footprints from their sizes and a board, in
+  `microwave/microwave_shapes.cpp`, which the tool and its dialogs call, and `NewDefaultFootprint()`, the frame's new
+  footprint with the default texts from the design settings).
 - **Inspection reports without the frame:** 0123 (Clearance Resolution, Constraints Resolution and the DRC
   dialog's Inspect for a violation as functions in `tools/board_inspection_reports.cpp` taking the board, a units
   provider and the active layer, and adding the report's pages through a callback; `BOARD_INSPECTION_TOOL` keeps

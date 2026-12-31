@@ -16,6 +16,7 @@ export const HELP = {
   editSelection: "board-editor#change-what-is-selected",
   tuning: "board-editor#length-tuning",
   "via-stitching": "board-editor#via-stitching",
+  "microwave-shapes": "board-editor#microwave-shapes",
   "via-stacks": "board-editor#microvia-stacks",
   "text-graphics": "board-editor#edit-text-and-graphics-properties",
   "track-via": "board-editor#edit-track-and-via-properties",

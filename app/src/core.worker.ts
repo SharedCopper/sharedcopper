@@ -27,6 +27,7 @@ import type {
   FootprintModels,
   Events,
   FootprintPreview,
+  MicrowaveShapeInfo,
   LayerInfo,
   OnSurface,
   RequestOf,
@@ -291,6 +292,8 @@ interface KiCadCore extends CanvasCore {
   zoneGenerateAreas(board: number, json: string): string;
   footprintPreview(libDir: string, name: string): string;
   compareFootprint(board: number, sch: number, kiid: string, libRoot: string): string;
+  boardMicrowaveShape(board: number, json: string): string;
+  boardAddMicrowaveShape(board: number, json: string): string;
   editAddFootprint(board: number, libDir: string, name: string, x: number, y: number, optsJson: string): string;
   editExchangeFootprints(board: number, libRoot: string, requestJson: string): string;
   projectUpdatePcbDefaults(): string;
@@ -2273,6 +2276,12 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
     const preview = JSON.parse(need().footprintPreview(libPath("footprint", lib), name)) as FootprintPreview;
     // (the core names the library by its folder; its nickname can differ)
     return { preview: preview.ok ? { ...preview, lib } : preview };
+  },
+  "sharedcopper.board.v1.MicrowaveShape"(shape) {
+    return JSON.parse(need().boardMicrowaveShape(needBoard(), JSON.stringify(shape))) as MicrowaveShapeInfo;
+  },
+  "sharedcopper.edit.v1.AddMicrowaveShape"(shape) {
+    return edit((c, b) => c.boardAddMicrowaveShape(b, JSON.stringify(shape)));
   },
   "sharedcopper.edit.v1.AddFootprint"({ lib, name, x, y, rotation, side }) {
     return edit((c, b) => c.editAddFootprint(b, libPath("footprint", lib), name, x, y, JSON.stringify({ lib, rotation: rotation ?? 0, side: side ?? "front" })));

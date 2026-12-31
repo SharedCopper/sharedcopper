@@ -27,6 +27,7 @@
 #include <downgrade_target.h>
 #include <footprint.h>
 #include <footprint_editor_settings.h>
+#include <footprint_utils.h>
 #include <io/kicad/kicad_io_utils.h>
 #include <ki_exception.h>
 #include <lib_id.h>
@@ -2653,55 +2654,10 @@ std::string SHAREDCOPPER::FpLibEdit( int aLib, const std::string& aJson )
         }
 
         FOOTPRINT_EDITOR_SETTINGS* cfg = GetAppSettings<FOOTPRINT_EDITOR_SETTINGS>( "fpedit" );
-        BOARD_DESIGN_SETTINGS&     settings = cfg->m_DesignSettings;
-        auto                       footprint = std::make_unique<FOOTPRINT>( nullptr );
-        VECTOR2I                   at;
+        std::unique_ptr<FOOTPRINT> footprint = NewDefaultFootprint( nullptr, cfg->m_DesignSettings, name );
 
         setName( *footprint, name );
         footprint->SetAttributes( attributes );
-
-        for( size_t i = 0; i < settings.m_DefaultFPTextItems.size(); ++i )
-        {
-            const TEXT_ITEM_INFO& item = settings.m_DefaultFPTextItems[i];
-            const PCB_LAYER_ID    layer = item.m_Layer;
-            PCB_TEXT*             text = i == 0   ? &footprint->Reference()
-                                         : i == 1 ? static_cast<PCB_TEXT*>( &footprint->Value() )
-                                                  : new PCB_TEXT( footprint.get() );
-
-            text->SetText( item.m_Text );
-            text->SetVisible( item.m_Visible );
-            text->SetLayer( layer );
-
-            at.y += i == 0 ? -settings.GetTextSize( layer ).y / 2 : settings.GetTextSize( layer ).y / 2;
-            text->SetPosition( at );
-            at.y += settings.GetTextSize( layer ).y;
-
-            if( i > 1 )
-                footprint->Add( text );
-        }
-
-        if( footprint->GetReference().IsEmpty() )
-            footprint->SetReference( name );
-
-        if( footprint->GetValue().IsEmpty() )
-            footprint->SetValue( name );
-
-        footprint->RunOnChildren(
-                [&]( BOARD_ITEM* aItem )
-                {
-                    if( aItem->Type() == PCB_FIELD_T || aItem->Type() == PCB_TEXT_T )
-                    {
-                        PCB_TEXT*          text = static_cast<PCB_TEXT*>( aItem );
-                        const PCB_LAYER_ID layer = text->GetLayer();
-
-                        text->SetTextThickness( settings.GetTextThickness( layer ) );
-                        text->SetTextSize( settings.GetTextSize( layer ) );
-                        text->SetItalic( settings.GetTextItalic( layer ) );
-                        text->SetKeepUpright( settings.GetTextUpright( layer ) );
-                    }
-                },
-                RECURSE_MODE::RECURSE );
-
         return add( std::move( footprint ) );
     }
 

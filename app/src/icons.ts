@@ -69,6 +69,10 @@ export const ICONS = {
   tuneSkew: line("M1.5 9.5H5V2.8h6v6.7h3.5M1.5 13.2h13"),
 
   via: ring(8, 8, 5.3) + ring(8, 8, 2),
+  microwaveGap: line("M1.5 5.2h4v5.6h-4M14.5 5.2h-4v5.6h4"),
+  microwaveStub: line("M1.5 10h4.2V2.5h4.6V10h4.2M1.5 13.5h13"),
+  microwaveArcStub: line("M1.5 13.5h13M8 13.5 3 5.6a9 9 0 0 1 10 0z"),
+  microwaveInductor: line("M1.5 8h1.7V4.5a1.2 1.2 0 0 1 2.4 0v7a1.2 1.2 0 0 0 2.4 0v-7a1.2 1.2 0 0 1 2.4 0v7a1.2 1.2 0 0 0 2.4 0V8h1.7"),
   viaStack: ring(10.6, 5.2, 3.6) + ring(5.4, 10.8, 3.6) + dot(10.6, 5.2) + dot(5.4, 10.8),
   viaStitch: `<rect x="2.2" y="2.2" width="11.6" height="11.6" rx="1" ${TINT}/>` + dot(5.6, 5.6) + dot(10.4, 5.6) + dot(5.6, 10.4) + dot(10.4, 10.4),
   point: line("M8 1.8v3.6M8 10.6v3.6M1.8 8h3.6M10.6 8h3.6") + ring(8, 8, 2.6),
