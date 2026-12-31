@@ -11,6 +11,7 @@
 
 #include "sch_symbol_edits.h"
 #include "base64.h"
+#include "design_parts.h"
 #include "report_collector.h"
 #include "sch_collab.h"
 #include "sch_erc.h"
@@ -24,10 +25,13 @@
 
 #include <change_symbols.h>
 #include <eeschema_settings.h>
+#include <io/kicad/kicad_io_utils.h>
 #include <lib_symbol.h>
 #include <pgm_base.h>
 #include <project.h>
+#include <richio.h>
 #include <sch_commit.h>
+#include <sch_io/kicad_sexpr/sch_io_kicad_sexpr.h>
 #include <sch_pin.h>
 #include <sch_reference_list.h>
 #include <sch_screen.h>
@@ -647,6 +651,129 @@ std::string SHAREDCOPPER::SchEditSymbolLinks( int aSch, const std::string& aJson
         ops = SchPushCaptured( aSch, *commit, wxS( "Edit Symbol Library Links" ) );
 
     return json{ { "ok", true }, { "ops", ops }, { "processed", processed }, { "messages", reporter.Json() } }.dump();
+}
+
+
+namespace
+{
+/// linkedSymbols(), or the request's "selected" ones.
+std::vector<LINKED_SYMBOL> requestedSymbols( SCHEMATIC& aSch, const json& aIn )
+{
+    std::vector<LINKED_SYMBOL> out = linkedSymbols( aSch );
+
+    if( aIn.contains( "selected" ) && aIn["selected"].is_array() )
+    {
+        const std::set<std::string> selected = aIn["selected"].get<std::set<std::string>>();
+        std::erase_if( out,
+                       [&]( const LINKED_SYMBOL& aSymbol )
+                       {
+                           return !selected.contains( utf8( aSymbol.symbol->m_Uuid.AsString() ) );
+                       } );
+    }
+
+    return out;
+}
+} // namespace
+
+
+std::string SHAREDCOPPER::SchLibraryParts( int aSch, const std::string& aJson )
+{
+    SCHEMATIC* sch = GetSchematic( aSch );
+    const json in = json::parse( aJson, nullptr, false );
+
+    if( !sch || !in.is_object() )
+        return errorReply( "bad schematic handle or request" ).dump();
+
+    const bool                           power = in.value( "power", false );
+    DESIGN_PARTS<LIB_SYMBOL, LIB_SYMBOL> parts(
+            []( LIB_SYMBOL& aPlaced, const LIB_SYMBOL& aPart ) { return aPlaced.Compare( aPart, 0 ) == 0; } );
+    int left = 0;
+
+    for( const LINKED_SYMBOL& s : requestedSymbols( *sch, in ) )
+    {
+        LIB_SYMBOL*  symbol = s.symbol->GetLibSymbolRef().get();
+        const LIB_ID id = s.symbol->GetLibId();
+
+        if( !symbol || id.GetLibItemName().empty() )
+            continue;
+
+        if( symbol->IsPower() && !power )
+        {
+            left++;
+            continue;
+        }
+
+        parts.Add( libIdText( id ), UnescapeString( id.GetLibItemName().wx_str() ), s.references, *symbol,
+                   [&]() { return symbol->Flatten(); } );
+    }
+
+    const json out = parts.Json(
+            []( LIB_SYMBOL& aPart, const wxString& aName )
+            {
+                // SYMBOL_EDIT_FRAME::CopySymbolToClipboard()
+                STRING_FORMATTER formatter;
+                aPart.SetName( EscapeString( aName, CTX_LIBID ) );
+                aPart.SetLibId( LIB_ID( wxEmptyString, EscapeString( aName, CTX_LIBID ) ) );
+                SCH_IO_KICAD_SEXPR::FormatLibSymbol( &aPart, formatter );
+                std::string text = formatter.GetString();
+                KICAD_FORMAT::Prettify( text, KICAD_FORMAT::FORMAT_MODE::COMPACT_TEXT_PROPERTIES );
+                return text;
+            } );
+    return json{ { "ok", true }, { "parts", out }, { "power", left } }.dump();
+}
+
+
+std::string SHAREDCOPPER::SchLinkParts( int aSch, const std::string& aJson )
+{
+    SCHEMATIC* sch = GetSchematic( aSch );
+    const json in = json::parse( aJson, nullptr, false );
+
+    if( !sch || !SchToolManager( aSch ) || !in.is_object() )
+        return errorReply( "bad schematic handle or request" ).dump();
+
+    std::map<std::string, LIB_ID> to;
+
+    for( const json& link : in.value( "links", json::array() ) )
+    {
+        const LIB_ID id = parseLibId( link.value( "to", std::string() ) );
+
+        if( !id.IsValid() )
+            return errorReply( "bad library id " + link.value( "to", std::string() ) ).dump();
+
+        to[link.value( "from", std::string() )] = id;
+    }
+
+    // SCH_EDITOR_CONTROL::ExportSymbolsToLibrary()'s "Update schematic symbols to link to exported symbols"
+    std::unique_ptr<SCH_COMMIT> commit = SchMakeCaptureCommit( aSch );
+    int                         count = 0;
+
+    for( const LINKED_SYMBOL& s : requestedSymbols( *sch, in ) )
+    {
+        auto it = to.find( libIdText( s.symbol->GetLibId() ) );
+
+        if( it == to.end() || it->second == s.symbol->GetLibId() || !s.symbol->GetLibSymbolRef() )
+            continue;
+
+        std::unique_ptr<LIB_SYMBOL> symbol = s.symbol->GetLibSymbolRef()->Flatten();
+        symbol->SetName( it->second.GetLibItemName() );
+        symbol->SetLibId( it->second );
+
+        commit->Modify( s.symbol, s.screen );
+        s.screen->Remove( s.symbol );
+        s.symbol->SetLibId( it->second );
+        s.symbol->SetSchSymbolLibraryName( wxEmptyString );
+        s.symbol->SetLibSymbol( symbol.release() );
+        s.screen->Append( s.symbol );
+        s.screen->SetContentModified();
+        count++;
+    }
+
+    json ops = json::array();
+
+    if( count && !commit->Empty() )
+        ops = SchPushCaptured( aSch, *commit, wxS( "Update Library Identifiers" ) );
+
+    return json{ { "ok", true }, { "ops", ops }, { "count", count } }.dump();
 }
 
 

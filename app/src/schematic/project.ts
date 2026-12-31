@@ -203,7 +203,11 @@ export async function openProject(opts: {
       if (!parts.length) opts.status(`${who} updated the project's ${what}`);
     }
     if (!parts.length) return Promise.resolve();
-    return libraries.projectFilesChanged(project.id, { ...change, files: parts }).then(() => opts.status(`${who} updated the project's ${parts.every(isDrawingSheet) ? "drawing sheets" : "libraries"}`));
+    // (Of this user's own changes nothing is said: what made them has)
+    const known = libraries.hasImport(project.id, change.import) || change.by === session.name;
+    return libraries.projectFilesChanged(project.id, { ...change, files: parts }).then(() => {
+      if (!known) opts.status(`${who} updated the project's ${parts.every(isDrawingSheet) ? "drawing sheets" : "libraries"}`);
+    });
   };
   session.libraryFiles = libraryFiles;
   libraries.follow(session);

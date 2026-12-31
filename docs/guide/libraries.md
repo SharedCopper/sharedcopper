@@ -136,6 +136,26 @@ into another library, or into a new one. It's how to start from one of KiCad's o
    it's available: **This Project**, the organization, or **All My Projects**. It's added to that library table for you.
 3. Click **Save and Open** to open the copy in its editor, or **Save** to stay where you are.
 
+### Save a design's parts
+
+**Save Symbols to Library…** and **Save Footprints to Library…**, on the `⋯` (**More actions**) menu, put the parts a
+schematic or board already uses into a library: to use them in other projects, or to keep the ones that came with a
+design. Each part is saved once, however often it's used, without its reference, nets, and extra fields.
+
+1. To save only some parts, select them first.
+2. On the `⋯` menu, choose **Save Symbols to Library…** or **Save Footprints to Library…**.
+3. Choose **Selected** or **All**. Power symbols are left out unless you turn on **Power symbols too**.
+4. Choose a library, or **New library…**, and click **Save**.
+
+If the library has a different part of the same name, you choose whether to **Keep Them** or **Replace Them**. If parts of
+the same name differ within the design, the version used most is saved, and the dialog lists the others.
+
+**Link the schematic's symbols to this library** (or **the board's footprints**) makes the design use the new library from
+then on, for example in **Update Symbols from Library**. One undo takes the links back.
+
+A 3D model embedded in the board is saved with its footprint. A model that is a file of the project isn't copied, so other
+projects can't show it. [Embed it](board-editor.md#embed-every-3d-model) first if they should.
+
 ### Update a board or schematic from the library editor
 
 Parts already placed don't change when their library does. While a board or schematic that uses the part you're looking

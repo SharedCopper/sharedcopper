@@ -44,6 +44,16 @@ std::string PlaceNewFootprint( int aBoard, std::unique_ptr<FOOTPRINT> aFootprint
 /// library's, as "placed"}. @a aSch: the project's open schematic, whose library tables count, or 0.
 std::string CompareFootprint( int aBoard, int aSch, const std::string& aKiid, const std::string& aLibRoot );
 
+/// The library footprints that the board's footprints are (pcbnew's Export Footprints): {"selected"? (ids: only these)}.
+/// {"ok", "parts": [{"name", "from": [library ids], "count", "changed": [references of the ones that differ from "text"],
+/// "text"}], "unnamed": the footprints without a name}. They have what a library's footprint has: no reference, value,
+/// or fields of a part on the board, and the 3D models the board keeps for them.
+std::string BoardLibraryParts( int aBoard, const std::string& aJson );
+
+/// Give the board's footprints other library ids, and nothing else: {"links": [{"from", "to"}], "selected"?}. {"ok", "ops",
+/// "count"}.
+std::string BoardLinkParts( int aBoard, const std::string& aJson );
+
 /// Place a library footprint at (@a aX, @a aY), as pcbnew's Add Footprint: JSON options
 /// {"lib": nickname, "side": "front"|"back", "rotation": degrees}. Returns {"ok", "ops", "kiid"}.
 std::string EditAddFootprint( int aBoard, const std::string& aLibDir, const std::string& aName, double aX,

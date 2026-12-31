@@ -9,6 +9,8 @@
 //            is still the same; what a library no longer has is said
 //   variant  a symbol has another library symbol in a design variant: refused with other pins; in the file with its drawing,
 //            which leaves it again when nothing uses it
+//   parts    a design's symbols and footprints, each once, as a library's: without what the placed ones say, and then linked
+//            to that library
 //
 //   node library-links-smoke.mjs <kicad-web-core.mjs> <project folder> <root sheet>
 
@@ -255,6 +257,60 @@ const edit = (l, updateFields = false) => J(core.schEditSymbolLinks(A, JSON.stri
     const r = compare(stock);
     check("compare footprints: a library that isn't here is asked for, or missing", r.ok && !!r.placed && !r.saved && (!!r.missing || r.library?.available === false), { ...r, placed: undefined });
   }
+}
+
+// ---- a design's parts as a library's (Save Symbols to Library, Save Footprints to Library)
+/** Put parts into an empty library: what @a edit ("paste") says of each. */
+const pasted = (parts, edit) => parts.map((p) => [p.name, J(edit(JSON.stringify({ op: "paste", text: p.text })))]);
+{
+  const before = save(A);
+  const all = J(core.schLibraryParts(A, "{}"));
+  const withPower = J(core.schLibraryParts(A, JSON.stringify({ power: true })));
+  const links = J(core.schSymbolLinks(A, ROOT)).links;
+  const uses = (list) => list.reduce((n, p) => n + p.count, 0);
+  check("symbols as parts: each library symbol once, with what uses it", withPower.ok && uses(withPower.parts) === links.reduce((n, l) => n + l.symbols, 0) && withPower.parts.flatMap((p) => p.from).sort().join() === links.map((l) => l.libId).sort().join(), { parts: withPower.parts?.map((p) => [p.name, p.from, p.count]), links });
+  check("symbols as parts: power symbols are left out, and counted", all.power > 0 && uses(all.parts) + all.power === uses(withPower.parts), { power: all.power, all: uses(all.parts) });
+  const L = core.symLibLoad(JSON.stringify({ files: { "parts.kicad_sym": '(kicad_symbol_lib (version 20241209) (generator "test") (generator_version "9.0"))\n' } }));
+  const into = pasted(withPower.parts, (j) => core.symLibEdit(L, j));
+  check("symbols as parts: a library takes each under its name", into.every(([, r]) => r.ok) && J(core.symLibItems(L)).filter((i) => !i.parent).map((i) => i.ref).sort().join() === withPower.parts.map((p) => p.name).sort().join(), into.filter(([, r]) => !r.ok));
+  const r = J(core.schLinkParts(A, JSON.stringify({ links: all.parts.flatMap((p) => p.from.map((from) => ({ from, to: `mine:${p.name}` }))) })));
+  const now = J(core.schSymbolLinks(A, ROOT)).links;
+  check("symbols linked: to the new library, power symbols not", r.ok && r.count === uses(all.parts) && now.filter((l) => l.libId.startsWith("mine:")).reduce((n, l) => n + l.symbols, 0) === r.count && now.some((l) => !l.libId.startsWith("mine:")), { r: { ...r, ops: r.ops?.length }, now: now.map((l) => l.libId) });
+  const same = J(core.schLibraryParts(A, "{}"));
+  check("symbols linked: they are the same symbols", JSON.stringify(same.parts.map((p) => [p.name, p.text])) === JSON.stringify(all.parts.map((p) => [p.name, p.text])), same.parts.map((p) => p.name));
+  share("symbols linked", r);
+  undo(r);
+  check("symbols linked: undone", save(A) === before);
+}
+{
+  const P = core.loadBoard(readFileSync(join(projectDir, `${name}.kicad_pcb`)), files[`${name}.kicad_pro`]);
+  const board = () => new TextDecoder().decode(core.collabSave(P));
+  const before = board();
+  const ids = () => [...board().matchAll(/^\t\(footprint "([^"]+)"/gm)].map((m) => m[1]);
+  const read = (request = {}) => J(core.boardLibraryParts(P, JSON.stringify(request)));
+  const all = read();
+  check("footprints as parts: each library footprint once, with what uses it", all.ok && all.parts.reduce((n, p) => n + p.count, 0) === ids().length && all.parts.flatMap((p) => p.from).sort().join() === [...new Set(ids())].sort().join(), { parts: all.parts?.map((p) => [p.name, p.from, p.count]), ids: ids().length });
+  check("footprints as parts: without what the part on the board says", all.parts.every((p) => p.text.includes('"REF**"') && !/\(path |\(net |\(sheetname /.test(p.text)), all.parts[0]?.text.slice(0, 900));
+  const L = core.fpLibLoad(JSON.stringify({ files: { "x.kicad_mod": '(footprint "x" (version 20241229) (generator "test") (generator_version "9.0") (layer "F.Cu"))' } }));
+  const into = pasted(all.parts, (j) => core.fpLibEdit(L, j));
+  check("footprints as parts: a library takes each under its name", into.every(([, r]) => r.ok) && all.parts.every((p) => J(core.fpLibItems(L)).some((i) => !i.parent && i.ref === p.name)), into.filter(([, r]) => !r.ok));
+  // One of several is changed: the others are the library's
+  const many = all.parts.find((p) => p.count > 2 && !p.changed.length);
+  const uuid = new RegExp(`^\\t\\(footprint "${many.from[0].replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"[\\s\\S]*?^\\t\\t\\(uuid "([^"]+)"`, "m").exec(before)[1];
+  core.editRotate(P, JSON.stringify([uuid]), 90);
+  core.editFlip(P, JSON.stringify([uuid]));
+  const turned = read().parts.find((p) => p.name === many.name);
+  check("footprints as parts: turned and flipped, it's the same one", !turned.changed.length && turned.count === many.count, turned.changed);
+  const one = read({ selected: [uuid] });
+  const firstDifference = (a, b) => {
+    const [x, y] = [a.split("\n"), b.split("\n")];
+    const at = x.findIndex((line, i) => line !== y[i]);
+    return { at, a: x.slice(at, at + 4), b: y.slice(at, at + 4), lines: [x.length, y.length] };
+  };
+  const flat = (t) => t.replace(/\(uuid "[^"]*"\)/g, "");
+  check("footprints as parts: only a selected one, turned back", one.parts.length === 1 && one.parts[0].count === 1 && flat(one.parts[0].text).length === flat(many.text).length, firstDifference(flat(one.parts[0].text), flat(many.text)));
+  const r = J(core.boardLinkParts(P, JSON.stringify({ links: all.parts.flatMap((p) => p.from.map((from) => ({ from, to: `mine:${p.name}` }))) })));
+  check("footprints linked: to the new library", r.ok && r.count === ids().length && ids().every((id) => id.startsWith("mine:")), { ...r, ops: r.ops?.length });
 }
 
 const failed = checks.filter((c) => !c.ok);

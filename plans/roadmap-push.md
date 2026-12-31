@@ -241,7 +241,7 @@ In increments, each its own commit. What is in them comes from reading the code 
   - [x] e5, schematic: what is shown (directive labels, alternate pin icons, simulation marks, ERC errors, warnings, and exclusions beside the hidden pins and fields), and Copy as Image (KiCad's PNG plot of the sheet on the clipboard). `sheet-drawing` D22 and D23, `sch-exports` 8/8 on Chromium; not yet: Firefox, WebKit, WebGPU. ERC exclusions are now hidden at first, as in KiCad
   - [x] e6, Rescue Symbols and Remap Legacy Library Symbols: nothing to build. They are for schematics from KiCad 5 and earlier; the import already takes the cache's symbols and gives those without a library one of the project's own
   - Second look at KiCad's action list (2026-12-30), checked against the guide and the app. Still missing, in this order:
-    - e7: a design's parts as a library (Export Symbols, Export Footprints)
+    - ✅ e7: a design's parts as a library (Export Symbols, Export Footprints): Save Symbols to Library and Save Footprints to Library on the ⋯ menu; the parts can be linked to the new library
     - e8: net chains in the schematic (highlight, create between two pins, take a net out, terminal pins and pads); today they can only be renamed and deleted
     - e9: design blocks: update one from the sheet, board, or selection, and linked blocks
     - e10, small: next and previous violation, reset the grid and drill origins, the ratsnest of one part, highlight the last net again, a symbol or footprint as SVG, Migrate 3D Models

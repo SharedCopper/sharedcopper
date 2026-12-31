@@ -893,6 +893,19 @@ const boardFileName = () =>
     .replace(/\.kicad_pcb$/, "") || "board";
 
 let export3d: Export3DDialog | null = null;
+/** Save Symbols to Library, or Save Footprints to Library. */
+async function saveToLibrary(kind: "symbols" | "footprints") {
+  const session = kind === "symbols" ? project?.session : boardSession;
+  if (!session) return;
+  try {
+    const { saveToLibrary: open } = await import("./library/save-to-library");
+    const selected = kind === "symbols" ? project!.tools.selection : selectionKiids();
+    await open({ kind, core: client, session, repo: repoInfo, project: feedbackProject?.id ?? null, org: libraryOrg(repoInfo), selected, user: () => resolveName(params), status });
+  } catch (e) {
+    status(`Save to Library didn't work: ${(e as Error).message}`);
+  }
+}
+
 async function openExport3d() {
   try {
     if (!export3d) {
@@ -1541,6 +1554,8 @@ function openDocMenu() {
               { id: "block-libraries", label: "Manage Design Block Libraries…" },
             ]
           : []),
+        ...(project ? [{ id: "save-symbols", label: "Save Symbols to Library…" }] : []),
+        ...(boardSession ? [{ id: "save-footprints", label: "Save Footprints to Library…" }] : []),
         ...(browserAt("symbols")
           ? [
               { id: "browse-symbols", label: "Symbol Library Browser" },
@@ -1610,6 +1625,7 @@ function openDocMenu() {
       else if (id === "symbol-libraries") manageLibraries?.("symbol");
       else if (id === "footprint-libraries") manageLibraries?.("footprint");
       else if (id === "block-libraries") manageLibraries?.("block");
+      else if (id === "save-symbols" || id === "save-footprints") void saveToLibrary(id === "save-symbols" ? "symbols" : "footprints");
       else if (id === "browse-symbols") window.open(browserAt("symbols")!, "_blank", "noopener");
       else if (id === "browse-footprints") window.open(browserAt("footprints")!, "_blank", "noopener");
       else if (id === "update-files") updateFilesDialog?.open();

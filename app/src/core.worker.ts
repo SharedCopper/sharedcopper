@@ -160,6 +160,8 @@ interface KiCadCore extends CanvasCore {
   boardSwapLayers(board: number, json: string): string;
   boardGlobalDeletions(board: number, json: string): string;
   boardEmbedModels(board: number, json: string): string;
+  boardLibraryParts(board: number, json: string): string;
+  boardLinkParts(board: number, json: string): string;
   boardTeardropsInfo(board: number): string;
   boardEditTeardrops(board: number, json: string): string;
   drcLibraryNeeds(board: number, sch: number, libRoot: string): string;
@@ -486,6 +488,8 @@ interface KiCadCore extends CanvasCore {
   schSetVariantSymbol(sch: number, json: string): string;
   schSymbolLinks(sch: number, libRoot: string): string;
   schEditSymbolLinks(sch: number, json: string): string;
+  schLibraryParts(sch: number, json: string): string;
+  schLinkParts(sch: number, json: string): string;
   schCompareSymbol(sch: number, kiid: string, libRoot: string): string;
   schVariants(sch: number): string;
   schVariantEdit(sch: number, json: string): string;
@@ -1335,6 +1339,12 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   },
   "sharedcopper.schchange.v1.Links"() {
     return JSON.parse(need().schSymbolLinks(needSch(), LIB_ROOT.symbol));
+  },
+  "sharedcopper.schchange.v1.Parts"(request) {
+    return JSON.parse(need().schLibraryParts(needSch(), JSON.stringify(request)));
+  },
+  "sharedcopper.schchange.v1.LinkParts"(request) {
+    return schEdit((c, s) => c.schLinkParts(s, JSON.stringify(request)));
   },
   "sharedcopper.schchange.v1.EditLinks"(request) {
     return schEdit((c, s) => c.schEditSymbolLinks(s, JSON.stringify({ ...request, libRoot: LIB_ROOT.symbol })));
@@ -2305,6 +2315,12 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   },
   "sharedcopper.edit.v1.CompareFootprint"({ kiid }) {
     return JSON.parse(need().compareFootprint(needBoard(), sch, kiid, LIB_ROOT.footprint));
+  },
+  "sharedcopper.edit.v1.FootprintParts"(request) {
+    return JSON.parse(need().boardLibraryParts(needBoard(), JSON.stringify(request)));
+  },
+  "sharedcopper.edit.v1.LinkFootprints"(request) {
+    return edit((c, b) => c.boardLinkParts(b, JSON.stringify(request)));
   },
   "sharedcopper.edit.v1.FootprintLibId"({ kiid }) {
     return { id: JSON.parse(need().footprintLibId(needBoard(), kiid)) };

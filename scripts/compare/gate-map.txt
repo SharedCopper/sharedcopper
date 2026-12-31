@@ -297,6 +297,7 @@ core-harness/src/groups.* -> selection footprint-editor
 core-harness/src/sch_setup.cpp -> sch-setup
 core-harness/src/sch_fields_table.cpp -> fields-table
 core-harness/src/sch_symbols.cpp -> sch-symbols library-links-smoke
+core-harness/src/design_parts.h -> library-links-smoke library-loop
 core-harness/src/sch_exports.cpp -> sch-exports sch
 core-harness/src/sch_decoupling.cpp -> sch-decoupling
 core-harness/src/decoupling.cpp -> decoupling
@@ -326,7 +327,7 @@ app/src/library/text-dialog.ts -> library-editor
 app/src/library/footprint*.ts -> footprint-editor
 app/src/library/pad-table.ts -> footprint-editor
 app/src/library/renumber-pads.ts -> footprint-editor
-app/src/library/save-copy.ts -> library-loop org-libraries
+app/src/library/save-*.ts -> library-loop org-libraries
 app/src/library/designs.ts -> library-loop
 app/src/library/browse.ts -> library-loop
 app/src/library/library-tree.ts -> library-loop

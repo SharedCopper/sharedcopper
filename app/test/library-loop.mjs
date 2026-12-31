@@ -18,6 +18,9 @@
 //   B2  the footprint browser: a library opened by hand, with the keyboard; what it says of a part, and a copy of it
 //   B3  the project's libraries first, and from there to the editor
 //   B4  the way there: the menu, and the path at the top of a library's page
+//   L1  Save Symbols to Library: a schematic's symbols, each once, into a new library; linked to it, for Bob too; saved again,
+//       they're already there
+//   L2  Save Footprints to Library: only a selected one; a different one of its name there: asked, kept, and replaced
 //   K1  Pin Library in Add Footprint: its footprints first, with nothing typed and in a search, but not before a whole name
 //   K2  the pin in the footprint browser and Assign Footprints, nobody else's; P unpins it there
 //   K3  the libraries the project's file pins: first for everyone, and not to unpin here
@@ -663,6 +666,140 @@ try {
     const up = await kicad.page.waitForFunction(() => window.sharedcopperLibrary?.browser?.part, null, { timeout: 120000 }).then(() => true, () => false);
     await kicad.page.close();
     step("B4 the library browsers from the menu, and from the path at the top of a library's page", { symbols: offered.symbols === `${site.projectUrl}/-/symbols`, footprints: offered.footprints === `${site.projectUrl}/-/footprints`, up }, { offered });
+  }
+
+  // ---- A design's parts as a library
+  const PARTS = "#save-parts";
+  const askParts = async (label) => {
+    await alice.page.click("#doc-menu-btn");
+    await alice.page.locator("[role=menuitem]", { hasText: label }).click();
+    await alice.page.waitForSelector(`${PARTS}[open]`, { timeout: 60000 });
+  };
+  const partsInto = (name) => alice.page.click(`${PARTS} [role=option]:has(.sym-name:text-is("${name}"))`);
+  const saveParts = () => alice.page.click(`${PARTS} button[type=submit]`);
+  const partsSaved = async () => {
+    await alice.page.waitForSelector(PARTS, { state: "detached", timeout: 60000 });
+    return alice.page.textContent("#status");
+  };
+  const partsNote = () => alice.page.textContent(`${PARTS} .dlg-note[role=status]`);
+  const partsError = async () => {
+    await alice.page.waitForFunction((d) => document.querySelector(`${d} .dlg-error`).textContent, PARTS, { timeout: 30000 });
+    return alice.page.textContent(`${PARTS} .dlg-error`);
+  };
+
+  if (runs("L1")) {
+    await ev(alice, () => window.sharedcopper.project.setMode("sch"));
+    const libsOf = (p) =>
+      ev(p, async () => {
+        const { links } = await window.sharedcopper.client.request("sharedcopper.schchange.v1.Links", {});
+        return Object.fromEntries(links.map((l) => [l.libId, l.symbols]));
+      });
+    const before = await libsOf(alice);
+    await ev(alice, () => window.sharedcopper.project.tools.select([]));
+    await askParts("Save Symbols to Library…");
+    const note = await partsNote();
+    await partsInto("New library…");
+    await saveParts();
+    const noName = await partsError();
+    await alice.page.locator(`${PARTS} label.field`, { hasText: "Library name" }).locator("input").fill("Parts");
+    await shot(alice, "l1-save-symbols");
+    await saveParts();
+    const said = await partsSaved();
+    const after = await libsOf(alice);
+    const text = await fileOf("libs/Parts.kicad_sym");
+    const names = [...text.matchAll(/^\t\(symbol "([^"]+)"/gm)].map((m) => m[1]);
+    const mine = Object.keys(after).filter((id) => id.startsWith("Parts:"));
+    const total = (links) => Object.values(links).reduce((n, v) => n + v, 0);
+    const bob = await openProject("Bob");
+    const bobs = await libsOf(bob);
+    await askParts("Save Symbols to Library…");
+    const remembered = await alice.page.textContent(`${PARTS} [role=option][aria-selected=true] .sym-name`);
+    await saveParts();
+    const again = await partsSaved();
+    await ev(alice, () => window.sharedcopper.project.session.undo());
+    const undone = await until(async () => JSON.stringify(await libsOf(alice)) === JSON.stringify(before), 10000);
+    const bobUndone = await until(async () => JSON.stringify(await libsOf(bob)) === JSON.stringify(before), 10000);
+    await bob.ctx.close();
+    step("L1 Save Symbols to Library: each symbol once into a new library, linked to it for everyone, one undo; again: already there", {
+      note: /^Saves \d+ library symbols, used by \d+ symbols in the schematic\.$/.test(note) && note.startsWith(`Saves ${names.length} `),
+      noName: noName === "The new library needs a name.",
+      said: said === `Saved to Parts: ${names.length} added.`,
+      table: (await fileOf("sym-lib-table")).includes("${KIPRJMOD}/libs/Parts.kicad_sym"),
+      linked: mine.length === names.length && mine.every((id) => names.includes(id.split(":")[1])) && total(after) === total(before),
+      power: Object.keys(after).some((id) => !id.startsWith("Parts:")),
+      bob: JSON.stringify(bobs) === JSON.stringify(after),
+      remembered: remembered === "Parts",
+      again: again === `Saved to Parts: ${names.length} already there.`,
+      undone,
+      bobUndone,
+    }, { note, noName, said, again, names: names.slice(0, 5), before, after, bobs });
+  }
+
+  if (runs("L2")) {
+    await ev(alice, () => window.sharedcopper.project.setMode("board"));
+    const placed = await ev(alice, async () => {
+      const { collab, client } = window.sharedcopper;
+      const [f] = await collab.list("FOOTPRINT");
+      const { id } = await client.request("sharedcopper.edit.v1.FootprintLibId", { kiid: f.kiid });
+      await collab.tool.select([f.kiid]);
+      await collab.tool.settledSelection();
+      return { kiid: f.kiid, ref: f.ref, ...id };
+    });
+    const libId = () =>
+      ev(alice, async (kiid) => {
+        const { id } = await window.sharedcopper.client.request("sharedcopper.edit.v1.FootprintLibId", { kiid });
+        return `${id.lib}:${id.name}`;
+      }, placed.kiid);
+    const saved = () => fileOf(`libs/Parts.pretty/${placed.name}.kicad_mod`);
+    const excluded = (text) => /\(attr [^)]*exclude_from_bom/.test(text);
+    await askParts("Save Footprints to Library…");
+    const one = await partsNote();
+    const noteIs = (text, is) => alice.page.waitForFunction(([d, t, i]) => (document.querySelector(`${d} .dlg-note[role=status]`).textContent === t) === i, [PARTS, text, is], { timeout: 30000 });
+    await alice.page.click(`${PARTS} [role=radio]:text-is("All Footprints")`);
+    await noteIs(one, false);
+    const all = await partsNote();
+    await alice.page.click(`${PARTS} [role=radio]:text-is("Selected")`);
+    await noteIs(one, true);
+    await partsInto("New library…");
+    await alice.page.locator(`${PARTS} label.field`, { hasText: "Library name" }).locator("input").fill("Parts");
+    await alice.page.click(`${PARTS} [role=switch]:has-text("Link the board")`);
+    await saveParts();
+    const said = await partsSaved();
+    const unlinked = (await libId()) === `${placed.lib}:${placed.name}`;
+    const first = await saved();
+    // The one on the board changes: the library's of its name is another version then
+    const set = await ev(alice, (kiid) => window.sharedcopper.collab.session.edit(() => window.sharedcopper.client.request("sharedcopper.edit.v1.SetProps", { kiid, values: { "Exclude From Bill of Materials": true } })), placed.kiid);
+    const keep = alice.page.locator(`${PARTS} [role=radio]:text-is("Keep Them")`);
+    await askParts("Save Footprints to Library…");
+    const asksLater = !(await keep.isVisible());
+    await saveParts();
+    const clash = await partsError();
+    const asks = await keep.isVisible();
+    await shot(alice, "l2-already-there");
+    await saveParts();
+    const kept = await partsSaved();
+    const stayed = (await saved()) === first;
+    await askParts("Save Footprints to Library…");
+    await saveParts();
+    await partsError();
+    await alice.page.click(`${PARTS} [role=radio]:text-is("Replace Them")`);
+    await saveParts();
+    const replaced = await partsSaved();
+    const linked = (await libId()) === `Parts:${placed.name}`;
+    const written = await until(async () => excluded(await saved()), 40000);
+    step("L2 Save Footprints to Library: only the selected one; another version there: asked, kept, replaced", {
+      one: one === "Saves 1 library footprint, used by 1 footprint in the board.",
+      all: /^Saves \d+ library footprints, used by \d+ footprints in the board\.$/.test(all),
+      said: said === "Saved to Parts: 1 added.",
+      unlinked,
+      plain: first.includes('"REF**"') && !first.includes(`"${placed.ref}"`) && !/\(net |\(path /.test(first) && !excluded(first),
+      set: set.ok,
+      asked: asksLater && asks,
+      clash: clash.includes(placed.name) && clash.split(placed.name).length === 2 && clash.endsWith(". Choose which footprints stay."),
+      kept: kept === "Saved to Parts: 1 kept as it was." && stayed,
+      replaced: replaced === "Saved to Parts: 1 replaced." && written,
+      linked,
+    }, { placed, one, all, said, clash, kept, replaced, set: set.error, first: first.slice(0, 500) });
   }
 
   // ---- Pinned libraries

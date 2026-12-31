@@ -91,6 +91,9 @@ std::string FpLibFootprints( int aLib );
 ///  "paste", "text"}           PasteFootprint(): under a name of its own
 std::string FpLibEdit( int aLib, const std::string& aJson );
 
+/// A footprint of no board as KiCad's clipboard text, which "paste" takes.
+std::string FpLibraryText( const FOOTPRINT& aFootprint );
+
 /// The board that holds the footprint shown (made on first use): a board handle for viewer.h, selection.h, ...
 int         FpLibBoard( int aLib );
 

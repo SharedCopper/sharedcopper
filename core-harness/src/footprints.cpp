@@ -10,6 +10,8 @@
 
 #include "footprints.h"
 #include "capture.h"
+#include "design_parts.h"
+#include "fp_library.h"
 #include "harness.h"
 #include "project_libs.h"
 #include "report_collector.h"
@@ -251,6 +253,199 @@ std::string SHAREDCOPPER::CompareFootprint( int aBoard, int aSch, const std::str
     j["differences"] = reporter.Json();
     j["saved"] = previewJson( *saved );
     return j.dump();
+}
+
+
+namespace
+{
+/// The request's "selected" footprints, or all of them.
+std::vector<FOOTPRINT*> requestedFootprints( const BOARD& aBoard, const json& aIn )
+{
+    std::optional<std::set<std::string>> selected;
+
+    if( aIn.contains( "selected" ) && aIn["selected"].is_array() )
+        selected = aIn["selected"].get<std::set<std::string>>();
+
+    std::vector<FOOTPRINT*> out;
+
+    for( FOOTPRINT* footprint : aBoard.Footprints() )
+    {
+        if( !selected || selected->contains( utf8( footprint->m_Uuid.AsString() ) ) )
+            out.push_back( footprint );
+    }
+
+    return out;
+}
+
+
+std::string fpidText( const LIB_ID& aId )
+{
+    return utf8( aId.Format() );
+}
+
+
+/// A footprint of the board as its library would have it: as PCB_IO_KICAD_SEXPR::FootprintSave() saves one, and without
+/// what the part on the board says.
+std::unique_ptr<FOOTPRINT> libraryFootprint( const BOARD& aBoard, const FOOTPRINT& aPlaced )
+{
+    std::unique_ptr<FOOTPRINT> footprint( static_cast<FOOTPRINT*>( aPlaced.Clone() ) );
+
+    footprint->SetOrientation( ANGLE_0 );
+
+    if( footprint->IsFlipped() )
+        footprint->Flip( footprint->GetPosition(), FLIP_DIRECTION::TOP_BOTTOM );
+
+    // Turning a part sets its texts upright, so turning it back leaves some of them upside down
+    for( PCB_FIELD* field : footprint->GetFields() )
+        field->KeepUpright();
+
+    for( BOARD_ITEM* item : footprint->GraphicalItems() )
+    {
+        if( PCB_TEXT* text = dynamic_cast<PCB_TEXT*>( item ) )
+            text->KeepUpright();
+    }
+
+    footprint->SetPosition( { 0, 0 } );
+    footprint->SetParentGroup( nullptr );
+    footprint->SetParent( nullptr );
+    footprint->ClearAllNets();
+
+    footprint->SetReference( wxS( "REF**" ) );
+    footprint->SetValue( footprint->GetFPID().GetUniStringLibItemName() );
+    footprint->GetField( FIELD_T::DATASHEET )->SetText( wxEmptyString );
+    footprint->GetField( FIELD_T::DESCRIPTION )->SetText( wxEmptyString );
+    std::erase_if( footprint->GetFields(),
+                   []( PCB_FIELD* aField )
+                   {
+                       if( aField->IsMandatory() )
+                           return false;
+
+                       delete aField;
+                       return true;
+                   } );
+
+    std::vector<wxString> variants;
+
+    for( const auto& [name, variant] : footprint->GetVariants() )
+        variants.push_back( name );
+
+    for( const wxString& name : variants )
+        footprint->DeleteVariant( name );
+
+    footprint->SetPath( KIID_PATH() );
+    footprint->SetSheetname( wxEmptyString );
+    footprint->SetSheetfile( wxEmptyString );
+    footprint->SetLocked( false );
+    footprint->SetDNP( false );
+
+    // A model that the board keeps goes along
+    const wxString prefix = wxString( FILEEXT::KiCadUriPrefix ) + wxS( "://" );
+
+    for( const FP_3DMODEL& model : footprint->Models() )
+    {
+        wxString name;
+
+        if( !model.m_Filename.StartsWith( prefix, &name ) || footprint->GetEmbeddedFiles()->HasFile( name ) )
+            continue;
+
+        const auto& files = aBoard.GetEmbeddedFiles()->EmbeddedFileMap();
+
+        if( auto it = files.find( name ); it != files.end() && it->second )
+            footprint->GetEmbeddedFiles()->AddFile( new EMBEDDED_FILES::EMBEDDED_FILE( *it->second ) );
+    }
+
+    return footprint;
+}
+} // namespace
+
+
+std::string SHAREDCOPPER::BoardLibraryParts( int aBoard, const std::string& aJson )
+{
+    BOARD*     board = GetBoard( aBoard );
+    const json in = json::parse( aJson, nullptr, false );
+
+    if( !board || !in.is_object() )
+        return errorJson( "bad board handle or request" ).dump();
+
+    DESIGN_PARTS<FOOTPRINT, FOOTPRINT> parts(
+            []( FOOTPRINT& aPlaced, const FOOTPRINT& aPart )
+            {
+                return !aPlaced.FootprintNeedsUpdate( &aPart, BOARD_ITEM::COMPARE_FLAGS::DRC );
+            } );
+    int unnamed = 0;
+
+    for( FOOTPRINT* footprint : requestedFootprints( *board, in ) )
+    {
+        const LIB_ID& id = footprint->GetFPID();
+
+        if( id.GetLibItemName().empty() )
+        {
+            unnamed++;
+            continue;
+        }
+
+        parts.Add( fpidText( id ), id.GetUniStringLibItemName(), { footprint->GetReference() }, *footprint,
+                   [&]() { return libraryFootprint( *board, *footprint ); } );
+    }
+
+    const json out = parts.Json(
+            []( FOOTPRINT& aPart, const wxString& aName )
+            {
+                aPart.SetFPID( LIB_ID( wxEmptyString, aName ) );
+                aPart.SetValue( aName );
+                return FpLibraryText( aPart );
+            } );
+    return json{ { "ok", true }, { "parts", out }, { "unnamed", unnamed } }.dump();
+}
+
+
+std::string SHAREDCOPPER::BoardLinkParts( int aBoard, const std::string& aJson )
+{
+    BOARD*     board = GetBoard( aBoard );
+    const json in = json::parse( aJson, nullptr, false );
+
+    if( !board || !in.is_object() )
+        return errorJson( "bad board handle or request" ).dump();
+
+    std::map<std::string, LIB_ID> to;
+
+    for( const json& link : in.value( "links", json::array() ) )
+    {
+        LIB_ID id;
+
+        if( id.Parse( UTF8( link.value( "to", "" ) ) ) >= 0 || !id.IsValid() )
+            return errorJson( "bad library id " + link.value( "to", "" ) ).dump();
+
+        to[link.value( "from", "" )] = id;
+    }
+
+    std::vector<std::pair<FOOTPRINT*, LIB_ID>> changes;
+
+    for( FOOTPRINT* footprint : requestedFootprints( *board, in ) )
+    {
+        if( auto it = to.find( fpidText( footprint->GetFPID() ) ); it != to.end() && it->second != footprint->GetFPID() )
+            changes.emplace_back( footprint, it->second );
+    }
+
+    json result = { { "ok", true }, { "ops", json::array() } };
+
+    if( !changes.empty() )
+    {
+        result = PushEdit(
+                aBoard,
+                [&]( BOARD_COMMIT& aCommit )
+                {
+                    for( const auto& [footprint, id] : changes )
+                    {
+                        aCommit.Modify( footprint );
+                        footprint->SetFPID( id );
+                    }
+                },
+                _( "Update Library Identifiers" ) );
+    }
+
+    result["count"] = changes.size();
+    return result.dump();
 }
 
 

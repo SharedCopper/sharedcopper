@@ -378,6 +378,11 @@ export class PageLibraries {
     return done;
   }
 
+  /** Whether projectFilesChanged() has taken in import @a n of @a project already. */
+  hasImport(project: string, n: number): boolean {
+    return this.imports.has(`${project}/${n}`);
+  }
+
   /** The library at @a path of the project whose schematic is open here, up to the last edit made in its editor. */
   async refreshProject(project: string, path: string) {
     const res = await fetch(`/api/projects/${encodeURIComponent(project)}/library/files?path=${encodeURIComponent(path)}`);

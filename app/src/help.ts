@@ -58,6 +58,7 @@ export const HELP = {
   "gerber-board": "gerber-viewer#make-a-board-from-gerber-files",
   history: "history",
   libraries: "libraries#manage-libraries",
+  "save-to-library": "libraries#save-a-designs-parts",
   "symbol-pins": "libraries#edit-pins",
   "footprint-pads": "libraries#edit-pads",
   "symbol-properties": "libraries#symbol-properties",

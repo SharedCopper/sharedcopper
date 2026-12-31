@@ -59,6 +59,15 @@ std::string SchSymbolLinks( int aSch, const std::string& aLibRoot );
 /// in "messages" and changes nothing.
 std::string SchEditSymbolLinks( int aSch, const std::string& aJson );
 
+/// The library symbols that the schematic's symbols are (eeschema's Export Symbols): {"power": power symbols too, "selected"?
+/// (ids: only these)}. {"ok", "parts": [{"name", "from": [library ids], "count", "changed": [references of the ones that differ
+/// from "text"], "text"}], "power": the power symbols left out}.
+std::string SchLibraryParts( int aSch, const std::string& aJson );
+
+/// Give the schematic's symbols other library ids, and keep what they are: {"links": [{"from", "to"}], "selected"?}. {"ok",
+/// "ops", "count"}.
+std::string SchLinkParts( int aSch, const std::string& aJson );
+
 /// eeschema's Compare Symbol with Library: {"ok", "reference", "lib", "name", "library"?: what the page has to fetch first
 /// (LibNeed()), "missing"?: why there is nothing to compare it with, "same", "fieldsOnly": only its fields differ, "differences":
 /// [{"severity", "text"}] (KiCad's words), "placed", "saved": the unit and body style in the schematic and in the library, as SVGs of one size}.

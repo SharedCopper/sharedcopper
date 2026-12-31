@@ -2606,6 +2606,14 @@ std::string SHAREDCOPPER::FpLibApply( int aLib, const std::string& aOpsJson, boo
 }
 
 
+std::string SHAREDCOPPER::FpLibraryText( const FOOTPRINT& aFootprint )
+{
+    std::string text = footprintText( aFootprint );
+    KICAD_FORMAT::Prettify( text, KICAD_FORMAT::FORMAT_MODE::COMPACT_TEXT_PROPERTIES );
+    return text;
+}
+
+
 std::string SHAREDCOPPER::FpLibEdit( int aLib, const std::string& aJson )
 {
     LIBRARY_DOC* doc = library( aLib );
@@ -2735,8 +2743,7 @@ std::string SHAREDCOPPER::FpLibEdit( int aLib, const std::string& aJson )
 
         if( text.empty() )
         {
-            text = footprintText( footprint );
-            KICAD_FORMAT::Prettify( text, KICAD_FORMAT::FORMAT_MODE::COMPACT_TEXT_PROPERTIES );
+            text = FpLibraryText( footprint );
         }
 
         return json{ { "ok", true }, { "ops", json::array() }, { "text", text } }.dump();

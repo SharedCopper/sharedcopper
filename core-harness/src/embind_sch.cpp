@@ -55,7 +55,8 @@
  *   schClipboardPaste)
  *
  * Symbol edits (sch_symbol_edits.h): schChangeSymbolsInfo(sch, json), schChangeSymbols(sch, json) -> ops,
- *   schSymbolLinks(sch, libRoot), schEditSymbolLinks(sch, json) -> ops, schCompareSymbol(sch, kiid, libRoot)
+ *   schSymbolLinks(sch, libRoot), schEditSymbolLinks(sch, json) -> ops, schLibraryParts(sch, json), schLinkParts(sch, json) -> ops,
+ *   schCompareSymbol(sch, kiid, libRoot)
  *   (Change Symbols / Update Symbols from Library), schEditSetPinAlt(sch, pinKiid, alt) -> ops,
  *   schVariants(sch), schVariantEdit(sch, json) -> ops, schSetCurrentVariant(sch, name) (this copy only)
  *
@@ -405,6 +406,8 @@ EMSCRIPTEN_BINDINGS( kicad_web_sch )
     emscripten::function( "schSetVariantSymbol", &SHAREDCOPPER::SchSetVariantSymbol );
     emscripten::function( "schSymbolLinks", &SHAREDCOPPER::SchSymbolLinks );
     emscripten::function( "schEditSymbolLinks", &SHAREDCOPPER::SchEditSymbolLinks );
+    emscripten::function( "schLibraryParts", &SHAREDCOPPER::SchLibraryParts );
+    emscripten::function( "schLinkParts", &SHAREDCOPPER::SchLinkParts );
     emscripten::function( "schCompareSymbol", &SHAREDCOPPER::SchCompareSymbol );
     emscripten::function( "schEditSetPinAlt", &SHAREDCOPPER::SchEditSetPinAlt );
     emscripten::function( "schVariants", &SHAREDCOPPER::SchVariants );

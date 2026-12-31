@@ -244,7 +244,7 @@ import type { DocGate } from "./doc-host.ts";
 import type { TrashEntry } from "./trash.ts";
 import { mcadApi, mcadPeerCall } from "./mcad/api.ts";
 import { docHostDocs, McadExchange } from "./mcad/exchange.ts";
-import { copyInto, MAX_PART_KB, newLibrary, readPartCopy } from "./library-parts.ts";
+import { copyInto, MAX_PART_KB, newLibrary, nicknameOf, readPartCopy, sizeOf } from "./library-parts.ts";
 import "./mcad/idx.ts"; // registers the IDX formats (format.ts)
 
 const { values } = parseArgs({
@@ -2074,21 +2074,22 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
   }
 
   if (what === "library" && parts[4] === "parts" && parts.length === 5) {
-    // Save a Copy (library-parts.ts): a part into one of the project's libraries, or a new one
+    // Save a Copy and Save to Library (library-parts.ts): parts into one of the project's libraries, or a new one
     if (req.method !== "POST") return json(res, 405, { error: "method not allowed" });
     const body = await readJson(req, MAX_PART_KB);
     try {
       const copy = readPartCopy(body);
       const author = viewer?.name ?? (typeof body.author === "string" ? body.author : "someone");
-      await checkRepoStorage(db!.projectRepo(id), copy.text.length);
+      await checkRepoStorage(db!.projectRepo(id), sizeOf(copy));
+      const has = { paths: db!.projectFiles(id).map((f) => f.path), read: (p: string) => projects!.file(id, p) };
       if (copy.path) {
         const copied = await withDoc(host, libraryDocId(id, copy.path), (doc) => copyInto(doc, copy, author));
-        return copied ? json(res, 200, copied) : json(res, 404, { error: "This project doesn't have that library anymore." });
+        if (!copied) return json(res, 404, { error: "This project doesn't have that library anymore." });
+        return json(res, 200, { ...copied, nickname: await nicknameOf(core, "project", copy.kind, copy.path, has) });
       }
-      const has = { paths: db!.projectFiles(id).map((f) => f.path), read: (p: string) => projects!.file(id, p) };
       const { copied, files, expect } = await newLibrary(core, "project", copy, has);
-      await projects.importFiles(id, { files, expect, author, source: "Save a Copy" });
-      return json(res, 200, copied);
+      const done = await projects.importFiles(id, { files, expect, author, source: copy.what });
+      return json(res, 200, { ...copied, import: done.import, files: [...files.keys()] });
     } catch (e) {
       if (e instanceof ImportError) return json(res, e.status, e.body);
       throw e;
@@ -2389,7 +2390,7 @@ async function librariesOwner(viewer: Viewer | null, org: string | null): Promis
  * sha256}]}; with ?contents each has its `text`, or with ?contents&path=<path>... only those files, or the ones in those folders. POST (multipart as an
  * import's: files + paths, remove, expect): the files after it, or a 409 when one isn't as `expect` says. An open
  * library's edits are in its file by then. .../history[/...]?path=<library>: a library document's history (historyApi()).
- * POST .../parts: Save a Copy into one of them, or a new one (library-parts.ts).
+ * POST .../parts: Save a Copy or Save to Library, into one of them or a new one (library-parts.ts).
  */
 async function ownedLibrariesApi(req: IncomingMessage, res: ServerResponse, org: string | null, parts: string[], query: URLSearchParams) {
   if (!ownedLibraries || !accounts || !access) return json(res, 400, { error: "this server has no data dir; accounts are off" });
@@ -2417,13 +2418,14 @@ async function ownedLibrariesApi(req: IncomingMessage, res: ServerResponse, org:
   try {
     if (parts[0] === "parts") {
       const copy = readPartCopy(await readJson(req, MAX_PART_KB));
-      if (storage) await quotas?.checkStorage(storage, copy.text.length);
-      if (copy.path) {
-        const copied = await withDoc(host, ownedLibraryDocId(kind, id, copy.path), (doc) => copyInto(doc, copy, by));
-        return copied ? json(res, 200, copied) : json(res, 404, { error: "That library isn't there anymore." });
-      }
+      if (storage) await quotas?.checkStorage(storage, sizeOf(copy));
       const there = new Map((await libraries.files(id)).map((f) => [f.path, f]));
       const has = { paths: [...there.keys()], read: (p: string) => libraries.data(id, there.get(p)!) };
+      if (copy.path) {
+        const copied = await withDoc(host, ownedLibraryDocId(kind, id, copy.path), (doc) => copyInto(doc, copy, by));
+        if (!copied) return json(res, 404, { error: "That library isn't there anymore." });
+        return json(res, 200, { ...copied, nickname: await nicknameOf(core, kind, copy.kind, copy.path, has) });
+      }
       const { copied, files, expect } = await newLibrary(core, kind, copy, has);
       await docs.save(id, { files, expect }, by);
       return json(res, 200, copied);

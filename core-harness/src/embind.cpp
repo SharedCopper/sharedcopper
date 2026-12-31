@@ -185,7 +185,8 @@
  *   editApplyBlockLayout(h, sch, kiidsJson) (its layout given to the groups linked to it)
  *
  * Footprints from libraries (footprints.h; libraries are .pretty directories in the virtual FS):
- *   footprintPreview(libDir, name), compareFootprint(h, sch, kiid, libRoot), editAddFootprint(h, libDir, name, x, y, optsJson) -> ops,
+ *   footprintPreview(libDir, name), compareFootprint(h, sch, kiid, libRoot), boardLibraryParts(h, json),
+ *   boardLinkParts(h, json) -> ops, editAddFootprint(h, libDir, name, x, y, optsJson) -> ops,
  *   editExchangeFootprints(h, libRoot, requestJson) -> ops (Change/Update Footprints),
  *   footprintInfo(h, kiidOrRef), footprintLibId(h, kiid), boardOutlineFromCourtyards(h, json) -> ops
  *
@@ -945,6 +946,8 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
 
     emscripten::function( "footprintPreview", &SHAREDCOPPER::FootprintPreview );
     emscripten::function( "compareFootprint", &SHAREDCOPPER::CompareFootprint );
+    emscripten::function( "boardLibraryParts", &SHAREDCOPPER::BoardLibraryParts );
+    emscripten::function( "boardLinkParts", &SHAREDCOPPER::BoardLinkParts );
     emscripten::function( "editAddFootprint", &SHAREDCOPPER::EditAddFootprint );
     emscripten::function( "boardMicrowaveShape", &SHAREDCOPPER::BoardMicrowaveShape );
     emscripten::function( "boardAddMicrowaveShape", &SHAREDCOPPER::BoardAddMicrowaveShape );

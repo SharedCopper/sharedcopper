@@ -356,8 +356,8 @@ export abstract class LibraryModel implements DocModel {
   }
 
   /** An edit of whole parts, as the library editor's list makes it; the part it made or changed is `kiid`. */
-  edit(h: number, e: { op: "paste"; text: string } | { op: "rename"; kiid: string; name: string } | { op: "delete"; kiid: string }) {
-    return JSON.parse(this.calls.edit(h, JSON.stringify(e))) as { ok: boolean; error?: string; kiid?: string };
+  edit(h: number, e: { op: "paste"; text: string } | { op: "rename"; kiid: string; name: string } | { op: "delete" | "copy"; kiid: string }) {
+    return JSON.parse(this.calls.edit(h, JSON.stringify(e))) as { ok: boolean; error?: string; kiid?: string; text?: string };
   }
 
   fingerprint(h: number, kiid: string) {

@@ -44,7 +44,7 @@ const orgId = (slug: string) => `org:${slug}`;
 /** The Owner.id of the library at @a at. */
 const ownerOf = (at: LibraryAt) => ("project" in at ? at.project : "org" in at ? orgId(at.org) : "user" in at ? "" : null);
 
-const libraryName = (path: string) => path.split("/").at(-1)!.replace(/\.(kicad_sym(dir)?|pretty)$/i, "");
+export const libraryName = (path: string) => path.split("/").at(-1)!.replace(/\.(kicad_sym(dir)?|pretty)$/i, "");
 
 /** The library a file is in, of @a kind; null: none. */
 function libraryAt(kind: LibraryPageKind, path: string) {
@@ -54,7 +54,7 @@ function libraryAt(kind: LibraryPageKind, path: string) {
 
 /** Whose libraries the user may add to from here: the project's (or, from one of KiCad's libraries, each project's in the
  *  repo), its organization's, and their own. */
-async function owners({ kind, repo, project, org, here }: SaveCopyDeps): Promise<Owner[]> {
+export async function owners({ kind, repo, project, org, here }: Pick<SaveCopyDeps, "kind" | "repo" | "project" | "org" | "here">): Promise<Owner[]> {
   const libraries = (owner: string, files: { path: string }[]) =>
     [...new Set(files.map((f) => libraryAt(kind, f.path)).filter((p) => p !== null))].filter((p) => !here || !("path" in here) || ownerOf(here) !== owner || here.path !== p).sort((a, b) => libraryName(a).localeCompare(libraryName(b)));
   const projects = (repo?.projects ?? []).filter((p) => !project || p.id === project);

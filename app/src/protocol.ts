@@ -3039,6 +3039,27 @@ export interface SymbolLink {
   found?: boolean;
 }
 
+/** A library part that a schematic's symbols or a board's footprints are (core-harness/src/design_parts.h). */
+export interface DesignPart {
+  name: string;
+  /** What they say it is now: "library:name", more than one if libraries have the same part. */
+  from: string[];
+  /** How many items use it. */
+  count: number;
+  /** The references of the ones that differ from it. */
+  changed: string[];
+  /** KiCad's clipboard text of it. */
+  text: string;
+}
+
+/** `power`: the power symbols left out; `unnamed`: the footprints without a name. */
+export type DesignParts = { ok: true; parts: DesignPart[]; power?: number; unnamed?: number } | { ok: false; error: string };
+interface LinkPartsRequest {
+  links: { from: string; to: string }[];
+  /** Only these items. */
+  selected?: string[];
+}
+
 /** A placed symbol or footprint beside its library's (Compare with Library). */
 interface Comparison<Drawing> {
   ok: true;
@@ -4336,6 +4357,9 @@ export interface Requests extends GerberRequests {
   /** eeschema's Edit Symbol Library Links: the library symbols in use, and other ones for them (one group). */
   "sharedcopper.schchange.v1.Links": [Record<string, never>, { ok: true; links: SymbolLink[]; libraries: LibraryNeed[] } | { ok: false; error: string }];
   "sharedcopper.schchange.v1.EditLinks": [{ links: { from: string; to: string }[]; updateFields: boolean }, EditResult & { processed?: number; messages?: ReportLine[] }];
+  /** Save Symbols to Library: the library symbols in use; then the library they come from now (one group). */
+  "sharedcopper.schchange.v1.Parts": [{ power?: boolean; selected?: string[] }, DesignParts];
+  "sharedcopper.schchange.v1.LinkParts": [LinkPartsRequest, EditResult & { count?: number }];
   /** eeschema's Compare Symbol with Library. */
   "sharedcopper.schchange.v1.Compare": [{ kiid: string }, SymbolComparison];
   /** Design variants: the project's (an op group per change) and the one this browser views (not an op). */
@@ -4912,6 +4936,9 @@ export interface Requests extends GerberRequests {
   "sharedcopper.edit.v1.FootprintInfo": [{ kiid: string } | { ref: string }, { info: FootprintDetails | null }];
   /** pcbnew's Compare Footprint with Library. */
   "sharedcopper.edit.v1.CompareFootprint": [{ kiid: string }, FootprintComparison];
+  /** Save Footprints to Library: the library footprints in use; then the library they come from now (one group). */
+  "sharedcopper.edit.v1.FootprintParts": [{ selected?: string[] }, DesignParts];
+  "sharedcopper.edit.v1.LinkFootprints": [LinkPartsRequest, EditResult & { count?: number }];
   "sharedcopper.edit.v1.FootprintLibId": [{ kiid: string }, { id: { lib: string; name: string } | null }];
 
   /** Render now (synchronously) and return the RGBA frame; for tests and exports. */
