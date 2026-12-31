@@ -175,7 +175,8 @@ async function hoverPreview(layer, probe) {
 
   await away();
   await keep("shown");
-  // Control: hide and show it without the layer list (no preview)
+  // Control: hide and show it without the layer list (no preview). On WebGPU a few pixels then differ from before by one
+  // level of 255 in a channel: the items are drawn in another order, so their blended edges round the other way
   const setVisible = (v) =>
     page.evaluate(([i, on]) => window.sharedcopper.client.request("sharedcopper.viewer.v1.SetLayerVisible", { layer: i, visible: on }), [id, v]);
   await setVisible(false);

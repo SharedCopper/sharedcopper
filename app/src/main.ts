@@ -305,7 +305,7 @@ void boardMeta.then(
 
 /**
  * The core this page loads (core-harness/CMakeLists.txt): a board alone needs no schematic, so it
- * gets kicad-web-board, about half the size; a project, or a board that belongs to one, gets
+ * gets kicad-web-board, about a quarter smaller; a project, or a board that belongs to one, gets
  * kicad-web-core. ?core=full loads the full core anyway (the schematic tests' pages, app/test/).
  */
 async function coreModule() {
