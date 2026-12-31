@@ -203,21 +203,55 @@ json SHAREDCOPPER::AutorouteRules( BOARD* aBoard, const std::string& aDsn, const
         if( !isRouted( negative ) )
             continue;
 
-        track.SetLayer( F_Cu );
-        coupled.SetLayer( F_Cu );
         coupled.SetNet( negative );
 
         // As the interactive router sizes a pair (updateSizesAfterRouterEvent); no value: the net class decides
-        json           pair = { { "positive", DsnName( net ) }, { "negative", DsnName( negative ) } };
-        DRC_CONSTRAINT width = engine->EvalRules( TRACK_WIDTH_CONSTRAINT, &track, &coupled, F_Cu );
-        DRC_CONSTRAINT gap = engine->EvalRules( DIFF_PAIR_GAP_CONSTRAINT, &track, &coupled, F_Cu );
+        auto sizesOn = [&]( PCB_LAYER_ID aLayer )
+        {
+            track.SetLayer( aLayer );
+            coupled.SetLayer( aLayer );
 
-        if( !width.IsNull() && width.GetValue().HasOpt() )
-            pair["width"] = DsnMm( std::max( bds.m_TrackMinWidth, width.GetValue().PinnedOpt() ) );
+            json           sizes = json::object();
+            DRC_CONSTRAINT width = engine->EvalRules( TRACK_WIDTH_CONSTRAINT, &track, &coupled, aLayer );
+            DRC_CONSTRAINT gap = engine->EvalRules( DIFF_PAIR_GAP_CONSTRAINT, &track, &coupled, aLayer );
+            DRC_CONSTRAINT clearance = engine->EvalRules( CLEARANCE_CONSTRAINT, &track, &coupled, aLayer );
 
-        if( !gap.IsNull() && gap.GetValue().HasOpt() )
-            pair["gap"] = DsnMm( std::max( bds.m_MinClearance, gap.GetValue().PinnedOpt() ) );
+            if( !width.IsNull() && width.GetValue().HasOpt() )
+                sizes["width"] = DsnMm( std::max( bds.m_TrackMinWidth, width.GetValue().PinnedOpt() ) );
 
+            if( !gap.IsNull() && gap.GetValue().HasOpt() )
+            {
+                int apart = std::max( bds.m_MinClearance, gap.GetValue().PinnedOpt() );
+
+                // The gap holds for all copper of the two, so a custom rule on their clearance that asks for more does too
+                if( IsCustomRule( clearance ) && clearance.GetValue().HasMin() )
+                    apart = std::max( apart, clearance.GetValue().Min() );
+
+                sizes["gap"] = DsnMm( apart );
+            }
+
+            return sizes;
+        };
+
+        json pair = sizesOn( F_Cu );
+        json on = json::array();
+
+        for( PCB_LAYER_ID layer : design.layers )
+        {
+            json its = sizesOn( layer );
+
+            if( its == pair )
+                continue;
+
+            its["layers"] = design.LayerNames( LSET( { layer } ) );
+            on.push_back( its );
+        }
+
+        if( !on.empty() )
+            pair["on"] = on;
+
+        pair["positive"] = DsnName( net );
+        pair["negative"] = DsnName( negative );
         diffPairs.push_back( pair );
     }
 

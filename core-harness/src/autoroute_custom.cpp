@@ -69,14 +69,6 @@ bool isAboutNets( const std::string& aCondition )
 }
 
 
-/// Whether a custom rule gave this (and is checked).
-bool isCustom( const DRC_CONSTRAINT& aConstraint )
-{
-    const DRC_RULE* rule = aConstraint.GetParentRule();
-    return !aConstraint.IsNull() && rule && !rule->IsImplicit() && aConstraint.GetSeverity() != RPT_SEVERITY_IGNORE;
-}
-
-
 std::string ruleName( const DRC_RULE* aRule )
 {
     return "rule \"" + ( aRule ? DsnUtf8( aRule->m_Name ) : std::string() ) + "\"";
@@ -146,6 +138,13 @@ sidesOf( const std::vector<std::pair<size_t, size_t>>& aPairs )
 }
 
 } // namespace
+
+
+bool IsCustomRule( const DRC_CONSTRAINT& aConstraint )
+{
+    const DRC_RULE* rule = aConstraint.GetParentRule();
+    return !aConstraint.IsNull() && rule && !rule->IsImplicit() && aConstraint.GetSeverity() != RPT_SEVERITY_IGNORE;
+}
 
 
 std::string CustomRulesText( const BOARD* aBoard )
@@ -425,23 +424,23 @@ int CUSTOM_LIMITS::clearance( const BOARD_ITEM* aA, const BOARD_ITEM* aB, PCB_LA
     const DRC_CONSTRAINT c = m_design.engine->EvalRules( CLEARANCE_CONSTRAINT, aA, aB, aLayer );
 
     // Never less than the board's own minimum, which the fab gives
-    return isCustom( c ) && c.GetValue().HasMin()
+    return IsCustomRule( c ) && c.GetValue().HasMin()
                    ? std::max( c.GetValue().Min(), m_design.board->GetDesignSettings().m_MinClearance )
                    : aUsual;
 }
 
 
-std::pair<int, int> CUSTOM_LIMITS::between( const NETINFO_ITEM* aNet, const NETINFO_ITEM* aOther, const VECTOR2I& aAt,
-                                            const VECTOR2I& aOtherAt, PCB_LAYER_ID aLayer, int aUsual )
+std::array<int, 3> CUSTOM_LIMITS::between( const NETINFO_ITEM* aNet, const NETINFO_ITEM* aOther, const VECTOR2I& aAt,
+                                           const VECTOR2I& aOtherAt, PCB_LAYER_ID aLayer, int aUsual )
 {
     PCB_TRACK* t = track( 0, aNet, aAt, aLayer );
     PCB_TRACK* u = track( 1, aOther, aOtherAt, aLayer );
     PCB_VIA*   v = via( 0, aNet, aAt );
     PCB_VIA*   w = via( 1, aOther, aOtherAt );
 
-    return { clearance( t, u, aLayer, aUsual ),
-             std::max( { clearance( t, w, aLayer, aUsual ), clearance( v, u, aLayer, aUsual ),
-                         clearance( v, w, aLayer, aUsual ) } ) };
+    const int crossed = std::max( clearance( t, w, aLayer, aUsual ), clearance( v, u, aLayer, aUsual ) );
+
+    return { clearance( t, u, aLayer, aUsual ), crossed, std::max( crossed, clearance( v, w, aLayer, aUsual ) ) };
 }
 
 
@@ -489,7 +488,7 @@ int CUSTOM_LIMITS::forAll( DRC_CONSTRAINT_T aType, int aUsual, const char* aWhat
 
         for( const DRC_CONSTRAINT& c : aAsk( aNet ) )
         {
-            const int its = isCustom( c ) && c.GetValue().HasMin() ? c.GetValue().Min() : aUsual;
+            const int its = IsCustomRule( c ) && c.GetValue().HasMin() ? c.GetValue().Min() : aUsual;
 
             if( !value || its > *value )
             {
@@ -528,21 +527,8 @@ void CUSTOM_LIMITS::AddLimits( json& aOut )
 {
     const BOARD_DESIGN_SETTINGS& bds = m_design.board->GetDesignSettings();
     DRC_ENGINE*                  engine = m_design.engine;
-    PCB_SHAPE                    edge( m_design.board, SHAPE_T::SEGMENT );
 
-    edge.SetLayer( Edge_Cuts );
-    edge.SetStart( m_outside );
-    edge.SetEnd( m_outside );
-    edge.SetFlags( ROUTER_TRANSIENT );
-
-    m_edge = forAll( EDGE_CLEARANCE_CONSTRAINT, bds.m_CopperEdgeClearance, "edge clearance",
-                     [&]( const NETINFO_ITEM* aNet ) -> std::vector<DRC_CONSTRAINT>
-                     {
-                         return { engine->EvalRules( EDGE_CLEARANCE_CONSTRAINT, track( 0, aNet, m_outside, F_Cu ),
-                                                     &edge, UNDEFINED_LAYER ),
-                                  engine->EvalRules( EDGE_CLEARANCE_CONSTRAINT, via( 0, aNet, m_outside ), &edge,
-                                                     UNDEFINED_LAYER ) };
-                     } );
+    addEdges( aOut );
 
     m_hole = forAll( HOLE_CLEARANCE_CONSTRAINT, bds.m_HoleClearance, "hole clearance",
                      [&]( const NETINFO_ITEM* aNet ) -> std::vector<DRC_CONSTRAINT>
@@ -579,20 +565,95 @@ void CUSTOM_LIMITS::AddLimits( json& aOut )
             }
 
             const DRC_CONSTRAINT c = engine->EvalRules( type, via( 0, g.nets.front(), m_outside ), nullptr, F_Cu );
-            const int            its = isCustom( c ) && c.GetValue().HasMin() ? c.GetValue().Min() : value;
+            const int            its = IsCustomRule( c ) && c.GetValue().HasMin() ? c.GetValue().Min() : value;
             most = std::max( most.value_or( its ), its );
         }
 
         value = most.value_or( value );
     }
 
-    aOut["edgeClearance"] = DsnMm( m_edge );
+    aOut["leastClearance"] = DsnMm( bds.m_MinClearance );
     aOut["holeClearance"] = DsnMm( m_hole );
     aOut["holeToHole"] = DsnMm( apart );
     aOut["leastSpokes"] = std::clamp( bds.m_MinResolvedSpokes, 0, 4 );
     aOut["leastVia"] = { { "diameter", DsnMm( least[VIA_DIAMETER_CONSTRAINT] ) },
                          { "drill", DsnMm( least[HOLE_SIZE_CONSTRAINT] ) },
                          { "ring", DsnMm( least[ANNULAR_WIDTH_CONSTRAINT] ) } };
+}
+
+
+void CUSTOM_LIMITS::addEdges( json& aOut )
+{
+    const int usual = m_design.board->GetDesignSettings().m_CopperEdgeClearance;
+    PCB_SHAPE edge( m_design.board, SHAPE_T::SEGMENT );
+
+    edge.SetLayer( Edge_Cuts );
+    edge.SetStart( m_outside );
+    edge.SetEnd( m_outside );
+    edge.SetFlags( ROUTER_TRANSIENT );
+
+    // A custom rule comes before the board's own distance, also if it asks for less
+    auto apart = [&]( const BOARD_ITEM* aItem )
+    {
+        const DRC_CONSTRAINT c = m_design.engine->EvalRules( EDGE_CLEARANCE_CONSTRAINT, aItem, &edge, UNDEFINED_LAYER );
+        return IsCustomRule( c ) && c.GetValue().HasMin() ? std::max( 0, c.GetValue().Min() ) : usual;
+    };
+
+    // Of tracks and of vias, and the groups that have it
+    std::map<std::pair<int, int>, std::vector<size_t>> own;
+    m_edge = usual;
+
+    if( has( EDGE_CLEARANCE_CONSTRAINT ) )
+    {
+        // For all, that of a net no rule names
+        m_edge = std::max( apart( track( 0, nullptr, m_outside, F_Cu ) ), apart( via( 0, nullptr, m_outside ) ) );
+
+        for( size_t g = 0; g < m_groups.size(); ++g )
+        {
+            const NETINFO_ITEM* net = m_groups[g].nets.front();
+            const int           tracks = apart( track( 0, net, m_outside, F_Cu ) );
+            const int           vias = apart( via( 0, net, m_outside ) );
+
+            if( tracks == m_edge && vias == m_edge )
+                continue;
+
+            own[{ tracks, vias }].push_back( g );
+
+            for( const NETINFO_ITEM* its : m_groups[g].nets )
+                m_ownEdges[its->GetNetCode()] = tracks;
+        }
+    }
+
+    aOut["edgeClearance"] = DsnMm( m_edge );
+    aOut["edges"] = json::array();
+
+    for( const auto& [gaps, groups] : own )
+    {
+        json rule = { { "nets", namesOf( groups ) }, { "clearance", DsnMm( gaps.first ) } };
+
+        if( gaps.second != gaps.first )
+            rule["vias"] = DsnMm( gaps.second );
+
+        aOut["edges"].push_back( rule );
+    }
+}
+
+
+std::optional<int> CUSTOM_LIMITS::OwnEdgeClearance( const NETINFO_ITEM* aNet ) const
+{
+    const auto it = aNet ? m_ownEdges.find( aNet->GetNetCode() ) : m_ownEdges.end();
+    return it == m_ownEdges.end() ? std::nullopt : std::optional<int>( it->second );
+}
+
+
+std::optional<int> CUSTOM_LIMITS::MostOwnEdgeClearance() const
+{
+    std::optional<int> most;
+
+    for( const auto& [net, apart] : m_ownEdges )
+        most = std::max( most.value_or( 0 ), apart );
+
+    return most;
 }
 
 
@@ -634,9 +695,18 @@ void CUSTOM_LIMITS::addGaps( json& aOut )
         }
     }
 
-    // What differs from the classes' clearances: per place, for tracks only or not, and gap, which groups and layers
+    // What differs from the classes' clearances: per place, what it is for, and gap, which groups and layers
     using PAIR = std::pair<size_t, size_t>;
-    std::map<std::tuple<size_t, bool, int>, std::map<PAIR, std::vector<PCB_LAYER_ID>>> found;
+    using GAPS = std::array<int, 3>;
+
+    enum ONLY
+    {
+        ANYTHING,
+        TRACK_TO_VIA,
+        TRACKS
+    };
+
+    std::map<std::tuple<size_t, ONLY, int>, std::map<PAIR, std::vector<PCB_LAYER_ID>>> found;
 
     for( size_t g = 0; g < m_groups.size(); ++g )
     {
@@ -651,8 +721,8 @@ void CUSTOM_LIMITS::addGaps( json& aOut )
 
             for( PCB_LAYER_ID layer : m_design.layers )
             {
-                std::pair<int, int> general( usual, usual );
-                std::pair<int, int> had = general;
+                GAPS general = { usual, usual, usual };
+                GAPS had = general;
 
                 for( size_t i = 0; i < places.size(); ++i )
                 {
@@ -667,25 +737,30 @@ void CUSTOM_LIMITS::addGaps( json& aOut )
                     const VECTOR2I at = area ? area->at : m_outside;
                     const VECTOR2I otherAt = both ? at : m_outside;
 
-                    std::pair<int, int> now =
-                            between( two->first, two->second, at, otherAt, layer, usual );
+                    GAPS now = between( two->first, two->second, at, otherAt, layer, usual );
 
                     if( area && !both )
                     {
-                        const std::pair<int, int> turned =
-                                between( two->first, two->second, otherAt, at, layer, usual );
-                        now = { std::max( now.first, turned.first ), std::max( now.second, turned.second ) };
+                        const GAPS turned = between( two->first, two->second, otherAt, at, layer, usual );
+
+                        for( size_t k = 0; k < now.size(); ++k )
+                            now[k] = std::max( now[k], turned[k] );
                     }
 
-                    // A gap for everything holds between tracks too, unless one for tracks follows it
-                    if( now.second != had.second )
+                    const auto& [tracks, crossed, others] = now;
+
+                    // A gap for everything holds for tracks too, unless one for them follows it
+                    if( others != had[2] )
                     {
-                        found[{ i, false, now.second }][{ g, h }].push_back( layer );
-                        had.first = now.second;
+                        found[{ i, ANYTHING, others }][{ g, h }].push_back( layer );
+                        had = { others, others, others };
                     }
 
-                    if( now.first != had.first )
-                        found[{ i, true, now.first }][{ g, h }].push_back( layer );
+                    if( crossed != had[1] )
+                        found[{ i, TRACK_TO_VIA, crossed }][{ g, h }].push_back( layer );
+
+                    if( tracks != had[0] )
+                        found[{ i, TRACKS, tracks }][{ g, h }].push_back( layer );
 
                     had = now;
 
@@ -698,7 +773,7 @@ void CUSTOM_LIMITS::addGaps( json& aOut )
 
     for( const auto& [key, pairs] : found )
     {
-        const auto& [place, tracksOnly, gap] = key;
+        const auto& [place, only, gap] = key;
 
         std::map<std::vector<PCB_LAYER_ID>, std::vector<PAIR>> byLayers;
 
@@ -720,8 +795,10 @@ void CUSTOM_LIMITS::addGaps( json& aOut )
                 if( layers.size() < m_design.layers.size() )
                     rule["layers"] = m_design.LayerNames( LSET( layers ) );
 
-                if( tracksOnly )
+                if( only == TRACKS )
                     rule["tracksOnly"] = true;
+                else if( only == TRACK_TO_VIA )
+                    rule["trackToVia"] = true;
 
                 if( !places[place].area )
                 {
@@ -757,7 +834,7 @@ void CUSTOM_LIMITS::addWidths( json& aOut )
             const DRC_CONSTRAINT c = m_design.engine->EvalRules(
                     TRACK_WIDTH_CONSTRAINT, track( 0, m_groups[g].nets.front(), m_outside, layer ), nullptr, layer );
 
-            if( !isCustom( c ) )
+            if( !IsCustomRule( c ) )
                 continue;
 
             auto custom = []( const DRC_RULE* r ) { return r && !r->IsImplicit(); };
@@ -800,7 +877,7 @@ int CUSTOM_LIMITS::NarrowestWidth( const NETINFO_ITEM* aNet, int aLeast )
         const DRC_CONSTRAINT c =
                 m_design.engine->EvalRules( TRACK_WIDTH_CONSTRAINT, track( 0, aNet, m_outside, layer ), nullptr, layer );
 
-        if( isCustom( c ) && c.GetValue().HasMin() && c.GetMinRule() && !c.GetMinRule()->IsImplicit() )
+        if( IsCustomRule( c ) && c.GetValue().HasMin() && c.GetMinRule() && !c.GetMinRule()->IsImplicit() )
             least = std::max( least, c.GetValue().Min() );
     }
 
@@ -817,7 +894,7 @@ void CUSTOM_LIMITS::addDisallowed( json& aOut )
         if( aRule )
             *aRule = c.GetParentRule();
 
-        return isCustom( c ) && c.m_DisallowFlags != 0;
+        return IsCustomRule( c ) && c.m_DisallowFlags != 0;
     };
 
     std::map<std::vector<PCB_LAYER_ID>, std::vector<size_t>> tracks;
@@ -969,7 +1046,7 @@ PAD_GAPS CUSTOM_LIMITS::PadGaps( const PAD* aPad )
         const DRC_CONSTRAINT c = m_design.engine->EvalRules( HOLE_CLEARANCE_CONSTRAINT, aPad,
                                                              via( 0, nullptr, m_outside ), aPad->GetPrincipalLayer() );
 
-        if( isCustom( c ) && c.GetValue().Min() > m_hole )
+        if( IsCustomRule( c ) && c.GetValue().Min() > m_hole )
             out.holes = c.GetValue().Min();
     }
 
@@ -1008,7 +1085,7 @@ PAD_GAPS CUSTOM_LIMITS::PadGaps( const PAD* aPad )
 
         for( const VECTOR2I& place : places )
         {
-            const int byNet = between( net, *other, at, place, layer, usual ).second;
+            const int byNet = between( net, *other, at, place, layer, usual )[2];
             const int toTrack = clearance( aPad, track( 1, *other, place, layer ), layer, usual );
             const int toVia = clearance( aPad, via( 1, *other, place ), layer, usual );
 
@@ -1040,7 +1117,7 @@ int CUSTOM_LIMITS::HoleClearance( const PAD* aPad )
                  track( 0, nullptr, m_outside, F_Cu ), via( 0, nullptr, m_outside ) } )
     {
         const DRC_CONSTRAINT c = m_design.engine->EvalRules( HOLE_CLEARANCE_CONSTRAINT, aPad, other, F_Cu );
-        most = std::max( most, isCustom( c ) && c.GetValue().HasMin()
+        most = std::max( most, IsCustomRule( c ) && c.GetValue().HasMin()
                                        ? c.GetValue().Min()
                                        : m_design.board->GetDesignSettings().m_HoleClearance );
     }

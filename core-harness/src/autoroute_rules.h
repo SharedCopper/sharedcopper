@@ -24,20 +24,26 @@ namespace SHAREDCOPPER
  * be routed (not in @a aLeftOut, net codes).
  *
  * {"minViaDiameter": mm                 the smallest via every routed net may have (0: no minimum),
- *  "diffPairs": [{"positive", "negative", "width"?, "gap"?}],
+ *  "diffPairs": [{"positive", "negative", "width"?, "gap"?, "on"?: [{"layers", "width"?, "gap"?}]}]   the gap is for
+ *                                       all copper of the two; "on": layers with other sizes,
  *  "lengths": [{"net", "min"?, "max"?}]  of the net's tracks: pad-to-die lengths are taken off; vias are not
  *                                       (KiCad's DRC counts both),
  *  "skewGroups": [{"name", "nets", "maxSkew"}],
  *  "zones": [{"net", "layers", "clearance", "minWidth", "priority", "pads"?, "thermalGap", "thermalWidth",
  *             "bounds": [x0, y0, x1, y1]}]   the zones' own settings; "pads": none, thermal, thermal_holes, or solid,
  *  "noPour": [{"layers", "outline": [[x, y], ...], "holes": [[[x, y], ...], ...]}]   rule areas without fills,
+ *  "leastClearance"                     which no net class goes below,
+ *  "edges": [{"nets", "clearance", "vias"?}]   nets with another distance from the board's edge than "edgeClearance",
+ *                                       and their vias, if not the same,
  *  "edgeClearance", "holeClearance", "holeToHole", "leastSpokes", "leastVia": {"diameter", "drill", "ring"},
- *  "gaps": [{"nets"?, "from"?, "clearance", "layers"?, "area"?, "both"?, "tracksOnly"?}]   custom rules' clearances,
- *                                       where they are not the classes': of those that hold, the last counts,
+ *  "gaps": [{"nets"?, "from"?, "clearance", "layers"?, "area"?, "both"?, "tracksOnly"?, "trackToVia"?}]
+ *                                       custom rules' clearances, where they are not the classes': of those that
+ *                                       hold, the last counts,
  *  "widths": [{"nets", "layers", "width", "least"?}], "noTracks": [{"nets", "layers"}], "noVias": [net],
  *  "ruleAreas": [{"layers", "outline", "tracks", "vias"}]   whether tracks and vias may be there; around barcodes too,
- *  "keepouts": [{"layers", "points", "width"?, "net"?, "clearance"?, "ownHoles"?}]   only for the net, if any: holes,
- *                                       cutouts, openings in the solder mask, copper over pads,
+ *  "keepouts": [{"layers", "points", "width"?, "net"?, "clearance"?, "ownHoles"?, "edge"?}]   only for the net, if any:
+ *                                       holes, cutouts, openings in the solder mask, copper over pads; "edge": how far at
+ *                                       most the nets of "edges" stay from this piece of the board's edge,
  *  "copper": [{"layers", "points", "width"?, "net"?}]   what is drawn in copper,
  *  "pads": [{"part", "pin", "clearance"?, "trackClearance"?, "holeClearance"?, "zones"?, "spokes"?: {"angle"?, "gap"?,
  *            "width"?, "widest"?}}]     where they differ from their nets, zones, and shapes; angles in degrees,

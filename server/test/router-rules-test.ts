@@ -165,9 +165,15 @@ const slot = around(extra, [53.9, 15.5, 56.1, 17.1]);
 check("C30 an edge near a pad keeps its distance where a track can end at the pad's other end", slot.length >= 4 && slot.every((k) => k.clearance === 0.7 && k.layers.length === 2), slot);
 const over = (areas: { outline: [number, number][] }[]) => areas.filter((a) => a.outline.every(([x, y]) => x > 5 && x < 15 && y > 35 && y < 45)).length;
 check("C31 no zone fills over a barcode of copper", over(extra.ruleAreas) > 0 && over(extra.noPour) > 0 && !over(got.noPour), { areas: extra.ruleAreas, noPour: extra.noPour });
-const arc = extra.copper.filter((c) => c.width === 0.3);
+const arc = extra.copper.filter((c) => near(c.width, 0.302, 0.0021) && inside(c, [25.9, 33.9, 34.1, 38.1]));
+const short = Math.max(...arc.map(({ points: [a, b], width }) => 4.15 - Math.hypot((a[0] + b[0]) / 2 - 30, (a[1] + b[1]) / 2 - 38) - width! / 2));
 const sag = Math.max(...arc.map(({ points: [a, b] }) => 4 - Math.hypot((a[0] + b[0]) / 2 - 30, (a[1] + b[1]) / 2 - 38)));
 check("C32 an arc's pieces are no more than 0.004 mm from it", arc.length > 10 && sag <= 0.0041, { sag, n: arc.length });
+check("C45 and cover all of its copper", arc.length > 10 && short <= 0.0003, { short, widths: arc.map((c) => c.width) });
+const bowed = small.replace(box("Edge.Cuts", 0, 0, 60, 45), `${line("Edge.Cuts", 60, 0, 0, 0)} ${line("Edge.Cuts", 0, 0, 0, 45)} ${line("Edge.Cuts", 0, 45, 60, 45)} (gr_arc (start 60 0) (mid 65 22.5) (end 60 45) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts"))`);
+const round = (await side.exportDsn({ ...smallBoard(""), pcb: new TextEncoder().encode(bowed) }, { keepExisting: true, boardMinimums: true })).rules as BoardRules;
+const bow = round.keepouts.filter((k) => k.width === 0.01 && inside(k, [59.9, -0.1, 65.1, 45.1]));
+check("C46 an arc of the edge is sent, as the design has it in pieces, and its straight sides are not", bow.length > 10 && !round.keepouts.some((k) => k.width === 0.01 && k.points.every(([x, y]) => x < 59.9 && (x < 0.1 || y < 0.1 || y > 44.9))), bow.length);
 const framed = around(extra, [18.9, 28.9, 21.1, 31.1]).filter((k) => k.width === 0.01);
 check("C33 lines in the mask around a pad are for its net", framed.length === 4 && framed.every((k) => k.net === "SIG"), framed);
 check("C34 those around pads of two nets are left out", !around(extra, [28.9, 28.9, 33.1, 31.1]).some((k) => k.width === 0.01), around(extra, [28.9, 28.9, 33.1, 31.1]));
@@ -176,6 +182,30 @@ const silent = JSON.parse(project) as { board: { design_settings: { rules: Recor
 silent.board.design_settings.rules = {};
 const left = (await side.exportDsn({ ...smallBoard(""), pro: new TextEncoder().encode(JSON.stringify(silent)) }, { keepExisting: true, boardMinimums: true })).rules as BoardRules;
 check("C36 limits that a project leaves out are KiCad's own", left.edgeClearance === 0.5 && left.holeClearance === 0.25 && left.holeToHole === 0.25 && left.leastSpokes === 2 && left.leastVia.diameter === 0.5 && left.leastVia.drill === 0.3 && left.leastVia.ring === 0.1, [left.edgeClearance, left.holeClearance, left.holeToHole, left.leastSpokes, left.leastVia]);
+// Some nets' own distance from the edge, one for vias alone, a pair that a layer has further apart, and copper text over a pad without a net
+const OWN_RULES = `(version 1)
+(rule "far" (constraint edge_clearance (min 1mm)) (condition "A.NetName == 'SIG'"))
+(rule "close" (constraint edge_clearance (min 0.2mm)) (condition "A.NetName == 'USB_*' && A.Type == 'Track'"))
+(rule "vias" (constraint clearance (min 0.6mm)) (condition "A.Type == 'Via' && B.Type == 'Via'"))
+(rule "halves" (layer "B.Cu") (constraint clearance (min 0.55mm)) (condition "A.NetName == 'USB_P' && B.NetName == 'USB_N'"))
+`;
+const written = more.replace(/\)$/, `
+  (gr_text "HI" (at 23 42) (layer "F.Cu") (effects (font (size 2 2) (thickness 0.3))))
+  ${part("FID2", 23, 42, `(pad "" smd circle (at 0 0) (size 3 3) (layers "F.Cu" "F.Mask"))`)})`);
+const ownBoard = { ...smallBoard(OWN_RULES), pcb: new TextEncoder().encode(written) };
+const own = (await side.exportDsn(ownBoard, { keepExisting: true, boardMinimums: true })).rules as BoardRules;
+const minimum = (JSON.parse(project) as { board: { design_settings: { rules: { min_clearance: number } } } }).board.design_settings.rules.min_clearance;
+check("C38 the board's least clearance", own.leastClearance === minimum, [own.leastClearance, minimum]);
+const edgeOf = (name: string) => own.edges.find((e) => e.nets.includes(name));
+check("C39 nets with their own distance from the edge, and that of their vias", own.edgeClearance === plain.edgeClearance && !plain.edges.length && own.edges.length === 2 && names(edgeOf("SIG")?.nets) === "SIG" && edgeOf("SIG")!.clearance === 1 && edgeOf("SIG")!.vias === undefined && names(edgeOf("USB_P")?.nets) === "USB_N,USB_P" && edgeOf("USB_P")!.clearance === 0.2 && edgeOf("USB_P")!.vias === plain.edgeClearance, { all: own.edgeClearance, edges: own.edges });
+const ownSlot = around(own, [53.9, 15.5, 56.1, 17.1]);
+check("C40 a slot says how far they can stay from it", ownSlot.length > 0 && ownSlot.every((k) => (k.edge ?? 0) > 0 && k.clearance === plain.edgeClearance) && ownSlot.some((k) => k.edge! < 1) && plain.keepouts.every((k) => k.edge === undefined), ownSlot);
+const everywhere = own.gaps.filter((g) => names(g.nets).includes("GND") || g.nets === undefined);
+check("C41 a clearance for vias alone leaves tracks theirs, from each other and from vias", everywhere.some((g) => g.clearance === 0.6 && !g.tracksOnly && !g.trackToVia) && everywhere.some((g) => g.trackToVia && g.clearance < 0.6) && everywhere.some((g) => g.tracksOnly && g.clearance < 0.6), own.gaps);
+const pair = own.diffPairs.find((p) => p.positive === "USB_P");
+check("C42 a pair stays as far apart as a rule on its clearance says, on its layer", (pair?.gap ?? 1) < 0.55 && pair?.on?.length === 1 && names(pair.on[0].layers) === "B.Cu" && pair.on[0].gap === 0.55, own.diffPairs);
+const letters = own.copper.filter((c) => c.points.every(([x, y]) => x > 20 && x < 26 && y > 40 && y < 44));
+check("C43 copper text goes letter by letter, over a pad without a net too", letters.length === 2 && letters.every((c) => c.width === undefined && !c.net && names(c.layers) === "F.Cu"), letters);
 const bad = '(version 1)\n(rule "good" (constraint clearance (min 1mm)))\n(rule "x"\n  (constraint lenght (max 1mm)))\n';
 const stopped = (await side.exportDsn(smallBoard(bad), { keepExisting: true })).rules as { error?: string };
 check("C23 rules that do not parse: which one, and where", /^rule "x", line 4: /.test(stopped.error ?? ""), stopped);
@@ -202,6 +232,8 @@ if (values["router-bin"]) {
   }
   const wide = await autoroute(side, router, () => ({ ...smallBoard(""), pcb: new TextEncoder().encode(more) }), { timeLimit: 15 }, () => undefined, new AbortController().signal, { save: true }).catch((e: Error) => e);
   check("C37 it takes spokes as wide as their pad, and routes", !(wide instanceof Error) && wide.imported.added > 0, wide instanceof Error ? wide.message : wide.imported.added);
+  const theirs = await autoroute(side, router, () => ownBoard, { timeLimit: 15 }, () => undefined, new AbortController().signal, { save: true }).catch((e: Error) => e);
+  check("C44 it takes nets with their own distance from the edge, and gaps for vias alone", !(theirs instanceof Error) && theirs.imported.added > 0, theirs instanceof Error ? theirs.message : theirs.imported.added);
   const b = await run(bad);
   check("C26 a broken rule stops the run", b instanceof Error && /error in custom rules \(rule "x", line 4/.test(b.message), b);
   const s = await run(bad, { skipBrokenRules: true });

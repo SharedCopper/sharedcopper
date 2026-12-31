@@ -43,6 +43,10 @@ export interface SharedCopperRouterConfig {
 /** The router's own default. */
 export const DEFAULT_TIME_LIMIT_S = 5 * 60;
 
+/** How far the hole of a via beside a pad of its own net stays from it, so that solder mask fits between them. KiCad has
+ *  no rule for it; without one the router keeps the via's copper off the pad. */
+const HOLE_TO_OWN_PAD_MM = 0.1;
+
 /** The rules and the pins it may swap as the router's --constraints file: mm, in the design's axes (y up). */
 export function constraintsOf(rules: BoardRules, swaps: BoardSwap[] = []): object {
   const up = ([x, y]: BoardPoint): BoardPoint => [x, 0 - y];
@@ -65,17 +69,20 @@ export function constraintsOf(rules: BoardRules, swaps: BoardSwap[] = []): objec
       bounds: [...up([x0, y1]), ...up([x1, y0])],
     })),
     no_pour: rules.noPour.map(({ layers, outline, holes }) => ({ layers, outline: points(outline), holes: holes.map(points) })),
+    least_clearance: rules.leastClearance,
     edge_clearance: rules.edgeClearance,
+    edges: rules.edges,
     hole_clearance: rules.holeClearance,
     hole_to_hole: rules.holeToHole,
+    hole_to_own_pad: HOLE_TO_OWN_PAD_MM,
     least_spokes: rules.leastSpokes,
     least_via: rules.leastVia,
-    gaps: rules.gaps.map(({ nets, from, clearance, layers, area, both, tracksOnly }) => ({ nets, from, clearance, layers, area: area && points(area), both, tracks_only: tracksOnly })),
+    gaps: rules.gaps.map(({ nets, from, clearance, layers, area, both, tracksOnly, trackToVia }) => ({ nets, from, clearance, layers, area: area && points(area), both, tracks_only: tracksOnly, track_to_via: trackToVia })),
     widths: rules.widths,
     no_tracks: rules.noTracks,
     no_vias: rules.noVias,
     rule_areas: rules.ruleAreas.map(({ layers, outline, tracks, vias }) => ({ layers, outline: points(outline), tracks, vias })),
-    keepouts: rules.keepouts.map(({ layers, net, clearance, ownHoles, ...its }) => ({ layers, ...piece(its), net, clearance, own_holes: ownHoles })),
+    keepouts: rules.keepouts.map(({ layers, net, clearance, ownHoles, edge, ...its }) => ({ layers, ...piece(its), net, clearance, own_holes: ownHoles, edge })),
     copper: rules.copper.map(({ layers, net, ...its }) => ({ layers, ...piece(its), net })),
     pads: rules.pads.map(({ part, pin, clearance, trackClearance, holeClearance, zones, spokes }) => ({
       part,

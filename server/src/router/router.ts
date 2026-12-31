@@ -31,7 +31,8 @@ export interface BoardSnapshot {
 export interface BoardRules {
   /** The smallest via diameter every routed net may have (0: no minimum). */
   minViaDiameter: number;
-  diffPairs: { positive: string; negative: string; width?: number; gap?: number }[];
+  /** The gap is for all copper of the two; `on`: layers with other sizes. */
+  diffPairs: { positive: string; negative: string; width?: number; gap?: number; on?: { layers: string[]; width?: number; gap?: number }[] }[];
   lengths: { net: string; min?: number; max?: number }[];
   skewGroups: { name: string; nets: string[]; maxSkew: number }[];
   zones: {
@@ -49,22 +50,27 @@ export interface BoardRules {
   }[];
   /** Areas that no zone fills. */
   noPour: { layers: string[]; outline: BoardPoint[]; holes: BoardPoint[][] }[];
+  /** Which no net class goes below. */
+  leastClearance: number;
   edgeClearance: number;
+  /** Nets with another distance from the board's edge, and their vias, if not the same. */
+  edges: { nets: string[]; clearance: number; vias?: number }[];
   holeClearance: number;
   holeToHole: number;
   /** How many spokes a pad that they join to a zone has. */
   leastSpokes: number;
   leastVia: { diameter: number; drill: number; ring: number };
   /** Clearances from custom rules, where they are not the net classes': of those that hold in a place, the last counts. */
-  gaps: { nets?: string[]; from?: string[]; clearance: number; layers?: string[]; area?: BoardPoint[]; both?: boolean; tracksOnly?: boolean }[];
+  gaps: { nets?: string[]; from?: string[]; clearance: number; layers?: string[]; area?: BoardPoint[]; both?: boolean; tracksOnly?: boolean; trackToVia?: boolean }[];
   /** Track widths from custom rules. */
   widths: { nets: string[]; layers: string[]; width: number; least?: number }[];
   noTracks: { nets: string[]; layers: string[] }[];
   noVias: string[];
   /** Areas, and whether tracks and vias may be in them. */
   ruleAreas: { layers: string[]; outline: BoardPoint[]; tracks: boolean; vias: boolean }[];
-  /** Where only `net`, if any, may be: holes, cutouts, openings in the solder mask, copper over pads. */
-  keepouts: (BoardPiece & { layers: string[]; net?: string; clearance?: number; ownHoles?: number })[];
+  /** Where only `net`, if any, may be: holes, cutouts, openings in the solder mask, copper over pads. `edge`: how far at
+   *  most the nets of `edges` stay from this piece of the board's edge. */
+  keepouts: (BoardPiece & { layers: string[]; net?: string; clearance?: number; ownHoles?: number; edge?: number })[];
   /** Copper that is drawn. */
   copper: (BoardPiece & { layers: string[]; net?: string })[];
   /** Pads that do otherwise than their nets, zones, and shapes say (angles in degrees). */

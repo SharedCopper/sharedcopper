@@ -151,7 +151,7 @@ one would have helped (Cameron, same day). Using a bigger one stays parked (Came
 - The engine reads the rules file with an empty line after each line, so its error lines are halved to get the file's.
 - Stripping a board's tracks for a test leaves its teardrops (zones), which look like copper that joins: strip them too.
 - **A server's router program must know every key of the file**: it refuses one it does not know. This version needs
-  `build-6de937f` or later. The ops repo has that pin since 2026-12-30, before this version, so any deploy brings both.
+  `build-587417c` or later. The ops repo has that pin since 2026-12-31, before this version, so any deploy brings both.
 
 ## Pin swaps
 
@@ -286,6 +286,13 @@ Tests: `scripts/project-sync/smoke.sh` with `STEPS=scripts/project-sync/swap` (t
 - [x] Holes and edges near pads as far as a track can end in the pad, arcs within 0.004 mm, and no pours over barcodes
   of copper: from router commit `52b9ceb` on, pours go where a rule area only forbids tracks and vias, so what they may not
   fill has to be in `no_pour` (`server/test/router-rules-test.ts` C30 to C32)
+- [x] `build-587417c` released and pinned in ops in place of `build-c66d4a6`, 2026-12-31 (Cameron's standing yes, 2026-12-30);
+  `b5f8a17` was never released
+- [x] What `b5f8a17` and later can take, sent: the board's least clearance, nets with their own distance from the edge (slots and
+  cutouts too), gaps between a track and a via alone, pairs' sizes per layer with a custom clearance between the two as
+  the least gap, copper text letter by letter, and 0.1 mm from a via's hole to a pad of its own net that it is beside.
+  An arc of the board's edge is sent wherever the design's pieces are more than 0.5 um from it, and the pieces of a drawn
+  arc cover all of its copper (`server/test/router-rules-test.ts` C38 to C46)
 - [x] Lines in the solder mask around a pad are for its net, not for none, which left the pad without a way out; a pad's own
   spokes are sent no wider than it is; and limits that a project leaves out are KiCad's own, as its engine reads the
   project (`server/test/router-rules-test.ts` C33 to C37)

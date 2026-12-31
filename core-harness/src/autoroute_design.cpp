@@ -22,8 +22,9 @@ namespace SHAREDCOPPER
 {
 namespace
 {
-/// The design's edge is rounded to 0.1 um; a drawn edge this near to it is that edge.
-constexpr int ON_EDGE = 5000;
+/// The design's edge is rounded to 0.1 um; a drawn edge this near to it is that edge. Not much more: the design has few
+/// corners for an arc, and copper beside the middle of a piece between them is nearer to the arc than to the piece.
+constexpr int ON_EDGE = 500;
 
 const std::string SPACE = " \t\r\n";
 

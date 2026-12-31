@@ -19,6 +19,7 @@
 #include <geometry/shape_simple.h>
 #include <pcb_barcode.h>
 #include <pcb_shape.h>
+#include <pcb_text.h>
 #include <zone.h>
 
 #include <algorithm>
@@ -41,6 +42,9 @@ constexpr int EDGE_WIDTH = 10000;
 
 /// How far the pieces of an arc may be from it: the board's own setting (5 um) is too coarse for a large one.
 constexpr int SAG = 4000;
+
+/// The farthest a net can stay from an edge: what a piece of it says where no pad is near.
+constexpr int EDGE_MOST = 10000000;
 
 /// How narrow the router makes tracks by itself.
 constexpr int NARROWEST = 100000;
@@ -123,8 +127,12 @@ void addPieces( const SHAPE* aShape, int aMaxError, std::vector<PIECE>& aOut )
 
     case SH_ARC:
     {
-        const SHAPE_ARC* arc = static_cast<const SHAPE_ARC*>( aShape );
-        lines( arc->ConvertToPolyline( aMaxError ), arc->GetWidth() );
+        const SHAPE_ARC*       arc = static_cast<const SHAPE_ARC*>( aShape );
+        int                    off = 0;
+        const SHAPE_LINE_CHAIN pieces = arc->ConvertToPolyline( aMaxError, &off );
+
+        // The middles of the pieces are up to half of that inside the arc: wider, they cover all of its copper
+        lines( pieces, arc->GetWidth() > 0 ? arc->GetWidth() + std::min( off, aMaxError ) : 0 );
         break;
     }
 
@@ -200,6 +208,25 @@ std::vector<PIECE> piecesOf( const BOARD_ITEM* aItem, PCB_LAYER_ID aLayer, int a
 
         if( hull.size() >= 3 )
             out.push_back( { hull } );
+    }
+
+    return out;
+}
+
+
+/// The outlines of a text's letters, without the holes in them.
+std::vector<PIECE> lettersOf( const PCB_TEXT* aText, int aMaxError )
+{
+    SHAPE_POLY_SET     poly;
+    std::vector<PIECE> out;
+
+    aText->TransformTextToPolySet( poly, 0, aMaxError, ERROR_OUTSIDE );
+    poly.Simplify();
+
+    for( int i = 0; i < poly.OutlineCount(); ++i )
+    {
+        if( poly.COutline( i ).PointCount() >= 3 )
+            out.push_back( { poly.COutline( i ).CPoints() } );
     }
 
     return out;
@@ -424,6 +451,7 @@ private:
         PIECE piece; ///< a disc or a line
         int   apart;
         int   least;
+        bool  edge = false; ///< some nets have a distance of their own from it
 
         /// How far a disc of @a aWidth at @a aAt is from it.
         int Gap( const VECTOR2I& aAt, int aWidth ) const
@@ -433,7 +461,7 @@ private:
     };
 
     void keepOut( const PIECE& aPiece, const LSET& aLayers, const NETINFO_ITEM* aNet, std::optional<int> aClearance,
-                  std::optional<int> aOwnHoles = std::nullopt )
+                  std::optional<int> aOwnHoles = std::nullopt, std::optional<int> aEdge = std::nullopt )
     {
         json out = aPiece.Json();
         out["layers"] = m_design.LayerNames( aLayers );
@@ -446,6 +474,9 @@ private:
 
         if( aOwnHoles && aNet )
             out["ownHoles"] = DsnMm( *aOwnHoles );
+
+        if( aEdge )
+            out["edge"] = DsnMm( *aEdge );
 
         m_out["keepouts"].push_back( out );
     }
@@ -473,13 +504,17 @@ private:
     {
         std::vector<BOX2I>            around;
         std::vector<std::vector<int>> left;
+        std::vector<std::vector<int>> leftOwn; ///< for the nets with a distance of their own from the edge
+        const std::optional<int>      mostOwn = m_limits.MostOwnEdgeClearance();
 
         for( const BARE& bare : m_bare )
         {
             BOX2I box( bare.piece.points.front() );
             box.Merge( bare.piece.points.back() );
-            around.push_back( box.Inflate( bare.piece.width / 2 + bare.apart ) );
+            around.push_back( box.Inflate( bare.piece.width / 2
+                                           + ( bare.edge ? std::max( bare.apart, mostOwn.value_or( 0 ) ) : bare.apart ) ) );
             left.emplace_back( m_design.layers.size(), bare.apart );
+            leftOwn.emplace_back( m_design.layers.size(), EDGE_MOST );
         }
 
         for( const PADS::AT& it : m_pads.All() )
@@ -503,13 +538,17 @@ private:
             if( near.empty() )
                 continue;
 
+            const std::optional<int> own = m_limits.OwnEdgeClearance( net );
+
+            auto apart = [&]( size_t i ) { return own && m_bare[i].edge ? *own : m_bare[i].apart; };
+
             // How much the one that is worst off lacks
             auto lacking = [&]( const VECTOR2I& aAt, int aWidth, int aSpare )
             {
                 int most = 0;
 
                 for( size_t i : near )
-                    most = std::max( most, m_bare[i].apart - m_bare[i].Gap( aAt, aWidth ) + aSpare );
+                    most = std::max( most, apart( i ) - m_bare[i].Gap( aAt, aWidth ) + aSpare );
 
                 return most;
             };
@@ -545,27 +584,36 @@ private:
 
             for( size_t i : near )
             {
-                const int gap = m_bare[i].Gap( at, width ) - spare;
+                const int         gap = m_bare[i].Gap( at, width ) - spare;
+                std::vector<int>& its = own && m_bare[i].edge ? leftOwn[i] : left[i];
 
                 for( size_t l = 0; l < m_design.layers.size(); ++l )
                 {
                     if( it.pad->IsOnLayer( m_design.layers[l] ) )
-                        left[i][l] = std::min( left[i][l], gap );
+                        its[l] = std::min( its[l], gap );
                 }
             }
         }
 
         for( size_t i = 0; i < m_bare.size(); ++i )
         {
-            std::map<int, LSET> byGap;
+            // Of all nets, and of those with a distance of their own, if there are any
+            std::map<std::pair<int, std::optional<int>>, LSET> byGap;
+            const bool                                         some = m_bare[i].edge && mostOwn.has_value();
 
             for( size_t l = 0; l < m_design.layers.size(); ++l )
-                byGap[std::max( m_bare[i].least, left[i][l] )].set( m_design.layers[l] );
-
-            for( const auto& [gap, layers] : byGap )
             {
-                if( gap > 0 )
-                    keepOut( m_bare[i].piece, layers, nullptr, gap );
+                byGap[{ std::max( m_bare[i].least, left[i][l] ),
+                        some ? std::optional<int>( leftOwn[i][l] ) : std::nullopt }]
+                        .set( m_design.layers[l] );
+            }
+
+            for( const auto& [gaps, layers] : byGap )
+            {
+                const auto& [gap, own] = gaps;
+
+                if( gap > 0 && own.value_or( 1 ) > 0 )
+                    keepOut( m_bare[i].piece, layers, nullptr, gap, std::nullopt, own );
             }
         }
     }
@@ -684,22 +732,35 @@ private:
             };
 
             for( int i = 0; i < n; ++i )
-                m_bare.push_back( { { { at( i ), at( i + 1 ) }, EDGE_WIDTH }, apart, 0 } );
+                m_bare.push_back( { { { at( i ), at( i + 1 ) }, EDGE_WIDTH }, apart, 0, true } );
         }
     }
 
     /// Copper that is no track: what touches no pad is in the way of all but its own net. Over pads it is theirs.
     void addCopper( const BOARD_ITEM* aItem, const FOOTPRINT* aParent )
     {
+        // Each letter of a text is for itself: one may be over a pad where the next is not
+        if( aItem->Type() == PCB_TEXT_T || aItem->Type() == PCB_FIELD_T )
+        {
+            for( const PIECE& letter : lettersOf( static_cast<const PCB_TEXT*>( aItem ), m_maxError ) )
+                addCopper( aItem, { letter }, aParent );
+
+            return;
+        }
+
+        // The same on every layer, but for text (its hull) in a table: one look is enough
+        const LSET layers = aItem->GetLayerSet() & m_design.copper;
+        addCopper( aItem, piecesOf( aItem, layers.Seq().front(), m_maxError ), aParent );
+    }
+
+    void addCopper( const BOARD_ITEM* aItem, const std::vector<PIECE>& pieces, const FOOTPRINT* aParent )
+    {
+        const LSET          layers = aItem->GetLayerSet() & m_design.copper;
         const NETINFO_ITEM* own = nullptr;
+        LSET                free;
 
         if( aItem->IsConnected() )
             own = m_design.Net( static_cast<const BOARD_CONNECTED_ITEM*>( aItem )->GetNetCode() );
-
-        // The same on every layer, but for text (its hull) in a table: one look is enough
-        const LSET               layers = aItem->GetLayerSet() & m_design.copper;
-        const std::vector<PIECE> pieces = piecesOf( aItem, layers.Seq().front(), m_maxError );
-        LSET                     free;
 
         std::vector<std::unique_ptr<SHAPE>> shapes;
 
@@ -938,7 +999,7 @@ private:
         if( pieces.size() > 1 )
         {
             pieces.clear();
-            addPieces( aPad->GetEffectivePolygon( aLayer, ERROR_INSIDE ).get(), m_maxError, pieces );
+            addPieces( aPad->GetEffectivePolygon( aLayer, ERROR_OUTSIDE ).get(), m_maxError, pieces );
         }
 
         return pieces;

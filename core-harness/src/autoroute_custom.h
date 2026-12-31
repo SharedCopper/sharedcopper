@@ -14,7 +14,9 @@
 
 #include <drc/drc_rule.h>
 
+#include <array>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 
@@ -29,6 +31,9 @@ std::string CustomRulesText( const BOARD* aBoard );
 
 /// Why the custom rules cannot be read, naming the rule: @a aText is theirs, @a aLine where KiCad's parser stopped.
 std::string CustomRulesError( const std::string& aText, const wxString& aProblem, int aLine );
+
+/// Whether a custom rule gave this (and is checked).
+bool IsCustomRule( const DRC_CONSTRAINT& aConstraint );
 
 /// Distances a pad asks for otherwise than its net does (nm).
 struct PAD_GAPS
@@ -46,7 +51,7 @@ public:
                    std::function<void( const std::string& )> aNote );
     ~CUSTOM_LIMITS();
 
-    /// {"edgeClearance", "holeClearance", "holeToHole", "leastSpokes", "leastVia"}
+    /// {"leastClearance", "edgeClearance", "edges", "holeClearance", "holeToHole", "leastSpokes", "leastVia"}
     void AddLimits( nlohmann::json& aOut );
 
     /// {"gaps", "widths", "noTracks", "noVias"}, and rule areas from rules that allow no tracks or vias in an area
@@ -71,6 +76,13 @@ public:
     size_t RuleCount() const { return m_rules.size(); }
 
     int EdgeClearance() const { return m_edge; }
+
+    /// How far the tracks of @a aNet stay from the board's edge, if not as far as others.
+    std::optional<int> OwnEdgeClearance( const NETINFO_ITEM* aNet ) const;
+
+    /// The most of those, if any net has one.
+    std::optional<int> MostOwnEdgeClearance() const;
+
     int HoleClearance() const { return m_hole; }
 
 private:
@@ -101,15 +113,16 @@ private:
 
     int clearance( const BOARD_ITEM* aA, const BOARD_ITEM* aB, PCB_LAYER_ID aLayer, int aUsual );
 
-    /// Between two tracks, and between anything else, of two nets at two places.
-    std::pair<int, int> between( const NETINFO_ITEM* aNet, const NETINFO_ITEM* aOther, const VECTOR2I& aAt,
-                                 const VECTOR2I& aOtherAt, PCB_LAYER_ID aLayer, int aUsual );
+    /// Between two tracks, a track and a via, and anything else, of two nets at two places.
+    std::array<int, 3> between( const NETINFO_ITEM* aNet, const NETINFO_ITEM* aOther, const VECTOR2I& aAt,
+                                const VECTOR2I& aOtherAt, PCB_LAYER_ID aLayer, int aUsual );
 
     /// Two nets of two groups that are not a pair (their gap is the pair's own).
     std::optional<std::pair<NETINFO_ITEM*, NETINFO_ITEM*>> twoOf( const GROUP& aGroup, const GROUP& aOther ) const;
 
     nlohmann::json namesOf( const std::vector<size_t>& aGroups ) const;
 
+    void addEdges( nlohmann::json& aOut );
     void addGaps( nlohmann::json& aOut );
     void addWidths( nlohmann::json& aOut );
     void addDisallowed( nlohmann::json& aOut );
@@ -126,6 +139,7 @@ private:
     VECTOR2I                                  m_outside; ///< in no area
     bool                                      m_padsDiffer = false;
     int                                       m_edge = 0;
+    std::map<int, int>                        m_ownEdges; ///< tracks' distance, by net code
     int                                       m_hole = 0;
 };
 } // namespace SHAREDCOPPER
