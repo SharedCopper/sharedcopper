@@ -13,7 +13,7 @@
 //
 //   node areas.mjs <library-editor.mjs's arguments>
 import { join } from "node:path";
-import { base, context, crashed, createProject, dataDir, ev, finish, out, pageErrors, renderer, runs, site, sleep, step, until, viewer, watch } from "./library-harness.mjs";
+import { base, context, crashed, createProject, dataDir, engine, ev, finish, out, pageErrors, renderer, runs, site, sleep, step, until, viewer, watch } from "./library-harness.mjs";
 import { testAccount } from "../../server/test/test-org.ts";
 
 const shot = (p, name) => p.page.screenshot({ path: join(out, `${name}.png`) });
@@ -386,17 +386,18 @@ try {
     await circle(phone).tap();
     await phone.page.locator(".popup-menu [role=menuitem]", { hasText: "Reserve an Area" }).tap();
     const [a, b] = await Promise.all(area.map((p) => pointAt(phone, ...p)));
-    const cdp = await phone.ctx.newCDPSession(phone.page);
-    const touch = (type, x, y) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
+    // (Only Chromium takes a finger that moves from a test)
+    const cdp = engine === "chromium" ? await phone.ctx.newCDPSession(phone.page) : null;
+    const touch = (type, x, y) => cdp?.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
     await touch("touchStart", a.x, a.y);
     for (let i = 1; i <= 5; i++) await touch("touchMove", a.x + ((b.x - a.x) * i) / 5, a.y + ((b.y - a.y) * i) / 5);
     await touch("touchEnd");
-    const finger = await until(() => areaOf(alice, "Dan"), 8000);
+    const finger = !cdp || (await until(() => areaOf(alice, "Dan"), 8000));
     await sleep(300);
     await shot(phone, "phone");
     await select(alice, one.kiid);
     await alice.page.keyboard.press("Delete");
-    const says = await asked(alice, "This is in Dan's area.");
+    const says = !cdp || (await asked(alice, "This is in Dan's area."));
     const wide = await ev(phone, () => document.documentElement.scrollWidth <= innerWidth);
     await phone.ctx.close();
 

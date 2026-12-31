@@ -20,7 +20,7 @@
 //   P1  phone width (390 px): the card fits, and two taps place one
 // Usage: as library-editor.mjs
 import { join } from "node:path";
-import { base, context, crashed, createDemo, ev, finish, out, pageErrors, renderer, runs, site, step, until, watch } from "./library-harness.mjs";
+import { base, context, crashed, createDemo, engine, ev, finish, out, pageErrors, renderer, runs, site, step, until, watch } from "./library-harness.mjs";
 import { editsSince } from "./edits-since.mjs";
 
 const BOARD = "kit-dev-coldfire-xilinx_5213";
@@ -154,6 +154,8 @@ const undo = async (p) => {
   await ev(p, () => window.sharedcopper.collab.session.settled(20000));
 };
 const close = (a, b, d = 0.002) => Math.abs(a - b) < d;
+// (Firefox gives a click's place in whole pixels)
+const PIXEL = engine === "firefox" ? 0.12 : 0.002;
 
 try {
   await createDemo(BOARD);
@@ -183,8 +185,8 @@ try {
       hints: /center/.test(first) && /corner/.test(second),
       sizing: sizing > 300,
       one: !!g && !more.length,
-      size: g && close(g.at[0], 271.12, 0.06) && close(g.at[1], 95.88, 0.06) && close(g.extent[0], 10) && close(g.extent[1], 10),
-      turned: g && close((((g.angle + 36.8699) % 90) + 90.0001) % 90, 0.0001, 0.02),
+      size: g && close(g.at[0], 271.12, 0.12) && close(g.at[1], 95.88, 0.12) && close(g.extent[0], 10, PIXEL) && close(g.extent[1], 10, PIXEL),
+      turned: g && close(((g.angle + 36.8699 + 45) % 90) - 45, 0, 10 * PIXEL),
       ended: (await drawing(alice)).tool === "",
       selected: g && (await selection(alice)).join() === g.kiid,
       inspector: /Spacing X/.test(panel) && /Affects Routing/.test(panel),
@@ -254,9 +256,9 @@ try {
     await ev(alice, () => window.sharedcopper.collab.session.settled(20000));
     const track = (await segments()).filter((t) => !were.has(t.kiid));
     const ends = track.flatMap((t) => [t.ends.slice(0, 2), t.ends.slice(2)]).map(([x, y]) => [x - g.at[0], y - g.at[1]]);
-    const touches = (w) => ends.some((p) => close(p[0], w[0]) && close(p[1], w[1]));
+    const touches = (w) => ends.some((p) => close(p[0], w[0], PIXEL) && close(p[1], w[1], PIXEL));
     if (track.length) await undo(alice);
-    step("G3 a line starts at the sub-grid's point, and a track goes from one to another", { there: !!got && close(got[0], want[0]) && close(got[1], want[1]), from: touches(want), to: touches(other), undone: (await segments()).length === were.size }, { got, want, other, ends });
+    step("G3 a line starts at the sub-grid's point, and a track goes from one to another", { there: !!got && close(got[0], want[0], PIXEL) && close(got[1], want[1], PIXEL), from: touches(want), to: touches(other), undone: (await segments()).length === were.size }, { got, want, other, ends });
   }
 
   if (runs("G4")) {

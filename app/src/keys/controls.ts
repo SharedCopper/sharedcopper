@@ -32,7 +32,8 @@ function sync(el: HTMLElement) {
   const said = [keys.aria(id), ...(back ? [keys.aria(back)] : [])].filter(Boolean).join(" ");
   if (said) el.setAttribute("aria-keyshortcuts", said);
   else el.removeAttribute("aria-keyshortcuts");
-  const tip = document.getElementById(el.getAttribute("aria-describedby") ?? "");
+  const described = el.getAttribute("aria-describedby");
+  const tip = described ? document.getElementById(described) : null;
   if (tip?.dataset.text) tip.textContent = keys.label(tip.dataset.text, id);
   if (!keyedControls.has(el)) return;
   const key = keys.shown(id);

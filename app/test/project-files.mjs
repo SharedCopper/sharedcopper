@@ -357,7 +357,7 @@ try {
   if (runs("F11")) {
     const p = watch("Alice", await alice.newPage());
     let loads = 0;
-    p.page.on("load", () => loads++);
+    p.page.on("load", () => (loads += p.page.url() === "about:blank" ? 0 : 1));
     let asked;
     const waits = new Promise((r) => (asked = r));
     let go;
