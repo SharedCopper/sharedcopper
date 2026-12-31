@@ -673,6 +673,9 @@ json SHAREDCOPPER::SchNetChainOffer( SCHEMATIC& aSch, const SCH_SELECTION& aSele
     if( !any || ends.empty() )
         return json();
 
+    // (The selection's own order isn't the same from run to run)
+    std::ranges::sort( ends );
+
     offer["from"] = ends[0];
 
     if( ends.size() > 1 )
