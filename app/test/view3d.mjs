@@ -765,7 +765,7 @@ try {
     const said = {
       result: await dialog.locator(".export3d-result").textContent(),
       status: await dialog.getByRole("status").textContent(),
-      close: await dialog.locator(".dlg-actions button").first().textContent(),
+      close: await dialog.locator(".dlg-actions button:not(.primary-btn)").last().textContent(),
     };
     await p.page.screenshot({ path: join(out, "export.png") });
 
