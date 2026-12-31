@@ -49,7 +49,7 @@
 //       the pointer until a click, and with Place at as typed; K8 Convert to Outlines: a pasted image becomes a group of
 //       filled shapes
 //   N1  the Annotate panel (reset, by Y): references renumbered, eeschema's messages, one undo step;
-//       N2 Clear Annotation of the current sheet, then Annotate again
+//       N2 Clear Annotation of the current sheet, then Annotate again; N3 Increment References
 //   H1  S draws a hierarchical sheet with a new file (Bob's sheet tree lists it); H2 a sheet linked to
 //       a file the project has, after eeschema's question; H3 Sync Sheet Pins adds a pin for a new
 //       hierarchical label; H4 a deleted sheet takes its file along, undo brings both back
@@ -1350,6 +1350,38 @@ try {
       const renumbered = !/\(reference "[A-Z]+\?"/.test(await serverFile(shared));
       step({ name: "N2 Clear Annotation empties the sheet's references; Annotate fills them again", ok: cleared && renumbered && r.converged, cleared, renumbered, ...r });
       await alice.page.click("#sch-annotate .panel-head button");
+    }
+
+    // N3 Increment References: what changes is said first; one edit, one undo step
+    {
+      const numbers = async () => [...(await serverFile(shared)).matchAll(/\(reference "R(\d+)"/g)].map((m) => +m[1]);
+      const before = await numbers(), top = Math.max(...before);
+      await alice.page.click('#sch-draw [data-action="annotate"]');
+      await alice.page.waitForSelector("#sch-annotate:not([hidden])", { timeout: 5000 });
+      const part = alice.page.locator("#sch-annotate .annotate-increment");
+      const button = part.locator("button", { hasText: /^Increment$/ });
+      const says = (...texts) => alice.page.waitForFunction((all) => all.every((t) => document.querySelector(".annotate-increment .dlg-note").textContent.includes(t)), texts, { timeout: 5000 });
+      await part.locator("input").first().fill("R");
+      await says("such as R5");
+      const off = await button.isDisabled();
+      await part.locator("input").first().fill(`R${top}`);
+      await part.locator("input").nth(1).fill("10");
+      await says("become", `R${top + 10}`);
+      const said = await part.locator(".dlg-note").textContent();
+      await part.scrollIntoViewIfNeeded();
+      await alice.page.screenshot({ path: join(out, "n3.png") });
+      const seq0 = await seqNow();
+      await button.click();
+      const r = await settleEdit();
+      const after = await numbers();
+      await alice.page.click("#sch-annotate .panel-head button");
+      await alice.page.keyboard.press("Control+z");
+      const u = await settleEdit();
+      step({
+        name: "N3 Increment References says what changes, changes it in one step, and undoes",
+        ok: off && r.converged && r.seq === seq0 + 1 && after.join() === before.map((n) => (n >= top ? n + 10 : n)).join() && u.converged && (await numbers()).join() === before.join(),
+        off, said, top, after: after.filter((n) => n >= top), ...r,
+      });
     }
 
     // H1 S draws a hierarchical sheet: two clicks, the sheet dialog, a new file

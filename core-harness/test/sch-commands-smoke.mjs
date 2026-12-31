@@ -596,6 +596,39 @@ function loadsAgain(name) {
   converge("nothing happened");
 }
 
+// Increment Annotations From: every sheet's references (each instance of a reused sheet has its own), or one sheet's
+{
+  const refs = (h = B) => Object.entries(J(save(h))).filter(([name]) => name.endsWith(".kicad_sch")).flatMap(([, text]) => [...text.matchAll(/\(reference "([A-Z]+)(\d+)"\)/g)].map((m) => [m[1], +m[2]]));
+  const increment = (q) => J(core.schIncrementAnnotations(A, JSON.stringify(q)));
+  const before = refs(), same = save(A);
+  const all = [...new Set(before.filter(([p]) => p === "R").map(([, n]) => n))].sort((a, b) => a - b);
+  const from = all[Math.floor(all.length / 2)], up = all.filter((n) => n >= from);
+  const counted = increment({ from: `R${from}`, by: 3, count: true });
+  check("increment: counted first, and nothing is changed", counted.ok && !counted.ops.length && counted.changed.length === up.length && counted.changed[0].join() === `R${from},R${from + 3}` && !counted.taken.length && save(A) === same, counted);
+  const r = share("increment", increment({ from: `R${from}`, by: 3 }));
+  const wanted = before.map(([p, n]) => `${p}${p === "R" && n >= from ? n + 3 : n}`);
+  check("increment: the number and those above it, on every sheet", refs().map((x) => x.join("")).join() === wanted.join(), { from });
+  const back = increment({ from: `R${from + 3}`, by: -3, count: true });
+  check("increment: down again would be as it was", back.ok && back.changed.at(-1)[1] === `R${up.at(-1)}` && !back.taken.length, back);
+  const down = increment({ from: `R${from + 3}`, by: -4, count: true });
+  check("increment: a number that stays is told", down.taken.join() === (all.includes(from - 1) ? `R${from - 1}` : ""), down.taken);
+  share("increment, undone", inverse(r));
+  check("increment, undone: the references are as they were", refs().join() === before.join());
+  const here = increment({ from: `R${all[0]}`, by: 1, scope: "sheet", count: true });
+  check("increment: one sheet's only", here.ok && here.changed.length < all.length, { here: here.changed?.length, all: all.length });
+  for (const [what, q, why] of [
+    ["no number", { from: "R" }, /such as R5/],
+    ["R?", { from: "R?" }, /such as R5/],
+    ["nothing", { from: "" }, /such as R5/],
+    ["below 1", { from: `R${all[0]}`, by: -all[0] }, /below 1/],
+  ]) {
+    const no = increment(q);
+    check(`increment: ${what} is refused`, !no.ok && why.test(no.error ?? ""), no);
+  }
+  const none = increment({ from: "R99999", by: 1 });
+  check("increment: no such number changes nothing", none.ok && !none.changed.length && !none.ops.length, none);
+}
+
 // A sheet deleted after ERC: the markers about it go with it (they hold pointers to it), the others stay
 {
   const sheet = J(core.schSheets(A)).filter((s) => s.depth === 1).at(-1)?.path;

@@ -35,6 +35,7 @@ import { NetNavigatorPanel, SchematicFindPanel } from "./find-panel";
 import { schematicSubject } from "./history";
 import { SchematicSetupPanel, type SetupDeps } from "./setup-panel";
 import { NetClassDialog } from "./net-class-dialog";
+import { downloadFile } from "../collab/download-file";
 import { PopupMenu } from "../collab/menu";
 import { saveBlob } from "../save-blob";
 import { PageSettingsDialog, type ProjectSheets } from "../page-settings";
@@ -269,6 +270,7 @@ export async function openProject(opts: {
     {
       onSymbols: (refs) => void toBoard(refs),
       onNet: (net) => void netToBoard(net),
+      onNetStep: (by) => void netNav.step(by),
       onSheet: (sheet) => {
         if (pane.liveSheet) patch({ sheet: sheet.path });
         presence({ selection: [], boxes: [], drag: null, cursor: null });
@@ -440,7 +442,15 @@ export async function openProject(opts: {
     },
   };
   inspector = new SchematicInspector(client, session, $("sch-props"), document.body, opts.status, selectionRuns);
-  const contextMenu = new SheetContextMenu($("sch-canvas"), { core: client, tools, readOnly: () => session.locked, selection: selectionRuns, view, restoreToVersion: (kiids) => void history.pickVersion({ kiids }), showHistory: (kiids) => void history.showItems(kiids) });
+  /** The sheet shown as a file, with this page's own edits in it. */
+  const downloadSheet = async () => {
+    const file = pane.current?.file;
+    if (!file) return;
+    await session.settled(10000);
+    const url = `/api/projects/${encodeURIComponent(project.id)}/download?path=${encodeURIComponent(file)}&save=1`;
+    await downloadFile(url, { what: "sheet", fallback: file.split("/").at(-1)!, status: opts.status, anchor: document.getElementById("download")! });
+  };
+  const contextMenu = new SheetContextMenu($("sch-canvas"), { core: client, tools, readOnly: () => session.locked, selection: selectionRuns, view, downloadSheet: () => void downloadSheet(), restoreToVersion: (kiids) => void history.pickVersion({ kiids }), showHistory: (kiids) => void history.showItems(kiids) });
   // eeschema's pin swap preference as this browser left it
   try {
     if (localStorage.getItem(PIN_SWAPS_KEY) === "1") await client.request("sharedcopper.schselect.v1.Configure", { allowPinSwaps: true });
@@ -466,7 +476,7 @@ export async function openProject(opts: {
     $("sch-props").after(s);
     return s;
   };
-  const annotatePanel = new AnnotatePanel(client, session, panelHost("sch-annotate"), opts.status);
+  const annotatePanel = new AnnotatePanel(client, session, panelHost("sch-annotate"), opts.status, () => pane.picked?.symbol?.reference ?? "");
   const sheetPins = new SheetPinsPanel(client, session, panelHost("sch-sync"), {
     placeLabel: async (sheetPath, text, shape) => {
       await pane.showSheet(sheetPath);

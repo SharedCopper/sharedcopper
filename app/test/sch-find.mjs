@@ -9,6 +9,7 @@
 //   E5  references replaced only with "Replace matches in reference designators"
 //   E6  the net navigator: the nets, a wildcard filter, a net's items by sheet; an item shows its sheet and is
 //       selected; the net highlighted
+//   E6b Tab and Shift+Tab go through the net's items, over its sheets and around; the Net Navigator marks the one gone to
 //   E7  Rename and Edit Page Number of a sub-sheet from the item card (a group each); a bad page number refused
 //   E8  phone width (390 px): both panels fit
 // Then the project downloaded for KiCad 10.0 is written to <out>/kicad10/ for scripts/compare/sch-v10-check.sh.
@@ -336,6 +337,35 @@ try {
       ...checked({ nets: nets >= 5, filtered: shown >= 1 && shown < nets, bySheet: items.length >= 1 && items.every((s) => s.n >= 1), sheet: sheet === last.path, highlighted: net === "GND" }),
       items,
     });
+  }
+
+  // E6b Next Net Item: Tab from the item selected, over the sheets and around; Shift+Tab goes back
+  {
+    const at = () => ev(alice, () => ({ sheet: window.sharedcopper.project.current()?.path, index: [...document.querySelectorAll("#sch-netnav .netnav-item")].findIndex((b) => b.getAttribute("aria-current") === "true") }));
+    const all = await ev(alice, () => window.sharedcopper.project.netNav.items.flatMap((s) => s.items.map((i) => ({ sheet: s.path, kiid: i.kiid }))));
+    const arrived = (i) =>
+      alice.page
+        .waitForFunction(([n, k]) => document.querySelectorAll("#sch-netnav .netnav-item")[n]?.getAttribute("aria-current") === "true" && window.sharedcopper.project.pane.tools.selection.join() === k, [i, all[i].kiid], { timeout: 15000 })
+        .then(() => true, () => false);
+    const from = (await at()).index;
+    await ev(alice, () => document.activeElement?.blur());
+    const steps = [];
+    let i = from;
+    for (const key of ["Shift+Tab", "Tab", ...all.slice(from).map(() => "Tab")]) {
+      i = (i + (key === "Tab" ? 1 : -1) + all.length) % all.length;
+      await alice.page.keyboard.press(key);
+      steps.push((await arrived(i)) && (await at()).sheet === all[i].sheet);
+      if (!steps.at(-1)) break;
+    }
+    // Two at once: neither is lost
+    await alice.page.keyboard.press("Tab");
+    await alice.page.keyboard.press("Tab");
+    const twice = await arrived((i + 2) % all.length);
+    await alice.page.locator("#sch-info button", { hasText: "Next Item" }).click();
+    const button = await arrived((i + 3) % all.length);
+    const net = await ev(alice, () => window.sharedcopper.project.pane.net);
+    await alice.page.screenshot({ path: join(out, "e6b.png") });
+    step({ name: "E6b Tab and Shift+Tab go through the net's items, over its sheets and around", ...checked({ from: from >= 0, steps: steps.length > 1 && steps.every(Boolean), around: i === 0, twice, button, net: net === "GND" }), steps, items: all.length, i });
   }
 
   // E7 the hierarchy navigator: Bob renames a sub-sheet and edits its page number from the item card (one

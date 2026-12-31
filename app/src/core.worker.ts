@@ -548,6 +548,7 @@ interface KiCadCore extends CanvasCore {
   schAnnotateDefaults(sch: number): string;
   schAnnotate(sch: number, json: string): string;
   schClearAnnotation(sch: number, json: string): string;
+  schIncrementAnnotations(sch: number, json: string): string;
   schSheetPins(sch: number, path: string): string;
   schSheetPinsSync(sch: number, json: string): string;
   schErcLibraryNeeds(sch: number, symbolRoot: string, footprintRoot: string): string;
@@ -1514,6 +1515,12 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   },
   "sharedcopper.schannotate.v1.Annotate"(options) {
     return schEdit((c, s) => c.schAnnotate(s, JSON.stringify(options)));
+  },
+  "sharedcopper.schannotate.v1.Increment"(request) {
+    return schEdit((c, s) => c.schIncrementAnnotations(s, JSON.stringify(request)));
+  },
+  "sharedcopper.schannotate.v1.CountIncrement"(request) {
+    return JSON.parse(need().schIncrementAnnotations(needSch(), JSON.stringify({ ...request, count: true })));
   },
   "sharedcopper.schannotate.v1.Clear"(options) {
     return schEdit((c, s) => c.schClearAnnotation(s, JSON.stringify(options)));

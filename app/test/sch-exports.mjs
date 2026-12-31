@@ -5,6 +5,7 @@
 //   X1  Plot All Pages (PDF): the schematic as the server has it, a page per sheet, the project's name
 //   X2  after Bob's edit, Plot All Pages (SVG): a zip of one SVG per sheet at the server's seq
 //   X3  Plot Current Page (PDF, no drawing sheet): one page
+//   X3b Download This Sheet from the empty sheet's menu: the sheet shown, for KiCad 10.0, with the last edits
 //   X4  Export Netlist: KiCad, KiCad XML, SPICE, OrcadPCB2, named by format
 //   X5  the endpoints refuse as kicad-cli does (HPGL, an unknown option, a DPI out of range, a format); a PNG page
 //   X6  phone width (390 px): both panels fit
@@ -211,6 +212,22 @@ try {
     await alice.page.locator('#sch-plot [data-option="drawingSheet"]').click();
     const pages = (f.data.toString("latin1").match(/\/Type\s*\/Page[^s]/g) ?? []).length;
     step({ name: "X3 Plot Current Page (PDF, no drawing sheet): one page", ...checked({ one: pages === 1 }), pages, page: sub.page });
+  }
+
+  // X3b Download This Sheet: the file of the sheet shown (still X3's)
+  {
+    const sheet = await ev(alice, () => window.sharedcopper.project.current());
+    const box = await alice.page.locator("#sch-canvas").boundingBox();
+    await alice.page.keyboard.press("Escape");
+    await alice.page.mouse.click(box.x + 12, box.y + box.height - 40, { button: "right" });
+    const item = alice.page.locator('.popup-menu [role="menuitem"][data-label="Download This Sheet"]');
+    await item.waitFor({ timeout: 10000 });
+    await alice.page.screenshot({ path: join(out, "x3b.png") });
+    const [download] = await Promise.all([alice.page.waitForEvent("download", { timeout: 60000 }), item.click()]);
+    const text = await readFile(await download.path(), "utf8");
+    const zip = unzipSync(new Uint8Array(await (await alice.page.request.get(`${base}/api/projects/${projectId}/download?format=kicad10`)).body()));
+    const inZip = Object.entries(zip).find(([name]) => name.endsWith(`/${sheet.file}`));
+    step({ name: "X3b Download This Sheet: the sheet's file for KiCad 10.0, as it is in the project's download", ...checked({ named: download.suggestedFilename() === sheet.file.split("/").at(-1), same: !!inZip && Buffer.from(inZip[1]).toString("utf8") === text, sheet: /^\(kicad_sch\s/.test(text) }), file: sheet.file, bytes: text.length });
   }
 
   // X4 Export Netlist: KiCad's, KiCad XML and SPICE, as kicad-cli writes them (the file named by the format)

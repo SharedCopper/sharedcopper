@@ -55,6 +55,8 @@ export interface SchematicPaneEvents {
   status?(text: string): void;
   /** What is under the pointer, for the status bar ("" when nothing). */
   describe?(text: string): void;
+  /** Go to the next (1) or previous (-1) item on the highlighted net. */
+  onNetStep?(by: 1 | -1): void;
   /** The hierarchy navigator's Rename and Edit Page Number on a sub-sheet (one edit each). */
   onSheetEdit?(path: string, change: { name?: string; page?: string }): Promise<{ ok: boolean; error?: string }>;
 }
@@ -417,8 +419,9 @@ export class SchematicPane {
     return symbols;
   }
 
-  /** Centre and zoom on boxes (nm), as eeschema's cross-probe zoom: they fill about a third of the view. */
-  async focus(boxes: [number, number, number, number][]) {
+  /** Centre and zoom on boxes (nm), as eeschema's cross-probe zoom: they fill about a third of the view, but for small
+   *  ones, which keep something around them. @a zoom (nm per CSS pixel): stay at it if they can be read there (going from one item to the next). */
+  async focus(boxes: [number, number, number, number][], zoom = 0) {
     if (!boxes.length) return;
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const [x, y, w, h] of boxes) {
@@ -432,7 +435,7 @@ export class SchematicPane {
     const page = this.current?.pageMils ?? [11000, 8500];
     const fit = Math.max((page[0] * 25400) / r.width, (page[1] * 25400) / r.height);
     const want = Math.max((x1 - x0) / r.width, (y1 - y0) / r.height) * 3;
-    const nmPerCssPixel = Math.min(fit, Math.max(want, 2000));
+    const nmPerCssPixel = zoom && zoom >= want / 2.5 && zoom <= 60000 ? zoom : Math.min(fit, Math.max(want, 20000));
     await this.setViewport({ cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, nmPerCssPixel });
   }
 
@@ -516,6 +519,8 @@ export class SchematicPane {
     else if (keys.is(e, "sch.back")) void this.back();
     else if (keys.is(e, "sch.forward")) void this.forward();
     else if (keys.is(e, "view.fit")) this.fit();
+    // (with the focus on a button, Tab goes on through the page)
+    else if (this.net && e.target === document.body && (keys.is(e, "sch.nextNetItem") || keys.is(e, "sch.previousNetItem"))) this.events.onNetStep?.(e.shiftKey ? -1 : 1);
     else if (e.key === "Escape" && (this.net || this.selected.length)) {
       void this.select([]);
       void this.highlightNet("");
@@ -676,7 +681,10 @@ export class SchematicPane {
     }
     if (this.hasBoard && !this.live && hit?.symbol && !hit.symbol.power)
       actions.append(action("Show on Board", () => this.events.onSymbols?.([hit.symbol!.reference])));
-    if (this.net) actions.append(action("Clear Highlight", () => void this.highlightNet("")));
+    if (this.net) {
+      if (this.events.onNetStep) actions.append(action("Previous Item", () => this.events.onNetStep!(-1)), action("Next Item", () => this.events.onNetStep!(1)));
+      actions.append(action("Clear Highlight", () => void this.highlightNet("")));
+    }
     if (actions.childElementCount) card.push(actions);
     // (The Properties panel says what is selected)
     if (!card.length && !(this.tools && this.selected.length))

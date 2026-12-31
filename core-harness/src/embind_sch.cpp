@@ -458,6 +458,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_sch )
     emscripten::function( "schAnnotateDefaults", &SHAREDCOPPER::SchAnnotateDefaults );
     emscripten::function( "schAnnotate", &SHAREDCOPPER::SchAnnotate );
     emscripten::function( "schClearAnnotation", &SHAREDCOPPER::SchClearAnnotation );
+    emscripten::function( "schIncrementAnnotations", &SHAREDCOPPER::SchIncrementAnnotations );
     emscripten::function( "schSheetPins", &SHAREDCOPPER::SchSheetPins );
     emscripten::function( "schSheetPinsSync", &SHAREDCOPPER::SchSheetPinsSync );
     emscripten::function( "schErcLibraryNeeds", &SHAREDCOPPER::SchErcLibraryNeeds );

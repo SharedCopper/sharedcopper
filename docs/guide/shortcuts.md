@@ -264,6 +264,8 @@ Your keys are saved with your account, or in this browser when you're signed out
 | `PageDown` | Next sheet in page order |
 | `Alt+Left` | Back in sheet history |
 | `Alt+Right` | Forward in sheet history |
+| `Tab` | Go to the next item on the highlighted net, on any sheet |
+| `Shift+Tab` | Go to the previous item on the highlighted net |
 
 ### Selection and editing
 

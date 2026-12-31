@@ -10,9 +10,19 @@ import type { CoreClient } from "../client";
 import { Segmented, Switch } from "../collab/controls";
 import type { CollabSession } from "../collab/session";
 import { iconSvg } from "../icons";
-import type { SchAnnotateMessage, SchAnnotateOptions } from "../protocol";
+import type { EditResult, SchAnnotateMessage, SchAnnotateOptions, SchIncrement, SchIncremented } from "../protocol";
 import { helpLink } from "../help";
 import { reveal } from "../phone-panes";
+import { textEntry } from "./find-panel";
+
+/** "R5 to R16 become R6 to R17 (12 references)." */
+function incrementText({ changed, taken }: SchIncremented) {
+  const n = changed.length;
+  if (!n) return "No reference has this number or a higher one.";
+  const [from, to] = changed[0], [lastFrom, lastTo] = changed[n - 1];
+  const what = n === 1 ? `${from} becomes ${to}.` : `${from} to ${lastFrom} become ${to} to ${lastTo} (${n} references).`;
+  return taken.length ? `${what} Used already: ${taken.slice(0, 5).join(", ")}${taken.length > 5 ? ` and ${taken.length - 5} more` : ""}.` : what;
+}
 
 export class AnnotatePanel {
   private options: SchAnnotateOptions | null = null;
@@ -31,12 +41,20 @@ export class AnnotatePanel {
   readonly clearButton: HTMLButtonElement;
   /** The last run's messages (tests read them). */
   lastMessages: SchAnnotateMessage[] = [];
+  private from!: HTMLInputElement;
+  private by!: HTMLInputElement;
+  private incrementScope!: Segmented<SchIncrement["scope"]>;
+  private incrementNote!: HTMLDivElement;
+  private incrementButton!: HTMLButtonElement;
+  private counting = 0;
 
   constructor(
     private readonly core: CoreClient,
     private readonly session: CollabSession,
     private readonly host: HTMLElement,
     private readonly onMessage: (text: string) => void,
+    /** The selected symbol's reference: where Increment References starts. */
+    private readonly selected: () => string,
   ) {
     host.setAttribute("aria-labelledby", "sch-annotate-title");
     const head = document.createElement("div");
@@ -135,8 +153,62 @@ export class AnnotatePanel {
       actions,
       this.status,
       this.messages,
+      this.incrementGroup(group),
     );
     host.hidden = true;
+  }
+
+  /** eeschema's Increment Annotations From: make room for a number, with what changes said first. */
+  private incrementGroup(group: (label: string, ...children: HTMLElement[]) => HTMLElement) {
+    this.from = textEntry("From reference", "", () => void this.countIncrement(), () => void this.increment()).input;
+    this.from.placeholder = "R5";
+    this.by = textEntry("Increase by", "1", () => void this.countIncrement(), () => void this.increment()).input;
+    this.by.inputMode = "numeric";
+    this.incrementScope = new Segmented("Increase on", [
+      ["all", "All Sheets"],
+      ["sheet", "Current Sheet"],
+    ], "all", () => void this.countIncrement());
+    const row = document.createElement("div");
+    row.className = "dlg-row";
+    row.append(this.from.closest<HTMLElement>(".entry")!, this.by.closest<HTMLElement>(".entry")!);
+    this.incrementNote = Object.assign(document.createElement("div"), { className: "dlg-note" });
+    this.incrementNote.setAttribute("role", "status");
+    this.incrementButton = Object.assign(document.createElement("button"), { type: "button", textContent: "Increment", disabled: true });
+    this.incrementButton.addEventListener("click", () => void this.increment());
+    const actions = document.createElement("div");
+    actions.className = "dlg-actions";
+    actions.append(this.incrementButton);
+    const g = group("Increment References", row, this.incrementScope.el, this.incrementNote, actions);
+    g.classList.add("annotate-increment");
+    return g;
+  }
+
+  private incrementing(): SchIncrement | null {
+    const by = Number(this.by.value);
+    const from = this.from.value.trim();
+    return from && Number.isInteger(by) && by !== 0 ? { from, by, scope: this.incrementScope.get() } : null;
+  }
+
+  /** What Increment would do now, under its fields. */
+  private async countIncrement() {
+    const seq = ++this.counting;
+    const request = this.incrementing();
+    const r = request && (await this.core.request("sharedcopper.schannotate.v1.CountIncrement", request));
+    if (seq !== this.counting) return;
+    this.incrementButton.disabled = !r?.ok || !r.changed.length;
+    this.incrementNote.textContent = !r ? (this.from.value.trim() ? "Enter a whole number to increase by." : "") : !r.ok ? (r.error ?? "") : incrementText(r);
+  }
+
+  /** Increment: one edit. */
+  async increment() {
+    const request = this.incrementing();
+    if (!request) return;
+    let done: SchIncremented = { changed: [], taken: [] };
+    const r = await this.session.edit(async () => (done = await this.core.request("sharedcopper.schannotate.v1.Increment", request)) as SchIncremented & EditResult);
+    this.counting++;
+    this.incrementButton.disabled = true;
+    const n = done.changed?.length ?? 0;
+    this.incrementNote.textContent = !r.ok ? (r.error ?? "Could not change the references.") : `${n} reference${n === 1 ? "" : "s"} changed`;
   }
 
   get shown() {
@@ -156,6 +228,8 @@ export class AnnotatePanel {
     this.regroup.set(o.regroup);
     this.reused.set(o.reusedSheets);
     this.sync();
+    this.from.value = this.selected();
+    void this.countIncrement();
     this.host.hidden = false;
     reveal(this.host);
     this.annotateButton.focus();

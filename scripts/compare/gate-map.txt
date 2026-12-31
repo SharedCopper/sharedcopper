@@ -471,7 +471,9 @@ core-harness/src/headless_* -> all
 core-harness/src/schematic.* -> all
 core-harness/src/sch_erc.* -> all
 core-harness/src/sch_netlist.* -> all
-core-harness/src/sch_hierarchy.* -> all
+core-harness/src/sch_hierarchy.* -> sch-commands-smoke sch-collab sch-setup project-sync
+app/src/schematic/annotate-panel.ts -> sch-collab sch-setup project-sync
+app/src/collab/download-file.ts -> sch-exports pcb-exports project
 core-harness/src/import_* -> convert convert-test
 core-harness/src/sch_import.* -> convert convert-test
 app/src/convert* -> convert-test

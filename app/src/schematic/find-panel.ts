@@ -253,6 +253,8 @@ export class NetNavigatorPanel {
   /** The net whose items are listed, and its items (tests read them). */
   net = "";
   items: SchNetNavigatorNet["sheets"] = [];
+  /** Which of the net's items was gone to last, counted through its sheets. */
+  private at = -1;
   private filter = "";
   private readonly list: HTMLUListElement;
   private readonly detail: HTMLDivElement;
@@ -338,8 +340,10 @@ export class NetNavigatorPanel {
       if (highlight) this.status.textContent = r.error ?? "Could not list the net.";
       return;
     }
+    if (net !== this.net) this.at = -1;
     this.net = net;
     this.items = r.sheets;
+    let index = 0;
     for (const b of this.list.querySelectorAll<HTMLButtonElement>(".netnav-net")) b.setAttribute("aria-pressed", String(b.dataset.net === net));
     if (highlight) await this.deps.pane.highlightNet(net);
     const groups = r.sheets.map((s) => {
@@ -347,7 +351,8 @@ export class NetNavigatorPanel {
       ul.className = "netnav-items";
       for (const it of s.items) {
         const li = document.createElement("li");
-        const b = button(it.text, () => void this.showItem(s.path, it));
+        const i = index++;
+        const b = button(it.text, () => void this.goTo(i));
         b.className = "netnav-item";
         b.dataset.kiid = it.kiid;
         li.append(b);
@@ -356,13 +361,52 @@ export class NetNavigatorPanel {
       return group(s.name, ul);
     });
     this.detail.replaceChildren(...groups);
+    this.mark();
+  }
+
+  private get all() {
+    return this.items.flatMap((s) => s.items.map((item) => ({ sheet: s.path, item })));
+  }
+
+  private mark() {
+    [...this.detail.querySelectorAll<HTMLButtonElement>(".netnav-item")].forEach((b, i) => {
+      if (i !== this.at) return b.removeAttribute("aria-current");
+      b.setAttribute("aria-current", "true");
+      if (this.shown) b.scrollIntoView({ block: "nearest" });
+    });
   }
 
   /** onNetNavigatorSelection(): the item's sheet shown, centred on the item, the item selected. */
-  async showItem(sheet: string, item: { kiid: string; bbox: [number, number, number, number] }) {
-    const pane = this.deps.pane;
+  async goTo(index: number) {
+    const { all } = this, { pane, tools } = this.deps;
+    const { sheet, item } = all[index];
+    const zoom = pane.viewport()?.nmPerCssPixel;
+    this.at = index;
     if (pane.current?.path !== sheet) await pane.showSheet(sheet);
-    await pane.focus([item.bbox]);
-    await this.deps.tools.select([item.kiid]);
+    await pane.focus([item.bbox], zoom);
+    await tools.select([item.kiid]);
+    this.mark();
+    this.deps.onMessage(`${index + 1} of ${all.length} on ${this.net}: ${item.text}`);
+  }
+
+  /** The highlighted net's next or previous item, from the one selected (eeschema's Next Net Item). One step at a time. */
+  step(by: 1 | -1) {
+    return (this.stepping = this.stepping.catch(() => {}).then(() => this.stepOnce(by)));
+  }
+
+  private stepping: Promise<unknown> = Promise.resolve();
+
+  private async stepOnce(by: 1 | -1) {
+    const { pane, tools } = this.deps;
+    if (!pane.net) return;
+    await this.open(pane.net, false);
+    const { all } = this;
+    if (this.net !== pane.net || !all.length) return this.deps.onMessage(`Nothing to go to on ${pane.net}`);
+    const here = (i: number) => all[i]?.sheet === pane.current?.path;
+    const selected = (i: number) => here(i) && tools.selection.includes(all[i].item.kiid);
+    // (a symbol has as many items as pins on the net: the one gone to last is the one it is at)
+    const from = selected(this.at) ? this.at : all.findIndex((_, i) => selected(i));
+    const first = by > 0 ? all.findIndex((_, i) => here(i)) : all.findLastIndex((_, i) => here(i));
+    await this.goTo(from >= 0 ? (from + by + all.length) % all.length : Math.max(first, 0));
   }
 }

@@ -237,6 +237,11 @@ Click **Annotate Schematic** in the schematic toolbar to open the **Annotate Sch
 
 The **Reused Sheets** choice is a project setting saved for everyone when you run **Annotate**.
 
+**Increment References**, below, makes room for a number. Enter the first reference to change (that of the selected symbol
+to start with), such as `R5`, and what to **Increase by**: `R5` and every higher `R` number go up by that much, on **All
+Sheets** or only the **Current Sheet**. The panel says what will change, and which of the new references are used already.
+A negative number closes a gap. Click **Increment** to apply it as one undoable edit.
+
 ## Electrical Rules Checker (ERC) and exclusions
 
 Click **Electrical Rules Checker** in the schematic toolbar to open the ERC panel:
@@ -406,8 +411,14 @@ the company name, for example, and **OK** changes that field on every sheet, whi
 - **Net Navigator**: click **Net Navigator** in the schematic toolbar to list every net in the schematic. Type under
   **Filter** (supports `*` and `?` wildcards) and click a net to highlight it and list its pins, labels, and sheet
   pins grouped by sheet. Click any listed item to jump to its sheet, center on it, and select it.
+- **From item to item**: with a net highlighted (click one of its wires), press `Tab` to go to the next item on the net,
+  on whichever sheet it is, and `Shift+Tab` to go back. **Next Item** and **Previous Item** in the right sidebar do the
+  same.
 
 ## Plots and netlists
+
+To save one sheet as a `.kicad_sch` file, right-click an empty spot on it and choose **Download This Sheet**. The file is
+in the format chosen next to **Export** and has only that sheet: the sheets below it are files of their own.
 
 Both exports run KiCad's exporters on the server against the live schematic (including your latest synced edits):
 

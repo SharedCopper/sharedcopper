@@ -6057,6 +6057,11 @@ body:has(.popup-menu:not([hidden])) .touch-bar {
   overflow-wrap: anywhere;
 }
 
+.netnav-item[aria-current="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
 .netnav-net[aria-pressed="true"] {
   background: var(--accent-fill);
   color: #fff;

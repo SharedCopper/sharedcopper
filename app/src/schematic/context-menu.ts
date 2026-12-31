@@ -72,6 +72,8 @@ export interface SheetMenuDeps {
   readOnly(): boolean;
   selection: InspectorActions;
   view: { shown: SheetView; toggle(what: keyof SheetView): void };
+  /** Download the sheet shown as a file (eeschema's Save Current Sheet Copy As). */
+  downloadSheet(): void;
   /** Pick a version in the History panel, and restore these items to it. */
   restoreToVersion(kiids: string[]): void;
   /** List the versions that changed these items in the History panel. */
@@ -196,6 +198,7 @@ export class SheetContextMenu {
       line();
       const { shown, toggle } = this.d.view;
       submenu("view", "View", "eye", VIEW_CHOICES.map(([id, label]) => ({ ...entry(`view:${id}`, label, () => toggle(id)), checked: shown[id] })));
+      add("downloadSheet", "Download This Sheet", "", () => this.d.downloadSheet(), "download");
     }
     if (items.at(-1) === "separator") items.pop();
     if (items.length) this.menu.open({ at: css, label: "Edit", items, onChoose: (id) => void runs.get(id)!() });

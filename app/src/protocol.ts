@@ -735,6 +735,20 @@ export interface SchAnnotateOptions {
   reusedSheets: "separate" | "suffix";
 }
 
+/** eeschema's Increment Annotations From: "from" (R5) and every higher number of its prefix go "by" further. */
+export interface SchIncrement {
+  from: string;
+  by: number;
+  scope: "all" | "sheet";
+}
+
+export interface SchIncremented {
+  /** Each reference once, in order: as it was, and as it is then. */
+  changed: [string, string][];
+  /** The new ones that another symbol has already. */
+  taken: string[];
+}
+
 export interface SchAnnotateMessage {
   severity: "action" | "warning" | "error" | "info";
   text: string;
@@ -4401,6 +4415,8 @@ export interface Requests extends GerberRequests {
   /** eeschema's Annotate Schematic (core-harness/src/sch_hierarchy.h). */
   "sharedcopper.schannotate.v1.Defaults": [Record<string, never>, SchAnnotateOptions];
   "sharedcopper.schannotate.v1.Annotate": [Partial<SchAnnotateOptions>, EditResult & SchSelectionResult & { messages: SchAnnotateMessage[] }];
+  "sharedcopper.schannotate.v1.Increment": [SchIncrement, EditResult & SchSelectionResult & SchIncremented];
+  "sharedcopper.schannotate.v1.CountIncrement": [SchIncrement, SchIncremented & { ok: boolean; error?: string }];
   "sharedcopper.schannotate.v1.Clear": [Partial<SchAnnotateOptions>, EditResult & SchSelectionResult & { messages: SchAnnotateMessage[] }];
   /** pcbnew's Update PCB from Schematic and eeschema's Update Schematic from PCB on the project's
    *  board and schematic (core-harness/src/project_sync.h). A dry run is the dialog's preview. */

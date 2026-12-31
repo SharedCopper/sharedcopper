@@ -307,6 +307,8 @@ export const GROUPS = [
       "sch.nextSheet": ["PageDown", "Next sheet in page order", "any"],
       "sch.back": ["Alt+Left", "Back in sheet history", "any"],
       "sch.forward": ["Alt+Right", "Forward in sheet history", "any"],
+      "sch.nextNetItem": ["Tab", "Go to the next item on the highlighted net, on any sheet", "fixed"],
+      "sch.previousNetItem": ["Shift+Tab", "Go to the previous item on the highlighted net", "fixed"],
     },
   },
   {

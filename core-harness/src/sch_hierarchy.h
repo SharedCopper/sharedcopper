@@ -28,6 +28,11 @@ std::string SchAnnotate( int aSch, const std::string& aJson );
 /// Clear Annotation ({"scope", "recursive"}): the same reply.
 std::string SchClearAnnotation( int aSch, const std::string& aJson );
 
+/// Increment Annotations From: every reference with the prefix of {"from" ("R5")} and its number or a higher one goes
+/// "by" further ("scope": "all"|"sheet"). {"ok", "ops", "changed": [[old, new]...] (each reference once, in order),
+/// "taken": [the new ones that a symbol keeps already]} or {"ok": false, "error"}; with "count", nothing is changed.
+std::string SchIncrementAnnotations( int aSch, const std::string& aJson );
+
 /// Sync Sheet Pins: for every sheet below the root (or the one at the sheet path @a aSheetPath), its
 /// sheet pins and its file's hierarchical labels as the dialog lists them: [{"path", "sheet" (KIID),
 /// "name", "file", "matched": [{"name", "shape", "label", "pin"}], "labels": [{"kiid", "name",

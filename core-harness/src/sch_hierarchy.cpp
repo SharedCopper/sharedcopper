@@ -23,6 +23,7 @@
 #include <reporter.h>
 #include <sch_commit.h>
 #include <sch_label.h>
+#include <sch_reference_list.h>
 #include <sch_screen.h>
 #include <sch_sheet.h>
 #include <sch_sheet_path.h>
@@ -36,6 +37,8 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <limits>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -365,6 +368,95 @@ std::string SHAREDCOPPER::SchClearAnnotation( int aSch, const std::string& aJson
     j["ok"] = true;
     j["ops"] = ops;
     j["messages"] = reporter.m_messages;
+    return j.dump();
+}
+
+
+std::string SHAREDCOPPER::SchIncrementAnnotations( int aSch, const std::string& aJson )
+{
+    SCHEMATIC* sch = GetSchematic( aSch );
+    const json in = json::parse( aJson, nullptr, false );
+
+    if( !sch || !in.is_object() )
+        return errorReply( "bad request" ).dump();
+
+    // SCH_EDITOR_CONTROL::IncrementAnnotations()
+    SCH_REFERENCE start;
+    start.SetRef( wxString::FromUTF8( in.value( "from", "" ) ).Trim().Trim( false ) );
+
+    if( start.IsSplitNeeded() )
+        start.Split();
+
+    long first = 0;
+
+    if( start.GetRef().IsEmpty() || !start.GetRefNumber().ToLong( &first ) )
+        return errorReply( "Enter a reference with a number, such as R5." ).dump();
+
+    const long         by = in.value( "by", 1 );
+    const bool         here = in.value( "scope", "all" ) == "sheet";
+    SCH_REFERENCE_LIST references;
+    sch->Hierarchy().GetSymbols( references, SYMBOL_FILTER_ALL );
+    references.SplitReferences();
+
+    std::map<long, wxString>    changed;
+    std::set<long>              kept;
+    std::vector<SCH_REFERENCE*> moving;
+
+    for( SCH_REFERENCE& ref : references )
+    {
+        const wxString number = ref.GetRefNumber();
+        long           num = 0;
+
+        if( ref.GetRef() != start.GetRef() || !number.ToLong( &num ) )
+            continue;
+
+        if( num < first || ( here && ref.GetSheetPath() != sch->CurrentSheet() ) )
+        {
+            kept.insert( num );
+            continue;
+        }
+
+        changed[num] = ref.GetRef() + number;
+        moving.push_back( &ref );
+    }
+
+    if( !changed.empty() && changed.begin()->first + by < 1 )
+        return errorReply( "The numbers would go below 1." ).dump();
+
+    if( !changed.empty() && changed.rbegin()->first + by > std::numeric_limits<int>::max() )
+        return errorReply( "The numbers would be too high." ).dump();
+
+    json out = { { "ok", true }, { "ops", json::array() }, { "changed", json::array() }, { "taken", json::array() } };
+
+    const auto after = [&]( long aNumber ) { return start.GetRef() + wxString::Format( wxS( "%ld" ), aNumber + by ); };
+
+    for( const auto& [num, ref] : changed )
+    {
+        out["changed"].push_back( { utf8( ref ), utf8( after( num ) ) } );
+
+        if( kept.contains( num + by ) )
+            out["taken"].push_back( utf8( after( num ) ) );
+    }
+
+    if( in.value( "count", false ) || changed.empty() || by == 0 )
+        return out.dump();
+
+    std::unique_ptr<SCH_COMMIT> commit = SchMakeCaptureCommit( aSch );
+
+    for( SCH_REFERENCE* ref : moving )
+    {
+        const SCH_SHEET_PATH& sheet = ref->GetSheetPath();
+
+        commit->Modify( ref->GetSymbol(), sheet.LastScreen(), RECURSE_MODE::NO_RECURSE );
+        ref->GetSymbol()->SetUserRef( sheet, after( wxAtol( ref->GetRefNumber() ) ) );
+    }
+
+    json ops = SchPushCaptured( aSch, *commit, wxS( "Increment Annotations" ) );
+    SchViewerRefresh( aSch );
+
+    json j = json::parse( SchSelectionReply( aSch ) );
+    j.update( out );
+    j["ops"] = ops;
     return j.dump();
 }
 
