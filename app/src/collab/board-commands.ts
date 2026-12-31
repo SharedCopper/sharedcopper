@@ -7,11 +7,13 @@
 // (board-command-dialogs.ts). Each is one commit: one op group, one undo step. The ones that move or ask for points are
 // in move-commands.ts.
 
-import type { BoardCommandName, BoardCommandRequest, BoardCommandResult, ItemInfo, SelectionAction, SelectionCommand, ZonesFromItemsRequest } from "../protocol";
+import type { BoardCommandName, BoardCommandRequest, BoardCommandResult, BoardGenerator, GeneratorType, ItemInfo, SelectionAction, SelectionCommand, ZonesFromItemsRequest } from "../protocol";
 import { TextClipboard } from "../clipboard";
+import type { CapturedOp } from "./protocol";
 import type { MenuEntry, MenuItem } from "./menu";
 import type { BoardCommandDialogs } from "./board-command-dialogs";
 import type { RepeatLayoutCommands } from "./repeat-layout";
+import { plural } from "./history-report";
 import { MatchProperties } from "./match-properties";
 import { isMoveCommand, MoveCommands, type MoveCommandDeps } from "./move-commands";
 
@@ -47,6 +49,7 @@ const LAYER = "trackLayer:";
 
 /** What each command takes from the selection (select.v1.ForAction). */
 const ACTIONS: Record<Exclude<BoardCommandName, "setCorner">, SelectionAction> = {
+  rebuild: "generators",
   swap: "swap",
   increment: "increment",
   filletTracks: "tracks",
@@ -66,6 +69,18 @@ const ACTIONS: Record<Exclude<BoardCommandName, "setCorner">, SelectionAction> =
   convertToArc: "toArc",
   outsetItems: "outset",
 };
+
+const KINDS: [GeneratorType, string][] = [
+  ["tuning_pattern", "tuning pattern"],
+  ["via_stitch", "via stitching area"],
+  ["via_stack", "microvia stack"],
+];
+
+/** "Rebuilt 3 tuning patterns and 1 via stitching area" */
+function rebuiltText(items: BoardGenerator[]) {
+  const kinds = KINDS.map(([type, noun]) => [items.filter((i) => i.type === type).length, noun] as const).filter(([n]) => n).map(([n, noun]) => plural(n, noun));
+  return `Rebuilt ${kinds.length > 2 ? `${kinds.slice(0, -1).join(", ")}, and ${kinds.at(-1)}` : kinds.join(" and ")}`;
+}
 
 /** The selection tool's own commands, and what they are called when they find nothing. */
 const SELECTS: Partial<Record<SelectionCommand, string>> = {
@@ -149,6 +164,7 @@ export class BoardCommands {
       move: menu("move", "Move", "position", moves),
       copy: this.d.tool.selection.length ? [COPY_WITH_REFERENCE, ...some([entry("copyAsText", "Copy as Text", { icon: "text" }), entry("matchProperties", "Match Properties…", { icon: "matchProperties" })])] : [],
       transform: [
+        ...some([entry("rebuild", "Rebuild", { icon: "refresh" })]),
         ...mirror,
         ...some([entry("swap", "Swap Positions", { cmd: `${this.d.editor}.swap`, icon: "swap" })]),
         ...some([entry("increment", "Increase Number", { icon: "plus" }), entry("decrement", "Decrease Number", { icon: "minus" })]),
@@ -207,6 +223,7 @@ export class BoardCommands {
               entry("filletTracks", "Fillet Tracks…"),
               ...(layers.length > 1 ? [entry("trackLayer", "Move to Layer", { submenu: layers })] : []),
             ],
+            [entry("rebuildTuning", "Update All Tuning Patterns", { icon: "refresh" })],
             [entry("unrouteSegment", "Unroute Segment", { cmd: "board.unrouteSegment" }), entry("unrouteSelected", "Unroute Selected")],
           ),
         ),
@@ -246,6 +263,8 @@ export class BoardCommands {
     else if (name === "matchProperties") await this.match.start();
     else if (name === "increment" || name === "decrement") await this.apply({ command: "increment", delta: name === "increment" ? 1 : -1 });
     else if (name === "trim" || name === "extend") this.d.startTool(name);
+    else if (name === "rebuild") await this.rebuildSelected();
+    else if (name === "rebuildTuning") await this.rebuildAll("tuning_pattern");
     else if (name === "highlightNetChain") await this.d.highlightNetChain?.();
     else if (name === "netChainStart" || name === "netChainEnd") await this.chainEnd(name === "netChainStart" ? 0 : 1);
     else if (name === "convertToZone" || name === "convertToRuleArea") await this.zones(name === "convertToRuleArea");
@@ -337,6 +356,39 @@ export class BoardCommands {
       this.d.status(r.error ?? "This could not be done.");
       await this.d.tool.endAction(!!a.hover);
     }
+  }
+
+  /** Tuning patterns, via stitching, and microvia stacks, made anew on the board as it is now: all, or one kind. */
+  async rebuildAll(type?: GeneratorType) {
+    const { items } = await this.d.client.request("sharedcopper.edit.v1.Generators", {});
+    const these = items.filter((i) => !type || i.type === type);
+    if (these.length) await this.rebuild(these);
+    else this.d.status("There are no tuning patterns, via stitching areas, or microvia stacks to rebuild.");
+  }
+
+  private async rebuildSelected() {
+    const a = await this.take("rebuild");
+    if (!a) return;
+    const { items } = await this.d.client.request("sharedcopper.edit.v1.Generators", {});
+    await this.rebuild(items.filter((i) => a.items!.includes(i.kiid)));
+    await this.d.tool.endAction(!!a.hover);
+  }
+
+  /** One after the other, as one change. A request each: on a large board each takes a while, and the view stays alive. */
+  private async rebuild(items: BoardGenerator[]) {
+    const { client, session, status } = this.d;
+    const r = await session.edit(async () => {
+      const groups: CapturedOp[][] = [];
+      let error: string | undefined;
+      for (const [i, { kiid }] of items.entries()) {
+        if (items.length > 1) status(`Rebuilding ${i + 1} of ${items.length}…`);
+        const one = await client.request("sharedcopper.edit.v1.Command", { command: "rebuild", items: [kiid] });
+        if (one.ok) groups.push(one.ops);
+        else error = one.error;
+      }
+      return groups.length ? await client.request("sharedcopper.edit.v1.MergeOps", { groups }) : { ok: false, ops: [], error };
+    });
+    status(r.ok ? rebuiltText(items) : (r.error ?? "This could not be done."));
   }
 
   /** Ask for the command's values; the dialog stays open while the core refuses them. */

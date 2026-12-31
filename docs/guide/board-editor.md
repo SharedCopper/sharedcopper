@@ -549,6 +549,20 @@ To change a placed stack, select it and press `E`, or right-click and choose **P
 only, not its preset. To make one item of microvias you already have, select them, with the tracks between them,
 right-click, and choose **Create Microvia Stack**.
 
+### Rebuild patterns and stitching
+
+Tuning patterns, via stitching areas, and microvia stacks are made from their settings when you place or change them.
+They don't follow what changes around them later, such as a design rule, a net class, or a track you moved. To make them
+again for the board as it is now:
+
+- **One or more:** select them, right-click, and choose **Rebuild**.
+- **All tuning patterns:** right-click a tuning pattern and choose **Routing** > **Update All Tuning Patterns**. Each is
+  tuned to its target again, within its bounds.
+- **Everything:** open the `⋯` (**More actions**) menu and click **Rebuild Patterns and Stitching**.
+
+On a large board with many patterns this takes a while: the status bar counts them, and you can keep looking around. It is
+one undo step.
+
 ## Copper zones
 
 1. Click **Zone** in the toolbar or press `Z`.

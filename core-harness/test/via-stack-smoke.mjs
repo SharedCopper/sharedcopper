@@ -8,6 +8,8 @@
 //   presets  the preset asked for is the one placed; one whose layers this board does not have is refused with the reason
 //   refused  not on another net's copper
 //   edit     Properties of a placed stack: its style, its pitch, its layers; what the dialog refuses changes nothing
+//   rebuild  Rebuild on a placed stack makes the same one again; Update All Tuning Patterns on a board that has some: each
+//            is tuned anew in one step, its net as connected as before
 //   create   Create Stack from Selection on loose microvias, and what does not make one
 // Every edit made on "a" goes to "b", whose save must match, and its undo must give back the board as it was.
 //
@@ -77,12 +79,13 @@ const box = [0, 1].map((i) => [Math.min(...edge.map((p) => p[i])), Math.max(...e
 const spots = [];
 for (let y = box[1][0]; y < box[1][1]; y += 2.5 * MM) for (let x = box[0][0]; x < box[0][1]; x += 2.5 * MM) spots.push([Math.round(x), Math.round(y)]);
 
-let A, B, start;
+let A, B, V, start;
 const undoOf = (ops) => ops.toReversed().map((o) => ({ kind: { add: "remove", remove: "add" }[o.kind] ?? "modify", kiid: o.kiid, parent: o.parent, state: o.before }));
 function open(t, presets) {
+  if (V) (core.viewerFree(V), core.freeBoard(A), core.freeBoard(B)); // (large boards: they don't all fit)
   [A, B] = [load(t, presets), load(t, presets)];
   // (as the page has them: a grid, and lines at multiples of 45 degrees)
-  const v = core.viewerCreate(A, 1600, 1000);
+  const v = (V = core.viewerCreate(A, 1600, 1000));
   core.viewerZoomFit(v);
   core.viewerSetGrid(v, 50000, 50000, 0, 0, true, true);
   core.viewerConfigure(v, JSON.stringify({ lineAngles: "45" }));
@@ -288,6 +291,48 @@ open(saved, PRESETS);
     undo(placed.ops);
     check("edit: and the stack", sha(A) === start && sha(B) === start);
   } else check("edit: a stack to edit", false);
+}
+
+// ---- Rebuild
+{
+  const command = (req) => J(core.boardCommand(A, JSON.stringify(req)));
+  open(saved, PRESETS);
+  tool({ tool: "viaStack", preset: 0 });
+  const placed = placeSomewhere((s) => (at("motion", s), at("click", s)));
+  act("cancel");
+  const was = stackIn(text(A));
+  if (was) {
+    share(placed.ops);
+    const before = sha(A);
+    const r = command({ command: "rebuild", items: [was.kiid] });
+    const now = stackIn(text(A), was.kiid);
+    const places = (s) => JSON.stringify(s?.vias.map((v) => [v.at, v.size, v.layers, v.net]).sort());
+    check("rebuild: the stack comes out the same", r.ok && places(now) === places(was) && now.tracks === was.tracks, { error: r.error, was, now });
+    share(r.ops);
+    check("rebuild: on the other copy too", sha(A) === sha(B));
+    undo(r.ops);
+    check("rebuild: undone", sha(A) === before && sha(B) === before);
+    const other = command({ command: "rebuild", items: ["00000000-0000-0000-0000-000000000000"] });
+    check("rebuild: an item that isn't there is refused", !other.ok && other.error, other);
+  } else check("rebuild: a stack to rebuild", false);
+
+  open(saved, PRESETS);
+  const patterns = (t) => [...t.matchAll(/^\t\(generated\n([\s\S]*?)^\t\)/gm)].map((m) => m[1]).filter((g) => g.includes("(type tuning_pattern)"));
+  const had = patterns(text(A));
+  const open0 = J(core.listRatsnest(A, 0)).length;
+  const t0 = performance.now();
+  const { items } = J(core.boardGenerators(A));
+  const steps = items.filter((i) => i.type === "tuning_pattern").map((i) => command({ command: "rebuild", items: [i.kiid] }));
+  const apart = Math.round(performance.now() - t0);
+  const r = J(core.boardMergeOps(A, JSON.stringify(steps.map((s) => s.ops ?? []))));
+  const ms = Math.round(performance.now() - t0);
+  const has = patterns(text(A));
+  const uuid = (g) => /\(uuid "([^"]+)"/.exec(g)[1];
+  const members = (g) => (g.slice(g.indexOf("(members")).match(/"[0-9a-f-]{36}"/g) ?? []).length;
+  check("tuning: every pattern is there still, with its tracks", r.ok && steps.length === had.length && steps.every((s) => s.ok) && has.map(uuid).sort().join() === had.map(uuid).sort().join() && has.every((g) => members(g) > 0), { error: r.error ?? steps.find((s) => !s.ok)?.error, had: had.length, has: has.map(members) });
+  check("tuning: nothing came apart", J(core.listRatsnest(A, 0)).length === open0, { open0, now: J(core.listRatsnest(A, 0)).length });
+  console.error(`     ${had.length} tuning patterns in ${apart} ms, one edit of ${r.ops?.length} ops in ${ms - apart} ms`);
+  if (r.ok) settle("tuning", r.ops);
 }
 
 // ---- Create Stack from Selection

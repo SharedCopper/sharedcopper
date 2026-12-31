@@ -19,6 +19,7 @@
 #include <increment.h>
 #include <netinfo.h>
 #include <pad.h>
+#include <pcb_generator.h>
 #include <pcb_shape.h>
 #include <pcb_table.h>
 #include <pcb_tablecell.h>
@@ -26,6 +27,7 @@
 #include <pcb_textbox.h>
 #include <pcb_track.h>
 #include <tools/convert_ops.h>
+#include <tools/generator_tool.h>
 #include <tools/match_properties.h>
 #include <tools/pcb_selection.h>
 #include <tools/pcb_selection_conditions.h>
@@ -167,7 +169,7 @@ json commandsFor( BOARD* aBoard, const SELECTION& aSelection )
     const int  count = aSelection.Size();
     int        swappable = 0, tracks = 0, straight = 0;
     bool       mirrorable = false, simplifiable = false, net = false, chain = false, generated = false;
-    bool       numbered = false;
+    bool       numbered = false, tuned = false;
 
     // hasMatchableSource(): with several there is no saying which one to copy from
     add( count == 1 && !MATCH_PROPERTIES_CATALOG::Family( *aSelection.Front() ).IsEmpty(), { "matchProperties" } );
@@ -182,6 +184,8 @@ json commandsFor( BOARD* aBoard, const SELECTION& aSelection )
         straight += item->Type() == PCB_TRACE_T;
         tracks += item->Type() == PCB_TRACE_T || item->Type() == PCB_ARC_T;
         generated |= item->Type() == PCB_GENERATOR_T;
+        tuned |= item->Type() == PCB_GENERATOR_T
+                 && static_cast<PCB_GENERATOR*>( item )->GetGeneratorType() == wxS( "tuning_pattern" );
         numbered |= incremented( static_cast<BOARD_ITEM*>( item ), inFootprint, 1 ).has_value();
         simplifiable |= item->IsType( { PCB_SHAPE_LOCATE_POLY_T } )
                         || ( item->Type() == PCB_ZONE_T && !static_cast<ZONE*>( item )->IsTeardropArea() );
@@ -222,6 +226,8 @@ json commandsFor( BOARD* aBoard, const SELECTION& aSelection )
     add( has( routableTypes ), { "routeSelected" } );
     add( has( routableTypes ) || generated, { "unrouteSelected", "selectConnection" } );
     add( has( trackTypes ) || generated, { "unrouteSegment", "deleteFull" } );
+    add( generated, { "rebuild" } );
+    add( tuned, { "rebuildTuning" } );
     add( tracks > 0, { "trackLayer" } );
     add( count == 1 && tracks == 1, { "breakTrack" } );
     add( straight > 1 && only( trackTypes ), { "filletTracks" } );
@@ -388,6 +394,36 @@ bool SHAREDCOPPER::RemoveOriginals( const std::deque<EDA_ITEM*>& aItems, BOARD_C
 }
 
 
+std::string SHAREDCOPPER::BoardGenerators( int aBoard )
+{
+    BOARD* board = GetBoard( aBoard );
+
+    if( !board )
+        return err( "bad board handle" );
+
+    json items = json::array();
+
+    for( PCB_GENERATOR* generator : board->Generators() )
+    {
+        items.push_back( { { "kiid", utf8( generator->m_Uuid.AsString() ) },
+                           { "type", utf8( generator->GetGeneratorType() ) } } );
+    }
+
+    return json{ { "ok", true }, { "items", items } }.dump();
+}
+
+
+std::string SHAREDCOPPER::BoardMergeOps( int aBoard, const std::string& aGroups )
+{
+    json groups = json::parse( aGroups, nullptr, false );
+
+    if( !GetBoard( aBoard ) || !groups.is_array() )
+        return err( "a board and its op groups are needed" );
+
+    return json{ { "ok", true }, { "ops", MergeOpGroups( aBoard, groups.get<std::vector<json>>() ) } }.dump();
+}
+
+
 std::string SHAREDCOPPER::BoardCommand( int aBoard, const std::string& aJson )
 {
     BOARD* board = GetBoard( aBoard );
@@ -401,6 +437,7 @@ std::string SHAREDCOPPER::BoardCommand( int aBoard, const std::string& aJson )
 
     const std::string        command = req["command"];
     std::vector<BOARD_ITEM*> items;
+
 
     if( std::string why = ItemsOf( board, req, items ); !why.empty() )
         return err( why );
@@ -570,6 +607,22 @@ std::string SHAREDCOPPER::BoardCommand( int aBoard, const std::string& aJson )
         edit = [&]( BOARD_COMMIT& c )
         {
             SwapItemPositions( items, layer, c );
+        };
+    }
+    else if( command == "rebuild" ) // GENERATOR_TOOL::RegenerateSelected, RegenerateAllOfType
+    {
+        GENERATOR_TOOL* genTool = GetGeneratorTool( aBoard );
+
+        if( !genTool || items.size() != 1 || items[0]->Type() != PCB_GENERATOR_T )
+            return err( "one tuning pattern, via stitching area, or microvia stack is needed" );
+
+        message = wxS( "Rebuild" );
+        edit = [&, genTool]( BOARD_COMMIT& c )
+        {
+            PCB_GENERATOR* generator = static_cast<PCB_GENERATOR*>( items[0] );
+            generator->EditStart( genTool, board, &c );
+            generator->Update( genTool, board, &c );
+            generator->EditFinish( genTool, board, &c );
         };
     }
     else if( command == "increment" ) // EDIT_TOOL::Increment

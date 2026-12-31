@@ -504,6 +504,14 @@ CLIENT_SELECTION_FILTER actionFilter( const std::string& aAction )
         };
     }
 
+    if( aAction == "generators" ) // GENERATOR_TOOL::RegenerateSelected
+    {
+        return []( const VECTOR2I&, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* )
+        {
+            keepIf( aCollector, []( BOARD_ITEM* aItem ) { return aItem->Type() == PCB_GENERATOR_T; } );
+        };
+    }
+
     if( aAction == "increment" ) // EDIT_TOOL::Increment
         return onlyUnlocked<PCB_PAD_T, PCB_TEXT_T>;
 

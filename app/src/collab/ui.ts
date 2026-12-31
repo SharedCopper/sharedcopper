@@ -1811,6 +1811,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams) {
     swapLayers: new SwapLayersDialog(bulkDeps),
     globalDeletions: new GlobalDeletionsDialog(bulkDeps),
     embedModels: new EmbedModelsDialog(bulkDeps, () => ({ project: page.projectId() ?? null, board: session.doc })),
+    rebuild: () => void commands.rebuildAll(),
   };
   // pcbnew's Geographical Reannotate (Tools menu; here the ⋯ menu): one step, with the schematic's half
   const reannotate = new ReannotateDialog({

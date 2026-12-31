@@ -38,8 +38,16 @@ std::string BoardCommandState( int aBoard );
 ///   convertToPoly {"strategy": "copyWidth"|"centerline"|"hull", "gap", "width", "layer", "deleteOriginals"};
 ///   convertToLines, convertToTracks {"layer", "deleteOriginals"}; convertToArc;
 ///   outsetItems {"distance", "round", "sourceLayers", "sourceWidths", "layer", "width", "grid"?, "deleteOriginals"}.
+///   rebuild (one item): a tuning pattern, via stitching, or a microvia stack made anew from its settings, on the board as
+///   it is now. Each takes a while on a large board, so several are a request each, and MergeOps() makes them one edit.
 /// {"ok", "ops", "message"?: why less was done than asked for, "select"?: [KIIDs] to be selected afterwards}.
 std::string BoardCommand( int aBoard, const std::string& aJson );
+
+/// The board's tuning patterns, via stitching, and microvia stacks: {"ok", "items": [{"kiid", "type"}]}.
+std::string BoardGenerators( int aBoard );
+
+/// The op groups of edits made one after the other, as one edit's: [[op]] to {"ok", "ops"}.
+std::string BoardMergeOps( int aBoard, const std::string& aGroups );
 
 /// The corners of a polygon or a zone, as KiCad's corners table lists them: {"ok", "corners": [[x, y]], "contours":
 /// [{"at": the first corner's index, "hole"}], "locked"}.

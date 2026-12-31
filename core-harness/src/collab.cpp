@@ -1312,11 +1312,16 @@ json SHAREDCOPPER::MergeOpGroups( int aBoard, const std::vector<json>& aGroups )
         {
             // The property list of the whole interaction, checked like a single commit's
             std::string                 err;
-            std::unique_ptr<BOARD_ITEM> before = createFromState( board, m["before"].get<std::string>(), &err );
+            std::unique_ptr<BOARD_ITEM> before;
             BOARD_ITEM*                 live = resolveTop( board, kiid );
 
             m.erase( "props" );
             m.erase( "complete" );
+
+            // (a generator that was made anew counts as a whole: it has other members now, and looking for the ones that
+            // are gone goes through the whole board for each)
+            if( live && live->Type() != PCB_GENERATOR_T )
+                before = createFromState( board, m["before"].get<std::string>(), &err );
 
             if( before && live && before->Type() == live->Type() )
             {

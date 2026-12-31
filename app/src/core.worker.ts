@@ -355,6 +355,8 @@ interface KiCadCore extends CanvasCore {
   editMirror(board: number, kiidsJson: string, vertical: boolean): string;
   boardCorners(board: number, kiid: string): string;
   boardItemsText(board: number, kiidsJson: string): string;
+  boardGenerators(board: number): string;
+  boardMergeOps(board: number, groupsJson: string): string;
   boardNetChainEnd(board: number, kiid: string, end: number): string;
   boardOrigins(board: number): string;
   editBoardOrigin(board: number, which: string, x: number, y: number): string;
@@ -1792,6 +1794,14 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   "sharedcopper.edit.v1.NetChainEnd"({ kiid, end }) {
     return edit((c, b) => c.boardNetChainEnd(b, kiid, end));
   },
+  "sharedcopper.edit.v1.Generators"() {
+    return JSON.parse(need().boardGenerators(needBoard()));
+  },
+
+  "sharedcopper.edit.v1.MergeOps"({ groups }) {
+    return edit((c, b) => c.boardMergeOps(b, JSON.stringify(groups)));
+  },
+
   "sharedcopper.edit.v1.Command"(request) {
     return edit((c, b) => c.boardCommand(b, JSON.stringify(request)));
   },

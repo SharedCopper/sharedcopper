@@ -9,6 +9,8 @@
 //   G3 Esc during a corner drag puts it back: no group
 //   G4 a tuning pattern placed on +3.3V's track and selected shows its handles; its end dragged back along the track is
 //      one group: Bob's pattern changes, still one pattern
+//   G5 its menu's Rebuild and Update All Tuning Patterns, and the ⋯ menu's Rebuild Patterns and Stitching: each says what
+//      it rebuilt, and is one group for Bob, with the same patterns; undone
 //
 //   node generator-edit.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --app <dist>
 //                           --demos <kicad demos dir> --out <dir> [--renderer cairo|webgpu]
@@ -397,6 +399,61 @@ try {
       }),
       handles,
       end,
+    });
+
+    // G5
+    const said = (text) => alice.page.waitForFunction((t) => document.getElementById("status").textContent.startsWith(t), text, { timeout: 60000 }).then(() => true, () => false);
+    const rebuild = async (start, text) => {
+      const s = await seqOf(alice);
+      await start();
+      const ok = await said(text);
+      await settled([alice, bob]);
+      return { said: ok, groups: await editsSince(alice, s), status: await alice.page.locator("#status").textContent() };
+    };
+    const kinds = async () => [(await generators(bob, "tuning_pattern")).join(), (await generators(bob, "via_stitch")).length].join(" ");
+    const kinds0 = await kinds();
+    await selectOnly(alice, pattern);
+    const openMenu = () => clickAt(alice, along(0.7), { button: "right" });
+    const one = await rebuild(async () => {
+      await openMenu();
+      await alice.page.screenshot({ path: join(out, "rebuild-menu.png") });
+      await chooseMenu(alice, "Rebuild");
+    }, "Rebuilt 1 tuning pattern");
+    await selectOnly(alice, pattern);
+    const tuning = await rebuild(async () => {
+      await openMenu();
+      await chooseMenu(alice, "Routing");
+      await chooseMenu(alice, "Update All Tuning Patterns");
+    }, "Rebuilt 1 tuning pattern");
+    await alice.page.keyboard.press("Escape");
+    const all = await rebuild(async () => {
+      await alice.page.click("#doc-menu-btn");
+      await chooseMenu(alice, "Rebuild Patterns and Stitching");
+    }, "Rebuilt 1 tuning pattern and 1 via stitching area");
+    const kinds1 = await kinds();
+    const converged = (await ev(alice, () => window.sharedcopper.collab.boardText())) === (await ev(bob, () => window.sharedcopper.collab.boardText()));
+    const groups = one.groups + tuning.groups + all.groups;
+    for (let i = 0; i < groups; i++) {
+      const s = await seqOf(alice);
+      await alice.page.keyboard.press("Control+z");
+      await nextSeq(alice, s);
+    }
+    await settled([alice, bob]);
+    step({
+      name: "G5 Rebuild, Update All Tuning Patterns, and Rebuild Patterns and Stitching: one group each, the same patterns after; undone",
+      ...checked({
+        one: one.said && one.groups <= 1,
+        tuning: tuning.said && tuning.groups <= 1,
+        all: all.said && all.groups === 1,
+        same: kinds1 === kinds0,
+        converged,
+        undone: (await generatorText(bob, pattern)) === text1,
+      }),
+      one,
+      tuning,
+      all,
+      kinds0,
+      kinds1,
     });
   }
 } catch (e) {

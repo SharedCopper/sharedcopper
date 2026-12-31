@@ -1194,6 +1194,7 @@ export type SelectionAction =
   | "createArray"
   /** The commands on a selection (core-harness/src/board_commands.h). */
   | "swap"
+  | "generators"
   | "mirror"
   | "tracks"
   | "breakTrack"
@@ -1230,12 +1231,20 @@ export interface OutlineSettings {
   deleteOriginals: boolean;
 }
 
+export type GeneratorType = "tuning_pattern" | "via_stitch" | "via_stack";
+export interface BoardGenerator {
+  kiid: string;
+  type: GeneratorType;
+}
+
 /** A command on items, with its dialog's values (core-harness/src/board_commands.h); lengths in nm. */
 export type BoardCommandRequest = { items: string[] } & (
   | { command: "filletTracks" | "filletLines"; radius: number }
   | { command: "chamferLines"; setback: number }
   | { command: "dogboneCorners"; radius: number; slots: boolean }
   | { command: "healShapes" | "simplifyPolygons"; tolerance: number }
+  /** A tuning pattern, via stitching, or a microvia stack, made anew: one for each request. */
+  | { command: "rebuild" }
   | { command: "extendLines" | "mergePolygons" | "subtractPolygons" | "intersectPolygons" | "convertToArc" }
   | { command: "swap" | "trackLayer"; layer: number }
   | { command: "increment"; delta: 1 | -1 }
@@ -4733,6 +4742,10 @@ export interface Requests extends GerberRequests {
   "sharedcopper.edit.v1.MatchApply": [{ source: string; targets: string[]; keys: string[] }, EditResult & { changed?: number; message?: string }];
   "sharedcopper.edit.v1.CommandState": [Record<string, never>, { ok: boolean; error?: string; commands?: string[] }];
   "sharedcopper.edit.v1.Command": [BoardCommandRequest, BoardCommandResult];
+  /** The board's tuning patterns, via stitching, and microvia stacks. */
+  "sharedcopper.edit.v1.Generators": [Record<string, never>, { ok: boolean; items: BoardGenerator[] }];
+  /** The ops of edits made one after the other, as one edit's. */
+  "sharedcopper.edit.v1.MergeOps": [{ groups: CapturedOp[][] }, EditResult];
   /** pcbnew's Set Terminal Pad: a pad becomes its net chain's first end (0) or its other one (1). */
   "sharedcopper.edit.v1.NetChainEnd": [{ kiid: string; end: 0 | 1 }, EditResult];
   /** pcbnew's Toggle Lock, Lock and Unlock (BOARD_EDITOR_CONTROL::modifyLockSelected): one commit. Toggle

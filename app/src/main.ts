@@ -1460,7 +1460,7 @@ let textGraphics: TextGraphicsDialog | null = null;
 let boardImports: { netlist: ImportNetlistDialog; session: ImportSession } | null = null;
 let trackVia: TrackViaDialog | null = null;
 let cleanup: CleanupDialog | null = null;
-let bulkEdits: { unusedPads: UnusedPadsDialog; swapLayers: SwapLayersDialog; globalDeletions: GlobalDeletionsDialog; embedModels: EmbedModelsDialog } | null = null;
+let bulkEdits: { unusedPads: UnusedPadsDialog; swapLayers: SwapLayersDialog; globalDeletions: GlobalDeletionsDialog; embedModels: EmbedModelsDialog; rebuild(): void } | null = null;
 let reannotate: ReannotateDialog | null = null;
 let teardrops: TeardropsDialog | null = null;
 let boardSetup: BoardSetupPanel | null = null;
@@ -1528,6 +1528,7 @@ function openDocMenu() {
               { id: "swap-layers", label: "Swap Layers…" },
               { id: "global-deletions", label: "Global Deletions…" },
               { id: "embed-models", label: "Embed 3D Models…" },
+              { id: "rebuild", label: "Rebuild Patterns and Stitching" },
             ]
           : []),
         ...(textGraphics ? [{ id: "text-graphics", label: "Edit Text and Graphics Properties…" }] : []),
@@ -1609,6 +1610,7 @@ function openDocMenu() {
       else if (id === "swap-layers") bulkEdits?.swapLayers.open();
       else if (id === "global-deletions") bulkEdits?.globalDeletions.open();
       else if (id === "embed-models") bulkEdits?.embedModels.open();
+      else if (id === "rebuild") bulkEdits?.rebuild();
       else if (id === "reannotate") void reannotate?.open();
       else if (id === "fab-outputs") fabOutputs?.open();
       else if (id === "export-3d") void openExport3d();

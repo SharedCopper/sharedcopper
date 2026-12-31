@@ -768,6 +768,8 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "boardOrigins", &SHAREDCOPPER::BoardOrigins );
     emscripten::function( "editBoardOrigin", &SHAREDCOPPER::EditBoardOrigin );
     emscripten::function( "boardCommand", &SHAREDCOPPER::BoardCommand );
+    emscripten::function( "boardGenerators", &SHAREDCOPPER::BoardGenerators );
+    emscripten::function( "boardMergeOps", &SHAREDCOPPER::BoardMergeOps );
     emscripten::function( "zonesFromItems", &SHAREDCOPPER::ZonesFromItems );
     emscripten::function( "routerBreakTrack", &SHAREDCOPPER::RouterBreakTrack );
     emscripten::function( "boardCleanupTracksAndVias", &SHAREDCOPPER::BoardCleanupTracksAndVias );
