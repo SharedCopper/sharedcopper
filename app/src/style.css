@@ -2698,7 +2698,9 @@ body.project:not(.showing-board):not(.showing-sch) .right-dock {
 /* A project page shows the panels and tools of the canvases it shows */
 body.project:not(.showing-board) .collab-tools,
 body.project:not(.showing-board) #inspector,
-body.project:not(.showing-sch) #sheets-panel,
+body.project:not(.showing-sch):not(.updating-pcb) #sheets-panel,
+body.project:not(.showing-sch) #sheets-panel > :not(#sch-details),
+body.project:not(.showing-sch) #sch-details > :not(#sch-update-pcb),
 body.project:not(.showing-board) #layers-panel,
 body.project:not(.showing-board) #display-panel,
 body.project:not(.showing-board) #selection-panel {

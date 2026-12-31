@@ -206,6 +206,7 @@ export class UpdatePcbPanel {
     this.removeFields.set(o.removeExtraFields);
     this.allowDuplicateSheetNames = false;
     this.host.hidden = false;
+    this.opened(true);
     reveal(this.host);
     this.updateButton.focus();
     await this.preview();
@@ -213,6 +214,12 @@ export class UpdatePcbPanel {
 
   hide() {
     this.host.hidden = true;
+    this.opened(false);
+  }
+
+  /** With only the board shown, the page keeps this panel of the schematic's column (style.css). */
+  private opened(on: boolean) {
+    document.body.classList.toggle("updating-pcb", on);
   }
 
   toggle() {
