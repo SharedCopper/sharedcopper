@@ -29,7 +29,7 @@ SharedCopper's builds on the build host leave behind only what the next build re
 5. [x] Removed 33 old images by name; the script removed the replaced cores.
 6. [x] Cleaned the checkout: 137 suite output folders. Handed back to the roadmap thread with its core restored.
 7. [x] Build cache: hit by the next build. No safe way to bound only our part (Findings).
-8. [ ] Land on `master` and watch "Build image".
+8. [x] Landed on `master` (0ce27675), "Build image" run 52996199384 passed on its second attempt: on the first, ghcr.io did not have the image yet a second after the push.
 
 ## Result (2026-12-31 8:05 AM PST, 16:05Z)
 
