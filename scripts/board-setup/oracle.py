@@ -75,7 +75,8 @@ def holds(file, state):
 
 
 # The pages kept in the board file (board_file_setup.h), and the board file's values of two others
-BOARD_FILE = ("board-stackup", "board-layers", "board-finish", "board-drill-chart", "board-embedded-files", "board-page")
+BOARD_FILE = ("board-stackup", "board-layers", "board-finish", "board-drill-chart", "board-embedded-files", "board-page", "board-net-chains",
+              "board-origins", "board-variants")
 BOARD_FILE_KEYS = {"board-formatting": "plot", "board-zones": "zone_layer_offsets"}
 
 

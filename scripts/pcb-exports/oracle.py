@@ -13,12 +13,15 @@ same boards (scripts/pcb-exports/smoke.sh), loaded fresh as the server's export 
 Exit 1 when one check fails."""
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
 from export_compare import files_in, first_difference, same, timeless  # noqa: E402
+
+REPEATED = re.compile(r"\(pts(\s+)(\(xy [^()]*\))((?:\s+\(xy [^()]*\))+?)\s+\2(?=\s*\))")
 
 
 def label(e):
@@ -56,6 +59,12 @@ if mode == "prepare":
         final_dir = os.path.join(work, name, "final")
         shutil.copytree(os.path.dirname(pcb), final_dir)
         board = os.path.join(final_dir, os.path.basename(pcb))
+        # (without an outline's last point where it repeats the first: we keep it, as the file has it; KiCad drops it
+        # when it turns a footprint's shape)
+        with open(board, encoding="utf-8", newline="") as f:
+            text = f.read()
+        with open(board, "w", encoding="utf-8", newline="") as f:
+            f.write(REPEATED.sub(r"(pts\1\2\3", text))
         for i, e in enumerate(exports):
             cli_dir, native_dir = os.path.join(work, name, f"cli-{i}"), os.path.join(work, name, f"native-{i}")
             os.makedirs(cli_dir)
