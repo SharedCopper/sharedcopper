@@ -30,6 +30,8 @@ Your keys are saved with your account, or in this browser when you're signed out
 |---|---|
 | `?` | Show keyboard shortcuts |
 | `Home` | Zoom to fit |
+| `Alt+Z` | Go back to the previous zoom and position |
+| `Alt+Shift+Z` | Go forward to the next zoom and position |
 | `Shift+Wheel` | Pan horizontally |
 | `Ctrl+Z` | Undo your last edit |
 | `Ctrl+Shift+Z` or `Ctrl+Y` | Redo |
@@ -65,6 +67,8 @@ Your keys are saved with your account, or in this browser when you're signed out
 | Keys | Action |
 |---|---|
 | `E` | Focus Inspector properties, or open the properties dialog of one selected pad, text, text box, table, dimension, barcode, reference image, via stitching area, microvia stack, or zone; with a geometric constraint's badge selected, change its value (if it has one) |
+| `←` or `→` or `↑` or `↓` | Move the selection one grid step (hold Shift for 10). While routing, drawing, placing, or moving, move the pointer; with nothing selected, pan |
+| `Enter` | Click where the arrow keys moved the pointer |
 | `M` | Move selection or item under pointer: it follows the pointer until you click (`Esc` puts it back) |
 | `Shift` | Hold while moving to snap only to the grid |
 | `Ctrl` | Hold while moving to move off the grid |
@@ -182,6 +186,8 @@ Your keys are saved with your account, or in this browser when you're signed out
 | `Space` | Set local coordinate origin at pointer |
 | `N` | Switch to the next grid |
 | `Shift+N` | Switch to the previous grid |
+| `Alt+4` | Switch between the last two grids you used |
+| `Alt+N` | Turn Item grids on or off: snap each kind of item to its own grid |
 | `Ctrl+F` | Find footprints, text, and nets |
 | `F3` | Find next match |
 | `Shift+F3` | Find previous match |
@@ -269,6 +275,9 @@ Your keys are saved with your account, or in this browser when you're signed out
 | `Alt+Backspace` | Leave current hierarchical sheet |
 | `PageUp` | Previous sheet in page order |
 | `PageDown` | Next sheet in page order |
+| `N` | Switch to the next graphics grid: shapes, text boxes, tables, and images (100, 50, 25, or 10 mil) |
+| `Shift+N` | Switch to the previous grid |
+| `Alt+4` | Switch between the last two grids you used |
 | `Alt+Left` | Back in sheet history |
 | `Alt+Right` | Forward in sheet history |
 | `Tab` | Go to the next item on the highlighted net, on any sheet |
@@ -278,6 +287,8 @@ Your keys are saved with your account, or in this browser when you're signed out
 
 | Keys | Action |
 |---|---|
+| `←` or `→` or `↑` or `↓` | Move the selection one grid step with its wires attached (hold Shift for 10). While drawing, placing, or moving, move the pointer; with nothing selected, pan |
+| `Enter` | Click where the arrow keys moved the pointer |
 | `M` | Move selection or item under pointer without dragging wires |
 | `G` | Drag selection or item under pointer with connected wires |
 | `R` | Rotate 90° counterclockwise (in place, while moving, or while placing) |
@@ -377,6 +388,8 @@ Pressing the active tool's key again while drawing or placing clicks at the poin
 | Keys | Action |
 |---|---|
 | `E` | Pin Properties, or the panel's properties of anything else |
+| `←` or `→` or `↑` or `↓` | Move the selection one grid step (hold Shift for 10). While drawing, placing, or moving, move the pointer; with nothing selected, pan |
+| `Enter` | Click where the arrow keys moved the pointer |
 | `M` | Move selection or item under pointer (hold `Shift` to ignore the grid) |
 | `R` | Rotate 90° counterclockwise (in place, while moving, or while placing) |
 | `Shift+R` | Rotate 90° clockwise (in place, while moving, or while placing) |
@@ -403,6 +416,7 @@ Pressing the active tool's key again while drawing or placing clicks at the poin
 | `Ctrl+Shift+F` | Import Graphics |
 | `N` | Switch to the next grid (100, 50, 25, or 10 mil) |
 | `Shift+N` | Switch to the previous grid |
+| `Alt+4` | Switch between the last two grids you used |
 
 ### Symbol list
 
@@ -420,6 +434,8 @@ Pressing the active tool's key again while drawing or placing clicks at the poin
 |---|---|
 | `E` | Properties of the pad, text, table, dimension, barcode, image, or rule area, or the panel's of anything else |
 | `Ctrl+E` | Edit Pad as Graphic Shapes, or Finish Pad Edit |
+| `←` or `→` or `↑` or `↓` | Move the selection one grid step (hold Shift for 10). While drawing, placing, or moving, move the pointer; with nothing selected, pan |
+| `Enter` | Click where the arrow keys moved the pointer |
 | `M` | Move selection or item under pointer |
 | `Shift` | Hold while moving to snap only to the grid |
 | `Ctrl` | Hold while moving to move off the grid |
@@ -441,6 +457,7 @@ Pressing the active tool's key again while drawing or placing clicks at the poin
 | `Ctrl+C` | Copy the figures while measuring |
 | `N` | Switch to the next grid |
 | `Shift+N` | Switch to the previous grid |
+| `Alt+4` | Switch between the last two grids you used |
 
 ### Drawing and placement
 
@@ -509,6 +526,8 @@ Pressing the active tool's key again while drawing or placing clicks at the poin
 | `Ctrl+O` | Open files |
 | `Ctrl+Shift+R` | Reload the open files |
 | `Home` | Zoom to fit |
+| `Alt+Z` | Go back to the previous zoom and position |
+| `Alt+Shift+Z` | Go forward to the next zoom and position |
 | `Shift+Wheel` | Pan horizontally |
 | `Shift+Z` | Flip the view between front and back |
 | `PageDown` | Switch to the next layer |

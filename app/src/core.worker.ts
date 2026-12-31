@@ -239,6 +239,7 @@ interface KiCadCore extends CanvasCore {
   schParts(sch: number): string;
   schPartPins(sch: number, ref: string, field: string): string;
   schPlanPins(sch: number, planJson: string): string;
+  viewerSetGridOverrides(json: string): void;
   viewerSetGrid(viewer: number, sx: number, sy: number, ox: number, oy: number, snap: boolean, visible: boolean): void;
   viewerSetActiveLayer(viewer: number, layer: number): void;
   routerStart(board: number, x: number, y: number, layer: number, mods: number): string;
@@ -380,6 +381,7 @@ interface KiCadCore extends CanvasCore {
   editPaste(board: number, text: string, x: number, y: number, mode: string): string;
   editPasteDrag(board: number, text: string, x: number, y: number, mode: string): string;
   editAlign(board: number, kiidsJson: string, mode: string, x: number, y: number): string;
+  editAutoplace(board: number, kiidsJson: string): string;
   editDistribute(board: number, kiidsJson: string, mode: string): string;
   placementBoxes(board: number, kiidsJson: string): string;
   editMoveExact(board: number, kiidsJson: string, optsJson: string): string;
@@ -415,6 +417,7 @@ interface KiCadCore extends CanvasCore {
   schViewerCreate(sch: number, width: number, height: number): number;
   schViewerCreateGpu(sch: number, width: number, height: number, canvasKey: number): number;
   schViewerGpuError(): string;
+  schViewerSetGrid(viewer: number, nm: number): void;
   schViewerShowSheet(viewer: number, path: string): boolean;
   schViewerSheet(viewer: number): string;
   schViewerHighlightNet(viewer: number, net: string): string;
@@ -670,6 +673,8 @@ interface SurfaceState extends CanvasState {
     options: Omit<ViewerOptions, "theme"> & { theme?: string };
     /** Schematic: the sheet shown, the highlighted net or net chain (schViewerHighlightChain()'s request), and the selected symbols. */
     sheet?: string;
+    /** The schematic's grid, nm. */
+    schGrid?: number;
     schNet?: string;
     schChain?: string;
     selected?: string[];
@@ -839,7 +844,10 @@ function closeFpLib() {
   fpLib = board = 0;
 }
 
-const setGrid = (c: KiCadCore, viewer: number, { size, origin, snap, visible }: GridSettings) => c.viewerSetGrid(viewer, size[0], size[1], origin[0], origin[1], snap, visible);
+function setGrid(c: KiCadCore, viewer: number, { size, origin, snap, visible, overrides = {} }: GridSettings) {
+  c.viewerSetGrid(viewer, size[0], size[1], origin[0], origin[1], snap, visible);
+  c.viewerSetGridOverrides(JSON.stringify(overrides));
+}
 
 /** The core's viewer of what a surface draws; with a canvas's key (WebGPU's), 0 when it can't. */
 function createViewer(c: KiCadCore, s: SurfaceState, doc: number, width: number, height: number, key?: number) {
@@ -1860,6 +1868,10 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   "sharedcopper.edit.v1.Align"({ kiids, mode, x, y }) {
     return edit((c, b) => c.editAlign(b, JSON.stringify(kiids), mode, x, y));
   },
+  "sharedcopper.edit.v1.Autoplace"({ kiids }) {
+    return edit((c, b) => c.editAutoplace(b, JSON.stringify(kiids ?? null)));
+  },
+
   "sharedcopper.edit.v1.Distribute"({ kiids, mode }) {
     return edit((c, b) => c.editDistribute(b, JSON.stringify(kiids), mode));
   },
@@ -2602,6 +2614,7 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
     if (s.id === "sch") {
       // The schematic viewer starts on the root sheet: back to the sheet, highlight and selection shown
       const st = s.state;
+      if (st.schGrid) c.schViewerSetGrid(s.viewer, st.schGrid);
       if (st.sheet) c.schViewerShowSheet(s.viewer, st.sheet);
       if (st.schNet) c.schViewerHighlightNet(s.viewer, st.schNet);
       if (st.schChain) c.schViewerHighlightChain(s.viewer, st.schChain);
@@ -2752,6 +2765,12 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
     // The highlight carries over to the new sheet (the core reapplies it), as in eeschema
     scheduleFrame(s, true);
     return { sheet: JSON.parse(c.schViewerSheet(s.viewer)) as SheetInfo, camera: camera(s) };
+  },
+
+  "sharedcopper.sch.v1.SetGrid"({ size }) {
+    surfaces.sch.state.schGrid = size;
+    need().schViewerSetGrid(needViewer(surfaces.sch), size);
+    return {};
   },
 
   "sharedcopper.sch.v1.HitTest"({ x, y }) {

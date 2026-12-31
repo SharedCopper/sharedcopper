@@ -43,6 +43,7 @@ import { PopupMenu, type MenuItem } from "../collab/menu";
 import { MoveQueue } from "../collab/route";
 import { boxModsOf, clickModsOf, dragModsOf, extendOutline, LongClick, modsOf } from "../collab/tools";
 import { saveBlob } from "../save-blob";
+import type { Nudged } from "../arrows";
 import type { BoardView, DragMode, ToolHandler } from "../view";
 import { SchematicDrawing } from "./drawing";
 
@@ -159,6 +160,8 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
   readonly drawing: SchematicDrawing;
   /** After what follows the pointer is dropped: place another one (placeBlock()). */
   private again: (() => unknown) | null = null;
+  /** The grid that what is selected keeps to, nm (null: the editor's). */
+  selectionGrid: number | null = null;
   /** The items of `moving` follow the pointer (the core took them up). */
   holding = false;
   /** The modifiers the selection box in progress began with (modsOf), or null. */
@@ -184,7 +187,7 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
   constructor(
     private readonly core: CoreClient,
     private readonly view: BoardView,
-    private readonly session: CollabSession,
+    readonly session: CollabSession,
     host: HTMLElement,
     private readonly events: SchematicToolEvents = {},
   ) {
@@ -511,12 +514,13 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
     at: Point,
     kind: "key" | "drag" | "fixed",
     begin?: () => Promise<SchSelectionResult & { error?: string; messages?: string[] }>,
+    exact = false,
   ) {
     let resolveBegan!: (ok: boolean) => void;
     const began = new Promise<boolean>((r) => (resolveBegan = r));
     const moves = new MoveQueue(async (p) => {
       if (!(await began)) return;
-      this.core.notify("sharedcopper.schedit.v1.MoveTo", { x: p.x, y: p.y, snap: !(this.heldMods & 1) });
+      this.core.notify("sharedcopper.schedit.v1.MoveTo", { x: p.x, y: p.y, snap: !exact && !(this.heldMods & 1) });
     });
     this.moving = { kind, what, moves, began, from: at };
     void this.session
@@ -641,6 +645,14 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
     const at = this.pointer;
     return this.beginMove("place", at, kind, () => begin(at));
   }
+
+  /** The selection, for the arrow keys to move (arrows.ts): wires follow, as with G. */
+  readonly nudged: Nudged = {
+    take: async (at) => (!this.moving && !this.dragged ? this.beginMove("drag", at, "fixed", undefined, true) : false),
+    to: (at) => this.moving?.moves.push(at),
+    drop: () => this.finishMove(),
+    cancel: () => this.cancelMove(),
+  };
 
   /** Drop the moving items where they are. */
   async finishMove() {
@@ -982,6 +994,7 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
     if (!r.ok) return;
     this.selection = r.selection;
     this.boxes = r.boxes ?? [];
+    this.selectionGrid = r.grid ?? null;
     this.group = r.group ?? null;
     this.groups = r.groups ?? 0;
     this.loose = r.loose ?? 0;

@@ -10,6 +10,7 @@
 import type { CoreClient } from "../client";
 import { type IconName } from "../icons";
 import type { AlignMode, DistributeMode } from "../protocol";
+import { plural } from "./history-report";
 import type { MenuItem } from "./menu";
 import type { CollabSession } from "./session";
 import type { SelectMoveTool } from "./tools";
@@ -110,6 +111,10 @@ export class PlacementActions {
       await this.align(align[1] as AlignMode, at);
       return true;
     }
+    if (id === "auto-place" || id === "auto-place-off") {
+      await this.autoPlace(id === "auto-place-off");
+      return true;
+    }
     const dist = /^distribute-(\w+)$/.exec(id);
     if (dist && DISTRIBUTE_ACTIONS.some(([m]) => m === dist[1])) {
       await this.distribute(dist[1] as DistributeMode);
@@ -136,6 +141,19 @@ export class PlacementActions {
     if (!r.ok) this.deps.status(`Can't align: ${r.error}`);
     else this.deps.status(r.ops.length ? `${label}: ${r.ops.length} item${r.ops.length === 1 ? "" : "s"} moved` : `${label}: nothing to move`);
     await tool.endAction(!!a.hover);
+    return r;
+  }
+
+  /** pcbnew's Auto-Place Footprints: the selected ones, or all that are @a off the board. */
+  async autoPlace(off: boolean) {
+    const { tool, session, client, status } = this.deps;
+    const kiids = tool.selection;
+    status("Placing footprints…");
+    const r = await session.edit(() => client.request("sharedcopper.edit.v1.Autoplace", off ? {} : { kiids }));
+    if (!r.ok) status(`Can't auto-place footprints: ${r.error}`);
+    else if (r.placed) status(`Placed ${plural(r.placed, "footprint")}`);
+    else status(off ? "No footprints to place: all are already on the board or locked" : "No footprints to place: select one or more unlocked footprints");
+    await tool.refresh();
     return r;
   }
 

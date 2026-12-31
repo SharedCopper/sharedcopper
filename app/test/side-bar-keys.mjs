@@ -40,13 +40,13 @@ const spy = (p) =>
     }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ["class"], attributeOldValue: true });
   });
 
-/** The side bars' controls that a key works, as the page has them: the command, its key, what it shows now, and how many there are to choose from. */
+/** The side bars' controls that a key works (not those that open a dialog), as the page has them: the command, its key, what it shows now, and how many there are to choose from. */
 const controls = (p, of = "") =>
   ev(
     p,
     (prefix) =>
       [...document.querySelectorAll(`[data-keyed="press"][data-cmd^="${prefix}"]`)]
-        .filter((el) => el.hasAttribute("aria-keyshortcuts") && !el.closest("[hidden], [inert]") && !el.disabled)
+        .filter((el) => el.hasAttribute("aria-keyshortcuts") && !el.closest("[hidden], [inert]") && !el.disabled && el.ariaHasPopup !== "dialog")
         .map((el) => ({
           id: el.dataset.cmd,
           back: el.getAttribute("aria-keyshortcuts").split(" ").length > 1,
@@ -152,6 +152,11 @@ try {
     const p = await board("Alice");
     await openPanels(p);
     if (runs("B1")) {
+      // (With no grid set for any kind of item, Item grids asks for one)
+      await p.page.click("#item-grids-edit");
+      await p.page.locator('#item-grids select[data-kind="vias"]').selectOption({ label: "0.5 mm" });
+      await p.page.click('#item-grids button[type="submit"]');
+      await p.page.waitForSelector("#item-grids", { state: "hidden", timeout: 5000 });
       const all = await pressAll(p, "board.");
       // The highlight's text for screen readers
       await press(p, "h");

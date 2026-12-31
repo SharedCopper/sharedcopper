@@ -9,11 +9,12 @@
 // what is there (a net item highlights its net), and the page wires that to the board for
 // cross-probing (project.ts).
 
+import { ArrowKeys } from "../arrows";
 import type { CoreClient } from "../client";
 import type { CollabSession } from "../collab/session";
 import { pressControl } from "../keys/controls";
 import { keys } from "../keys/keys";
-import type { CanvasColors, CanvasTheme, Renderer, SchDrawResult, SchHit, SchNetChainRef, SchSelectionResult, SheetInfo, SymbolPlace } from "../protocol";
+import type { CanvasColors, CanvasTheme, Renderer, SchDrawResult, SchDrawToolName, SchHit, SchNetChainRef, SchSelectionResult, SheetInfo, SymbolPlace } from "../protocol";
 import { BoardView, type RendererInfo, type ToolHandler, type Viewport } from "../view";
 import { ToolPointer } from "../pointers/pointer";
 import { schematicPointer } from "../pointers/when";
@@ -82,6 +83,12 @@ export function describeHit(hit: SchHit | null) {
   return parts.join(" · ");
 }
 
+/** eeschema's grids, in mils. */
+export const SCH_GRIDS = [100, 50, 25, 10] as const;
+const MIL = 25400;
+/** The tools that draw on the grid that was chosen; what the others make connects, so it keeps to 50 mil. */
+const ON_CHOSEN_GRID: readonly SchDrawToolName[] = ["lines", "rectangle", "circle", "arc", "bezier", "ellipse", "ellipseArc", "textBox", "text", "table", "image"];
+
 export class SchematicPane {
   view!: BoardView;
   sheets: SheetInfo[] = [];
@@ -107,6 +114,9 @@ export class SchematicPane {
   private future: string[] = [];
   /** eeschema's tools (set by enableEditing()). */
   tools: SchematicTools | null = null;
+  private arrows: ArrowKeys | null = null;
+  /** The grid for shapes and images, nm. */
+  private grid = 50 * MIL;
   pointer: ToolPointer | null = null;
   private hoverTimer: ReturnType<typeof setTimeout> | null = null;
   private hoverAt: Point | null = null;
@@ -150,6 +160,27 @@ export class SchematicPane {
       theme,
     );
     this.view.tool = this.tool();
+    this.arrows = new ArrowKeys({
+      view: this.view,
+      grid: () => {
+        const { tools } = this;
+        const tool = tools?.drawing.state.tool ?? "";
+        const g = tool ? (ON_CHOSEN_GRID.includes(tool) ? this.grid : 50 * MIL) : (tools?.selectionGrid ?? this.grid);
+        return [g, g];
+      },
+      mode: () => {
+        const { tools } = this;
+        if (!tools || this.live || tools.session.locked) return "pan";
+        if (tools.picker || tools.drawing.active || tools.moving) return "pointer";
+        return tools.selection.length ? "nudge" : "pan";
+      },
+      selection: {
+        take: async (at) => !!(await this.tools?.nudged.take(at)),
+        to: (at) => this.tools?.nudged.to(at),
+        drop: async () => this.tools?.nudged.drop(),
+        cancel: async () => this.tools?.nudged.cancel(),
+      },
+    });
     this.current = sheets[0] ?? null;
     this.renderTree();
     this.renderCrumbs();
@@ -337,6 +368,7 @@ export class SchematicPane {
     const from = this.current?.path;
     if (path !== from) {
       if (!this.looking) await this.tools?.cancelMove();
+      this.view.trail.forget();
       const { sheet } = await this.client.request("sharedcopper.sch.v1.ShowSheet", { path });
       if (from && opts.remember !== false) {
         this.history.push(from);
@@ -357,6 +389,11 @@ export class SchematicPane {
 
   async setViewport(vp: Viewport) {
     await this.view.showViewport(vp);
+  }
+
+  async setGrid(mils: number) {
+    this.grid = mils * MIL;
+    await this.client.request("sharedcopper.sch.v1.SetGrid", { size: this.grid });
   }
 
   /** The view's centre (nm) and zoom, as the view state keeps it. */
@@ -570,6 +607,7 @@ export class SchematicPane {
     else if (keys.is(e, "sch.back")) void this.back();
     else if (keys.is(e, "sch.forward")) void this.forward();
     else if (keys.is(e, "view.fit")) this.fit();
+    else if (this.view.trail.key(e)) return true;
     // (with the focus on a button, Tab goes on through the page)
     else if (this.net && e.target === document.body && (keys.is(e, "sch.nextNetItem") || keys.is(e, "sch.previousNetItem"))) this.events.onNetStep?.(e.shiftKey ? -1 : 1);
     else if (e.key === "Escape" && (this.net || this.chain || this.selected.length)) {
@@ -578,7 +616,7 @@ export class SchematicPane {
       this.picked = null;
       this.renderInfo();
       this.events.onSymbols?.([]);
-    } else return pressControl(e, "sch");
+    } else return !!this.arrows?.key(e) || pressControl(e, "sch");
     return true;
   }
 

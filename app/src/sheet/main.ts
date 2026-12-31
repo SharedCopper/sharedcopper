@@ -571,6 +571,7 @@ async function open() {
       if (tools.selection.length) does(cut);
     } else if (keys.is(e, "app.shortcuts")) does(openShortcuts);
     else if (keys.is(e, "view.fit")) does(() => view.fit());
+    else if (view.trail.key(e)) e.preventDefault();
     else if (keys.is(e, "ds.properties")) does(focusPanel);
     else if (tools.key(e)) e.preventDefault();
     else pressControl(e, "ds");

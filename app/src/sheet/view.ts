@@ -8,6 +8,7 @@ import { edgePan } from "../auto-pan";
 import type { SheetDrawing, SheetDrawnItem } from "../protocol";
 import type { Viewport } from "../view";
 import { TouchGestures, type TouchDrag } from "../touch";
+import { ViewTrail } from "../view-trail";
 import { inside, type Box, type Point } from "./geometry";
 
 const SVG = "http://www.w3.org/2000/svg";
@@ -127,6 +128,12 @@ export class SheetView {
     return { x: (w / 2 - this.tx) / this.k, y: (h / 2 - this.ty) / this.k };
   }
 
+  /** The views there were. */
+  readonly trail = new ViewTrail(
+    () => this.viewport(),
+    (v) => this.showViewport(v),
+  );
+
   /** The view's middle (nm) and zoom, as the other editors' views have it. */
   viewport(): Viewport {
     const m = this.middle();
@@ -189,6 +196,7 @@ export class SheetView {
     this.world.setAttribute("transform", `matrix(${this.k} 0 0 ${this.k} ${this.tx} ${this.ty})`);
     this.el.style.setProperty("--px", `${1 / this.k}px`);
     this.applyGrid();
+    this.trail.note();
     this.onView?.();
   }
 

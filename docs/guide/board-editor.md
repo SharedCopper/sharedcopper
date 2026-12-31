@@ -47,7 +47,10 @@ either horizontal and vertical (**Full**) or diagonal (**45°**). It's on every 
 
 - **Zoom**: scroll the mouse wheel (zooms around the pointer), or press `Home` (or click **Zoom to fit**) to fit the
   board.
-- **Pan**: middle-drag or right-drag on the canvas, or hold `Shift` while scrolling the wheel to pan horizontally.
+- **Pan**: middle-drag or right-drag on the canvas, or hold `Shift` while scrolling the wheel to pan horizontally. With
+  nothing selected, the arrow keys pan too (hold `Shift` for bigger steps).
+- **Previous view**: press `Alt+Z` to go back to the zoom and position you had before, and `Alt+Shift+Z` to go forward
+  again.
 - **Local origin and coordinates**: press `Space` to set the local coordinate origin at the pointer (snapped to the
   active grid in live sessions). The status bar shows X/Y and dx/dy/dist from the local origin; click **r·θ** in the
   status bar to add polar coordinates (θ measured counterclockwise).
@@ -69,16 +72,25 @@ either horizontal and vertical (**Full**) or diagonal (**45°**). It's on every 
 
 ### Grids
 
-**Grid** in the **Routing & Grid** card sets what you draw and move on. `N` and `Shift+N` go through the sizes. Choose
-**Custom…** for a size of your own, which can differ across and down. This browser keeps your sizes in the list, for
-boards and for the footprint editor. To take one out, choose **Custom…** again and click it under **Remove from the
-list**.
+**Grid** in the **Routing & Grid** card sets what you draw and move on. `N` and `Shift+N` go through the sizes, and
+`Alt+4` switches between the last two you used. Choose **Custom…** for a size of your own, which can differ across and
+down. This browser keeps your sizes in the list, for boards and for the footprint editor. To take one out, choose
+**Custom…** again and click it under **Remove from the list**.
 
 The grid is hidden at first. To see it, set **Grid** in the **Display** panel to **Dots**, **Lines**, or **Crosses**. Zoomed
 far out, only every few grid lines are drawn.
 
 The grid starts at the grid origin (**Draw** > **Origins** > **Set Grid Origin**). For a turned or round grid on part of
 the board, place a [sub-grid](#sub-grids-and-points).
+
+### Item grids
+
+Each kind of item can have its own grid: footprints and pads, tracks, vias, text, and graphics. For example, keep
+footprints on 1 mm while you route on 0.1 mm. Click **Edit…** beside **Item grids** in the **Routing & Grid** card and
+choose a grid for each kind that needs one. The others stay on the board's grid. If you move different kinds together,
+they use the largest of their grids.
+
+**Item grids** (`Alt+N`) turns them on or off. They apply only to you: other people keep their own.
 
 ### Presets and viewports
 
@@ -280,6 +292,13 @@ Right-click an item and open **Select**:
 Press `M` to move the selection, or the item under the pointer, without holding the mouse button. It follows the pointer
 until you click to place it. `Esc` puts it back. An item is held by its point nearest to the pointer, such as a pad, a
 corner, or its center, and that point lands on the grid.
+
+The arrow keys move the selection by one grid step, or by 10 if you hold `Shift`. Presses in quick
+succession are one change to undo, and `Esc` right after them puts the selection back. After a short pause, press
+`Ctrl+Z` instead.
+
+While you draw, route, or move something, the arrow keys move the pointer instead, and `Enter` clicks there. A small
+cross shows where it is until you move the mouse.
 
 While a footprint moves, courtyards that overlap are filled in, and so is a rule area that keeps footprints out. You can
 still place it there; DRC reports it.
@@ -864,6 +883,10 @@ Open placement tools from the toolbar's **Arrange** menu or by right-clicking a 
   (center typed or picked, count, angle or **Full circle**, **Clockwise** or **Anti-clockwise**, **Rotate items**).
   Choose **Duplicate selection** or **Arrange selection**, and choose **Keep existing reference designators** or
   **Assign unique reference designators**.
+- **Auto-Place Selected Footprints** and **Auto-Place Off-Board Footprints** (in the **Arrange** menu only): find a
+  place on the board for each footprint, with short connections to the ones already there. The board needs an outline on
+  `Edge.Cuts`. Locked footprints stay where they are. Treat the result as a starting point: it keeps footprints apart,
+  but doesn't know your design. One undo takes it back.
 
 ### Numbering parts by position
 

@@ -14,7 +14,7 @@
 // remember. A board uploaded again gets a new id, and starts from the defaults.
 
 import { currentAccount } from "./account";
-import type { GridStyle, HighContrastMode, NetColorMode, ObjectOpacity, Outlines, RatsnestMode, Renderer, SelectionFilter } from "./protocol";
+import type { GridOverrides, GridStyle, HighContrastMode, NetColorMode, ObjectOpacity, Outlines, RatsnestMode, Renderer, SelectionFilter } from "./protocol";
 import type { KeyChanges } from "./keys/keys";
 import type { PersonalKind } from "./thumbnail-kinds";
 import type { OwnTheme, ThemePrefs } from "./theme";
@@ -48,6 +48,8 @@ export interface ViewState {
   collapsed?: Record<string, boolean>;
   /** Grid size, nm: across and down where they differ. */
   grid?: number | [number, number];
+  /** Grids of their own for kinds of items, and whether they are in use. */
+  itemGrids?: { on: boolean; grids: GridOverrides };
   /** How the board's grid shows. */
   gridStyle?: GridStyle;
   /** The view's centre (nm) and zoom (nm per CSS pixel). */
@@ -78,6 +80,8 @@ export interface SchematicView {
   beside?: Beside;
   /** The sheet shown (its KIID path). */
   sheet?: string;
+  /** The grid for shapes and images, mils. */
+  grid?: number;
   /** Each sheet's last viewport: its centre (nm) and zoom (nm per CSS pixel). */
   viewports?: Record<string, { cx: number; cy: number; nmPerCssPixel: number }>;
 }

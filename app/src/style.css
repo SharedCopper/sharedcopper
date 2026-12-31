@@ -1954,6 +1954,41 @@ label:is(:hover, :focus-within) > [data-keycap]::after {
   min-height: 0;
 }
 
+/* Where the arrow keys have the pointer, while a tool is in use (view.ts) */
+.key-pointer {
+  position: absolute;
+  z-index: 3;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+.key-pointer::before,
+.key-pointer::after {
+  content: "";
+  position: absolute;
+  background: #fff;
+  box-shadow: 0 0 0 1px #000;
+}
+
+.key-pointer::before {
+  inset: -0.75px -11px;
+}
+
+.key-pointer::after {
+  inset: -11px -0.75px;
+}
+
+/* (no outline of one bar across the other) */
+.key-pointer i {
+  position: absolute;
+  z-index: 1;
+  inset: -0.75px -10px;
+  background: #fff;
+}
+
 /* Lines through the pointer, across the canvas (pointers/crosshair.ts) */
 .crosshair {
   position: absolute;

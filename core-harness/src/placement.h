@@ -26,6 +26,10 @@ std::string EditAlign( int aBoard, const std::string& aKiidsJson, const std::str
 
 /// Distribute the items (at least three) between the outer two as pcbnew's Distribute actions:
 /// @a aMode "horizontalCenters", "horizontalGaps", "verticalCenters" or "verticalGaps".
+/// pcbnew's Auto-Place Footprints: the footprints of @a aKiidsJson, or (null) all whose anchor is off the board; locked ones
+/// stay. {ok, error?, ops, placed}
+std::string EditAutoplace( int aBoard, const std::string& aKiidsJson );
+
 std::string EditDistribute( int aBoard, const std::string& aKiidsJson, const std::string& aMode );
 
 /// pcbnew's Move Exactly (EDIT_TOOL::MoveExact, KiCad patch 0035), on the items ForAction "moveExact"

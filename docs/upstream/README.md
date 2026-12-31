@@ -324,7 +324,8 @@ Needed by any browser build or any multi-user KiCad (PCBJam, ZiroEDA, us), not b
   function on the caller's commit), 0206 (the microwave shapes' footprints from their sizes and a board, in
   `microwave/microwave_shapes.cpp`, which the tool and its dialogs call, and `NewDefaultFootprint()`, the frame's new
   footprint with the default texts from the design settings), 0211 (Place Sub-Grid as a run like the others, and
-  `SetPcbGridSources()`, which gives a canvas the board's sub-grids without the draw panel).
+  `SetPcbGridSources()`, which gives a canvas the board's sub-grids without the draw panel), 0217 (Auto-Place Footprints
+  without an overlay to draw the free areas on).
 - **Inspection reports without the frame:** 0123 (Clearance Resolution, Constraints Resolution and the DRC
   dialog's Inspect for a violation as functions in `tools/board_inspection_reports.cpp` taking the board, a units
   provider and the active layer, and adding the report's pages through a callback; `BOARD_INSPECTION_TOOL` keeps

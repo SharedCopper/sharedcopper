@@ -204,6 +204,10 @@ right. Type in **Filter symbols** to search names, descriptions, and keywords. I
 styles, choose which to show above the canvas. Scroll to zoom, drag with the right or middle mouse button to pan, and
 press `Home` (or click the button at the top right) to fit the symbol.
 
+The arrow keys move what you selected by one grid step, or by 10 if you hold `Shift`, and `Esc` right after puts it
+back. While you draw, place, or move something, they move the pointer, and `Enter` clicks there. With nothing selected,
+they pan. `Alt+4` switches between the last two grids you used.
+
 You can edit a symbol's [pins](#edit-pins), [graphics, and text](#draw-and-edit-graphics), move and change its fields,
 and work with whole symbols:
 
@@ -342,7 +346,7 @@ give a derived symbol another parent, type part of the new parent's name in **De
 ## Footprint editor
 
 The footprint editor shows one library: its footprints on the left, the footprint you pick on the canvas, and its
-details on the right. Finding, zooming, saving, **Undo**, and **History** work as in the
+details on the right. Finding, zooming, the arrow keys, saving, **Undo**, and **History** work as in the
 [symbol editor](#symbol-editor), and everyone with the library open sees each change as it happens. The lines
 through the canvas cross at the footprint's anchor, the point that places it on a board.
 

@@ -129,7 +129,7 @@
  *   fidelityReport(h, maxExamples) -> JSON
  *
  * Grid and active layer (viewer.h): viewerSetGrid(v, sx, sy, ox, oy, snap, visible), viewerGrid(v),
- * viewerSetActiveLayer(v, layer)
+ * viewerSetActiveLayer(v, layer), viewerSetGridOverrides(json {kind: [x, y]})
  *
  * Interactive router (router.h; every call returns JSON {ok, error?, state, ops?}):
  *   routerStart(h, x, y, layer, mods), routerMove(h, x, y, mods), routerClick(h, x, y, mods),
@@ -207,6 +207,7 @@
  * Placement (placement.h; pcbnew's Align/Distribute, Move Exactly, Position Relative To and Create
  * Array on KiCad's code; items from selectionForAction with the tool's action name):
  *   editAlign(h, kiidsJson, mode, x, y), editDistribute(h, kiidsJson, mode),
+ *   editAutoplace(h, kiidsJson | "null"),
  *   editMoveExact(h, kiidsJson, optsJson), editPositionRelative(h, kiidsJson, optsJson),
  *   editCreateArray(h, kiidsJson, optsJson) -> ops; positionRelativeInfo(h, kiidsJson, refJson),
  *   polarConvert(json), placementBoxes(h, kiidsJson) (tests)
@@ -892,6 +893,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "listLocalRatsnest", &SHAREDCOPPER::ListLocalRatsnest );
 
     emscripten::function( "viewerSetGrid", &SHAREDCOPPER::ViewerSetGrid );
+    emscripten::function( "viewerSetGridOverrides", &SHAREDCOPPER::ViewerSetGridOverrides );
     emscripten::function( "viewerGrid", &SHAREDCOPPER::ViewerGrid );
     emscripten::function( "viewerSetActiveLayer", &SHAREDCOPPER::ViewerSetActiveLayer );
 
@@ -985,6 +987,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "editPaste", &SHAREDCOPPER::EditPaste );
 
     emscripten::function( "editAlign", &SHAREDCOPPER::EditAlign );
+    emscripten::function( "editAutoplace", &SHAREDCOPPER::EditAutoplace );
     emscripten::function( "editDistribute", &SHAREDCOPPER::EditDistribute );
     emscripten::function( "placementBoxes", &SHAREDCOPPER::PlacementBoxes );
     emscripten::function( "editMoveExact", &SHAREDCOPPER::EditMoveExact );

@@ -82,6 +82,10 @@ std::string SchViewerFrameStats( int aViewer );
 /// root; "symbols" leaves out power symbols).
 std::string SchSheets( int aSchHandle );
 
+/// eeschema's grid, @a aNm: for shapes and images, that is. (Symbols, wires, and labels keep to 50 mil and text to 10, as
+/// eeschema's own settings have it: its grid overrides.)
+void SchViewerSetGrid( int aViewer, double aNm );
+
 /// Show another sheet (its path from SchSheets), zoomed to fit; false if there is no such sheet.
 bool SchViewerShowSheet( int aViewer, const std::string& aPath );
 

@@ -1,0 +1,41 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cameron Tacklind <cameron@tacklind.com>
+Date: Thu, 31 Dec 2026 04:13:47 -0800
+Subject: [PATCH] autoplacer: works without a view, and is in the web core
+
+Its overlay of the free areas is drawn only when there is one to draw on.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ pcbnew/CMakeLists.txt               | 2 ++
+ pcbnew/autorouter/ar_autoplacer.cpp | 4 ++++
+ 2 files changed, 6 insertions(+)
+
+diff --git a/pcbnew/CMakeLists.txt b/pcbnew/CMakeLists.txt
+index 4b58d9fc47ca15b320e64b863e7c8835cf5abeee..8a11afbaebaf02d889b34d49c777a9052d4b8b29 100644
+--- a/pcbnew/CMakeLists.txt
++++ b/pcbnew/CMakeLists.txt
+@@ -801,6 +801,8 @@ if( KICAD_WEB_CORE )
+     list( APPEND PCBNEW_SRCS ${PCBNEW_GENERATOR_DIALOGS} )
+     # Update PCB from Schematic spreads the new footprints with the autorouter's spreader (no UI)
+     list( APPEND PCBNEW_SRCS autorouter/spread_footprints.cpp )
++    # Auto-Place Footprints (its tool is the UI)
++    list( APPEND PCBNEW_SRCS autorouter/ar_autoplacer.cpp autorouter/ar_matrix.cpp )
+     # The microwave shapes' footprints (no UI)
+     list( APPEND PCBNEW_SRCS microwave/microwave_shapes.cpp )
+     # Specctra DSN export and session import (no UI: the frame's wrappers are in files.cpp), for
+diff --git a/pcbnew/autorouter/ar_autoplacer.cpp b/pcbnew/autorouter/ar_autoplacer.cpp
+index ec681e106286643436379a30cd6485ce36412daa..ac4bff11389f185469eca6b7022f407d7ecafebc 100644
+--- a/pcbnew/autorouter/ar_autoplacer.cpp
++++ b/pcbnew/autorouter/ar_autoplacer.cpp
+@@ -719,6 +719,10 @@ FOOTPRINT* AR_AUTOPLACER::pickFootprint()
+ 
+ void AR_AUTOPLACER::drawPlacementRoutingMatrix( )
+ {
++    // (Without a view there is nothing to draw on)
++    if( !m_overlay )
++        return;
++
+     // Draw the board free area
+     m_overlay->Clear();
+     m_overlay->SetIsFill( true );

@@ -492,6 +492,7 @@ export class LibraryEditor<Row extends PartRow> {
     else if (keys.is(e, "edit.undo")) void this.undo();
     else if (keys.is(e, "edit.redo")) void this.redo();
     else if (keys.is(e, "view.fit")) this.d.view.fit();
+    else if (this.d.view.trail.key(e)) return e.preventDefault();
     else return void pressControl(e, this.d.kind.noun === "symbol" ? "sym" : "fp");
     e.preventDefault();
   }

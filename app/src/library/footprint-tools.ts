@@ -4,6 +4,7 @@
 // board, whose items can be picked, moved, and edited by themselves there. One tool is in use at a time; "" is the
 // selection tool.
 
+import { ArrowKeys } from "../arrows";
 import type { CoreClient } from "../client";
 import { BoardCommandDialogs } from "../collab/board-command-dialogs";
 import { BoardCommands, COPY_WITH_REFERENCE, selectedLayer } from "../collab/board-commands";
@@ -140,6 +141,7 @@ export interface FootprintToolsDeps {
 export class FootprintTools {
   tool: ToolInUse = "";
   grid: GridSize = [0, 0];
+  private lastGrid: GridSize | null = null;
   readonly select: SelectMoveTool;
   readonly drawing: PcbDrawingTool;
   readonly measure: MeasureTool;
@@ -169,6 +171,7 @@ export class FootprintTools {
   /** What a command that asks for points wants clicked, in place of the tool's hint. */
   private readonly steps: StepHint;
   private readonly picker: PointPicker;
+  private readonly arrows: ArrowKeys;
   private readonly bar: ToolBar<BarToolName>;
   private readonly menu: PopupMenu;
   private readonly hintText = h("span", { className: "draw-hint-text" });
@@ -204,6 +207,15 @@ export class FootprintTools {
       onProperties: () => void this.properties(),
       onHover: (w) => d.presence({ cursor: { x: Math.round(w.x), y: Math.round(w.y) } }),
       onContextMenu: (world, css) => void this.openMenu(world, css).catch((e) => status(String(e))),
+    });
+    this.arrows = new ArrowKeys({
+      view,
+      grid: () => this.grid,
+      mode: () => {
+        if (this.tool || this.picker.picking || this.select.keyboardDragging) return "pointer";
+        return this.select.selection.length && d.editable() ? "nudge" : "pan";
+      },
+      selection: this.select.nudged,
     });
     this.menu = new PopupMenu(d.canvas);
     this.points = new PointEditor(client, edits, () => this.toolPointer?.refresh());
@@ -505,6 +517,8 @@ export class FootprintTools {
   }
 
   async setGrid(g: GridSize) {
+    // (the first is the editor's own start)
+    if (this.grid[0] && gridKey(g) !== gridKey(this.grid)) this.lastGrid = this.grid;
     this.grid = g;
     await this.d.client.request("sharedcopper.viewer.v1.SetGrid", { size: g, origin: [0, 0], snap: true, visible: true });
     this.d.onGrid(this.grids().find((o) => o.key === gridKey(g))?.label ?? gridLabel(g));
@@ -662,6 +676,8 @@ export class FootprintTools {
   key(e: KeyboardEvent): boolean {
     const deletes = keys.is(e, "fp.delete");
     if (this.menu.isOpen || this.select.menu.isOpen || this.drawing.menu.isOpen) return false;
+    // (Enter ends Renumber Pads)
+    if (!(this.tool === "renumber" && e.key === "Enter") && this.arrows.key(e)) return true;
     if (this.picker.picking) {
       if (e.key === "Escape") this.picker.cancel();
       // (The selection's keys do nothing meanwhile)
@@ -674,6 +690,10 @@ export class FootprintTools {
     }
     if (keys.is(e, "fp.padEdit")) {
       void this.toggleEditPad();
+      return true;
+    }
+    if (keys.is(e, "fp.gridLast")) {
+      if (this.lastGrid) void this.setGrid(this.lastGrid).then(() => showChange("fp.gridNext"));
       return true;
     }
     if (keys.is(e, "fp.gridNext") || keys.is(e, "fp.gridPrevious")) {

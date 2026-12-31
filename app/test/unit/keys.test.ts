@@ -86,6 +86,7 @@ test("no key press means two commands", () => {
       if (!together(a, b) || SHARED.has(`${a.id} ${b.id}`)) continue;
       // (The 3D view and the Gerber viewer have a Home of their own)
       if ([a, b].some((c) => c.id === "view.fit") && [a, b].some((c) => c.id === "3d.home" || c.id === "gbr.fit")) continue;
+      if (["back", "forward"].some((v) => [a, b].every((c) => [`view.${v}`, `gbr.${v}`].includes(c.id)))) continue;
       const both = keys.of(a.id).filter((k) => keys.of(b.id).includes(k));
       if (both.length) clashes.push(`${both.join(" ")}: ${a.id}, ${b.id}`);
     }

@@ -31,6 +31,7 @@ import type {
 } from "../protocol";
 import { BOARD_TABLE_NAMES } from "./board-table-dialogs";
 import { selectMore } from "../touch";
+import type { Nudged } from "../arrows";
 import type { BoardView, DragMode, ToolHandler } from "../view";
 import { TextClipboard } from "../clipboard";
 import type { CapturedOp } from "./protocol";
@@ -56,7 +57,12 @@ interface MoveDrag {
   granted?: boolean;
   /** How far the items are from where they began. */
   moved?: [dx: number, dy: number];
+  /** They go exactly where they are taken, off the grid too: the arrow keys do (arrows.ts). */
+  exact: boolean;
 }
+
+/** The modifier that keeps a move off the grid, for the core. */
+const OFF_GRID = 2;
 
 /** What of the items jumps to the pointer when they are picked up (nothing: they keep their distance), and whether
  *  footprints are put side by side first. */
@@ -516,8 +522,8 @@ export class SelectMoveTool implements ToolHandler {
     this.dragTo(this.drag);
   }
 
-  private dragTo({ at }: MoveDrag) {
-    this.core.notify("sharedcopper.edit.v1.DragTo", { x: at.x, y: at.y, mods: this.heldMods });
+  private dragTo({ at, exact }: MoveDrag) {
+    this.core.notify("sharedcopper.edit.v1.DragTo", { x: at.x, y: at.y, mods: exact ? OFF_GRID : this.heldMods });
   }
 
   /** Where a move's items are, to the other clients: not before it is granted, as nobody would take back what they saw. */
@@ -555,7 +561,7 @@ export class SelectMoveTool implements ToolHandler {
     if (!d) return;
     d.at = world;
     // (the keys may be up by the time it lands)
-    const to = { x: world.x, y: world.y, mods: this.heldMods };
+    const to = { x: world.x, y: world.y, mods: d.exact ? OFF_GRID : this.heldMods };
     this.drag = null;
     this.session.presence({ drag: null });
     if (await d.began) {
@@ -690,7 +696,7 @@ export class SelectMoveTool implements ToolHandler {
   /** A move, a router drag, a selection box or an edit point being dragged: the view auto-pans. */
   autoPan() {
     return !!(
-      this.drag ||
+      (this.drag && !this.drag.exact) ||
       this.rdrag ||
       this.kbd ||
       this.box ||
@@ -711,6 +717,22 @@ export class SelectMoveTool implements ToolHandler {
     this.startMove(this.pointer, a.items, !!a.hover);
     return a;
   }
+
+  /** The selection, for the arrow keys to move (arrows.ts). */
+  readonly nudged: Nudged = {
+    take: async (at) => {
+      if (this.drag || this.rdrag || this.kbd) return false;
+      const a = await this.forAction("move");
+      if (!a?.items?.length || this.drag || this.rdrag || this.kbd) return false;
+      this.startMove(at, a.items, !!a.hover, {}, true);
+      return this.drag!.began;
+    },
+    to: (at) => {
+      if (this.drag) this.dragTo(Object.assign(this.drag, { at }));
+    },
+    drop: async () => this.drag && this.dragEnd(this.drag.at),
+    cancel: () => this.dragCancel(),
+  };
 
   /**
    * D: pcbnew's Drag (EDIT_TOOL::Drag): tracks and vias with the router's drag 45°, a footprint with
@@ -993,7 +1015,7 @@ export class SelectMoveTool implements ToolHandler {
   /** What @a begin places at @a at follows the pointer from there. @a what: "paste", for "Can't paste". */
   private async placing(at: Point, what: string, begin: (p: Point) => Promise<{ ok: boolean; error?: string; kiids?: string[]; notice?: string }>) {
     // Set up now so pointer moves while the paste lands are kept
-    const d: MoveDrag = { at, kiids: [], box: [0, 0, 0, 0], began: Promise.resolve(false), hover: false };
+    const d: MoveDrag = { at, kiids: [], box: [0, 0, 0, 0], began: Promise.resolve(false), hover: false, exact: false };
     this.drag = d;
     this.kbd = "move";
     let result: { ok: boolean; error?: string } = { ok: false };
@@ -1219,10 +1241,10 @@ export class SelectMoveTool implements ToolHandler {
     );
   }
 
-  private startMove(start: Point, kiids: string[], hover: boolean, how: PickUp = {}) {
+  private startMove(start: Point, kiids: string[], hover: boolean, how: PickUp = {}, exact = false) {
     // Set up synchronously so later moves don't start a second drag; the core drag begins once the
     // box for the presence preview is read.
-    const d: MoveDrag = { at: start, kiids, box: [0, 0, 0, 0], began: Promise.resolve(false), hover };
+    const d: MoveDrag = { at: start, kiids, box: [0, 0, 0, 0], began: Promise.resolve(false), hover, exact };
     this.drag = d;
     d.began = (async () => {
       d.box = await this.boxOf(kiids);

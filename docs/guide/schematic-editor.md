@@ -49,6 +49,9 @@ KiCad's eeschema selection and move tools run directly in the browser:
 - **Move and drag**: dragging a selected item with the mouse drags it with connected wires following. From the
   keyboard, press `M` to **Move** (detaching from wires) or `G` to **Drag** (keeping connected wires attached) the
   selection or the item under the pointer; click to drop or `Esc` to cancel.
+- **Arrow keys**: move the selection by one grid step, or by 10 if you hold `Shift`, with connected wires following.
+  Presses in quick succession are one change to undo, and `Esc` right after them puts the selection back. While you
+  draw, place, or move something, they move the pointer, and `Enter` clicks there. With nothing selected, they pan.
 - **Rotate, mirror, swap, and delete**: press `R` to rotate 90° counterclockwise (`Shift+R` clockwise), `X` to mirror
   horizontally, `Y` to mirror vertically, `Alt+S` to swap selected items' positions, and `Delete` to delete. `R`, `X`,
   `Y`, and `Alt+S` also work while a move is in progress.
@@ -151,6 +154,10 @@ another cell says.
 ### Drawing shapes, text boxes, tables, and images
 
 Each of these is one undoable edit. The tool stays active, so you can draw another one.
+
+**Graphics grid (mil)**, in the right dock, sets the grid for shapes, text boxes, tables, and images: 100, 50, 25, or
+10 mil. `N` and `Shift+N` go through the sizes, and `Alt+4` switches between the last two you used. Symbols, wires, and
+labels always stay on 50 mil, so that they connect, and plain text on 10 mil.
 
 - **Shapes**: the button after **Lines** has the shape you used last. Click it to pick **Rectangle**, **Circle**,
   **Ellipse**, **Arc**, **Elliptical Arc**, **Bézier Curve**, or **Polygon**, and follow the hint bar. To finish a

@@ -5,6 +5,8 @@
 // Properties Inspector, the Right-Click Context Menu, the Change Footprint dialog, presence
 // overlay, DRC, the History and MCAD panels, and keyboard shortcuts. Test hooks on window.sharedcopper.collab.
 
+import { ArrowKeys } from "../arrows";
+import { gridKindOf, ItemGridsDialog } from "./item-grids-dialog";
 import type { CoreClient } from "../client";
 import { shownChord } from "../keys/chord";
 import type {
@@ -548,6 +550,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams, inP
   /** The label's text beside @a control shows its key. */
   const beside = (control: HTMLElement) => control.parentElement!.querySelector("span")!;
   keyed(gridSelect, "board.gridNext", { back: "board.gridPrevious", at: beside(gridSelect) });
+  keyed($("item-grids-on"), "board.itemGrids");
   keyed(layerSelect, "board.layerNext", { back: "board.layerPrevious", at: beside(layerSelect), run: false });
   keyed(layerPairButton, "board.cycleLayerPair", { run: false, at: $("route-layer-pair-label") });
   keyed(widthSelect, "board.widthNext", { back: "board.widthPrevious", at: beside(widthSelect), run: false });
@@ -563,8 +566,16 @@ export async function startCollab(page: CollabPage, params: URLSearchParams, inP
 
   let gridSize: GridSize = gridOf(String(saved.grid ?? FIRST_GRID)) ?? [FIRST_GRID, FIRST_GRID];
   let gridStyle: GridStyle = saved.gridStyle ?? "off";
+  let lastGrid: GridSize | null = null;
+  let itemGrids = saved.itemGrids ?? { on: false, grids: {} };
   const sendGrid = () =>
-    page.client.request("sharedcopper.viewer.v1.SetGrid", { size: gridSize, origin: origins.now.grid, snap: true, visible: gridStyle !== "off" });
+    page.client.request("sharedcopper.viewer.v1.SetGrid", {
+      size: gridSize,
+      origin: origins.now.grid,
+      snap: true,
+      visible: gridStyle !== "off",
+      overrides: itemGrids.on ? itemGrids.grids : {},
+    });
   /** KiCad's sizes, the user's own, and the way to a new one. */
   const listGrids = () => {
     const option = (value: string, text: string) => Object.assign(document.createElement("option"), { value, textContent: text });
@@ -576,6 +587,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams, inP
     gridSelect.value = gridKey(gridSize);
   };
   const setGrid = (g: GridSize) => {
+    if (gridKey(g) !== gridKey(gridSize)) lastGrid = gridSize;
     gridSize = g;
     viewState.patch({ grid: g[0] === g[1] ? g[0] : g });
     void sendGrid();
@@ -585,6 +597,38 @@ export async function startCollab(page: CollabPage, params: URLSearchParams, inP
     setGrid(g);
     listGrids();
   }, listGrids);
+  /** pcbnew's Cycle Fast Grid, between the last two used. */
+  const swapGrid = () => {
+    if (!lastGrid) return;
+    setGrid(lastGrid);
+    listGrids();
+    showChange("board.gridNext");
+  };
+  const itemGridsBtn = $<HTMLButtonElement>("item-grids-on");
+  const setItemGrids = (next: typeof itemGrids) => {
+    itemGrids = next;
+    itemGridsBtn.setAttribute("aria-pressed", String(next.on));
+    viewState.patch({ itemGrids: next });
+    void sendGrid();
+  };
+  itemGridsBtn.setAttribute("aria-pressed", String(itemGrids.on));
+  const itemGridsDialog = new ItemGridsDialog(
+    () => [...GRIDS.map(([label, nm]): [string, string] => [String(nm), label]), ...customGrids().map((g): [string, string] => [gridKey(g), gridLabel(g)])],
+    (grids) => setItemGrids({ on: Object.keys(grids).length > 0, grids }),
+  );
+  const openItemGrids = () => itemGridsDialog.open(itemGrids.grids, gridSelect.selectedOptions[0].text);
+  $("item-grids-edit").addEventListener("click", openItemGrids);
+  // (With none set there is nothing to turn on yet)
+  itemGridsBtn.addEventListener("click", () => (Object.keys(itemGrids.grids).length ? setItemGrids({ ...itemGrids, on: !itemGrids.on }) : openItemGrids()));
+  /** The grid that what is selected keeps to: the coarsest of its items' own (GRID_HELPER::GetSelectionGrid). */
+  const selectionGrid = (): GridSize => {
+    if (!itemGrids.on) return gridSize;
+    const own = tool.selectedItems.map((i) => {
+      const kind = gridKindOf(i.class);
+      return (kind && itemGrids.grids[kind]) || gridSize;
+    });
+    return own.reduce((a, b) => (b[0] > a[0] ? b : a), own[0] ?? gridSize);
+  };
   const origins = new OriginTool({
     client: page.client,
     session,
@@ -1614,6 +1658,9 @@ export async function startCollab(page: CollabPage, params: URLSearchParams, inP
         { id: "position-menu", label: "Position", icon: "moveExact", disabled: n < 1, submenu: positionMenuItems() },
         { id: "create-array", label: "Create Array…", cmd: "board.createArray", icon: "array", disabled: n < 1 },
         "separator",
+        { id: "auto-place", label: "Auto-Place Selected Footprints", disabled: !tool.selectedItems.some((i) => i.class === "FOOTPRINT" && !i.locked) },
+        { id: "auto-place-off", label: "Auto-Place Off-Board Footprints" },
+        "separator",
         { id: "placement-links", label: "Placement Links…" },
       ],
       onChoose: (id) => {
@@ -2291,6 +2338,16 @@ export async function startCollab(page: CollabPage, params: URLSearchParams, inP
   });
 
   // ---- Keyboard shortcuts
+  const arrows = new ArrowKeys({
+    view,
+    grid: () => (toolName === "select" && !tool.keyboardDragging ? selectionGrid() : gridSize),
+    mode: () => {
+      if (history.active) return "pan";
+      if (toolName !== "select" || picker.picking || tool.keyboardDragging) return "pointer";
+      return !watchOnly && tool.selection.length ? "nudge" : "pan";
+    },
+    selection: tool.nudged,
+  });
   // Ctrl+V: the browser's paste event carries the clipboard's text (no permission needed). The schematic's comes first.
   window.addEventListener("paste", (e) => {
     if (e.defaultPrevented || watchOnly || history.active || picker.picking || toolName !== "select") return;
@@ -2306,7 +2363,8 @@ export async function startCollab(page: CollabPage, params: URLSearchParams, inP
       if (e.key === "Escape") {
         e.preventDefault();
         void history.backToLive();
-      } else pressControl(e, "board");
+      } else if (arrows.key(e)) e.preventDefault();
+      else pressControl(e, "board");
       return;
     }
     // pcbnew's Measure Tool (Alt+Shift+M too, where the browser keeps Ctrl+Shift+M): it changes nothing, so watchers
@@ -2317,15 +2375,25 @@ export async function startCollab(page: CollabPage, params: URLSearchParams, inP
       return;
     }
     if (toolName === "measure" && measure.key(e)) return;
+    if (keys.is(e, "board.gridLast")) {
+      e.preventDefault();
+      swapGrid();
+      return;
+    }
     // pcbnew's Cycle Layer Pair Presets (Shift+V, any tool): the current pair is this person's, so watchers have it
     if (keys.is(e, "board.cycleLayerPair")) {
       e.preventDefault();
       void layerPairs.cycle().then((changed) => changed && showChange("board.cycleLayerPair"));
       return;
     }
+    const menus = tool.menu.isOpen || contextMenu.isOpen || arrangeMenu.isOpen || drawMenu.isOpen || drawing.menu.isOpen;
+    if (!menus && arrows.key(e)) {
+      e.preventDefault();
+      return;
+    }
     // Watching only: nothing edits, but what is shown is everyone's own
     if (watchOnly) return void pressControl(e, "board");
-    if (tool.menu.isOpen || contextMenu.isOpen || arrangeMenu.isOpen || drawMenu.isOpen || drawing.menu.isOpen) return;
+    if (menus) return;
     if (picker.picking) {
       if (e.key === "Escape") {
         e.preventDefault();

@@ -157,6 +157,10 @@ void ViewerMoveHighlight( int aBoardHandle, const std::set<int>* aNets );
 
 /// Grid (KiCad's GAL grid: what snapping and the router align to), nm: size, origin, whether
 /// positions snap to it, whether it is drawn.
+///
+/// ViewerSetGridOverrides(): grids of their own for kinds of items (pcbnew's grid overrides, for every board of this
+/// core): {"connected"|"wires"|"vias"|"text"|"graphics": [x, y] nm}; a kind left out has the grid above.
+void ViewerSetGridOverrides( const std::string& aJson );
 void ViewerSetGrid( int aViewer, double aSizeX, double aSizeY, double aOriginX, double aOriginY, bool aSnap,
                     bool aVisible );
 

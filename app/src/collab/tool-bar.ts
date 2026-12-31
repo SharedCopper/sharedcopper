@@ -69,6 +69,10 @@ export class ToolBar<T extends string> {
       for (const b of list) b.tabIndex = b === next ? 0 : -1;
       next.focus();
     });
+    // (After a click with the mouse the keyboard is the drawing's)
+    bar.addEventListener("click", (e) => {
+      if (e.detail && bar.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
+    });
   }
 
   private open(b: HTMLButtonElement, { label, of }: ToolFlyout<T>, pick: (tool: T) => void) {

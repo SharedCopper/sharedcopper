@@ -14,6 +14,8 @@
 #include <sch_collectors.h>
 #include <sch_group.h>
 #include <sch_shape.h>
+#include <tool/tool_manager.h>
+#include <tools/ee_grid_helper.h>
 #include <tools/sch_selection_tool.h>
 #include <units_provider.h>
 
@@ -261,6 +263,18 @@ json SCH_TOOL_STATE::Reply()
 
     for( EDA_ITEM* item : sel->GetSelection() )
         j["boxes"].push_back( boxNm( item->GetBoundingBox() ) );
+
+    // The grid it keeps to, where that isn't the editor's (eeschema's grid overrides)
+    TOOL_MANAGER* tools = sel->GetManager();
+
+    if( !kiids.empty() && tools && tools->GetView() && tools->GetSettings() )
+    {
+        EE_GRID_HELPER grid( tools );
+        const VECTOR2D own = grid.GetGridSize( grid.GetSelectionGrid( sel->GetSelection() ) );
+
+        if( own != tools->GetView()->GetGAL()->GetGridSize() )
+            j["grid"] = own.x * 100.0;   // (schIUScale: 100 nm)
+    }
 
     if( sel->GetSelection().GetSize() == 1 )
         j["description"] = describeItem( *sel->GetSelection().Front(), true );

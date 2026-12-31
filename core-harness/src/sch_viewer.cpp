@@ -1377,6 +1377,15 @@ std::string SHAREDCOPPER::SchSheets( int aSchHandle )
 }
 
 
+void SHAREDCOPPER::SchViewerSetGrid( int aViewer, double aNm )
+{
+    SCH_VIEWER* v = viewer( aViewer );
+
+    if( v && aNm > 0 )
+        v->gal->SetGridSize( VECTOR2D( aNm / NM_PER_IU, aNm / NM_PER_IU ) );
+}
+
+
 bool SHAREDCOPPER::SchViewerShowSheet( int aViewer, const std::string& aPath )
 {
     SCH_VIEWER* v = viewer( aViewer );

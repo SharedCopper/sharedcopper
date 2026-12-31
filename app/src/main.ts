@@ -103,6 +103,7 @@ const panes = new PhonePanes(
     { id: "sheets", label: "Sheets", els: [$("sheets-panel").querySelector<HTMLElement>(".dock-head")!, $("sheet-tree")] },
     { id: "properties", label: "Properties", els: [$("sch-details")] },
     { id: "sheet-filter", label: "Selection Filter", els: [$("sch-filters")] },
+    { id: "sheet-grid", label: "Grid", els: [$("sch-grid")] },
     // (A panel of the dock is its id's, "layers-panel")
     ...Object.entries({
       view3d: "3D View",
@@ -1035,6 +1036,7 @@ let collabMode = false;
 window.addEventListener("keydown", (e) => {
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement) return;
   if (views.active === "board" && keys.is(e, "view.fit")) view?.fit();
+  if (views.active === "board" && view && view.trail.key(e)) return e.preventDefault();
   // The local coordinates origin goes to the cursor (the live session handles its own, on the grid)
   if (keys.is(e, "board.localOrigin") && !collabMode && view && coords.last) {
     e.preventDefault();

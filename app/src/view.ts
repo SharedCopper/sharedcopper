@@ -15,6 +15,7 @@ import { edgePan } from "./auto-pan";
 import type { CoreClient } from "./client";
 import type { Camera, CameraOp, CanvasColors, CanvasTheme, FrameEvent, HitItem, LayerInfo, Renderer, Surface } from "./protocol";
 import { TouchGestures, type Spot, type TouchDrag } from "./touch";
+import { ViewTrail } from "./view-trail";
 
 /** What a left drag does once it passes the drag threshold (ToolHandler.dragStart). */
 export type DragMode = "item" | "box" | "none" | "pan";
@@ -229,6 +230,7 @@ export class BoardView {
   showBoard(board: number): Promise<RendererInfo> {
     const run = async () => {
       if (this.switching) await this.switching.catch(() => undefined);
+      this.trail.forget();
       this.board = board;
       await this.attachViewer(this.rendererInfo.renderer);
       return this.rendererInfo;
@@ -433,6 +435,8 @@ export class BoardView {
     const t = this.pending.reduce((acc, p) => compose(acc, p.t), IDENTITY);
     this.canvas.style.transform =
       t.s === 1 && t.tx === 0 && t.ty === 0 ? "" : `matrix(${t.s}, 0, 0, ${t.s}, ${t.tx}, ${t.ty})`;
+    this.placeMark();
+    this.trail.note();
     this.callbacks.onViewChange?.();
   }
 
@@ -444,6 +448,89 @@ export class BoardView {
     const py = (y - c.centerY) / c.nmPerPixel + c.height / 2;
     const t = this.pending.reduce((acc, p) => compose(acc, p.t), IDENTITY);
     return { x: (px / this.dpr) * t.s + t.tx, y: (py / this.dpr) * t.s + t.ty };
+  }
+
+  /** The views there were. */
+  readonly trail = new ViewTrail(
+    () => this.viewport(),
+    (v) => this.showViewport(v),
+  );
+
+  /** Where the arrow keys have the pointer (nm), until the mouse moves. */
+  private keyPointer: { at: Point; mark: HTMLElement } | null = null;
+  /** Where the mouse was last seen, in CSS pixels. */
+  private lastPointer: Point | null = null;
+  /** The events that stand for the arrow keys' pointer, and where exactly each is. */
+  private readonly standIns = new WeakMap<Event, Point>();
+
+  /** The pointer steps by (dx, dy) nm from where it is, for whatever tool is in use; the view follows it. */
+  stepPointer(dx: number, dy: number) {
+    const from = this.pointerNow();
+    if (!from) return;
+    const at = { x: from.x + dx, y: from.y + dy };
+    const { width, height } = this.host.getBoundingClientRect();
+    const margin = Math.min(80, width / 4, height / 4);
+    const css = this.worldToCss(at.x, at.y)!;
+    const into = (v: number, size: number) => Math.min(Math.max(v, margin), size - margin) - v;
+    // (Under a mouse near the edge nothing moves until the pointer leaves the view)
+    const outside = css.x < 0 || css.y < 0 || css.x > width || css.y > height;
+    if (outside) this.pan(into(css.x, width), into(css.y, height));
+    const mark = this.keyPointer?.mark ?? document.createElement("div");
+    mark.className = "key-pointer";
+    mark.setAttribute("aria-hidden", "true");
+    if (!mark.firstChild) mark.append(document.createElement("i"));
+    this.keyPointer = { at, mark };
+    if (mark.parentElement !== this.host) this.host.append(mark);
+    this.placeMark();
+    this.standIn("pointermove", at);
+  }
+
+  /** A click where the arrow keys (or the mouse) have the pointer. */
+  clickPointer() {
+    const at = this.pointerNow();
+    if (!at) return;
+    this.standIn("pointerdown", at);
+    this.standIn("pointerup", at);
+  }
+
+  /** The arrow keys' pointer goes: the mouse has it again. */
+  leaveKeyPointer() {
+    this.keyPointer?.mark.remove();
+    this.keyPointer = null;
+  }
+
+  private pointerNow(): Point | null {
+    if (this.keyPointer) return this.keyPointer.at;
+    const { width, height } = this.host.getBoundingClientRect();
+    const css = this.lastPointer ?? { x: width / 2, y: height / 2 };
+    return this.worldAt(css.x, css.y);
+  }
+
+  private placeMark() {
+    if (!this.keyPointer) return;
+    const { at, mark } = this.keyPointer;
+    const css = this.worldToCss(at.x, at.y);
+    if (css) mark.style.translate = `${css.x}px ${css.y}px`;
+  }
+
+  private standIn(type: "pointermove" | "pointerdown" | "pointerup", at: Point) {
+    const css = this.worldToCss(at.x, at.y)!;
+    const { left, top } = this.host.getBoundingClientRect();
+    const down = type === "pointerdown";
+    const e = new PointerEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      pointerId: 1,
+      pointerType: "mouse",
+      isPrimary: true,
+      clientX: left + css.x,
+      clientY: top + css.y,
+      button: type === "pointermove" ? -1 : 0,
+      buttons: down ? 1 : 0,
+      detail: down ? 1 : 0,
+    });
+    this.standIns.set(e, at);
+    this.canvas.dispatchEvent(e);
   }
 
   /** Seen from the back: x grows to the left. */
@@ -646,7 +733,7 @@ export class BoardView {
     };
     const worldOf = (e: { clientX: number; clientY: number }) => {
       const p = local(e);
-      return this.worldAt(p.x, p.y) ?? { x: 0, y: 0 };
+      return (e instanceof Event && this.standIns.get(e)) || (this.worldAt(p.x, p.y) ?? { x: 0, y: 0 });
     };
     const finish = (d: Drag, e: PointerEvent) => {
       if (d.mode === "item") {
@@ -715,7 +802,10 @@ export class BoardView {
     };
 
     c.addEventListener("pointerdown", mouse((e) => {
-      c.setPointerCapture(e.pointerId);
+      if (e.isTrusted) {
+        c.setPointerCapture(e.pointerId);
+        this.leaveKeyPointer();
+      }
       this.setReach(MOUSE_REACH);
       const d: Drag = {
         id: e.pointerId,
@@ -743,7 +833,11 @@ export class BoardView {
     c.addEventListener("pointermove", mouse((e) => {
       this.setReach(MOUSE_REACH);
       const p = local(e);
-      this.callbacks.onCursor?.(this.worldAt(p.x, p.y));
+      if (e.isTrusted) {
+        this.lastPointer = p;
+        this.leaveKeyPointer();
+      }
+      this.callbacks.onCursor?.(e.isTrusted ? this.worldAt(p.x, p.y) : worldOf(e));
       if (!drag || drag.mode === "undecided") this.tool?.hover?.(worldOf(e), e);
       if (!drag || drag.id !== e.pointerId) return;
       if (!drag.moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > 4) drag.moved = true;

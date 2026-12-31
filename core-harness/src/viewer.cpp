@@ -1800,6 +1800,44 @@ void SHAREDCOPPER::ViewerSetGrid( int aViewer, double aSizeX, double aSizeY, dou
 }
 
 
+void SHAREDCOPPER::ViewerSetGridOverrides( const std::string& aJson )
+{
+    PCBNEW_SETTINGS* cfg = GetAppSettings<PCBNEW_SETTINGS>( "pcbnew" );
+
+    if( !cfg )
+        return;
+
+    const nlohmann::json in = nlohmann::json::parse( aJson );
+    GRID_SETTINGS&       grid = cfg->m_Window.grid;
+
+    // (KiCad's are places in its list of grids: here the list is the overrides)
+    grid.grids.clear();
+    grid.overrides_enabled = !in.empty();
+
+    auto set = [&]( const char* aKind, bool& aOn, int& aIndex )
+    {
+        aOn = in.contains( aKind );
+
+        if( !aOn )
+            return;
+
+        auto mm = [&]( int i )
+        {
+            return wxString::FromCDouble( in[aKind][i].get<double>() / 1e6, 6 ) + wxS( " mm" );
+        };
+
+        aIndex = (int) grid.grids.size();
+        grid.grids.push_back( GRID{ wxEmptyString, mm( 0 ), mm( 1 ) } );
+    };
+
+    set( "connected", grid.override_connected, grid.override_connected_idx );
+    set( "wires", grid.override_wires, grid.override_wires_idx );
+    set( "vias", grid.override_vias, grid.override_vias_idx );
+    set( "text", grid.override_text, grid.override_text_idx );
+    set( "graphics", grid.override_graphics, grid.override_graphics_idx );
+}
+
+
 std::string SHAREDCOPPER::ViewerGrid( int aViewer )
 {
     VIEWER* v = viewer( aViewer );

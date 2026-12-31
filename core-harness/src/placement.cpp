@@ -14,6 +14,7 @@
 #include "viewer.h"
 
 #include <board.h>
+#include <autorouter/ar_autoplacer.h>
 #include <board_commit.h>
 #include <footprint.h>
 #include <pcbnew_settings.h>
@@ -168,6 +169,68 @@ std::string SHAREDCOPPER::PlacementBoxes( int aBoard, const std::string& aKiidsJ
     }
 
     return out.dump();
+}
+
+
+std::string SHAREDCOPPER::EditAutoplace( int aBoard, const std::string& aKiidsJson )
+{
+    BOARD* board = GetBoard( aBoard );
+
+    if( !board || !GetToolManager( aBoard ) )
+        return errorJson( "bad board handle" ).dump();
+
+    // AUTOPLACE_TOOL::autoplace()
+    const BOX2I edges = board->GetBoardEdgesBoundingBox();
+
+    if( edges.GetWidth() == 0 || edges.GetHeight() == 0 )
+        return errorJson( "the board has no outline on Edge.Cuts" ).dump();
+
+    std::vector<FOOTPRINT*> footprints;
+    const json              ids = json::parse( aKiidsJson );
+
+    if( ids.is_null() )
+    {
+        SHAPE_POLY_SET shape;
+        board->GetBoardPolygonOutlines( shape, true );
+
+        for( FOOTPRINT* footprint : board->Footprints() )
+        {
+            if( !shape.Contains( footprint->GetPosition() ) )
+                footprints.push_back( footprint );
+        }
+    }
+    else
+    {
+        PCB_SELECTION selection;
+
+        if( std::string err = resolveSelection( board, aKiidsJson, selection ); !err.empty() )
+            return errorJson( err ).dump();
+
+        for( EDA_ITEM* item : selection )
+        {
+            if( item->Type() == PCB_FOOTPRINT_T )
+                footprints.push_back( static_cast<FOOTPRINT*>( item ) );
+        }
+    }
+
+    std::erase_if( footprints, []( FOOTPRINT* aFootprint ) { return aFootprint->IsLocked(); } );
+
+    if( footprints.empty() )
+    {
+        json none = { { "ok", true }, { "ops", json::array() }, { "placed", 0 } };
+        return none.dump();
+    }
+
+    json r = SHAREDCOPPER::PushEdit(
+            aBoard,
+            [&]( BOARD_COMMIT& c )
+            {
+                AR_AUTOPLACER( board ).AutoplaceFootprints( footprints, &c, false );
+            },
+            _( "Auto-Place Footprints" ) );
+
+    r["placed"] = footprints.size();
+    return r.dump();
 }
 
 

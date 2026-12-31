@@ -23,7 +23,8 @@
  * and draw (Free, Resize, ZoomFit, Pan, Zoom, SetViewport, Camera, Render, Pixels, FrameStats,
  * Backend, HitTest, Highlight, Configure) take either; world units are nm for both.
  *   schViewerCreate(sch, w, h) -> v, schViewerCreateGpu(sch, w, h, canvasKey) -> v | 0,
- *   schViewerGpuError(); schSheets(sch) -> JSON (the hierarchy); schViewerShowSheet(v, path) -> bool;
+ *   schViewerGpuError(); schSheets(sch) -> JSON (the hierarchy); schViewerSetGrid(v, nm);
+ *   schViewerShowSheet(v, path) -> bool;
  *   schViewerSheet(v) -> JSON; schViewerHighlightNet(v, name);
  *   schFindSymbols(sch, refsJson) -> JSON; schNetSheets(sch, net) -> JSON
  *
@@ -483,6 +484,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_sch )
     emscripten::function( "schViewerCreate", &schViewerCreate );
     emscripten::function( "schViewerCreateGpu", &schViewerCreateGpu );
     emscripten::function( "schViewerGpuError", &SHAREDCOPPER::SchViewerGpuError );
+    emscripten::function( "schViewerSetGrid", &SHAREDCOPPER::SchViewerSetGrid );
     emscripten::function( "schViewerShowSheet", &SHAREDCOPPER::SchViewerShowSheet );
     emscripten::function( "schViewerSheet", &SHAREDCOPPER::SchViewerSheet );
     emscripten::function( "schViewerHighlightNet", &SHAREDCOPPER::SchViewerHighlightNet );

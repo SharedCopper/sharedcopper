@@ -68,7 +68,9 @@ import { isDrawingSheet, isJobset, isLibraryFile, isModelFile, isSimulationFile,
 import { offerPlaced, openedFrom } from "../placed";
 import { SymbolChooser, SymbolLibrary } from "./symbol-chooser";
 import { symbolsPlaced } from "./symbols-placed";
-import { describeHit, SchematicPane, type LitNetChain } from "./pane";
+import { SCH_GRIDS, describeHit, SchematicPane, type LitNetChain } from "./pane";
+import { Segmented } from "../collab/controls";
+import { keyed, showChange } from "../keys/controls";
 import type { Viewport } from "../view";
 
 /** A project as the server lists it (server/src/projects.ts ProjectMeta). */
@@ -504,6 +506,7 @@ export async function openProject(opts: {
 
   /** Do keys (and pastes) go to the schematic now? (set once the view switch exists) */
   let schematicKeys = () => false;
+  let swapGrid = () => {};
 
   // ---- eeschema's clipboard, annotation and sheet pins: the edit actions beside the drawing tools,
   // the Annotate and Sync Sheet Pins panels in the dock
@@ -895,6 +898,28 @@ export async function openProject(opts: {
   // eeschema's selection filter (a click whose items it took flashes their boxes)
   const filterPanel = new SchematicFilterPanel(client, $("sch-filter"));
   await filterPanel.init();
+
+  // eeschema's grid (what connects keeps to 50 mil, as KiCad's settings have it)
+  const grid = saved.grid && SCH_GRIDS.some((g) => g === saved.grid) ? saved.grid : 50;
+  let lastGrid: string | null = null;
+  let gridNow = String(grid);
+  const setGrid = (v: string) => {
+    if (v !== gridNow) lastGrid = gridNow;
+    gridNow = v;
+    patch({ grid: Number(v) });
+    void pane.setGrid(Number(v));
+  };
+  const gridChoice = new Segmented("Graphics grid for shapes, text boxes, tables, and images, in mils", SCH_GRIDS.map((g): [string, string] => [String(g), String(g)]), gridNow, setGrid);
+  $("sch-grid").append(gridChoice.el);
+  keyed(gridChoice.el, "sch.gridNext", { back: "sch.gridPrevious", at: $("sch-grid-title") });
+  swapGrid = () => {
+    if (!lastGrid) return;
+    const to = lastGrid;
+    gridChoice.set(to);
+    setGrid(to);
+    showChange("sch.gridNext");
+  };
+  await pane.setGrid(grid);
   tools.onRejected = (c) => filterPanel.flash(c);
 
   // Collaborators on the sheet shown: their cursors, selections and moves in progress
@@ -955,6 +980,12 @@ export async function openProject(opts: {
         e.preventDefault();
         e.stopImmediatePropagation();
         void pane.highlightLast();
+        return;
+      }
+      if (keys.is(e, "sch.gridLast")) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        swapGrid();
         return;
       }
       if (keys.is(e, "sch.importGraphics")) {

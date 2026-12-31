@@ -253,6 +253,41 @@ const select = (...n) => J(core.selectionSet(A, JSON.stringify(n.map(id))));
   core.editPickEnd(A);
   check("picking changes nothing", sha(A) === start);
 }
+// ---- Grids of their own for kinds of items, and automatic placement
+{
+  const drag = (n) => {
+    const from = place(n);
+    begin(n);
+    aim(from[0] + 0.1, from[1] + 0.1);
+    const by = to(from[0] + 5.4, from[1] + 2.9, SHIFT);
+    core.editDragCancel(A);
+    return from.map((v, i) => v + by[i]);
+  };
+  const on = (v, g) => v.every((x) => Math.abs(x / g - Math.round(x / g)) < 1e-6);
+  const plain = drag(100);
+  core.viewerSetGridOverrides(JSON.stringify({ connected: [2 * MM, 2 * MM], vias: [3 * MM, 3 * MM] }));
+  const own = drag(100);
+  check("a footprint keeps to the grid for footprints", on(plain, 0.5) && on(own, 2) && !same(plain, own), { plain, own });
+  core.viewerSetGridOverrides(JSON.stringify({ vias: [3 * MM, 3 * MM] }));
+  check("and to the board's when only vias have their own", same(drag(100), plain), drag(100));
+  core.viewerSetGridOverrides("{}");
+  check("and once there are none", same(drag(100), plain));
+
+  const none = J(core.editAutoplace(A, JSON.stringify([id(100)])));
+  check("automatic placement needs an outline", !none.ok && /outline/.test(none.error), none);
+  const ring = (h) => core.collabSave(h);
+  const text = new TextDecoder().decode(ring(A)).replace(/\)\s*$/, `\t(gr_rect (start 10 10) (end 90 90) (stroke (width 0.1) (type default)) (fill no) (layer "Edge.Cuts") (uuid "00000000-0000-0000-0000-0000000ed9e5"))\n)\n`);
+  const C = load(text);
+  core.viewerCreate(C, 1200, 900);
+  J(core.editDragBegin(C, JSON.stringify([id(100)])));
+  core.editDragMove(C, 200 * MM, 0);
+  J(core.editDragEnd(C));
+  const off = info(100, C).x / MM;
+  const placed = J(core.editAutoplace(C, "null"));
+  const { x, y } = info(100, C);
+  check("a footprint off the board is placed on it", placed.ok && placed.placed === 1 && off > 200 && x > 10 * MM && x < 90 * MM && y > 10 * MM && y < 90 * MM, { off, x, y, placed: placed.placed, error: placed.error });
+  check("and the next time there is nothing to place", J(core.editAutoplace(C, "null")).placed === 0);
+}
 check("a drag needs a view for its aim, and a pointer needs a drag", core.editDragTo(A, 0, 0, 0) === "" && !J(core.editDragAim(A, "{}")).ok);
 
 out.ok = out.checks.every((x) => x.ok);

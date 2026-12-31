@@ -20,6 +20,7 @@ import { symbolPointer } from "../pointers/when";
 import type { EditResult, PcbArcMode, SchSelectionChoice, SymArcEditMode, SymDrawKey, SymEditEvent, SymPin, SymShapeTool, SymToolEvent, SymToolReply } from "../protocol";
 import type { ThemeController } from "../theme";
 import { CANCEL, forSelection, inHand, TouchBar } from "../touch-bar";
+import { ArrowKeys, type Nudged } from "../arrows";
 import type { BoardView, DragMode, ToolHandler } from "../view";
 import type { ItemAction } from "./item-panel";
 
@@ -101,6 +102,9 @@ export class SymbolTools implements ToolHandler {
   /** One of them being dragged. */
   dragged: { moves: MoveQueue; ending: boolean } | null = null;
   grid = 50 * MIL;
+  private lastGrid: number | null = null;
+  /** The grid that what is selected keeps to, nm (null: the editor's). */
+  private selectionGrid: number | null = null;
 
   private readonly clipboard: TextClipboard;
   private readonly motions: MoveQueue;
@@ -113,7 +117,19 @@ export class SymbolTools implements ToolHandler {
   private box: number | null = null;
   private asking = false;
 
+  private readonly arrows: ArrowKeys;
+
   constructor(private readonly d: SymbolToolsDeps) {
+    this.arrows = new ArrowKeys({
+      view: d.view,
+      grid: () => {
+        // (A pin being placed keeps to 50 mil, as those selected)
+        const g = this.tool === "pin" || this.placing ? 50 * MIL : this.tool || this.moving ? this.grid : (this.selectionGrid ?? this.grid);
+        return [g, g];
+      },
+      mode: () => (this.tool || this.placing || this.moving ? "pointer" : this.selection.length && d.editable() ? "nudge" : "pan"),
+      selection: this.nudged,
+    });
     this.menu = new PopupMenu(d.host);
     this.clipboard = new TextClipboard(d.status);
     this.motions = new MoveQueue(async (p) => {
@@ -314,12 +330,12 @@ export class SymbolTools implements ToolHandler {
   // ---- Moves
 
   /** The selection, or the item at @a at, follows the pointer (KiCad's Move); or what @a begin puts there. */
-  async beginMove(at: Point, kind: "key" | "drag" | "fixed", pick: Answer = {}, begin?: Begin): Promise<boolean> {
+  async beginMove(at: Point, kind: "key" | "drag" | "fixed", pick: Answer = {}, begin?: Begin, exact = false): Promise<boolean> {
     if (this.moving || this.busy || this.dragged || !this.d.editable()) return false;
     let resolveBegan!: (ok: boolean) => void;
     const began = new Promise<boolean>((r) => (resolveBegan = r));
     const moves = new MoveQueue(async (p) => {
-      if (await began) this.d.client.notify("sharedcopper.symtool.v1.Follow", { op: "moveTo", x: p.x, y: p.y, snap: !(this.heldMods & 1) });
+      if (await began) this.d.client.notify("sharedcopper.symtool.v1.Follow", { op: "moveTo", x: p.x, y: p.y, snap: !exact && !(this.heldMods & 1) });
     });
     const move = { kind, moves, began, from: at, ending: false };
     this.moving = move;
@@ -338,6 +354,14 @@ export class SymbolTools implements ToolHandler {
     else if (begin) this.report(reply!);
     return ok;
   }
+
+  /** The selection, for the arrow keys to move (arrows.ts). */
+  readonly nudged: Nudged = {
+    take: (at) => this.beginMove(at, "fixed", {}, undefined, true),
+    to: (at) => this.moving?.moves.push(at),
+    drop: () => this.finishMove(),
+    cancel: () => this.cancelMove(),
+  };
 
   /** Drop the moving items where they are; KiCad may ask first (a pin dropped on another unit's). */
   async finishMove() {
@@ -685,6 +709,7 @@ export class SymbolTools implements ToolHandler {
   /** A key while no dialog or entry has the keyboard; true if taken. */
   key(e: KeyboardEvent): boolean {
     if (e.key === "Escape") return this.escape();
+    if (this.arrows.key(e)) return true;
     const at = { x: this.pointer.x, y: this.pointer.y };
     const turns = keys.which(e, ["sym.rotateCcw", "sym.rotateCw", "sym.mirrorH", "sym.mirrorV"]);
     const turn: SymEditEvent | null = !turns
@@ -711,6 +736,10 @@ export class SymbolTools implements ToolHandler {
     if (edits) {
       if (edits === "sym.copy") this.copy();
       else if (this.d.editable()) void (edits === "sym.cut" ? this.copy(true) : this.duplicate());
+      return true;
+    }
+    if (keys.is(e, "sym.gridLast")) {
+      if (this.lastGrid) void this.setGrid(this.lastGrid);
       return true;
     }
     if (keys.is(e, "sym.gridNext") || keys.is(e, "sym.gridPrevious")) {
@@ -785,6 +814,7 @@ export class SymbolTools implements ToolHandler {
 
   /** The canvas's grid, in nm. */
   async setGrid(grid: number) {
+    if (grid !== this.grid) this.lastGrid = this.grid;
     this.settings(await this.event({ op: "configure", grid }));
     this.d.status(`Grid: ${grid / MIL} mil`);
   }
@@ -804,6 +834,7 @@ export class SymbolTools implements ToolHandler {
     if (!r.selection) return;
     this.selection = r.selection;
     this.boxes = r.boxes ?? [];
+    this.selectionGrid = r.grid ?? null;
     this.points = r.points;
     this.toolPointer.refresh();
     if (isShape(this.tool)) {

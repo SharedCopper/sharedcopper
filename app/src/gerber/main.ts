@@ -382,6 +382,7 @@ window.addEventListener("keydown", (e) => {
   if (keys.is(e, "gbr.find")) return does(() => (panes.show("inspect"), inspector.find("nets")));
   if (e.key === "Escape") return does(() => void escape().catch(failed));
   if (keys.is(e, "gbr.fit")) return does(() => view.fit());
+  if (view.trail.key(e, "gbr")) return e.preventDefault();
   if (keys.is(e, "gbr.flip")) return does(flip);
   if (keys.is(e, "gbr.layerNext")) return does(() => step(1));
   if (keys.is(e, "gbr.layerPrevious")) return does(() => step(-1));

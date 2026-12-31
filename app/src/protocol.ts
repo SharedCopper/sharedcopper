@@ -638,6 +638,8 @@ export interface SchSelectionResult {
   selection: string[];
   /** Their bounding boxes, nm. */
   boxes?: [number, number, number, number][];
+  /** The grid they keep to, nm, where it isn't the editor's (symbols and wires: 50 mil). */
+  grid?: number;
   /** eeschema's description of a lone selected item. */
   description?: string;
   /** The clarification menu: answer with Choose. */
@@ -2168,7 +2170,11 @@ export interface LocalRatsnestLine {
 /** How a grid shows: not at all, or as KiCad draws it. */
 export type GridStyle = "off" | "dots" | "lines" | "crosses";
 
+/** Grids of their own for kinds of items (pcbnew's grid overrides), nm. */
+export type GridOverrides = Partial<Record<"connected" | "wires" | "vias" | "text" | "graphics", [x: number, y: number]>>;
+
 export interface GridSettings {
+  overrides?: GridOverrides;
   size: [number, number];
   origin: [number, number];
   snap: boolean;
@@ -4289,6 +4295,8 @@ export interface Requests extends GerberRequests {
   /** Show another sheet on the schematic canvas, zoomed to fit (eeschema's Enter/Leave Sheet). */
   "sharedcopper.sch.v1.ShowSheet": [{ path: string }, { sheet: SheetInfo; camera: Camera }];
   /** What is under a canvas point (device pixels) of the schematic canvas. */
+  /** For shapes and images, nm (what connects keeps to 50 mil, and text to 10). */
+  "sharedcopper.sch.v1.SetGrid": [{ size: number }, Record<string, never>];
   "sharedcopper.sch.v1.HitTest": [{ x: number; y: number }, { item: SchHit | null }];
   /** Highlight a net by name on the schematic ("" clears), as eeschema's net highlight. */
   "sharedcopper.sch.v1.HighlightNet": [{ net: string }, { chain: string }];
@@ -4862,6 +4870,8 @@ export interface Requests extends GerberRequests {
    * select.v1.ForAction "align" / "distribute" returned; (x, y) is the cursor, which picks the target.
    */
   "sharedcopper.edit.v1.Align": [{ kiids: string[]; mode: AlignMode; x: number; y: number }, EditResult & { moved?: number }];
+  /** pcbnew's Auto-Place Footprints: those selected, or (without kiids) all that are off the board. */
+  "sharedcopper.edit.v1.Autoplace": [{ kiids?: string[] }, EditResult & { placed?: number }];
   "sharedcopper.edit.v1.Distribute": [{ kiids: string[]; mode: DistributeMode }, EditResult];
   /** The boxes the placement tools measure (a footprint's without its texts), for tests. */
   "sharedcopper.edit.v1.PlacementBoxes": [{ kiids: string[] }, { items: (PlacementBox | null)[] }];
