@@ -198,6 +198,7 @@ import { ProjectGitSource } from "./git-source.ts";
 import { Thumbnails } from "./thumbnails.ts";
 import { ContinuousChecks } from "./checks.ts";
 import { FabricationFiles } from "./fabrication.ts";
+import { Ordering, type HouseId } from "./ordering.ts";
 import type { ProjectFiles } from "../../app/src/account-types.ts";
 import type { ColorTheme } from "../../app/src/color-theme.ts";
 import { THEMES_VIEW_KEY, USER_VIEW_KEYS, viewStateKB } from "../../app/src/viewstate-keys.ts";
@@ -593,6 +594,7 @@ if (projects && db) {
 // files of named versions (fabrication.ts)
 const quietJobs = new JobRunner({ ...coreOptions, background: true });
 const fabrication = blobs && new FabricationFiles(blobs, quietJobs);
+const ordering = orderingOf(env.BOARD_HOUSES);
 const checks = new ContinuousChecks({
   peek: (doc) => host.peek(doc),
   jobs: quietJobs,
@@ -1528,6 +1530,31 @@ async function boardApi(req: IncomingMessage, res: ServerResponse, id: string, d
     return json(res, 200, doc.answerProposal(pid, body.accept, who.viewer?.name ?? "Guest", reason));
   }
 
+  // Ordering the board (ordering.ts): GET lists the board houses; POST {house, variant} has a house's files made; GET
+  // .../<oid>/files[/<name>] has them as a zip, or one of them; POST .../<oid>/send uploads them: {url}, the house's page
+  if (what === "order") {
+    if (!ordering) return json(res, 404, { error: "this server doesn't order boards (BOARD_HOUSES)" });
+    const [oid, action, name] = parts.slice(4);
+    if (oid === undefined && req.method === "GET") return json(res, 200, { houses: ordering.houses(), send: who.write });
+    if (oid === undefined && req.method === "POST") {
+      const { house, variant } = (await readJson(req, 4)) as { house?: unknown; variant?: unknown };
+      if (typeof house !== "string" || (variant !== undefined && typeof variant !== "string")) return json(res, 400, { error: "expected {house, variant?}" });
+      return json(res, 200, await ordering.prepare(doc, house, variant ?? ""));
+    }
+    if (action === "files" && req.method === "GET" && parts.length <= 7) {
+      if (name === undefined) {
+        const all = ordering.download(id, oid);
+        return attachment(res, all.name, all.zip, { "Content-Type": "application/zip" });
+      }
+      return attachment(res, name, ordering.file(id, oid, name), { "Content-Type": EXPORT_TYPES[name.slice(name.lastIndexOf(".") + 1)] ?? "application/octet-stream" });
+    }
+    if (action === "send" && req.method === "POST" && parts.length === 6) {
+      if (!who.write) throw who.viewer ? bad(403, "You can view this board, but only people who can change it can send it to a board house.") : bad(401, "Sign in to send this board to a board house.");
+      return json(res, 200, { url: await ordering.send(id, oid) });
+    }
+    return json(res, 404, { error: "unknown endpoint" });
+  }
+
   if (what === "history") {
     const meta = store?.has(id) ? store.meta(id) : null;
     const project = meta?.project ?? null;
@@ -1604,6 +1631,18 @@ function boardProjectFile(res: ServerResponse, doc: DocSession, query: URLSearch
 
 /** The `kicad-cli pcb export` commands the core runs (core-harness/src/pcb_exports.h). */
 const PCB_EXPORTS = new Set(["gerbers", "drill", "pos", "ipc2581", "odb", "ipcd356", "gencad", "hyperlynx", "svg", "dxf", "pdf", "ps", "png", "stats", "stackup", "bom", "hpgl", "specctra", "footprint-report", "footprint-associations"]);
+
+/** BOARD_HOUSES: "off", or unset. A test sends to stand-ins: "pcbway=http://127.0.0.1:1234,...". */
+function orderingOf(setting: string | undefined): Ordering | null {
+  if (setting === "off") return null;
+  const origins: Partial<Record<HouseId, string>> = {};
+  for (const pair of setting?.split(",") ?? []) {
+    const [house, origin] = [pair.slice(0, pair.indexOf("=")), pair.slice(pair.indexOf("=") + 1)];
+    if ((house !== "pcbway" && house !== "aisler") || !URL.canParse(origin)) throw new Error(`BOARD_HOUSES: expected off, or <house>=<origin>,...: ${pair}`);
+    origins[house] = new URL(origin).origin;
+  }
+  return new Ordering(origins);
+}
 
 /** Its commands for 3D models, which pages run themselves, and jobsets. */
 const EXPORTS_3D = new Set(["step", "stpz", "glb", "stl", "ply", "u3d", "3dpdf", "brep", "xao", "vrml", "idf"]);
