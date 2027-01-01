@@ -246,10 +246,10 @@ export const api = async (path) => (await fetch(`${base}/api/projects/${site.pro
 export const fileOf = async (path = site.library) => (await fetch(`${base}/api/projects/${site.projectId}/files/${path}`)).text();
 export const importLog = () => api("/imports");
 export const written = async () => (await importLog()).filter((i) => i.source === "Library edits");
-/** Wait until @a fn gives something true, which is returned; false after @a ms. */
+/** Wait until @a fn, async or not, gives something true, which is returned; false after @a ms. */
 export async function until(fn, ms = 30000) {
   for (const t = Date.now(); Date.now() - t < ms; await sleep(200)) {
-    const v = await fn().catch(() => false);
+    const v = await Promise.resolve().then(fn).catch(() => false);
     if (v) return v;
   }
   return false;
