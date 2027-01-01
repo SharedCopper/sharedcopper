@@ -20,7 +20,7 @@ Branch `pin-planner`. Status (2026-12-28): step 1 is done, Cameron said yes to t
 
 - [x] 1. The module format, proven on an STM32G4 (a table), an RP2040 (a regular rule), and an ESP32 (nearly any pin), each checked against the maker's datasheet
 - [x] Cameron sees the format with these three before the panel (yes, 2026-12-28), and pins with a state at startup (asked for then)
-- [ ] 2. The panel: functions per pin or per peripheral, conflicts and why, locks
+- [x] 2. The panel: functions per pin or per peripheral, conflicts and why, locks
   - [x] The field `SharedCopper Pins` (`chips/field.ts`), and a plan from the sheet's pins to what Apply changes (`chips/plan.ts`), tested
   - [x] The core's half (`core-harness/src/sch_pins.*`): compiles on the build host (2026-12-30)
   - [x] The panel (`app/src/schematic/pin-planner-panel.ts`), its button, Plan Pins… in the properties, guide section: all 11 steps of `app/test/pin-planner.mjs` pass on a local run with the real core (2026-12-30)
@@ -28,7 +28,8 @@ Branch `pin-planner`. Status (2026-12-28): step 1 is done, Cameron said yes to t
   - [x] Copy review by Gemini; layout checked in screenshots against a stand-in core
   - [x] Looked at the screenshots with the real core, at the dock's real width (236 px) and on a phone, and fixed what they showed
   - [x] Rebased onto `master` at `b8307430`; the branch to merge is `pin-planner-land` (`origin/pin-planner` holds the first two commits as they were before the rebase)
-  - [ ] Landed. `pin-planner-land` is pushed and the roadmap thread told (2026-12-30): it merges it into one of its landings on `master`, and that deploys it (Cameron, 2026-12-30: yes to this, instead of landing it from here). It was told on 2026-12-30 that the branch is coming, and not to merge it yet
+  - [x] Landed on `master` at `5a86b073` by the roadmap thread (2026-12-31), as Cameron agreed on 2026-12-30
+- Steps 3 to 6 are not started: which comes next is a question to Cameron in the roadmap thread (2026-12-31)
 - [ ] 3. Back from a routed board (the choice in the schematic came with the panel): a moved pin's new function, marked as a firmware change
 - [ ] 4. The router gets the uses (`pins` in its constraints) from the design
 - [ ] 5. More chips: every STM32 with alternate function numbers from ST's data, then what the repo's users need
