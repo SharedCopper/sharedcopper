@@ -61,16 +61,22 @@ async function open(name, o = {}) {
   p.name = name;
   return p;
 }
+const entries = (p) => p.page.locator(".popup-menu [role=menuitem]");
+/** (Its button closes it when it's open, and a page that another one covers can be late with either) */
+const openMenu = async (p) => {
+  const up = async () => (await entries(p).count()) > 0;
+  if (!(await until(async () => (await up()) || (await p.page.click("#doc-menu-btn"), up()), 10000))) throw new Error(`${p.name}: no menu`);
+};
 const menu = async (p) => {
-  await p.page.click("#doc-menu-btn");
-  const labels = await p.page.locator(".popup-menu [role=menuitem]").evaluateAll((l) => l.map((e) => e.dataset.label ?? e.textContent));
-  await p.page.keyboard.press("Escape");
+  await openMenu(p);
+  const labels = await entries(p).evaluateAll((l) => l.map((e) => e.dataset.label ?? e.textContent));
+  await until(async () => (await p.page.keyboard.press("Escape"), (await entries(p).count()) === 0), 10000);
   return labels;
 };
 const has = (labels, label) => labels.some((l) => l.includes(label));
 const pickMenu = async (p, label) => {
-  await p.page.click("#doc-menu-btn");
-  await p.page.locator(".popup-menu [role=menuitem]", { hasText: label }).click();
+  await openMenu(p);
+  await entries(p).filter({ hasText: label }).click();
 };
 const dialog = async (p) => {
   await pickMenu(p, "Plugins…");
