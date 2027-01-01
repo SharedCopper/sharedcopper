@@ -51,7 +51,7 @@ public:
                    std::function<void( const std::string& )> aNote );
     ~CUSTOM_LIMITS();
 
-    /// {"leastClearance", "edgeClearance", "edges", "holeClearance", "holeToHole", "leastSpokes", "leastVia"}
+    /// {"leastClearance", "edgeClearance", "edges", "holeClearance", "holeToHole", "leastSpokes"?, "leastVia"}
     void AddLimits( nlohmann::json& aOut );
 
     /// {"gaps", "widths", "noTracks", "noVias"}, and rule areas from rules that allow no tracks or vias in an area

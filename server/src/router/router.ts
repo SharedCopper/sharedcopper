@@ -57,8 +57,8 @@ export interface BoardRules {
   edges: { nets: string[]; clearance: number; vias?: number }[];
   holeClearance: number;
   holeToHole: number;
-  /** How many spokes a pad that they join to a zone has. */
-  leastSpokes: number;
+  /** How many spokes a pad that they join to a zone has; not there if the project ignores pads with fewer. */
+  leastSpokes?: number;
   leastVia: { diameter: number; drill: number; ring: number };
   /** Clearances from custom rules, where they are not the net classes': of those that hold in a place, the last counts. */
   gaps: { nets?: string[]; from?: string[]; clearance: number; layers?: string[]; area?: BoardPoint[]; both?: boolean; tracksOnly?: boolean; trackToVia?: boolean }[];
@@ -81,7 +81,7 @@ export interface BoardRules {
     trackClearance?: number;
     holeClearance?: number;
     zones?: PadJoint;
-    spokes?: { angle?: number; gap?: number; width?: number; widest?: number };
+    spokes?: { angle?: number; gap?: number; width?: number; widest?: number; hole?: number };
   }[];
   /** Pads with shapes of their own. */
   padShapes: { part: string; at: BoardPoint; middle: BoardPoint; pieces: BoardPiece[] }[];

@@ -1149,6 +1149,10 @@ private:
         if( shape == PAD_SHAPE::CUSTOM )
             spokes["widest"] = DsnMm( std::min( size.x, size.y ) );
 
+        // A round hole that reaches beyond the pad leaves no copper for spokes on those sides
+        if( aPad->GetDrillShape() == PAD_DRILL_SHAPE::CIRCLE && aPad->GetDrillSize().x > std::min( size.x, size.y ) )
+            spokes["hole"] = DsnMm( aPad->GetDrillSize().x );
+
         if( !spokes.empty() )
             aOut["spokes"] = spokes;
     }

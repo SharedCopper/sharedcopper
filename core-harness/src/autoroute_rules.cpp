@@ -328,11 +328,15 @@ json SHAREDCOPPER::AutorouteRules( BOARD* aBoard, const std::string& aDsn, const
     // ---- the zones the design has (SPECCTRA_DB::FromBOARD(): the board's own, not those in footprints)
     for( ZONE* zone : aBoard->Zones() )
     {
-        if( zone->GetIsRuleArea() || !zone->IsOnCopperLayer() || !design.Net( zone->GetNetCode() )
-            || zone->Outline()->FullPointCount() < 3 )
-        {
+        if( zone->GetIsRuleArea() || !zone->IsOnCopperLayer() || !design.Net( zone->GetNetCode() ) )
             continue;
-        }
+
+        // FromBOARD() leaves out a zone whose outline is not one piece, such as one that crosses itself
+        SHAPE_POLY_SET outline( *zone->Outline() );
+        outline.Fracture();
+
+        if( outline.OutlineCount() != 1 || outline.FullPointCount() < 3 )
+            continue;
 
         json layers = design.LayerNames( zone->GetLayerSet() );
 

@@ -151,7 +151,8 @@ one would have helped (Cameron, same day). Using a bigger one stays parked (Came
 - The engine reads the rules file with an empty line after each line, so its error lines are halved to get the file's.
 - Stripping a board's tracks for a test leaves its teardrops (zones), which look like copper that joins: strip them too.
 - **A server's router program must know every key of the file**: it refuses one it does not know. This version needs
-  `build-587417c` or later. The ops repo has that pin since 2026-12-31, before this version, so any deploy brings both.
+  `build-fcfd043` or later (`hole` in a pad's `spokes`), so that pin goes to the ops repo first.
+- A zone whose outline crosses itself is not in KiCad's DSN, so its settings are not sent. Its net is routed with tracks.
 
 ## Pin swaps
 
@@ -283,6 +284,10 @@ Tests: `scripts/project-sync/smoke.sh` with `STEPS=scripts/project-sync/swap` (t
   `52b9ceb` was never released: it refused designs whose thermal spokes are 2147 mm wide, which means as wide as the pad
 - [x] The pinned router (`build-587417c`) and this version live, checked 2026-12-31 4:45 PM PST (2027-01-01 00:45Z): the
   program's sha256 in the running container is the pin's, and `/health` lists both routers at `fb3dc6aa`, which has `d7145877`
+- [x] `build-fcfd043`: a pad's round hole sent where it reaches beyond the copper, no least number of spokes where the project
+  ignores starved pads, and boards with a zone that crosses itself route, which two of the large public boards did not
+  (`server/test/router-rules-test.ts` C47 to C51)
+- [ ] `build-fcfd043` and this version live
 - [x] Holes and edges near pads as far as a track can end in the pad, arcs within 0.004 mm, and no pours over barcodes
   of copper: from router commit `52b9ceb` on, pours go where a rule area only forbids tracks and vias, so what they may not
   fill has to be in `no_pour` (`server/test/router-rules-test.ts` C30 to C32)

@@ -10,6 +10,7 @@
 #include <board_design_settings.h>
 #include <common.h>
 #include <drc/drc_engine.h>
+#include <drc/drc_item.h>
 #include <drc/drc_rule_condition.h>
 #include <drc/drc_rule_parser.h>
 #include <footprint.h>
@@ -575,7 +576,11 @@ void CUSTOM_LIMITS::AddLimits( json& aOut )
     aOut["leastClearance"] = DsnMm( bds.m_MinClearance );
     aOut["holeClearance"] = DsnMm( m_hole );
     aOut["holeToHole"] = DsnMm( apart );
-    aOut["leastSpokes"] = std::clamp( bds.m_MinResolvedSpokes, 0, 4 );
+
+    // A project that ignores starved pads asks for no spokes
+    if( !bds.Ignore( DRCE_STARVED_THERMAL ) )
+        aOut["leastSpokes"] = std::clamp( bds.m_MinResolvedSpokes, 0, 4 );
+
     aOut["leastVia"] = { { "diameter", DsnMm( least[VIA_DIAMETER_CONSTRAINT] ) },
                          { "drill", DsnMm( least[HOLE_SIZE_CONSTRAINT] ) },
                          { "ring", DsnMm( least[ANNULAR_WIDTH_CONSTRAINT] ) } };

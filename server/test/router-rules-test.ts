@@ -182,6 +182,21 @@ const silent = JSON.parse(project) as { board: { design_settings: { rules: Recor
 silent.board.design_settings.rules = {};
 const left = (await side.exportDsn({ ...smallBoard(""), pro: new TextEncoder().encode(JSON.stringify(silent)) }, { keepExisting: true, boardMinimums: true })).rules as BoardRules;
 check("C36 limits that a project leaves out are KiCad's own", left.edgeClearance === 0.5 && left.holeClearance === 0.25 && left.holeToHole === 0.25 && left.leastSpokes === 2 && left.leastVia.diameter === 0.5 && left.leastVia.drill === 0.3 && left.leastVia.ring === 0.1, [left.edgeClearance, left.holeClearance, left.holeToHole, left.leastSpokes, left.leastVia]);
+// A connector's shield pad, whose round hole is wider than its copper, and one whose hole is not; and a project that ignores starved pads
+const shield = (name: string, x: number, drill: number) => part(name, x, 41, `(pad "1" thru_hole oval (at 0 0) (size 1 2.4) (drill ${drill}) (layers "*.Cu" "*.Mask") ${net("GND")})`);
+const shielded = { ...smallBoard(""), pcb: new TextEncoder().encode(small.replace(/\)$/, `${shield("S1", 15, 1.6)} ${shield("S2", 20, 0.6)})`)) };
+const holes = (await side.exportDsn(shielded, { keepExisting: true, boardMinimums: true })).rules as BoardRules;
+check("C47 a pad's round hole is sent where it reaches beyond the copper, and only there", its(holes, "S1", "1")?.spokes?.hole === 1.6 && holes.pads.filter((p) => p.spokes?.hole !== undefined).length === 1, holes.pads);
+// KiCad's design has no zone whose outline crosses itself, which the router would refuse settings for
+const crossed = { ...smallBoard(""), pcb: new TextEncoder().encode(small.replace(/\)$/, `
+  (zone ${net("SIG").replace(/ "SIG"/, "")} (net_name "SIG") (layer "B.Cu") (name "") (hatch edge 0.5) (priority 5) (connect_pads (clearance 0.3)) (min_thickness 0.25) (fill yes (thermal_gap 0.4) (thermal_bridge_width 0.6))
+    (polygon (pts (xy 20 40) (xy 20 34) (xy 14 34) (xy 14 39) (xy 21.5 39)))))`)) };
+const knot = (await side.exportDsn(crossed, { keepExisting: true, boardMinimums: true })).rules as BoardRules;
+check("C50 a zone whose outline crosses itself is not sent", knot.zones.length === got.zones.length && !knot.zones.some((z) => z.net === "SIG"), knot.zones);
+const calm = JSON.parse(project) as { board: { design_settings: { rule_severities?: Record<string, string> } } };
+calm.board.design_settings.rule_severities = { ...calm.board.design_settings.rule_severities, starved_thermal: "ignore" };
+const ignoring = (await side.exportDsn({ ...smallBoard(""), pro: new TextEncoder().encode(JSON.stringify(calm)) }, { keepExisting: true, boardMinimums: true })).rules as BoardRules;
+check("C48 a project that ignores starved pads asks for no spokes", ignoring.leastSpokes === undefined && plain.leastSpokes === 1, [ignoring.leastSpokes, plain.leastSpokes]);
 // Some nets' own distance from the edge, one for vias alone, a pair that a layer has further apart, and copper text over a pad without a net
 const OWN_RULES = `(version 1)
 (rule "far" (constraint edge_clearance (min 1mm)) (condition "A.NetName == 'SIG'"))
@@ -234,6 +249,10 @@ if (values["router-bin"]) {
   check("C37 it takes spokes as wide as their pad, and routes", !(wide instanceof Error) && wide.imported.added > 0, wide instanceof Error ? wide.message : wide.imported.added);
   const theirs = await autoroute(side, router, () => ownBoard, { timeLimit: 15 }, () => undefined, new AbortController().signal, { save: true }).catch((e: Error) => e);
   check("C44 it takes nets with their own distance from the edge, and gaps for vias alone", !(theirs instanceof Error) && theirs.imported.added > 0, theirs instanceof Error ? theirs.message : theirs.imported.added);
+  const shells = await autoroute(side, router, () => shielded, { timeLimit: 15 }, () => undefined, new AbortController().signal, { save: true }).catch((e: Error) => e);
+  check("C49 it takes a hole wider than its pad", !(shells instanceof Error) && shells.imported.added > 0, shells instanceof Error ? shells.message : shells.imported.added);
+  const knots = await autoroute(side, router, () => crossed, { timeLimit: 15 }, () => undefined, new AbortController().signal, { save: true }).catch((e: Error) => e);
+  check("C51 a board with one routes", !(knots instanceof Error) && knots.imported.added > 0, knots instanceof Error ? knots.message : knots.imported.added);
   const b = await run(bad);
   check("C26 a broken rule stops the run", b instanceof Error && /error in custom rules \(rule "x", line 4/.test(b.message), b);
   const s = await run(bad, { skipBrokenRules: true });

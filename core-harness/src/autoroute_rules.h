@@ -35,7 +35,7 @@ namespace SHAREDCOPPER
  *  "leastClearance"                     which no net class goes below,
  *  "edges": [{"nets", "clearance", "vias"?}]   nets with another distance from the board's edge than "edgeClearance",
  *                                       and their vias, if not the same,
- *  "edgeClearance", "holeClearance", "holeToHole", "leastSpokes", "leastVia": {"diameter", "drill", "ring"},
+ *  "edgeClearance", "holeClearance", "holeToHole", "leastSpokes"?, "leastVia": {"diameter", "drill", "ring"},
  *  "gaps": [{"nets"?, "from"?, "clearance", "layers"?, "area"?, "both"?, "tracksOnly"?, "trackToVia"?}]
  *                                       custom rules' clearances, where they are not the classes': of those that
  *                                       hold, the last counts,
@@ -46,7 +46,7 @@ namespace SHAREDCOPPER
  *                                       most the nets of "edges" stay from this piece of the board's edge,
  *  "copper": [{"layers", "points", "width"?, "net"?}]   what is drawn in copper,
  *  "pads": [{"part", "pin", "clearance"?, "trackClearance"?, "holeClearance"?, "zones"?, "spokes"?: {"angle"?, "gap"?,
- *            "width"?, "widest"?}}]     where they differ from their nets, zones, and shapes; angles in degrees,
+ *            "width"?, "widest"?, "hole"?}}]     where they differ from their nets, zones, and shapes; angles in degrees,
  *  "padShapes": [{"part", "at", "middle", "pieces": [{"points", "width"?}]}]   pads with shapes of their own,
  *  "layerDepths": [mm]                  of each copper layer, front to back; none if vias add no length,
  *  "customRules": n                     how many custom rules the board has that are checked,
