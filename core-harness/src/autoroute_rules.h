@@ -47,6 +47,8 @@ namespace SHAREDCOPPER
  *  "copper": [{"layers", "points", "width"?, "net"?}]   what is drawn in copper,
  *  "pads": [{"part", "pin", "clearance"?, "trackClearance"?, "holeClearance"?, "zones"?, "spokes"?: {"angle"?, "gap"?,
  *            "width"?, "widest"?, "hole"?}}]     where they differ from their nets, zones, and shapes; angles in degrees,
+ *                                       "pin" is the design's ("1@1" for a second "1"); "1" is also for all of that
+ *                                       name, for what no entry before it says,
  *  "padShapes": [{"part", "at", "middle", "pieces": [{"points", "width"?}]}]   pads with shapes of their own,
  *  "layerDepths": [mm]                  of each copper layer, front to back; none if vias add no length,
  *  "customRules": n                     how many custom rules the board has that are checked,

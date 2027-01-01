@@ -421,13 +421,14 @@ public:
                 {
                     if( !fp->AllowSolderMaskBridges() )
                         addWideOpening( pad );
-
-                    addPad( pad, DsnUtf8( fp->GetReference() ) );
                 }
 
                 if( inDesign && pad->GetShape( pad->GetPrincipalLayer() ) == PAD_SHAPE::CUSTOM )
                     addShape( pad, DsnUtf8( fp->GetReference() ) );
             }
+
+            if( inDesign )
+                addPads( fp, DsnUtf8( fp->GetReference() ) );
         }
 
         settle();
@@ -1037,15 +1038,74 @@ private:
         }
     }
 
-    /// What a pad does otherwise than its net, its zones, and its shape say.
-    void addPad( const PAD* aPad, const std::string& aPart )
+    /// Whether the design has @a aPad as a hole without copper (isRoundKeepout() of KiCad's export).
+    static bool isBareHole( const PAD* aPad )
     {
-        const std::string pin = DsnUtf8( aPad->GetNumber() );
+        const std::vector<PCB_LAYER_ID> layers = aPad->Padstack().UniqueLayers();
 
-        // The first of a name counts
-        if( ( aPad->GetLayerSet() & m_design.copper ).none() || !m_told.insert( { aPart, pin } ).second )
+        return !layers.empty()
+               && std::all_of( layers.begin(), layers.end(),
+                               [&]( PCB_LAYER_ID aLayer )
+                               {
+                                   return aPad->GetShape( aLayer ) == PAD_SHAPE::CIRCLE
+                                          && aPad->GetDrillSize().x >= aPad->GetSize( aLayer ).x;
+                               } );
+    }
+
+    /// What the pads of @a aFp do otherwise than their nets, zones, and shapes say.
+    void addPads( const FOOTPRINT* aFp, const std::string& aPart )
+    {
+        // The first part of a name counts
+        if( !m_told.insert( aPart ).second )
             return;
 
+        std::vector<std::string>                       names;
+        std::map<std::string, std::vector<const PAD*>> pads;
+
+        for( const PAD* pad : aFp->Pads() )
+        {
+            if( pad->GetNumber().IsEmpty() || ( pad->GetLayerSet() & LSET::AllCuMask() ).none() || isBareHole( pad ) )
+                continue;
+
+            std::vector<const PAD*>& its = pads[DsnUtf8( pad->GetNumber() )];
+
+            if( its.empty() )
+                names.push_back( DsnUtf8( pad->GetNumber() ) );
+
+            its.push_back( pad );
+        }
+
+        auto add = [&]( json aOwn, const std::string& aPin )
+        {
+            if( aOwn.empty() )
+                return;
+
+            aOwn["part"] = aPart;
+            aOwn["pin"] = aPin;
+            m_out["pads"].push_back( std::move( aOwn ) );
+        };
+
+        for( const std::string& name : names )
+        {
+            const std::vector<const PAD*>& its = pads[name];
+            const json                     first = ownOf( its.front(), nullptr );
+
+            // The design has pads of one name as "1", "1@1", "1@2", and so on. What is said of "1" goes for all of them,
+            // where nothing before it says otherwise
+            if( std::any_of( its.begin() + 1, its.end(), [&]( const PAD* p ) { return ownOf( p, nullptr ) != first; } ) )
+            {
+                for( size_t i = 1; i < its.size(); ++i )
+                    add( ownOf( its[i], &first ), name + "@" + std::to_string( i ) );
+            }
+
+            add( first, name );
+        }
+    }
+
+    /// What @a aPad does otherwise than its net, its zones, and its shape say; also what it does as they say, where
+    /// @a aElse, which counts for what is not said, has something else.
+    json ownOf( const PAD* aPad, const json* aElse )
+    {
         json           out = json::object();
         const PAD_GAPS gaps = m_limits.PadGaps( aPad );
 
@@ -1058,14 +1118,21 @@ private:
         if( gaps.holes )
             out["holeClearance"] = DsnMm( *gaps.holes );
 
-        addJoint( aPad, out );
+        // More than the pad asks for does no harm, less does
+        for( const char* key : { "clearance", "trackClearance" } )
+        {
+            if( !aElse || !aElse->contains( key ) || out.contains( key ) )
+                continue;
 
-        if( out.empty() )
-            return;
+            if( out.contains( "clearance" ) )
+                out[key] = out["clearance"];
+            else if( const double usual = DsnMm( m_design.Clearance( m_design.Net( aPad->GetNetCode() ) ) );
+                     usual > aElse->at( key ).get<double>() )
+                out[key] = usual;
+        }
 
-        out["part"] = aPart;
-        out["pin"] = pin;
-        m_out["pads"].push_back( out );
+        addJoint( aPad, aElse, out );
+        return out;
     }
 
     /// The zone that joins @a aPad, and the layer it does so on.
@@ -1090,7 +1157,7 @@ private:
         return { nullptr, UNDEFINED_LAYER };
     }
 
-    void addJoint( const PAD* aPad, json& aOut )
+    void addJoint( const PAD* aPad, const json* aElse, json& aOut )
     {
         const auto [zone, layer] = zoneOf( aPad );
 
@@ -1105,7 +1172,7 @@ private:
 
         const ZONE_CONNECTION kind = engine->EvalZoneConnection( aPad, zone, layer ).m_ZoneConnection;
 
-        if( kind != usual )
+        if( kind != usual || ( aElse && aElse->contains( "zones" ) ) )
         {
             if( kind == ZONE_CONNECTION::NONE )
                 aOut["zones"] = "none";
@@ -1152,6 +1219,10 @@ private:
         // A round hole that reaches beyond the pad leaves no copper for spokes on those sides
         if( aPad->GetDrillShape() == PAD_DRILL_SHAPE::CIRCLE && aPad->GetDrillSize().x > std::min( size.x, size.y ) )
             spokes["hole"] = DsnMm( aPad->GetDrillSize().x );
+
+        // All of an entry's "spokes" count together, so one of them will do
+        if( spokes.empty() && aElse && aElse->contains( "spokes" ) )
+            spokes["gap"] = DsnMm( zone->GetThermalReliefGap() );
 
         if( !spokes.empty() )
             aOut["spokes"] = spokes;
@@ -1257,7 +1328,7 @@ private:
     PADS                                       m_pads;
     int                                        m_maxError;
     std::map<int, std::vector<const ZONE*>>    m_zones; ///< of copper, by net code
-    std::set<std::pair<std::string, std::string>> m_told;
+    std::set<std::string>                      m_told;  ///< parts whose pads are in
     std::vector<OPENING>                       m_openings;
     std::vector<BARE>                          m_bare;
     std::optional<SHAPE_POLY_SET>              m_boardIs; ///< its outline without its cutouts, once it is asked for

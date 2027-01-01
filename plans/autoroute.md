@@ -294,7 +294,9 @@ Tests: `scripts/project-sync/smoke.sh` with `STEPS=scripts/project-sync/swap` (t
 - [x] `scripts/pin-swap-test.sh` mixes the pins up before SharedCopper Router's run: `1442f0e` routes the demo as designed,
   without a via, and so had no reason to swap
 - [x] `build-1442f0e` live 2026-12-31 9:32 PM PST (2027-01-01 05:32Z)
-- [ ] The version with the vias' holes live, then `interf_u` and the Pico 2 board once more
+- [x] Pads that share a name each send what is their own (`81@1`, as KiCad's design numbers them), no longer only the
+  first's (`server/test/router-rules-test.ts` C53 to C56). That was every `clearance` error on the Pico 2 board: 5, 5, and
+  6 before, none in three runs after, with `build-1442f0e`. `interf_u` has no errors either, and nothing missing
 - [ ] Next router release: `afb5d06` or later (a clearance error beside an `insideArea` rule area)
 - [x] Holes and edges near pads as far as a track can end in the pad, arcs within 0.004 mm, and no pours over barcodes
   of copper: from router commit `52b9ceb` on, pours go where a rule area only forbids tracks and vias, so what they may not

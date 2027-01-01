@@ -187,6 +187,17 @@ const shield = (name: string, x: number, drill: number) => part(name, x, 41, `(p
 const shielded = { ...smallBoard(""), pcb: new TextEncoder().encode(small.replace(/\)$/, `${shield("S1", 15, 1.6)} ${shield("S2", 20, 0.6)})`)) };
 const holes = (await side.exportDsn(shielded, { keepExisting: true, boardMinimums: true })).rules as BoardRules;
 check("C47 a pad's round hole is sent where it reaches beyond the copper, and only there", its(holes, "S1", "1")?.spokes?.hole === 1.6 && holes.pads.filter((p) => p.spokes?.hole !== undefined).length === 1, holes.pads);
+// Pads that share a name, which KiCad's design numbers ("81", "81@1", ...) without those that have no copper: only a later one has its own clearance and joint, only the first has, and both alike
+const shared = { ...smallBoard(""), pcb: new TextEncoder().encode(small.replace(/\)$/, `
+  ${part("T1", 22, 40, `(pad "81" smd rect (at -2 0) (size 1 1) (layers "F.Mask"))` + pad("81", 0, 0, "GND") + pad("81", 2, 0, "GND", "(clearance 0.7) (zone_connect 2)") + pad("81", 4, 0, "GND"))}
+  ${part("T2", 22, 42, pad("1", 0, 0, "HV1", "(clearance 0.01)") + pad("1", 2, 0, "HV1") + pad("2", 4, 0, "GND", "(zone_connect 2) (thermal_gap 0.9)") + pad("2", 6, 0, "GND"))}
+  ${part("T3", 45, 15, pad("1", 0, 0, "SIG", "(clearance 0.7)") + pad("1", 2, 0, "SIG", "(clearance 0.7)"))})`)) };
+const alike = (await side.exportDsn(shared, { keepExisting: true, boardMinimums: true })).rules as BoardRules;
+const told = (name: string) => alike.pads.filter((p) => p.part === name).map(({ part: _, ...p }) => p);
+check("C53 of pads with one name, a later one has its own clearance and joint", JSON.stringify(told("T1").map((p) => [p.pin, p.clearance, p.zones])) === '[["81@1",0.7,"solid"]]', told("T1"));
+const t2 = Object.fromEntries(told("T2").map((p) => [p.pin, p]));
+check("C54 and what only the first has is not for the others", t2["1"]?.clearance === 0.01 && t2["1@1"]?.clearance! > 0.01 && t2["2"]?.zones === "solid" && t2["2"]?.spokes?.gap === 0.9 && t2["2@1"]?.zones === "thermal" && t2["2@1"]?.spokes?.gap === 0.4, told("T2"));
+check("C55 those that are alike are sent once", told("T3").length === 1 && told("T3")[0].pin === "1" && told("T3")[0].clearance === 0.7, told("T3"));
 // KiCad's design has no zone whose outline crosses itself, which the router would refuse settings for
 const crossed = { ...smallBoard(""), pcb: new TextEncoder().encode(small.replace(/\)$/, `
   (zone ${net("SIG").replace(/ "SIG"/, "")} (net_name "SIG") (layer "B.Cu") (name "") (hatch edge 0.5) (priority 5) (connect_pads (clearance 0.3)) (min_thickness 0.25) (fill yes (thermal_gap 0.4) (thermal_bridge_width 0.6))
@@ -263,6 +274,8 @@ if (values["router-bin"]) {
   check("C44 it takes nets with their own distance from the edge, and gaps for vias alone", !(theirs instanceof Error) && theirs.imported.added > 0, theirs instanceof Error ? theirs.message : theirs.imported.added);
   const shells = await autoroute(side, router, () => shielded, { timeLimit: 15 }, () => undefined, new AbortController().signal, { save: true }).catch((e: Error) => e);
   check("C49 it takes a hole wider than its pad", !(shells instanceof Error) && shells.imported.added > 0, shells instanceof Error ? shells.message : shells.imported.added);
+  const twins = await autoroute(side, router, () => shared, { timeLimit: 15 }, () => undefined, new AbortController().signal, { save: true }).catch((e: Error) => e);
+  check("C56 it takes pads that share a name", !(twins instanceof Error) && twins.imported.added > 0, twins instanceof Error ? twins.message : twins.imported.added);
   const knots = await autoroute(side, router, () => crossed, { timeLimit: 15 }, () => undefined, new AbortController().signal, { save: true }).catch((e: Error) => e);
   check("C51 a board with one routes", !(knots instanceof Error) && knots.imported.added > 0, knots instanceof Error ? knots.message : knots.imported.added);
   const b = await run(bad);
