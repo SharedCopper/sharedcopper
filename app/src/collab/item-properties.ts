@@ -144,6 +144,8 @@ export class ItemProperties {
     const field = focused ? (document.activeElement as HTMLInputElement) : undefined;
     // (what was only looked at, or is applied already, follows the item: typed text is what differs from it)
     const typed = field && field.value !== this.applied.get(field) ? field.value : undefined;
+    // (and what is selected in it: typing over a value that was selected replaces it still)
+    const picked = field && { from: field.selectionStart, to: field.selectionEnd, all: field.selectionStart === 0 && field.selectionEnd === field.value.length };
     const out: HTMLElement[] = [Object.assign(document.createElement("div"), { className: "props-title", textContent: title })];
     const actions = this.deps.actions?.();
     if (actions) out.push(actions);
@@ -171,6 +173,8 @@ export class ItemProperties {
       if (input) {
         input.focus();
         if (typed !== undefined) input.value = typed;
+        if (picked?.all) input.select();
+        else if (picked && picked.from !== null) input.setSelectionRange(picked.from, picked.to);
       }
     }
   }

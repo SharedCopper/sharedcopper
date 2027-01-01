@@ -198,11 +198,16 @@ try {
   if (runs("G2")) {
     const from = await seqOf(alice);
     const field = (n) => alice.page.locator(`#all-props [data-property="${n}"] input`);
-    for (const n of ["Spacing X", "Spacing Y"]) {
-      await field(n).fill("2 mm");
-      await field(n).press("Enter");
-      await ev(alice, () => window.sharedcopper.collab.session.settled(20000));
-    }
+    const settled = () => ev(alice, () => window.sharedcopper.collab.session.settled(20000));
+    await field("Spacing X").fill("2 mm");
+    // (Going on to the next one applies it. The panel then shows the item again, and what is selected stays selected)
+    await field("Spacing Y").evaluate((e) => (e.focus(), e.select()));
+    await settled();
+    await until(async () => (await grids(alice))[0].spacing[0] === 2, 8000);
+    await alice.page.waitForTimeout(300);
+    await alice.page.keyboard.type("2 mm");
+    await alice.page.keyboard.press("Enter");
+    await settled();
     const g = (await grids(alice))[0];
     const made = await edits(alice, from);
     const shared = await same([alice, bob]);
