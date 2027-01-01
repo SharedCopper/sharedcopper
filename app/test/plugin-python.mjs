@@ -189,7 +189,7 @@ try {
   }
 
   if (runs("Y19")) {
-    const said = await output(alice, TITLES.prints, /the end/);
+    const said = await output(alice, TITLES.prints, /stopped with an error[^]*the end/);
     await close(alice);
     step("Y19 a lot of output", { "its end": /line 19999/.test(said) && /x{150000}\s+the end/.test(said), "says so": /Only the end of the output is shown/.test(said), "a long error": /stopped with an error: y{1000}/.test(said), over: !/Running…/.test(said) }, { said: said.slice(0, 300) });
   }
