@@ -7,13 +7,15 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import type { Chip, Package } from '../format.ts';
-import { chipOf, chips } from '../modules/index.ts';
+import { chipOf } from '../modules/index.ts';
 
 const read = (name: string) =>
   readFileSync(new URL(`datasheets/${name}.txt`, import.meta.url), 'utf8')
     .split(/\r?\n/)
     .filter(l => l && !l.startsWith('#'))
     .map(l => l.split(' '));
+/** Those with a table here: one STM32 for all of them, which are made the same way. */
+const chips = await Promise.all(['STM32G431CBU6', 'RP2040', 'ESP32-WROOM-32E'].map(async part => (await chipOf(part))!.chip));
 const chip = (name: string): Chip => chips.find(c => c.name === name)!;
 const squash = (s: string) => s.replaceAll('_', '');
 const same = (what: string, ours: Iterable<string>, theirs: Iterable<string>) =>
@@ -40,7 +42,7 @@ test('what the pads do at reset', () => {
   same('RP2040', readAtReset('RP2040'), ['QSPI_CSn']);
 });
 
-test('RP2040: functions and pins', () => {
+test('RP2040: functions and pins', async () => {
   const c = chip('RP2040');
   const rows = read('rp2040');
   const gpios = rows.filter(r => r[0] === 'GPIO');
@@ -52,7 +54,7 @@ test('RP2040: functions and pins', () => {
     same(`GPIO${n}`, ours, cells);
   }
   const pins = rows.filter(r => r[0] === 'PIN');
-  same('pins', pinsOf(chipOf('RP2040')!.pkg), pins.map(([, pad, pin]) => `${pad.split('/')[0]} ${pin}`));
+  same('pins', pinsOf((await chipOf('RP2040'))!.pkg), pins.map(([, pad, pin]) => `${pad.split('/')[0]} ${pin}`));
   same(
     'ADC',
     Object.entries(c.pads).flatMap(([pad, { functions }]) =>
@@ -120,7 +122,7 @@ test('STM32G431: functions and pins', () => {
     );
 });
 
-test('ESP32: wired functions, matrix signals, and pins', () => {
+test('ESP32: wired functions, matrix signals, and pins', async () => {
   const c = chip('ESP32');
   const rows = read('esp32');
   // The datasheet's names in ESP-IDF's words, as the module has them.
@@ -178,7 +180,7 @@ test('ESP32: wired functions, matrix signals, and pins', () => {
     }
   assert.equal(seen.size, 116);
 
-  same('chip pins', pinsOf(chipOf('ESP32-D0WD-V3')!.pkg), pads.map(r => `${r[1]} ${r[2]}`));
+  same('chip pins', pinsOf((await chipOf('ESP32-D0WD-V3'))!.pkg), pads.map(r => `${r[1]} ${r[2]}`));
   const module = rows.filter(r => r[0] === 'MODULE').map(r => `${r[1]} ${r[2]}`);
-  same('module pins', pinsOf(chipOf('ESP32-WROOM-32E')!.pkg), module);
+  same('module pins', pinsOf((await chipOf('ESP32-WROOM-32E'))!.pkg), module);
 });

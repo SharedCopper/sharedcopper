@@ -373,9 +373,10 @@ Select items on the canvas and use the controls in the **Selection** group of th
 
 ## Pin Planner
 
-The **Pin Planner** assigns functions to a microcontroller's pins and shows which choices conflict, and why. Click **Pin
+The **Pin Planner** assigns functions to a microcontroller's pins and shows which choices conflict and why. Click **Pin
 Planner** in the schematic toolbar, or select a chip and click **Plan Pins…** in the **Selection** group of the right
-dock. It knows the STM32G431, RP2040, and ESP32 (the bare chip and the WROOM-32E and WROOM-32UE modules).
+dock. It knows most STM32 chips, the RP2040, and the ESP32 (the bare chip, ESP32-WROOM-32E, and ESP32-WROOM-32UE). Of
+the STM32s, it doesn't yet know the MP1, MP2, N6, WB0, WBA, and WL3 series, or some U3 chips.
 
 1. Under **By Use**, click **Add Use…** and choose what the pins are for, such as **SPI** or **Motor PWM**, then name
    it. If nets on the chip match by name (`FLASH_SCK` for the SCK of `flash`), the planner starts from those pins.

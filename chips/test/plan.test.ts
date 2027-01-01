@@ -6,15 +6,17 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { problems } from '../format.ts';
-import { chipOf, chips } from '../modules/index.ts';
+import { chipOf, entries, load } from '../modules/index.ts';
 import { type Choice, choices, clashes, type Need, type Option, routerPins, type Use } from '../options.ts';
 import { solve } from '../solve.ts';
 
-const optionsOf = (part: string, need: Need) => {
-  const found = chipOf(part);
-  assert.ok(found, part);
-  return choices(found.chip, found.pkg, need);
-};
+/** The chips of these tests. */
+const known = new Map(
+  await Promise.all(
+    ['ESP32-WROOM-32E', 'RP2040', 'STM32G431CBU6'].map(async part => [part, (await chipOf(part))!] as const),
+  ),
+);
+const optionsOf = (part: string, need: Need) => choices(known.get(part)!.chip, known.get(part)!.pkg, need);
 const use = (name: string, kind: string, signals: string, more: Partial<Use> = {}): Use => ({
   name,
   kind,
@@ -35,27 +37,30 @@ function clash(list: Choice[]): string[] {
   return s.clash;
 }
 
-test('the modules are in order, are plain data, and need nothing but this folder', () => {
-  for (const chip of chips) {
+test('the modules are in order, are plain data, and need nothing but this folder', async () => {
+  for (const entry of entries) {
+    const chip = await load(entry);
     assert.deepEqual(problems(chip), [], chip.name);
     assert.deepEqual(JSON.parse(JSON.stringify(chip)), chip, chip.name);
   }
   const dir = new URL('../modules/', import.meta.url);
-  for (const file of readdirSync(dir))
-    for (const [, from] of readFileSync(new URL(file, dir), 'utf8').matchAll(/^import .*? from '([^']*)'/gm))
-      assert.match(from, /^(\.\/[\w-]+\.ts|\.\.\/format\.ts)$/, file);
+  for (const file of readdirSync(dir, { recursive: true, encoding: 'utf8' })) {
+    if (!file.endsWith('.ts')) continue;
+    for (const [, from] of readFileSync(new URL(file.replaceAll('\\', '/'), dir), 'utf8').matchAll(/(?:^import .*? from |import\()'([^']*)'/gm))
+      assert.match(from, /^(\.\/(stm32\/)?[\w-]+\.ts|\.\.\/(format|stm32)\.ts)$/, file);
+  }
 });
 
-test('part numbers and KiCad symbols find their package', () => {
-  const name = (part: string) => chipOf(part)?.pkg.name;
-  assert.equal(name('STM32G431CBU6'), 'UFQFPN48');
-  assert.equal(name('STM32G431CBUx'), 'UFQFPN48');
-  assert.equal(name('STM32G431CBT6'), 'LQFP48');
-  assert.equal(name('RP2040'), 'QFN-56');
-  assert.equal(name('ESP32-WROOM-32E'), 'ESP32-WROOM-32E');
-  assert.equal(name('ESP32-WROOM-32E-R2'), 'ESP32-WROOM-32E with PSRAM');
-  assert.equal(name('ESP32-S3'), undefined);
-  assert.equal(name('ATmega328P'), undefined);
+test('part numbers and KiCad symbols find their package', async () => {
+  const name = async (part: string) => (await chipOf(part))?.pkg.name;
+  assert.equal(await name('STM32G431CBU6'), 'UFQFPN48');
+  assert.equal(await name('STM32G431CBUx'), 'UFQFPN48');
+  assert.equal(await name('STM32G431CBT6'), 'LQFP48');
+  assert.equal(await name('RP2040'), 'QFN-56');
+  assert.equal(await name('ESP32-WROOM-32E'), 'ESP32-WROOM-32E');
+  assert.equal(await name('ESP32-WROOM-32E-R2'), 'ESP32-WROOM-32E with PSRAM');
+  assert.equal(await name('ESP32-S3'), undefined);
+  assert.equal(await name('ATmega328P'), undefined);
 });
 
 test('STM32G431: a design that fits stays where it is', () => {
@@ -118,7 +123,8 @@ test('RP2040: a bus in a row, state machines, and a pin taken', () => {
     occupied: ['6'],
   });
   const p = plan(list);
-  const gpio = p['leds.IO'].split(' ')[0].split('+').map(pin => Number(chipOf('RP2040')!.pkg.pins[pin].slice(4)));
+  const { pkg } = known.get('RP2040')!;
+  const gpio = p['leds.IO'].split(' ')[0].split('+').map(pin => Number(pkg.pins[pin].slice(4)));
   assert.deepEqual(gpio, gpio.map((_, i) => gpio[0] + i));
   assert.ok(!Object.values(p).some(v => v.split(' ')[0].split('+').includes('6')));
 
@@ -143,7 +149,7 @@ test('ESP32: input-only pins, pins to avoid, and Wi-Fi', () => {
   const p = plan(list);
   assert.match(p['volts.IN'], /ADC1_/);
   assert.doesNotMatch(p['gps.TX'], /UART0/);
-  const { pkg } = chipOf('ESP32-WROOM-32E')!;
+  const { pkg } = known.get('ESP32-WROOM-32E')!;
   for (const [id, v] of Object.entries(p)) {
     const pad = pkg.pins[v.split(' ')[0]];
     assert.equal(list.find(c => c.id === id)!.options.find(o => `${o.pins[0]} ${o.function}` === v)!.avoid, undefined, `${id} on ${pad}`);
@@ -162,7 +168,7 @@ test('ESP32: input-only pins, pins to avoid, and Wi-Fi', () => {
 test('pins that are read at reset, or do something of their own then', () => {
   const pad = (part: string, id: string, need: Need) => {
     const list = optionsOf(part, need);
-    const { pkg } = chipOf(part)!;
+    const { pkg } = known.get(part)!;
     const at = (name: string) => list.find(c => c.id === id)!.options.find(o => pkg.pins[o.pins[0]] === name);
     return { at, notes: list.flatMap(c => c.notes).join('\n'), list };
   };

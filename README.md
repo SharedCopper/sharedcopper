@@ -106,8 +106,8 @@ in the app), or press `?` in either editor for keyboard shortcuts.
     server exports schematic plots (PDF, SVG, DXF, Postscript, and PNG) and netlists in all KiCad formats using KiCad's
     exporters and `kicad-cli`'s options.
 - **Pin Planner** ([plan](plans/pin-planner.md)): Assign a microcontroller's pins by use (SPI, motor PWM) or pin by pin,
-  see which choices conflict and why, and apply the plan to the schematic as one edit. It knows the STM32G431, RP2040,
-  and ESP32.
+  see which choices conflict and why, and apply the plan to the schematic as one edit. It knows most STM32 chips, the
+  RP2040, and the ESP32.
 
 ### Schematic and board sync
 

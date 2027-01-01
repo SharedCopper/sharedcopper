@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// A KiCad project for the pin planner's test: an STM32G431CBU6 and an RP2040, the official symbols, with labels right on
-// some of their pins. Made from the pinned symbol libraries (scripts/symlib/fetch.sh), so none of them is in this repo.
+// A KiCad project for the pin planner's test: an STM32G431CBU6, an RP2040, and an STM32G030J6M6, the official symbols, with
+// labels right on some of their pins. Made from the pinned symbol libraries (scripts/symlib/fetch.sh), so none of them is in this repo.
 
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -20,6 +20,7 @@ export const CHIPS = {
     nets: { 13: "FLASH_SCK", 14: "FLASH_MISO", 15: "FLASH_MOSI", 41: "LED" },
   },
   U2: { lib: "MCU_RaspberryPi", symbol: "RP2040", base: "RP2040", value: "RP2040", at: [228.6, 101.6], nets: { 4: "SENSOR_SDA", 5: "SENSOR_SCL" } },
+  U3: { lib: "MCU_ST_STM32G0", symbol: "STM32G030J6Mx", base: "STM32G030J6Mx", value: "STM32G030J6M6", at: [101.6, 203.2], nets: {} },
 };
 
 /** The text of one `(symbol "NAME" ...)` of a library file. */

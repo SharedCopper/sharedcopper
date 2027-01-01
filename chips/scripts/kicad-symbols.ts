@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// Compares the chip modules with KiCad's own symbols, both ways: every pin's pad, and every function KiCad lists for it
+// (its alternates). Nothing of the symbols is kept: they are CC-BY-SA.
+//
+//   node chips/scripts/kicad-symbols.ts <symbol libraries>/libs [MCU_ST_STM32G4 ...]
+//
+// The libraries are what scripts/symlib/fetch.sh makes. Prints what differs, each difference once with how many symbols
+// have it, and which chips have a symbol but no module. Not a difference: KiCad leaves a function out of the packages
+// that don't bring out the rest of its peripheral, and lists PA9's functions on PA11's pin also where PA9 has its own.
+
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { chipOf } from '../modules/index.ts';
+
+const [dir, ...only] = process.argv.slice(2);
+if (!dir) throw new Error('usage: kicad-symbols.ts <symbol libraries>/libs [library ...]');
+
+interface Pin {
+  number: string;
+  name: string;
+  alternates: string[];
+}
+
+/** The pins of a symbol's text. */
+function pinsOf(text: string): Pin[] {
+  return text
+    .split(/\(pin (?=\w+ \w+\s)/)
+    .slice(1)
+    .map(pin => ({
+      number: /\(number "([^"]*)"/.exec(pin)![1],
+      name: /\(name "([^"]*)"/.exec(pin)![1],
+      alternates: [...pin.matchAll(/\(alternate "([^"]*)"/g)].map(m => m[1]),
+    }));
+}
+/** Functions KiCad has from the same data that choose no pin's function: an ADC's or DAC's EXTI trigger. */
+const trigger = /^(SD)?(ADC|DAC)\d?_EXTI/;
+
+const found = new Map<string, string[]>();
+const differs = (what: string, where: string) => found.set(what, [...(found.get(what) ?? []), where]);
+/** Each line's functions by pad, here and in all of KiCad's symbols for it. */
+const ourFns = new Map<string, string>();
+const theirFns = new Set<string>();
+const unknown: string[] = [];
+let symbols = 0;
+let pins = 0;
+let functions = 0;
+
+const libs = only.length ? only.map(l => `${l}.json`) : readdirSync(dir).filter(f => /^MCU_(ST_STM32|RaspberryPi|Espressif)/.test(f));
+for (const file of libs) {
+  const lib: { symbols: Record<string, string> } = JSON.parse(readFileSync(join(dir, file), 'utf8'));
+  for (const [symbol, text] of Object.entries(lib.symbols)) {
+    if (/_\d+-|_[A-Z]-[A-Z]/.test(symbol)) continue; // STM32G431C_6-8-B_Ux: what the parts are made from
+    const is = await chipOf(symbol);
+    if (!is) {
+      unknown.push(symbol);
+      continue;
+    }
+    symbols++;
+    const base = /\(extends "([^"]*)"\)/.exec(text)?.[1];
+    const theirs = pinsOf(base ? lib.symbols[base] : text);
+    const die = is.chip.sources.find(s => s.title === 'STM32_open_pin_data')?.revision ?? is.chip.name;
+    const numbers = new Set(theirs.map(p => p.number));
+    for (const [pin, pads] of Object.entries(is.pkg.pins)) if (!numbers.has(pin)) differs(`${die} ${is.pkg.name}: KiCad has no pin ${pin} (${pads})`, symbol);
+    for (const { number, name, alternates } of theirs) {
+      const pads = is.pkg.pins[number]?.split(' ');
+      const pad = /^(?:PA(?:9|10)\/)?(P[A-Z]\d+(_C)?|GPIO\d+)/.exec(name)?.[1]; // "PA9/PA11": PA11, and PA9 by a setting
+      if (!pads) {
+        if (pad) differs(`${die} ${is.pkg.name}: no pin ${number}, KiCad's ${name}`, symbol);
+        continue;
+      }
+      pins++;
+      // (KiCad names a pin after one of its pads)
+      const own = pads.map(p => p.replace(/-.*/, ''));
+      if (pad && !own.includes(pad)) differs(`${die} ${is.pkg.name} pin ${number}: ${pads}, in KiCad ${name}`, symbol);
+      const here = new Map(own.map((p, i) => [p, new Set(is.chip.pads[pads[i]].functions.map(f => f.name))]));
+      for (const a of alternates) {
+        functions++;
+        // "I2C2_SCL (PA9)" where the pin has several pads, and "PA9" for that pad as a GPIO
+        const [, fn, of = pad ?? own[0]] = /^(\S+)(?: \((P[A-Z]\d+)\))?$/.exec(a) ?? [];
+        if (!fn || fn === 'NC' || trigger.test(fn) || fn === of || here.has(fn)) continue;
+        theirFns.add(`${is.chip.name} ${die} ${of} ${fn}`);
+        if (here.get(of)?.has(fn)) continue;
+        const elsewhere = Object.values(is.pkg.pins).some(at => at.split(' ').includes(of) || at.split(' ').some(x => x.startsWith(`${of}-`)));
+        if (!here.has(of) && elsewhere) continue;
+        differs(`${die} ${of}: no ${fn}, KiCad has it`, symbol);
+      }
+      if (alternates.length)
+        for (const [p, fns] of here) for (const f of fns) ourFns.set(`${is.chip.name} ${die} ${p} ${f}`, symbol);
+    }
+  }
+}
+for (const [key, symbol] of ourFns) {
+  const [, die, pad, fn] = key.split(' ');
+  if (!theirFns.has(key) && !/^(GPIO|GPIO_IN|EXTI\d+)$/.test(fn)) differs(`${die} ${pad}: ${fn}, not in KiCad`, symbol);
+}
+for (const [what, where] of [...found].sort()) console.log(`${what} (${where.length}: ${where[0]})`);
+console.log(`${symbols} symbols, ${pins} pins, ${functions} alternates compared: ${found.size} differences`);
+console.log(`no module: ${unknown.length} symbols: ${[...new Set(unknown.map(s => s.slice(0, 9)))].join(' ')}`);

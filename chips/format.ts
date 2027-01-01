@@ -19,8 +19,8 @@ export interface Fn {
   takes?: Takes;
   /** Why not to use this pad for it unless someone says so; "" if the pad's own reason doesn't count here. */
   avoid?: string;
-  /** It is there only with this lasting setting (Chip.config): a reset pin made a GPIO. */
-  config?: string;
+  /** The ways to have it here, where there are several: an STM32F1's TIM2_CH1 is on PA0 in two positions of TIM2. */
+  ways?: { set: string; takes: Takes }[];
 }
 
 export type Level = 'low' | 'high';
@@ -43,13 +43,18 @@ export interface Pad {
   /** Why not to use this pad unless someone says so: "Used to load firmware." */
   avoid?: string;
   startup?: Startup;
+  /** It is something else until this lasting setting (Chip.config) frees it, and so is its whole pin: the reset pin. */
+  config?: string;
 }
 
 export interface Package {
   name: string;
-  /** Part numbers and KiCad symbols that are this package; `*` is anything. The longest match wins. */
+  /** Part numbers and KiCad symbols that are this package; `*` is anything, `?` one character. The longest match wins. */
   parts: string[];
-  /** Pin number -> pad. Several pads (spaces between) where the package joins them. Power pins are left out. */
+  /**
+   * Pin number -> pad. Several pads (spaces between) where the package joins them: what one of them does at reset, or is
+   * to avoid for, goes for the pin. Power pins are left out.
+   */
   pins: Record<string, string>;
   /** Pads that something inside the package uses, and what: { GPIO16: "the module's PSRAM" }. */
   taken?: Record<string, string>;
@@ -57,7 +62,8 @@ export interface Package {
 
 /**
  * A pattern names functions: `#` is any number, a space is "or". "SPI#_SCK" is SPI1_SCK, SPI2_SCK, ...
- * The part of a function's name before its first `_` is its instance: SPI1.
+ * The part of a function's name before its first `_` is its instance: SPI1. (USB_OTG_FS and USB_OTG_HS are two, and so
+ * are the ports of an STM32's OCTOSPIM and XSPIM.)
  */
 export type Pattern = string;
 
@@ -97,31 +103,34 @@ export function matcher(pattern: Pattern): (name: string) => boolean {
   return name => re.test(name);
 }
 
-export const instanceOf = (fn: string): string => fn.split('_', 1)[0];
+export const instanceOf = (fn: string): string => /^(USB_OTG_[FH]S|(OCTO|X)SPIM_P\d)(?=_)/.exec(fn)?.[0] ?? fn.split('_', 1)[0];
+
+/** How much of a part number a pattern says, or -1 if the part isn't one. */
+export function literal(pattern: string, part: string): number {
+  const re = new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\?/g, '.').replace(/\*/g, '.*')}$`, 'i');
+  return re.test(part) ? pattern.replace(/[*?]/g, '').length : -1;
+}
 
 /** The package a part number or KiCad symbol is, or undefined. */
 export function packageOf(chip: Chip, part: string): Package | undefined {
-  let best: { pkg: Package; literal: number } | undefined;
-  for (const pkg of chip.packages)
-    for (const p of pkg.parts) {
-      const re = new RegExp(`^${p.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`, 'i');
-      const literal = p.replaceAll('*', '').length;
-      if (re.test(part) && literal > (best?.literal ?? -1)) best = { pkg, literal };
-    }
-  return best?.pkg;
+  const fits = chip.packages
+    .map(pkg => ({ pkg, n: Math.max(...pkg.parts.map(p => literal(p, part))) }))
+    .filter(f => f.n >= 0)
+    .sort((a, b) => b.n - a.n);
+  return fits[0]?.pkg;
 }
 
 /** What is wrong with a module, for its author; [] if nothing is. */
 export function problems(chip: Chip): string[] {
   const out: string[] = [];
   const names = new Set<string>();
-  for (const [pad, { functions, startup }] of Object.entries(chip.pads)) {
+  for (const [pad, { functions, startup, config }] of Object.entries(chip.pads)) {
     const here = new Set<string>();
     if (startup?.needs) {
       if (startup[startup.needs]) out.push(`${pad}: the level it needs at reset is the usual one, so it has no text`);
       if (!startup[startup.needs === 'low' ? 'high' : 'low']) out.push(`${pad}: say what the wrong level does`);
     }
-    for (const c of [startup?.unless, ...functions.map(f => f.config)])
+    for (const c of [startup?.unless, config])
       if (c !== undefined && !chip.config?.[c]) out.push(`${pad}: no config "${c}"`);
     for (const f of functions) {
       if (!/^[A-Za-z0-9]+(_[A-Za-z0-9_+-]+)?$/.test(f.name)) out.push(`${pad}: "${f.name}" is not a function name`);

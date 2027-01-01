@@ -202,9 +202,10 @@ export class PinPlannerPanel {
 
   private async listChips() {
     this.parts ??= this.host.core.request("sharedcopper.sch.v1.Parts", {}).then((r) => r.parts);
-    const [parts, { chipOf, chips }] = await Promise.all([this.parts, library()]);
-    this.known = new Intl.ListFormat("en").format(chips.map((c) => c.name));
-    this.chips = parts.filter((p) => chipOf(p.value) ?? chipOf(p.symbol)).sort((a, b) => byNumber(a.ref, b.ref));
+    const [parts, { chipOf, entries }] = await Promise.all([this.parts, library()]);
+    this.known = new Intl.ListFormat("en").format(new Set(entries.map((e) => e.name)));
+    const known = await Promise.all(parts.map(async (p) => (await chipOf(p.value)) ?? (await chipOf(p.symbol))));
+    this.chips = parts.filter((_, i) => known[i]).sort((a, b) => byNumber(a.ref, b.ref));
     return this.chips;
   }
 
@@ -214,8 +215,8 @@ export class PinPlannerPanel {
       this.host.core.request("sharedcopper.sch.v1.PartPins", { ref: part.ref, field: PINS_FIELD }),
       library(),
     ]);
+    const is = (await chipOf(part.value)) ?? (await chipOf(part.symbol));
     if (asked !== this.asked) return;
-    const is = chipOf(part.value) ?? chipOf(part.symbol);
     if (!r.ok || !is) {
       this.host.onMessage(r.error ?? `${part.ref} is not a chip the planner knows`);
       return;
@@ -391,7 +392,7 @@ export class PinPlannerPanel {
     const v = this.view;
     if (v) this.body.replaceChildren(...this.content(v));
     else {
-      const none = `The planner doesn't know any chip on this schematic yet. It knows the ${this.known}.`;
+      const none = `The planner doesn't know any chip on this schematic. It knows ${this.known}.`;
       this.body.replaceChildren(make("div", "dlg-note", none));
     }
     if (key) this.body.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`)?.focus();

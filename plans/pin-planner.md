@@ -2,7 +2,7 @@
 
 Goal: pick what each pin of a chip does, for any chip, see conflicts and why, and let the router move what may move. What STM32CubeMX does for pins, for all chips.
 
-Branch `pin-planner`. Status (2026-12-28): step 1 is done, Cameron said yes to the format, and the panel (step 2) is written. Its core build and end-to-end test have not run yet: they are queued on the build host behind another thread's gate.
+Status (2027-01-01): steps 1, 2, and the STM32 part of 5 are done and on `master`. Steps 3, 4, and 6 are not started.
 
 ## What Cameron asked for (2026-12-28)
 
@@ -29,10 +29,12 @@ Branch `pin-planner`. Status (2026-12-28): step 1 is done, Cameron said yes to t
   - [x] Looked at the screenshots with the real core, at the dock's real width (236 px) and on a phone, and fixed what they showed
   - [x] Rebased onto `master` at `b8307430`; the branch to merge is `pin-planner-land` (`origin/pin-planner` holds the first two commits as they were before the rebase)
   - [x] Landed on `master` at `5a86b073` by the roadmap thread (2026-12-31), as Cameron agreed on 2026-12-30
-- Steps 3 to 6 are not started: which comes next is a question to Cameron in the roadmap thread (2026-12-31)
 - [ ] 3. Back from a routed board (the choice in the schematic came with the panel): a moved pin's new function, marked as a firmware change
 - [ ] 4. The router gets the uses (`pins` in its constraints) from the design
-- [ ] 5. More chips: every STM32 with alternate function numbers from ST's data, then what the repo's users need
+- [ ] 5. More chips (Cameron, 2026-12-31: "keep going")
+  - [x] Every STM32 from ST's data but those in `SKIP` and `UNCHECKED` (`chips/scripts/stm32-table.ts`): 80 dies, 238 product lines, the F1's remaps too
+  - [x] Compared with the datasheets and with KiCad's symbols (see Findings), and `app/test/pin-planner.mjs` with an eight-pin STM32G030 beside the others: 12 of 12 on a local run with the core of `4c3b2f2e`'s image
+  - [ ] What the repo's users need next. Recommended: RP2350 and ESP32-S3, C3, and C6. KiCad has symbols for most of them, and they are what new boards use
 - [ ] 6. Modules from other people, sandboxed
 
 ## The design
@@ -60,6 +62,13 @@ Changes from the first proposal, and why:
 
 ## Findings
 
+- **All STM32s against their datasheets** (2027-01-01): all 80 dies, both ways. Of 32,808 alternate functions, 31,688 agree by name and number; the rest are other spellings, or on pads that weren't read (below). What ST's data had wrong is in `CORRECTIONS` (`chips/modules/stm32.ts`): break inputs with the comparator's number (L4+, WB, and WL), an F100's CEC that moves with a remap, three numbers missing on the F04x, two functions on the U535, and ULPI pins on an F723 that has none. ST also gives numbers to analog inputs that take none (F0, L1).
+- Not read from the datasheets, so only as good as ST's data: ports C to F of the STM32F05x, F03x, F07x, and F09x in part, half of the H7R/S's pads, and everything but alternate functions (ADC inputs, wake-up pins) on all but the G431.
+- Left out on purpose: `LPGPIO` (U5, U3) and the 10BASE-T1S pins (DIE47C), which ST's data doesn't list.
+- **KiCad's 2189 symbols of these chips**: 158,686 pins, no difference. Of a million functions, 154 differ: ST's older spelling (`ETH_TXD0`, `JTRST`, `RCC_MCO2`), which `plan.ts` now reads and writes, and a few where the datasheets side with ST's newer data (FDCAN on the U5F, which ST took out of the datasheet later; PVD_IN on the G47x and G49x).
+- A pin that joins several pads (STM32G030J6, PA9 in PA11's place) has KiCad alternates like `USART1_TX (PA9)`.
+- PA15, PB3, and PB4 of an F1 do nothing else until the firmware turns JTAG off: the planner says so beside the function.
+- A table is 2 to 41 KB in the app, and only those of chips on the sheet are fetched.
 - The motor example (USB and CAN on an STM32G431 with 48 pins) had CAN RX on PB8, BOOT0. A transceiver holds RX high, so the chip would have started its loader. The planner now says so, and the design fits only with the option bit `nSWBOOT0` = 0. The datasheet calls that bit `nBOOT_SEL`; ST's headers have `nSWBOOT0`.
 - Datasheet against ST's STM32_open_pin_data (`45c0459`), all 86 pads and 9 packages of the STM32G431: one real difference. ST's data has `PVD_IN` on PA10; DS12589 Rev 6 and KiCad have it on PB7. The module corrects it. So ST's data makes the tables, and the datasheet check stays for each die.
 - Misprints in the datasheets, named in the test: DS12589's WLCSP49 ball "A43" for PB5 (A4), and the ESP32's matrix signal 92 "rmt_sig_out6" with no 93 (ESP-IDF's `gpio_sig_map.h`: 92 out5, 93 out6).

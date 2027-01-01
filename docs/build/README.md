@@ -616,9 +616,10 @@ in the chip modules (`chips/`), which the page plans with; the core reads a chip
 
 ```bash
 bash scripts/pin-planner-test.sh       # the chip modules against their datasheets and the planning (node --test), then
-                                       # two browsers on a project with an STM32G431 and an RP2040: nets found by
-                                       # name, clashes, nets that move, undo, reset pins, others' edits, phone
-                                       # width, and the KiCad 10.0.8 round trip -> build/pin-planner-test/
+                                       # two browsers on a project with an STM32G431, an RP2040, and an STM32G030: nets
+                                       # found by name, clashes, nets that move, undo, reset pins, others' edits,
+                                       # phone width, pins of several pads, and the KiCad 10.0.8 round trip
+                                       # -> build/pin-planner-test/
 ```
 
 **Website screenshots**: two signed-in pages ("Alex" and "Riley") staged on pic_programmer, 1680×1050 at 2×, every

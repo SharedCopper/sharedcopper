@@ -1,15 +1,52 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// The chips there are modules for. A module loads when a part with its name turns up: all STM32s together are a megabyte.
 
-import { type Chip, type Package, packageOf } from '../format.ts';
-import esp32 from './esp32.ts';
-import rp2040 from './rp2040.ts';
-import stm32g431 from './stm32g431.ts';
+import { type Chip, literal, type Package, packageOf } from '../format.ts';
+import { lines } from './stm32/index.ts';
 
-export const chips: Chip[] = [stm32g431, rp2040, esp32];
+export interface Entry {
+  /** What the planner says it knows: one name for a family. */
+  name: string;
+  parts: string[];
+  load: () => Promise<Chip>;
+}
+
+export const entries: Entry[] = [
+  ...lines.map(
+    ([line, parts, load]): Entry => ({
+      name: 'most STM32 chips',
+      parts: parts.split(' '),
+      load: async () => {
+        const [{ stm32 }, { die }] = await Promise.all([import('./stm32.ts'), load()]);
+        return stm32(die, line);
+      },
+    }),
+  ),
+  { name: 'the RP2040', parts: ['RP2040*'], load: async () => (await import('./rp2040.ts')).default },
+  { name: 'the ESP32', parts: ['ESP32*'], load: async () => (await import('./esp32.ts')).default },
+];
+
+const loaded = new Map<Entry, Promise<Chip>>();
+
+export function load(entry: Entry): Promise<Chip> {
+  let chip = loaded.get(entry);
+  if (!chip) {
+    loaded.set(entry, (chip = entry.load()));
+    // (What didn't arrive is asked for again the next time)
+    chip.catch(() => loaded.delete(entry));
+  }
+  return chip;
+}
 
 /** The chip and package a part number or KiCad symbol is, or undefined. */
-export function chipOf(part: string): { chip: Chip; pkg: Package } | undefined {
-  for (const chip of chips) {
+export async function chipOf(part: string): Promise<{ chip: Chip; pkg: Package } | undefined> {
+  const fits = entries
+    .map(entry => ({ entry, n: Math.max(...entry.parts.map(p => literal(p, part))) }))
+    .filter(f => f.n >= 0)
+    .sort((a, b) => b.n - a.n);
+  for (const { entry } of fits) {
+    const chip = await load(entry);
     const pkg = packageOf(chip, part);
     if (pkg) return { chip, pkg };
   }

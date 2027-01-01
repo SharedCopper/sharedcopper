@@ -3,7 +3,8 @@
 A chip module says what each pin of a chip can do and which choices get in each other's way. The pin planner picks from that. The plan is in [plans/pin-planner.md](../plans/pin-planner.md).
 
 - `format.ts`: what a module gives, with every field explained.
-- `modules/`: one file for each chip or family. Three show the range: `rp2040.ts` (a rule), `stm32g431.ts` (a table), `esp32.ts` (nearly any pin).
+- `modules/`: one file for each chip or family. Three show the range: `rp2040.ts` (a rule), `stm32.ts` (tables), `esp32.ts` (nearly any pin). `index.ts` lists them, and one loads only when a part with its name turns up.
+- `modules/stm32/`: a table for each STM32 die, made by `scripts/stm32-table.ts`. Don't edit them: what ST's data has wrong is corrected in `modules/stm32.ts`.
 - `options.ts`: from what a design needs to a list of choices for each signal, and that list for the router.
 - `solve.ts`: picks one choice for each signal, or names the signals that can't all be placed.
 - `plan.ts`: a plan for one chip on a schematic while someone works on it, and what applying it changes. The app's Pin Planner shows it.
@@ -48,7 +49,7 @@ Rules between pins, from the usual to the odd:
 | PA3 and PB3 share an interrupt line | A function `EXTI3` on both: an instance has one use |
 | Several pins must be in a row | `rows`, with the pads in order |
 | Wi-Fi has ADC2 to itself | `takes: { ADC2: 'ADC' }` on its functions, and `features: { 'Wi-Fi': { ADC2: 'Wi-Fi' } }` |
-| The whole peripheral moves at once (STM32F1 remap, AVR PORTMUX) | `takes: { 'USART1 remap': '1' }` on each function of that position |
+| The whole peripheral moves at once (STM32F1 remap, AVR PORTMUX) | `takes: { 'USART1 remap': '1' }` on each function of that position. Where several positions give the pad the same function, `ways` lists them |
 | A bank of pins has one voltage | `takes: { 'bank 3': '1.8 V' }` |
 | It works, but costs something (the debug port, a weak output) | `avoid`, with the reason. It is used only if nothing else fits, and the router never moves anything there |
 
@@ -64,7 +65,7 @@ Some pads are read at reset and are free after that, and some have a pull or sen
 | BOOT0 must be low (STM32), or GPIO0 must be high (ESP32) | What the wrong level does, and the right one: `high: 'the loader starts ...', needs: 'low'` |
 | The level chooses something, and the chip starts either way | Only what the unusual level does: `low: 'there are no boot messages.'` |
 | An option byte or a fuse turns that off | `unless`, with a name from the chip's `config`, which says how, and whether it is `permanent` |
-| A pad is something else until an option byte frees it (the reset pin) | `config` on its functions |
+| A pad is something else until an option byte frees it (the reset pin) | `config` on the pad. It counts for the whole pin, whatever other pads are joined to it there |
 
 A design says what the board does to a signal then (`holds`: a level, or nothing), what the board needs (`needs`: a gate that must stay low), and which of the chip's settings it relies on (`config`). Lines that idle high on nearly every board, such as I2C and a CAN transceiver's RX, are known. From that:
 
@@ -74,10 +75,19 @@ A design says what the board does to a signal then (`holds`: a level, or nothing
 
 ## Checking a module
 
-Compare it with the maker's datasheet, both ways, and not with memory or with another tool's data: ST's own pin data has `PVD_IN` on the wrong pin. `scripts/datasheet-tables.py` reads the tables out of the PDFs into `test/datasheets/`, and `test/datasheet.test.ts` compares them.
+Compare it with the maker's datasheet, both ways, and not with memory or with another tool's data: ST's own pin data has the STM32G431's `PVD_IN` on the wrong pin. `scripts/datasheet-tables.py` reads the tables out of the PDFs into `test/datasheets/`, and `test/datasheet.test.ts` compares them.
 
 ```bash
 cd chips && bun install && bun run typecheck && bun run test
 ```
 
-An STM32 with alternate function numbers needs only its table and what to avoid. `scripts/stm32-table.ts` makes the table from [ST's open pin data](https://github.com/STMicroelectronics/STM32_open_pin_data) (BSD-3-Clause, [license](licenses/STM32_open_pin_data.txt)).
+### STM32
+
+`modules/stm32/` comes from [ST's open pin data](https://github.com/STMicroelectronics/STM32_open_pin_data) (BSD-3-Clause, [license](licenses/STM32_open_pin_data.txt)). A newer version of it may bring new chips:
+
+```bash
+node chips/scripts/stm32-table.ts <STM32_open_pin_data>/mcu <its commit>   # writes modules/stm32/
+node chips/scripts/kicad-symbols.ts <symlib>/libs                          # every STM32, RP2040, and ESP32 symbol of KiCad's against the modules
+```
+
+A die has one table, and each product line (STM32F030) says what it lacks of that. What the data doesn't say is in `modules/stm32.ts`, from the datasheets listed there: how BOOT0 is read, the pulls after reset, weak pins, and which peripherals share hardware. So are its mistakes: compare a new die's alternate functions with its datasheet, both ways, and put what differs in `CORRECTIONS`. KiCad's symbols come from older versions of the same data, so a difference there is a question for the datasheet, and agreement proves only that the pins and packages were read right.

@@ -181,20 +181,25 @@ export function choices(chip: Chip, pkg: Package, need: Need): Choice[] {
             notes.add(`${gone} is not free: ${always[gone]} uses it.`);
             continue;
           }
-          const off = fns.map(f => f!.config).find(c => c !== undefined && !config.has(c));
+          // Pads that the package joins share what they are and do at reset.
+          const whole = pins.flatMap(p => pkg.pins[p].split(' '));
+          const off = whole.map(p => chip.pads[p].config).find(c => c !== undefined && !config.has(c));
           if (off) {
             notes.add(`The setting "${off}" would free ${pads.join(', ')}.`);
             continue;
           }
-          const startup = pads.map(p => atStartup(chip, p, board, config));
+          const startup = whole.map(p => atStartup(chip, p, board, config));
           const wrong = startup.find(s => s.wrong)?.wrong;
           if (wrong) {
             notes.add(wrong);
             continue;
           }
-          const reasons = pads.flatMap((p, n) => [fns[n]!.avoid ?? chip.pads[p].avoid, startup[n].avoid]);
-          const avoid = [...new Set(reasons.filter(Boolean))].join(' ');
-          options.push({ pins, function: fn.name, takes, ...(fn.set && { set: fn.set }), ...(avoid && { avoid }) });
+          const reasons = whole.map(p => fns[pads.indexOf(p)]?.avoid ?? chip.pads[p].avoid);
+          const avoid = [...new Set([...reasons, ...startup.map(s => s.avoid)].filter(Boolean))].join(' ');
+          for (const way of fn.ways ?? [fn]) {
+            const option = { pins, function: fn.name, takes: { ...takes, ...way.takes } };
+            options.push({ ...option, ...(way.set && { set: way.set }), ...(avoid && { avoid }) });
+          }
         }
       return { id, at, options, notes: [...notes] };
     });

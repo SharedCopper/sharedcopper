@@ -23,14 +23,14 @@ import {
 } from '../plan.ts';
 
 /** A chip's symbol with these nets on it; KiCad's alternates as its STM32 symbols have them. */
-function subject(part: string, nets: Record<string, string> = {}, alts: Record<string, string> = {}): Subject {
-  const { chip, pkg } = chipOf(part)!;
+async function subject(part: string, nets: Record<string, string> = {}, alts: Record<string, string> = {}): Promise<Subject> {
+  const { chip, pkg } = (await chipOf(part))!;
   const pins = Object.entries(pkg.pins).map(([number, pad]) => ({
     number,
     net: nets[number] ?? '',
     alt: alts[number] ?? '',
     alternates: chip.name.startsWith('STM32')
-      ? chip.pads[pad].functions.map(f => f.name).filter(n => n !== 'GPIO' && !n.startsWith('EXTI'))
+      ? pad.split(' ').flatMap(p => chip.pads[p].functions.map(f => f.name)).filter(n => n !== 'GPIO' && !n.startsWith('EXTI'))
       : [],
   }));
   return { chip, pkg, pins };
@@ -64,8 +64,8 @@ test('the field reads back as it was written, and says what it cannot read', () 
   assert.deepEqual(bad.uses.map(u => u.name), ['b', 'c']);
 });
 
-test('a new chip: uses get pins, and applying writes them down', () => {
-  const s = subject('STM32G431CBU6');
+test('a new chip: uses get pins, and applying writes them down', async () => {
+  const s = await subject('STM32G431CBU6');
   const flash = newUse(s.chip, none, 'SPI');
   assert.deepEqual(flash.signals.map(x => x.signal), ['SCK', 'MOSI', 'MISO']);
   let draft: Draft = { uses: [flash], chip: [] };
@@ -85,7 +85,7 @@ test('a new chip: uses get pins, and applying writes them down', () => {
   assert.doesNotMatch(a.field, /\(/);
 
   // Back from the sheet, nothing is left to change.
-  const again = subject('STM32G431CBU6', {}, a.alts);
+  const again = await subject('STM32G431CBU6', {}, a.alts);
   const back = readDraft(again, a.field);
   assert.deepEqual(back.errors, []);
   const b = apply(again, back.draft, work(again, back.draft), back.draft);
@@ -97,8 +97,8 @@ test('a new chip: uses get pins, and applying writes them down', () => {
   assert.deepEqual(Object.values(c.alts), ['', '', '']);
 });
 
-test('a symbol without alternates has its functions in the field', () => {
-  const s = subject('RP2040');
+test('a symbol without alternates has its functions in the field', async () => {
+  const s = await subject('RP2040');
   const draft = { uses: [newUse(s.chip, none, 'I2C')], chip: [] };
   const a = apply(s, draft, work(s, draft), none);
   assert.deepEqual(a.alts, {});
@@ -109,9 +109,9 @@ test('a symbol without alternates has its functions in the field', () => {
   assert.deepEqual(apply(s, led, work(s, led), led).changes, []);
 });
 
-test('nets: found by name, stay where they are, and move only if they may', () => {
+test('nets: found by name, stay where they are, and move only if they may', async () => {
   const nets = { 13: '/FLASH_SCK', 14: '/FLASH_MISO', 15: '/FLASH_MOSI', 41: '/LED', 8: 'Net-(U1-PA0)' };
-  const s = subject('STM32G431CBU6', nets);
+  const s = await subject('STM32G431CBU6', nets);
   const flash = findOnSheet(s, none, { ...newUse(s.chip, none, 'SPI'), name: 'flash' });
   assert.deepEqual(flash.signals.map(x => [x.signal, x.at?.[0], x.function]), [
     ['SCK', '13', 'SPI1_SCK'],
@@ -121,7 +121,7 @@ test('nets: found by name, stay where they are, and move only if they may', () =
   const led = findOnSheet(s, none, { ...newUse(s.chip, none, 'PWM'), name: 'led' });
   assert.deepEqual(led.signals[0].at, ['41']);
   // A flash that is only written has no MISO net: the others are enough, and MISO goes with them.
-  const written = subject('STM32G431CBU6', { 13: '/FLASH_SCK', 15: '/FLASH_MOSI' });
+  const written = await subject('STM32G431CBU6', { 13: '/FLASH_SCK', 15: '/FLASH_MOSI' });
   const some = findOnSheet(written, none, { ...newUse(s.chip, none, 'SPI'), name: 'flash' });
   assert.deepEqual(some.signals.map(x => x.at?.[0]), ['13', '15', undefined]);
   assert.match(placed(work(written, { uses: [some], chip: [] }))['flash.MISO'], / SPI1_MISO$/);
@@ -157,8 +157,8 @@ test('nets: found by name, stay where they are, and move only if they may', () =
   assert.ok(a.moves.length >= 2);
 });
 
-test('pin by pin: functions join the use that has the peripheral', () => {
-  const s = subject('STM32G431CBU6');
+test('pin by pin: functions join the use that has the peripheral', async () => {
+  const s = await subject('STM32G431CBU6');
   let d = assign(s, none, '13', 'SPI1_SCK');
   d = assign(s, d, '14', 'SPI1_MISO');
   d = assign(s, d, '26', 'SPI2_SCK');
@@ -176,15 +176,15 @@ test('pin by pin: functions join the use that has the peripheral', () => {
   assert.equal(release(release(d, '14'), '26').uses.length, 3);
 
   // The same from KiCad's alternates.
-  const set = subject('STM32G431CBU6', {}, { 13: 'SPI1_SCK', 14: 'SPI1_MISO', 34: 'USB_DP', 33: 'USB_DM' });
+  const set = await subject('STM32G431CBU6', {}, { 13: 'SPI1_SCK', 14: 'SPI1_MISO', 34: 'USB_DP', 33: 'USB_DM' });
   assert.deepEqual(
     fromAlternates(set).uses.map(u => `${u.kind} ${u.signals.map(x => x.signal).sort()}`).sort(),
     ['SPI MISO,SCK', 'USB DM,DP'],
   );
 });
 
-test('where a signal could go', () => {
-  const s = subject('STM32G431CBU6', { 13: '/FLASH_SCK', 14: '/FLASH_MISO', 41: '/LED' });
+test('where a signal could go', async () => {
+  const s = await subject('STM32G431CBU6', { 13: '/FLASH_SCK', 14: '/FLASH_MISO', 41: '/LED' });
   const flash = findOnSheet(s, none, {
     name: 'flash',
     kind: 'SPI',
@@ -205,18 +205,18 @@ test('where a signal could go', () => {
   assert.ok(led.find(o => o.pins[0] === '13')?.not);
 });
 
-test('a plan goes on after someone moved its nets', () => {
+test('a plan goes on after someone moved its nets', async () => {
   const field = (sck: string) => ({ chip: [], uses: [{ name: 'a', kind: 'SPI', signals: [{ signal: 'SCK', at: [sck], function: 'SPI1_SCK' }] }] });
   const draft = { ...field('13'), chip: ['BOOT0 pin off'] };
   assert.deepEqual(rebase(draft, field('41'), [], []), { ...field('41'), chip: ['BOOT0 pin off'] });
   // Not in the symbol's plan yet: it goes with its net.
-  const [then, now] = [subject('STM32G431CBU6', { 13: '/A' }), subject('STM32G431CBU6', { 41: '/A' })];
+  const [then, now] = [await subject('STM32G431CBU6', { 13: '/A' }), await subject('STM32G431CBU6', { 41: '/A' })];
   assert.deepEqual(rebase(field('13'), none, then.pins, now.pins).uses[0].signals[0].at, ['41']);
   assert.deepEqual(rebase(field('13'), none, then.pins, then.pins), field('13'));
 });
 
-test('what is wrong is said in words', () => {
-  const s = subject('STM32G431CBU6', { 46: '/CAN_RX', 47: '/CAN_TX' });
+test('what is wrong is said in words', async () => {
+  const s = await subject('STM32G431CBU6', { 46: '/CAN_RX', 47: '/CAN_TX' });
   const can = { ...newUse(s.chip, none, 'CAN'), signals: [{ signal: 'TX', at: ['47'] }, { signal: 'RX', at: ['46'] }] };
   const draft = { uses: [can], chip: [] };
   const live = work(s, draft);

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The pin planner end to end (plans/pin-planner.md): the panel (app/src/schematic/pin-planner-panel.ts), the chip modules
 // (chips/), and the core's half (core-harness/src/sch_pins.h) with the document server and headless Chromium pages (Alice,
-// Bob) on one project with an STM32G431 and an RP2040 (pin-planner-project.mjs).
+// Bob) on one project with an STM32G431, an RP2040, and an STM32G030 (pin-planner-project.mjs).
 //   P1  the Properties panel offers Plan Pins on a chip; it opens the planner on it; nothing sent
 //   P2  a use finds its nets by their names; Apply sets the pins' functions and the field as one edit everyone gets
 //   P3  two signals on one pin: the reason is there, and Apply is off; once the flash may move, it does, and Apply moves
@@ -12,6 +12,7 @@
 //   P7  a chip whose symbol has no functions (the RP2040): they are in the field
 //   P8  Bob moves the chip and edits its plan while Alice plans: hers stays, and it says so; Revert shows his
 //   P9  phone width: the planner fits; taps add a use and apply it
+//   P10 a pin that joins several pads: KiCad names the pad with the function, and the plan reads back the same
 // Then the project downloaded for KiCad 10.0 is written to <out>/kicad10/ for scripts/compare/sch-v10-check.sh.
 //
 //   node pin-planner.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --fplib <dir> --symlib <dir>
@@ -328,6 +329,25 @@ try {
       fit, s,
     });
     await phone.ctx.close();
+  }
+
+  // P10 eight pins, several pads on each
+  {
+    const { seq } = await schServer();
+    await ev(alice, () => window.sharedcopper.project.pinPlanner.open("U3"));
+    await choose(alice, panel(alice, '[data-key="add"]'), "UART");
+    await applied(alice, seq);
+    const c = await converge(all);
+    const s = await onServer("U3");
+    await ev(bob, () => window.sharedcopper.project.pinPlanner.open("U3"));
+    const his = await ev(bob, () => window.sharedcopper.project.pinPlanner.view.draft.uses.flatMap((u) => u.signals.map((x) => `${x.signal} ${x.at} ${x.function}`)));
+    await shot(bob, "P10");
+    step({
+      name: "P10 a pin of several pads gets the function by KiCad's name for it, and reads back the same",
+      ok: c.converged && c.seq === seq + 1 && s.field === "uart: UART | TX 5, RX 6" && JSON.stringify(s.alts) === JSON.stringify({ 5: "USART1_TX (PA9)", 6: "USART1_RX (PA10)" }) &&
+        JSON.stringify(his) === JSON.stringify(["TX 5 USART1_TX", "RX 6 USART1_RX"]),
+      s, his,
+    });
   }
 
   // The project for KiCad 10.0, for the round trip

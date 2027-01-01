@@ -83,6 +83,26 @@ export function functionsOf({ chip, pkg }: Subject, pin: string) {
 const isSignal = (chip: Chip, kind: string, signal: string): ((fn: string) => boolean) =>
   matcher(chip.kinds[kind]?.[signal] ?? signal);
 
+/**
+ * A function as KiCad's symbols may spell it: with the pad it is from, where a pin joins several ("I2C2_SCL (PA9)"), and
+ * by ST's older names (JTRST, ETH_TXD0, RCC_MCO2).
+ */
+const spelling = (name: string) =>
+  name.replace(/ \(\w+\)$/, '').replace(/_NJTRST$/, '_JTRST').replace(/^ETH_R?MII_/, 'ETH_').replace(/_MCO_(\d)$/, '_MCO$1');
+
+/** The alternate of a symbol's pin that is the function, or undefined. The one it has now, if that is. */
+function alternateOf(pin: SymbolPin, fn: string): string | undefined {
+  const names = [pin.alt, ...pin.alternates].filter(Boolean);
+  return names.find(a => a === fn) ?? names.find(a => spelling(a) === spelling(fn));
+}
+
+/** The functions that the alternate a symbol's pin has can be, the one with just that name first. */
+function saidBy(subject: Subject, pin: SymbolPin): string[] {
+  if (!pin.alt) return [];
+  const names = functionsOf(subject, pin.number).map(f => f.name).filter(n => spelling(n) === spelling(pin.alt));
+  return names.sort((a, b) => Number(b === pin.alt) - Number(a === pin.alt));
+}
+
 /** The plan that is on the symbol: its field, with the functions KiCad's alternates say. */
 export function readDraft(subject: Subject, text: string): { draft: Draft; errors: string[] } {
   const { errors, ...field } = readField(text);
@@ -102,8 +122,8 @@ export function readDraft(subject: Subject, text: string): { draft: Draft; error
       return false;
     });
     for (const s of signals) {
-      const alt = pinOf.get(s.at![0])!.alt;
-      if (alt && isSignal(chip, u.kind, s.signal)(alt)) s.function = alt;
+      const said = saidBy(subject, pinOf.get(s.at![0])!).find(isSignal(chip, u.kind, s.signal));
+      if (said) s.function = said;
       else if (!s.function && isSignal(chip, u.kind, s.signal)('GPIO')) s.function = 'GPIO';
     }
     if (signals.length) uses.push({ ...u, signals });
@@ -162,9 +182,12 @@ export function release(draft: Draft, pin: string): Draft {
 /** The uses that KiCad's alternates on the pins already say. */
 export function fromAlternates(subject: Subject): Draft {
   let draft: Draft = { uses: [], chip: [] };
-  for (const pin of subject.pins)
-    if (pin.alt && functionsOf(subject, pin.number).some(f => f.name === pin.alt))
-      draft = assign(subject, draft, pin.number, pin.alt);
+  for (const pin of subject.pins) {
+    const said = saidBy(subject, pin);
+    const serves = (fn: string) => Object.entries(subject.chip.kinds).some(([k, signals]) => Object.keys(signals).some(s => isSignal(subject.chip, k, s)(fn)));
+    const fn = said.find(serves);
+    if (fn) draft = assign(subject, draft, pin.number, fn);
+  }
   return draft;
 }
 
@@ -317,14 +340,19 @@ export function offers(subject: Subject, draft: Draft, live: Live, id: string): 
   const other = new Map(pins.filter(p => p.net && !mine.has(p.number)).map(p => [p.number, p.net]));
   // A signal with a net can't go where another net is; one without is that net
   const list = choices(chip, pkg, { uses, occupied: target?.at ? [...other.keys()] : [], ...switches(chip, draft) });
-  const stay = list.filter(c => c.id !== id && c.options.length === 1).map(c => ({ id: c.id, option: c.options[0] }));
-  const out = list
+  // (an option is the same place as another that only sets it another way)
+  const place = (o: Option) => `${o.pins.join('+')} ${o.function}`;
+  const stay = list.filter(c => c.id !== id && new Set(c.options.map(place)).size === 1);
+  const all = list
     .find(c => c.id === id)!
     .options.map((o): Offer => {
       const net = o.pins.map(p => other.get(p)).find(Boolean);
-      const not = clashes([{ id, option: o }, ...stay]).flatMap(c => c.between.filter(b => b !== id && c.between.includes(id)));
-      return { ...o, ...(net && { net }), ...(not.length && { not: [...new Set(not)] }) };
+      const not = stay.filter(c => c.options.every(s => clashes([{ id, option: o }, { id: c.id, option: s }]).length)).map(c => c.id);
+      return { ...o, ...(net && { net }), ...(not.length && { not }) };
     });
+  const best = new Map<string, Offer>();
+  for (const o of all) if (!best.has(place(o)) || (best.get(place(o))!.not && !o.not)) best.set(place(o), o);
+  const out = [...best.values()];
   const now = live.picks.get(id);
   const rank = (o: Offer) =>
     (o.not ? 4 : 0) + (o.avoid ? 2 : 0) + (o.pins.join() === now?.pins.join() && o.function === now.function ? 0 : 1);
@@ -391,7 +419,7 @@ export function apply(subject: Subject, draft: Draft, live: Live, before: Draft)
       const moved = at && at.join() !== pins.join();
       if (moved || !there.has(`${pins} ${fn}`))
         changes.push({ id, ...(moved && { from: at }), to: pins, function: fn, ...(set && { set }) });
-      const said = pins.every(p => pinOf.get(p)!.alternates.includes(fn));
+      const said = pins.every(p => alternateOf(pinOf.get(p)!, fn));
       return { ...s, at: pins, ...(!said && fn !== 'GPIO' && { function: fn }) };
     });
     return { name: u.name, kind: u.kind, ...(u.setting && { setting: u.setting }), signals };
@@ -407,7 +435,7 @@ export function apply(subject: Subject, draft: Draft, live: Live, before: Draft)
   for (const pin of new Set([...functions.keys(), ...gives, ...dropped])) {
     const p = pinOf.get(pin)!;
     const fn = functions.get(pin);
-    const alt = fn && p.alternates.includes(fn) ? fn : '';
+    const alt = (fn && alternateOf(p, fn)) || '';
     if (alt !== p.alt) alts[pin] = alt;
   }
   return { moves, alts, field: writeField({ uses, chip: draft.chip } satisfies PinField), changes };
