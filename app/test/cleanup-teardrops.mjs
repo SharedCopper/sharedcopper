@@ -385,7 +385,7 @@ try {
 
     const pads = await openMenu(alice, "Remove Unused Pads…", "unused-pads");
     const note = await says(pads);
-    const n = Number(/^([\d,]+) pads and vias will change/.exec(note)?.[1].replace(",", ""));
+    const n = Number(/^([\d,]+) pads or vias will change/.exec(note)?.[1].replace(",", ""));
     const restore = pads.getByRole("button", { name: "Restore All Pads" });
     const nothingToRestore = await restore.isDisabled();
     await pads.screenshot({ path: join(out, "unused-pads.png") });
