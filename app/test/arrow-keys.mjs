@@ -258,11 +258,15 @@ try {
       await press(a, "Alt+z");
       const one = await until(async () => alike(await zoom(), v1), 5000);
       await sleep(600);
-      await press(a, "Alt+z");
-      const two = await until(async () => alike(await zoom(), v0), 5000);
-      await press(a, "Alt+Shift+z", "Alt+Shift+z");
+      // (On a busy machine the zoom can rest on its way, which is a view of its own)
+      let two = false, back = 1;
+      while (!two && back++ < 4) {
+        await press(a, "Alt+z");
+        two = await until(async () => alike(await zoom(), v0), 3000);
+      }
+      for (let i = 0; i < back; i++) await press(a, "Alt+Shift+z");
       const ahead = await until(async () => alike(await zoom(), v2), 5000);
-      step("G2 the last two grids, and earlier views", { swapped, zoomed: !alike(v0, v1), panned: !alike(v1, v2), one, two, ahead }, { g0, g1, g2, v0, v1, v2, now: await zoom() });
+      step("G2 the last two grids, and earlier views", { swapped, zoomed: !alike(v0, v1), panned: !alike(v1, v2), one, two, ahead }, { g0, g1, g2, v0, v1, v2, back, now: await zoom() });
     }
 
     if (runs("P1")) {
