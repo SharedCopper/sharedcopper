@@ -47,14 +47,23 @@ export function fitToolbar(bar: HTMLElement): void {
   };
   // (The window's event comes before the frame's layout: each step is measured, never shown)
   addEventListener("resize", fit);
-  // (Whatever else changed its size waits for the next frame: fitting in here would resize the bar, and the page under
-  // it, inside the observer's own round, which browsers report as an error)
-  new ResizeObserver(() => requestAnimationFrame(fit)).observe(bar);
-  const changed = new MutationObserver(fit);
+  // Everything else is fitted once, as the next frame starts: still before it's drawn. At once could be inside a round of
+  // some resize observer, where the bar and the page under it may not change size anymore (browsers report it as an error)
+  let queued = false;
+  const queue = () => {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(() => {
+      queued = false;
+      fit();
+    });
+  };
+  new ResizeObserver(queue).observe(bar);
+  const changed = new MutationObserver(queue);
   changed.observe(bar, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["hidden"] });
   // (The page's mode classes show and hide some of its controls: .viewer-only, a project's view switch)
   changed.observe(document.body, { attributes: true, attributeFilter: ["class"] });
   // (A font that arrives changes the labels' widths, and nothing else says so)
-  document.fonts.addEventListener("loadingdone", fit);
+  document.fonts.addEventListener("loadingdone", queue);
   fit();
 }
