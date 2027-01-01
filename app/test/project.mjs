@@ -858,7 +858,7 @@ try {
     await p.click("#doc-menu-btn");
     // (the ⋯ menu's setup, inspection and editing entries, in their order)
     const INSPECT = "Find…,Net Inspector,Zone Manager,Geometric Constraints,Design Variants,Footprint Fields Table,Board Statistics,Clearance Resolution,Constraints Resolution,Track Skew,Measure Tool";
-    const EDITS = `Board Setup…,Page Settings…,${INSPECT},Edit Track & Via Properties…,Edit Teardrops…,Cleanup Tracks & Vias…,Remove Unused Pads…,Swap Layers…,Global Deletions…,Embed 3D Models…,Rebuild Patterns and Stitching,Edit Text and Graphics Properties…,Reannotate by Position…,Generate Placement Rule Areas…,Repeat Layout…,Fabrication Outputs…,Export 3D…,Import Netlist…,Import Specctra Session…`;
+    const EDITS = `Board Setup…,Page Settings…,${INSPECT},Edit Track & Via Properties…,Edit Teardrops…,Cleanup Tracks & Vias…,Remove Unused Pads…,Swap Layers…,Global Deletions…,Embed 3D Models…,Rebuild Patterns and Stitching,Edit Text and Graphics Properties…,Reannotate by Position…,Generate Placement Rule Areas…,Repeat Layout…,Order Boards…,Fabrication Outputs…,Export 3D…,Import Netlist…,Import Specctra Session…`;
     const MCAD = "Link MCAD tool…";
     const LIBRARIES = "Manage Symbol Libraries…,Manage Footprint Libraries…,Manage Design Block Libraries…,Save Symbols to Library…,Save Footprints to Library…,Symbol Library Browser,Footprint Library Browser";
     const AREAS = "Reserve an Area,Reserve Around Selection";
