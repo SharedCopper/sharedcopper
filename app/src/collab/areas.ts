@@ -133,12 +133,29 @@ export class Areas {
     // (A press on the canvas is an answer too)
     place.host.addEventListener("pointerdown", (e) => void (this.question?.el.contains(e.target as Node) || this.closeQuestion()), true);
     // An area stays over a reload
-    const kept = sessionStorage.getItem(this.keyOf(place));
-    if (kept && !place.session.readOnly) this.reserve(place, JSON.parse(kept) as Area);
+    const kept = this.kept(place);
+    if (kept && !place.session.readOnly) this.reserve(place, kept);
   }
 
   private keyOf(place: AreaPlace) {
     return `sharedcopper.area:${place.session.doc}`;
+  }
+
+  private kept(place: AreaPlace): Area | null {
+    try {
+      return JSON.parse(sessionStorage.getItem(this.keyOf(place)) ?? "null") as Area | null;
+    } catch {
+      return null;
+    }
+  }
+
+  private keep(place: AreaPlace, area: Area | null) {
+    try {
+      if (area) sessionStorage.setItem(this.keyOf(place), JSON.stringify(area));
+      else sessionStorage.removeItem(this.keyOf(place));
+    } catch {
+      // (No storage: the area ends with the page)
+    }
   }
 
   private get here(): AreaPlace | undefined {
@@ -251,14 +268,14 @@ export class Areas {
 
   private reserve(place: AreaPlace, area: Area) {
     this.own.set(place, area);
-    sessionStorage.setItem(this.keyOf(place), JSON.stringify(area));
+    this.keep(place, area);
     place.session.presence({ area });
     place.overlay.draw();
   }
 
   private release(place: AreaPlace) {
     this.own.delete(place);
-    sessionStorage.removeItem(this.keyOf(place));
+    this.keep(place, null);
     place.session.presence({ area: null });
     place.overlay.draw();
   }

@@ -75,6 +75,7 @@ async function context(blockStorage = false) {
         throw new DOMException("storage blocked (test)", "SecurityError");
       };
       Object.defineProperty(window, "localStorage", { get: thrower, configurable: true });
+      Object.defineProperty(window, "sessionStorage", { get: thrower, configurable: true });
     });
   }
   return ctx;

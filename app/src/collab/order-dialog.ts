@@ -55,6 +55,15 @@ async function answer<T>(res: Response): Promise<T> {
   return body;
 }
 
+/** The board house chosen last in this browser. */
+function lastHouse(): HouseId | null {
+  try {
+    return localStorage.getItem(KEY) as HouseId | null;
+  } catch {
+    return null;
+  }
+}
+
 export class OrderDialog {
   /** What is ready to go (tests read it). */
   order: Order | null = null;
@@ -79,7 +88,7 @@ export class OrderDialog {
       showDrc(): void;
     },
   ) {
-    this.house = (localStorage.getItem(KEY) as HouseId | null) ?? "pcbway";
+    this.house = lastHouse() ?? "pcbway";
     this.shell = new DialogShell("order", "Order Boards", "Send", () => this.go(), "order");
     this.shell.dialog.classList.add("order-dialog");
     this.shell.cancel.textContent = "Close";
@@ -115,7 +124,11 @@ export class OrderDialog {
       this.house,
       (v) => {
         this.house = v;
-        localStorage.setItem(KEY, v);
+        try {
+          localStorage.setItem(KEY, v);
+        } catch {
+          // (No storage: PCBWay is chosen again the next time)
+        }
         void this.prepare();
       },
     );
