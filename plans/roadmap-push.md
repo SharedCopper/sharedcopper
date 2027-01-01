@@ -553,6 +553,9 @@ Pin and gate swaps belong to the router's thread. Not started without a yes, bec
 - [x] c. Safari and Firefox: the library and drawing sheet suites with Playwright's WebKit and Firefox (gate step `browsers`), the modules' memory, the clipboard, and iPhone fields. The board's and the schematic's suites have run in Chromium only
 - [x] d1. Size: the board module without eeschema, and the dead weight below
 - [ ] d2. Measure the first load with the gate's build, then the phase 0 benchmark (results in `plans/private/`)
+  - Sizes (2026-12-31, the gate's optimized build, brotli as the server sends it): a board on its own 8.3 MB of engine (37.3 MB unpacked), a project or a library 10.6 MB (50.5 MB), Gerbers 4.0 MB (16.7 MB); the page's own code 0.41 MB for the editors, 0.26 MB for a library, 0.13 MB for Gerbers. At 50 Mbit/s the engine is 1.3 to 1.7 s of a first visit, and comes from the browser's cache after that
+  - Left: seconds until the first frame, on a quiet machine, for small, medium, and large boards
+  - Two small drawing differences in Firefox only, in tests on Windows: `sheet-drawing` D7 and `view3d` D14
 - [x] Guide and Gemini review
 - [x] The gate, and merge: passed 2026-12-30
 
