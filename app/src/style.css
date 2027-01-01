@@ -7615,6 +7615,7 @@ body:has(.popup-menu:not([hidden])) .touch-bar {
 }
 
 .order-files a {
+  color: var(--accent);
   min-width: 0;
   overflow-wrap: anywhere;
 }

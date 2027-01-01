@@ -68,7 +68,6 @@ try {
   const body = new FormData();
   body.append("pcb", new Blob([files[`${PROJECT}.kicad_pcb`]]), `${PROJECT}.kicad_pcb`);
   body.append("pro", new Blob([files[`${PROJECT}.kicad_pro`]]), `${PROJECT}.kicad_pro`);
-  body.append("title", "To order");
   body.set("org", TEST_ORG);
   const { id } = await (await fetch(`${base}/api/boards`, { method: "POST", body })).json();
   const alice = await openPage("Alice", id);
@@ -143,7 +142,7 @@ try {
     await alice.page.keyboard.press("Escape");
     await openDialog(alice);
     const remembered = await ev(alice, () => window.sharedcopper.collab.order.order.house);
-    step("A5 JLCPCB", { all, names: downloads.sort().join() === "To order-bom.csv,To order-gerbers.zip,To order-positions.csv", nothingSent: seen.length === before, remembered: remembered === "jlcpcb", numbers: /\d+ parts have no LCSC number: .+, and \d+ more\./.test(jlc) }, { downloads, jlc });
+    step("A5 JLCPCB", { all, names: downloads.sort().join() === ["bom.csv", "gerbers.zip", "positions.csv"].map((f) => `${PROJECT}-${f}`).join(), nothingSent: seen.length === before, remembered: remembered === "jlcpcb", numbers: /\d+ parts have no LCSC number: .+, and \d+ more\./.test(jlc) }, { downloads, jlc });
   }
 
   if (runs("A6")) {
@@ -167,7 +166,7 @@ try {
     const before = seen.length;
     await dialog(vera).locator("summary").click();
     const [d] = await Promise.all([vera.page.waitForEvent("download"), dialog(vera).getByRole("link", { name: "Download All" }).click()]);
-    step("A7 who can only view it", { noButton: !(await send(vera).isVisible()), why: (await said(vera)).includes("Only people who can change this board can send it"), refused: refused === 403, nothingSent: seen.length === before, download: d.suggestedFilename() === "To order-pcbway.zip" }, { refused, name: d.suggestedFilename() });
+    step("A7 who can only view it", { noButton: !(await send(vera).isVisible()), why: (await said(vera)).includes("Only people who can change this board can send it"), refused: refused === 403, nothingSent: seen.length === before, download: d.suggestedFilename() === `${PROJECT}-pcbway.zip` }, { refused, name: d.suggestedFilename() });
     await vera.ctx.close();
   }
 
