@@ -24,6 +24,7 @@ import { request } from "@octokit/request";
 import { createPrivateKey } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { MetaDb, MirrorRow } from "./db.ts";
+import { GitFetchError, isLoopback, reach, type Near } from "./git-fetch.ts";
 import { GitError, type FileGitBridge, type MirrorOutcome, type MirrorRemote } from "./git.ts";
 import { seal, unseal } from "./sealed.ts";
 
@@ -149,8 +150,10 @@ export class TokenMirror implements GitMirror {
   private readonly url: string;
   private readonly username: string;
   private readonly token: string;
+  private readonly near: Near;
 
-  constructor(url: string, username: string, token: string, branch: string) {
+  constructor(url: string, username: string, token: string, branch: string, near: Near) {
+    this.near = near;
     this.url = url;
     this.username = username;
     this.token = token;
@@ -160,7 +163,11 @@ export class TokenMirror implements GitMirror {
   }
 
   async remote(): Promise<MirrorRemote> {
-    return { url: this.url, username: this.username, password: this.token, branch: this.branch, label: this.label };
+    // (The address is a user's: git goes only where anyone could, looked up anew for each sync)
+    const config = await reach(new URL(this.url), this.near).catch((e) => {
+      throw e instanceof GitFetchError ? new GitError(e.message) : e;
+    });
+    return { url: this.url, username: this.username, password: this.token, branch: this.branch, label: this.label, config };
   }
 }
 
@@ -238,7 +245,6 @@ export interface MirrorInfo {
 }
 
 const REPO = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
-const loopback = (host: string) => host === "localhost" || host === "[::1]" || /^127(\.\d{1,3}){3}$/.test(host);
 
 /** A branch name git takes, other than SharedCopper's own dated branches. */
 function branchOf(v: unknown) {
@@ -273,6 +279,7 @@ export class MirrorService {
   private readonly has: (project: string) => boolean;
   private readonly app: InstallationTokens | null;
   private readonly secrets: MirrorSecrets | null;
+  private readonly near: Near;
   private readonly everyMs: number;
   private readonly soonMs: number;
   private readonly retryMs: number;
@@ -291,6 +298,8 @@ export class MirrorService {
     has: (project: string) => boolean;
     app: InstallationTokens | null;
     secrets: MirrorSecrets | null;
+    /** Where a token mirror may be besides public addresses. */
+    near?: Near;
     everyMs: number;
     soonMs?: number;
     /** After a sync whose renders asked for a retry: default 10 minutes. */
@@ -302,6 +311,7 @@ export class MirrorService {
     this.bridge = opts.bridge;
     this.has = opts.has;
     this.app = opts.app;
+    this.near = opts.near ?? {};
     this.secrets = opts.secrets;
     this.everyMs = opts.everyMs;
     this.soonMs = opts.soonMs ?? 5000;
@@ -348,7 +358,7 @@ export class MirrorService {
       return new GitHubAppMirror(this.app, row.repo!, row.branch);
     }
     if (!this.secrets) throw new GitError("This server has no MIRROR_KEY_FILE: the mirror's token can't be read.");
-    return new TokenMirror(row.url!, row.username ?? "oauth2", this.secrets.open(row.repoId, row.secret!), row.branch);
+    return new TokenMirror(row.url!, row.username ?? "oauth2", this.secrets.open(row.repoId, row.secret!), row.branch, this.near);
   }
 
   private infoOf(row: MirrorRow): MirrorInfo {
@@ -400,7 +410,7 @@ export class MirrorService {
       } catch {
         throw new MirrorConfigError(`url must be the repository's HTTPS URL, such as https://gitlab.com/owner/name.git (got ${JSON.stringify(body.url)})`);
       }
-      if (!(u.protocol === "https:" || (u.protocol === "http:" && loopback(u.hostname))))
+      if (u.protocol !== "https:" && !isLoopback(u, this.near))
         throw new MirrorConfigError(`url must be an https:// URL (got ${u.protocol}//...)`);
       if (u.username || u.password) throw new MirrorConfigError("Put the token in token, not in the URL.");
       if (u.search || u.hash || u.pathname.split("/").filter(Boolean).length < 1) throw new MirrorConfigError("url must be a repository's URL, with no query or fragment.");

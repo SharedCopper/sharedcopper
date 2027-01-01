@@ -412,6 +412,8 @@ export function run(cmd: string, args: string[], opts: { env?: NodeJS.ProcessEnv
   });
 }
 
+/** git's words for an address that sends it on, where it doesn't follow (git-fetch.ts reach()). */
+export const MOVED = /redirect|returned error: 30\d/i;
 /** Settings passed to one git process (GIT_CONFIG_COUNT, git 2.31+). */
 export function configEnv(settings: [string, string][]) {
   const env: Record<string, string> = { GIT_CONFIG_COUNT: String(settings.length) };
@@ -431,7 +433,7 @@ export function baseEnv(): NodeJS.ProcessEnv {
 
 /** A mirror's remote for one sync (git-mirror.ts GitMirror.remote()). */
 export interface MirrorRemote {
-  /** https:// (http:// only to loopback: git-mirror.ts checks). */
+  /** https:// (http:// only to this computer, in tests: git-mirror.ts checks). */
   url: string;
   username: string;
   password: string;
@@ -439,6 +441,8 @@ export interface MirrorRemote {
   branch: string;
   /** For logs and messages, e.g. "github.com/owner/repo". */
   label: string;
+  /** More of git's settings: what keeps it at an address that a user gave (git-fetch.ts reach()). */
+  config?: [string, string][];
 }
 
 /** What a mirror sync did. */
@@ -483,6 +487,7 @@ function mirrorEnv(remote: MirrorRemote): NodeJS.ProcessEnv {
       ["transfer.fsckObjects", "true"],
       ["http.lowSpeedLimit", "1000"],
       ["http.lowSpeedTime", "60"],
+      ...(remote.config ?? []),
     ]),
   };
 }
@@ -1591,7 +1596,14 @@ export class FileGitBridge implements GitBridge {
 
     // The mirror's branches, into hidden refs (fetching changes nothing on the mirror), but the renders branch: its
     // copy would keep the commit it replaces from being pruned
-    const f = await net(["fetch", "--quiet", "--no-tags", "--prune", "--no-write-fetch-head", remote.url, `+refs/heads/*:${MIRROR_REFS}*`, `^${RENDERS_REF}`]);
+    const fetchFrom = (url: string) => net(["fetch", "--quiet", "--no-tags", "--prune", "--no-write-fetch-head", url, `+refs/heads/*:${MIRROR_REFS}*`, `^${RENDERS_REF}`]);
+    let f = await fetchFrom(remote.url);
+    // (GitLab sends a page's address on to the one with .git)
+    if (f.code && MOVED.test(f.stderr) && !/\.git\/*$/.test(remote.url)) {
+      remote = { ...remote, url: `${remote.url.replace(/\/+$/, "")}.git` };
+      f = await fetchFrom(remote.url);
+    }
+    if (f.code && MOVED.test(f.stderr)) throw new GitError("The repository has moved. Open its page in a browser, and set the mirror to the address there.");
     if (f.code) throw new GitError(`Fetch failed: ${gitReason(scrub(f.stderr)) || `git exited ${f.code}`}`);
 
     const plan = await this.locked(project, async () => {

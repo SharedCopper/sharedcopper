@@ -15,12 +15,11 @@ import { isIP } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isPrivate } from "./catalog.ts";
-import { baseEnv, configEnv } from "./git.ts";
+import { baseEnv, configEnv, MOVED } from "./git.ts";
 
 const TIMEOUT_MS = 120_000;
 const AT_ONCE = 3;
 /** git's word for an answer that sends it elsewhere, which it doesn't follow here. */
-const MOVED = /redirect|returned error: 30\d/i;
 
 export class GitFetchError extends Error {
   readonly status: number;
@@ -51,17 +50,39 @@ async function sizeOf(dir: string): Promise<number> {
   return sizes.reduce((n, s) => n + s, 0);
 }
 
+/** What of its own network this server goes to for somebody: @a loopback, http to this computer (the tests'), and the
+ *  @a hosts that its settings name (GIT_PRIVATE_HOSTS). */
+export interface Near {
+  loopback?: boolean;
+  hosts?: readonly string[];
+}
+
+/** Whether @a url is http to this computer, where that's allowed. */
+export const isLoopback = (url: URL, near: Near) => !!near.loopback && url.protocol === "http:" && url.hostname === "127.0.0.1";
+
+/** Settings that keep git at the address @a url has now: no private one (but @a near), and none it's sent on to. */
+export async function reach(url: URL, near: Near): Promise<[string, string][]> {
+  const host = url.hostname.replace(/^\[|\]$/g, "");
+  const at = isIP(host) ? [host] : (await lookup(host, { all: true }).catch(() => [])).map((a) => a.address);
+  if (!at.length) throw new GitFetchError(`Couldn't find ${host}. Check the address, and try again.`);
+  if (!isLoopback(url, near) && !near.hosts?.includes(host) && at.some(isPrivate)) throw new GitFetchError(`${host} is on a private network, which this server can't reach.`);
+  const port = url.port || (url.protocol === "https:" ? "443" : "80");
+  return [
+    ["http.followRedirects", "false"],
+    ...(isIP(host) ? [] : ([["http.curloptResolve", `${host}:${port}:${at.map((a) => (isIP(a) === 6 ? `[${a}]` : a)).join(",")}`]] as [string, string][])),
+  ];
+}
+
 export class GitFetcher {
   private running = 0;
   private readonly git: string;
   private readonly maxBytes: number;
-  private readonly loopback: boolean;
+  private readonly near: Near;
 
-  /** @a loopback: http to this computer is fine too (tests). */
-  constructor(opts: { git?: string; maxBytes: number; loopback?: boolean }) {
+  constructor(opts: { git?: string; maxBytes: number } & Near) {
     this.git = opts.git ?? "git";
     this.maxBytes = opts.maxBytes;
-    this.loopback = opts.loopback ?? false;
+    this.near = { loopback: opts.loopback, hosts: opts.hosts };
   }
 
   async zip(req: GitFetchRequest): Promise<GitZip> {
@@ -102,8 +123,7 @@ export class GitFetcher {
     } catch {
       throw new GitFetchError("Enter the repository's web address, such as https://github.com/owner/name.", 400);
     }
-    const near = this.loopback && url.protocol === "http:" && url.hostname === "127.0.0.1";
-    if (url.protocol !== "https:" && !near) throw new GitFetchError("The address must start with https://.", 400);
+    if (url.protocol !== "https:" && !isLoopback(url, this.near)) throw new GitFetchError("The address must start with https://.", 400);
     if (url.username || url.password) throw new GitFetchError("Leave your username and password out of the address, and enter an access token instead.", 400);
     if (url.pathname.length < 2) throw new GitFetchError("That's only a site's address. Enter a repository's address, such as https://github.com/owner/name.", 400);
     url.search = "";
@@ -112,11 +132,7 @@ export class GitFetcher {
   }
 
   private async env(url: URL, token: string | undefined): Promise<NodeJS.ProcessEnv> {
-    const host = url.hostname.replace(/^\[|\]$/g, "");
-    const at = isIP(host) ? [host] : (await lookup(host, { all: true }).catch(() => [])).map((a) => a.address);
-    if (!at.length) throw new GitFetchError(`Couldn't find ${host}. Check the address, and try again.`);
-    if (url.protocol === "https:" && at.some(isPrivate)) throw new GitFetchError(`${host} is on a private network, which this server can't reach.`);
-    const port = url.port || (url.protocol === "https:" ? "443" : "80");
+    const only = await reach(url, this.near);
     return {
       ...baseEnv(),
       GIT_TERMINAL_PROMPT: "0",
@@ -127,8 +143,7 @@ export class GitFetcher {
         ...(token ? ([[`http.${url.origin}/.extraHeader`, `Authorization: Basic ${Buffer.from(`git:${token}`).toString("base64")}`]] as [string, string][]) : []),
         ["protocol.allow", "never"],
         [`protocol.${url.protocol.slice(0, -1)}.allow`, "always"],
-        ["http.followRedirects", "false"],
-        ...(isIP(host) ? [] : ([["http.curloptResolve", `${host}:${port}:${at.map((a) => (isIP(a) === 6 ? `[${a}]` : a)).join(",")}`]] as [string, string][])),
+        ...only,
         ["transfer.fsckObjects", "true"],
         ["http.lowSpeedLimit", "1000"],
         ["http.lowSpeedTime", "30"],

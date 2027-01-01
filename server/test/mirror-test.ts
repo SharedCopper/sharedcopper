@@ -36,6 +36,7 @@ import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { createServer, type AddressInfo } from "node:net";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -156,7 +157,7 @@ const appEnv = { GITHUB_APP_ID: APP_ID, GITHUB_APP_PRIVATE_KEY_FILE: join(out, "
 // Signing in with GitHub (the App's own client): needed to check who may point the App at a repository
 const signInEnv = { PUBLIC_URL: base, GITHUB_CLIENT_ID: "Iv1.mirrortest", GITHUB_CLIENT_SECRET: "mirror-test-secret" };
 async function startServer(dataDir: string, extra: Record<string, string>) {
-  const env: NodeJS.ProcessEnv = { ...process.env, SHAREDCOPPER_REVISION: "mirror-test", MIRROR_KEY_FILE: join(out, "mirror.key"), ...signInEnv, ...extra };
+  const env: NodeJS.ProcessEnv = { ...process.env, SHAREDCOPPER_REVISION: "mirror-test", GIT_FETCH_LOOPBACK: "1", MIRROR_KEY_FILE: join(out, "mirror.key"), ...signInEnv, ...extra };
   for (const k of ["GITHUB_APP_ID", "GITHUB_APP_PRIVATE_KEY_FILE", "GITHUB_API_URL", "GITHUB_URL", "GIT_MIRROR_EVERY_H"]) if (!(k in extra)) delete env[k];
   // Test, the org's owner, has signed in with GitHub too (they may push to acme/board-gh)
   testAccount(dataDir, { login: TEST_ORG, name: "Test", githubToken: USER_PUSH });
@@ -247,6 +248,22 @@ try {
   for (const [what, body] of refused) answers.push([what, await api<{ error: string }>("PUT", `/api/projects/${id}/mirror`, body)] as const);
   check("config: bad settings are refused (400, saying why)", answers.every(([, r]) => r.status === 400 && r.body.error.length > 10), answers.map(([w, r]) => `${w}: ${r.status} ${r.body.error}`));
   check("config: no mirror yet (404)", (await api("GET", `/api/projects/${id}/mirror`)).status === 404);
+
+  // An address of a private network, by its number or by a name that leads there, is never asked. Nor is http to this
+  // computer but where tests allow it
+  const near: string[] = [];
+  const asked = createServer((s) => (near.push("asked"), s.destroy()));
+  await new Promise<void>((ok) => asked.listen(0, "127.0.0.1", ok));
+  const nearPort = (asked.address() as AddressInfo).port;
+  const told = [];
+  for (const url of [`https://127.0.0.1:${nearPort}/a/b.git`, `https://localhost:${nearPort}/a/b.git`, "https://192.168.0.1/a/b.git", "https://[::1]/a/b.git"]) {
+    const at = Date.now();
+    const r = await api("PUT", `/api/projects/${id}/mirror`, { kind: "token", url, token: "x" });
+    told.push({ url, status: r.status, sync: (await nextSync(id, at, "new")) as { result?: string; message?: string } | null });
+    await api("DELETE", `/api/projects/${id}/mirror`);
+  }
+  asked.close();
+  check("config: an address of a private network is refused, and never asked", !near.length && told.every((t) => / is on a private network/.test(JSON.stringify(t.sync))), { near, told });
 
   // ---- 2. a token mirror: synced at once
   const t2 = Date.now();

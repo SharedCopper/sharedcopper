@@ -304,6 +304,7 @@ const cfg = {
   githubAppId: env.GITHUB_APP_ID || null,
   githubAppKeyFile: env.GITHUB_APP_PRIVATE_KEY_FILE || null,
   githubWebhookSecretFile: env.GITHUB_WEBHOOK_SECRET_FILE || null,
+  gitPrivateHosts: (env.GIT_PRIVATE_HOSTS ?? "").split(",").map((h) => h.trim().toLowerCase()).filter(Boolean),
   githubApiUrl: env.GITHUB_API_URL || "https://api.github.com",
   githubUrl: env.GITHUB_URL || "https://github.com",
   mirrorKeyFile: env.MIRROR_KEY_FILE || null,
@@ -372,8 +373,9 @@ const jobs = new JobRunner(coreOptions, routers, routeSlots);
 const importer = importerModule(coreOptions.coreDir);
 const converter = importer ? new Converter({ ...coreOptions, module: importer }) : null;
 jobs.warm();
-// Repositories elsewhere, for a new project (POST /api/git-zip). GIT_FETCH_LOOPBACK is the tests'
-const gitFetcher = new GitFetcher({ maxBytes: cfg.maxUploadBytes, loopback: process.env.GIT_FETCH_LOOPBACK === "1" });
+// Repositories elsewhere, for a new project (POST /api/git-zip) and as mirrors. GIT_FETCH_LOOPBACK is the tests'
+const gitNear = { loopback: process.env.GIT_FETCH_LOOPBACK === "1", hosts: cfg.gitPrivateHosts };
+const gitFetcher = new GitFetcher({ maxBytes: cfg.maxUploadBytes, ...gitNear });
 
 // The documents (each opened on first use, closed when idle: doc-host.ts) and the data dir (data.ts)
 const { host, db, blobs, boards: store, projects, openOwnedLibraries } = await openData({
@@ -624,7 +626,7 @@ if (gitBridge && db && projects) {
       : null);
   const secrets = cfg.mirrorKeyFile ? MirrorSecrets.fromFile(cfg.mirrorKeyFile) : null;
   const known = projects;
-  mirrors = new MirrorService({ db, bridge: gitBridge, has: (id) => known.has(id), app, secrets, everyMs: cfg.mirrorEveryH * 3600_000 });
+  mirrors = new MirrorService({ db, bridge: gitBridge, has: (id) => known.has(id), app, secrets, near: gitNear, everyMs: cfg.mirrorEveryH * 3600_000 });
   console.log(`mirrors: ${db.mirrors().length}, every ${cfg.mirrorEveryH} h; GitHub App ${app ? `${cfg.githubAppId} at ${cfg.githubUrl}` : "not set"}; token key ${secrets ? "set" : "not set"}`);
 }
 // The App's webhook (github-webhook.ts): a push to a GitHub mirror syncs it at once; a renamed, transferred or deleted

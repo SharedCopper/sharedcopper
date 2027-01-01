@@ -1259,6 +1259,7 @@ the project's card.
 | `GITHUB_API_URL`, `GITHUB_URL` | `https://api.github.com`, `https://github.com` | For GitHub Enterprise Server: its API (`https://<host>/api/v3`) and web origins |
 | `MIRROR_KEY_FILE` | (none) | Path to a file with 32 random bytes, base64 (`openssl rand -base64 32`): encrypts the tokens of token mirrors. Needed only for token mirrors |
 | `GIT_MIRROR_EVERY_H` | `24` | Hours between a mirror's syncs (must be more than 0) |
+| `GIT_PRIVATE_HOSTS` | (none) | Git hosts on the server's own network, by name and separated by commas (`git.example.com`), that projects may be mirrored to and started from. Any other address of a private network is refused, as anyone with a project can enter one |
 
 ### Setting up the GitHub App
 
