@@ -481,12 +481,15 @@ try {
     const pressed = await A.page.locator("#polar-toggle").getAttribute("aria-pressed");
     const last = await ev(A, () => window.sharedcopper.collab.coords.last);
     const dx = last.x - origin.x, dy = last.y - origin.y;
+    // (The grid starts at the board's grid origin)
+    const from = (await ev(A, () => window.sharedcopper.collab.boardText())).match(/\(grid_origin (\S+) (\S+)\)/)?.slice(1) ?? [0, 0];
+    const onGrid = [origin.x, origin.y].every((v, i) => (v - Math.round(from[i] * 1e6)) % 100_000 === 0);
     const r = (Math.hypot(dx, dy) / 1e6).toFixed(4), theta = ((Math.atan2(-dy, dx) * 180) / Math.PI).toFixed(3);
     await shot(A, "p9-polar");
     step({
       name: "P9 Space sets the local origin; dx/dy/dist, and r/θ with polar coordinates on",
-      ok: pressed === "true" && /dx .* dy .* dist /.test(cartesian) && polar.includes(`r ${r}`) && polar.includes(`θ ${theta}`) && Math.abs(origin.x % 100_000) + Math.abs(origin.y % 100_000) === 0,
-      origin, cartesian, polar, want: { r, theta },
+      ok: pressed === "true" && /dx .* dy .* dist /.test(cartesian) && polar.includes(`r ${r}`) && polar.includes(`θ ${theta}`) && onGrid,
+      origin, from, cartesian, polar, want: { r, theta },
     });
     await A.page.click("#polar-toggle");
   }
