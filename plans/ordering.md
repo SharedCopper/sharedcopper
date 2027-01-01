@@ -47,6 +47,8 @@ From the board to a board house's order page in a few clicks, with the files mad
 ## Findings
 
 - 2027-01-01: PCBWay and AISLER both took a made-up board (40 × 25 mm, 4 layers, 7 parts) from `ordering.ts`. PCBWay answered in 0.3 s with an order page that had 4 layers set, and the zip and a BOM made from it listed. AISLER read it in 6 s.
+- KiCad's demos, with 63 to 186 parts: 1 to 9 s for the files that every house gets, and 2 to 15 s more for AISLER's ODB++. The common ones are made once per revision, so looking at another house doesn't make them again.
+- JLCPCB's API (its documentation needs a sign-in; this is from two open-source clients, not tried): `uploadGerber`, `calculate` for a price, and `create`, which takes the shipping address and orders in the account that the API key belongs to. So "one click" can't put an order into somebody's own JLCPCB account unless they have a key of their own. What the price part could do for everybody: a live price in the dialog.
 - KiCad's placement CSV doesn't double a `"` in a value, so its rows are read by their shape (docs/upstream/README.md).
 
 ## Open questions

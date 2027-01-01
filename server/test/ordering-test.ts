@@ -76,12 +76,15 @@ const board = (parts: Part[], outline = true) =>
   ${outline ? `(gr_rect (start 100 100) (end 140 125) (stroke (width 0.1) (type solid)) (fill none) (layer "Edge.Cuts") (uuid "${uuid()}"))` : ""})`);
 
 const jobs = new JobRunner({ coreDir: values["core-dir"] });
+/** Each export that was made: "<board> <command>". */
+const ran: string[] = [];
 const doc = (id: string, data: Uint8Array): OrderedBoard => ({
   id,
   name: "Test/board",
+  seq: 7,
   save: () => ({ data }),
-  pcbExports: (exports: { command: string; options: PcbExportOptions }[]) =>
-    Promise.all(exports.map(async (e) => ({ ...(await jobs.pcbExport({ pcb: data, pro: null, stem: "Test board", ...e })), seq: 7 }))),
+  pcbExports: (exports: { command: string; options: PcbExportOptions }[], at) =>
+    Promise.all(exports.map(async (e) => (ran.push(`${id} ${e.command}${at?.seq === undefined ? "" : ` at ${at.seq}`}`), { ...(await jobs.pcbExport({ pcb: data, pro: null, stem: "Test board", ...e })), seq: 7 }))),
 });
 const first = doc("first", board(PARTS));
 
@@ -123,6 +126,7 @@ const names = (o: { files: { name: string }[] }) => o.files.map((f) => f.name);
 const text = (d: Uint8Array) => new TextDecoder().decode(d);
 
 const [pcbway, aisler, jlcpcb] = [await ordering.prepare(first, "pcbway", ""), await ordering.prepare(first, "aisler", ""), await ordering.prepare(first, "jlcpcb", "")];
+check("O1 each export once, whatever the houses", ran.filter((r) => r === "first gerbers").length === 1 && ran.filter((r) => r === "first odb at 7").length === 1, ran);
 const plots = ["F_Cu", "In1_Cu", "In2_Cu", "B_Cu", "F_Paste", "B_Paste", "F_Mask", "B_Mask", "Edge_Cuts"];
 const has = (files: string[], ...wanted: string[]) => wanted.every((w) => files.some((f) => f.includes(w)));
 check("O1 PCBWay", has(names(pcbway), ...plots, ".drl", "PCBWay_netlist.ipc", "PCBWay_bom.csv", "PCBWay_positions.csv"), names(pcbway));

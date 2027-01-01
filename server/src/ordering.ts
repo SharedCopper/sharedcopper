@@ -62,8 +62,10 @@ interface Order extends OrderSummary {
 export interface OrderedBoard {
   id: string;
   name: string;
+  /** Its revision. */
+  seq: number;
   save(): { data: Uint8Array };
-  pcbExports(exports: { command: string; options: PcbExportOptions }[]): Promise<(PcbExportResult & { seq: number })[]>;
+  pcbExports(exports: { command: string; options: PcbExportOptions }[], at?: { seq?: number }): Promise<(PcbExportResult & { seq: number })[]>;
 }
 
 const fail = (status: number, message: string) => Object.assign(new Error(message), { status });
@@ -137,12 +139,14 @@ function at(url: unknown, origin: string, name: string) {
 /** How long prepared files wait for somebody to send or download them, and for how many orders. */
 const KEEP_MS = 15 * 60_000;
 const KEEP = 20;
+const COMMON_MS = 2 * 60_000;
 const SEND_MS = 80_000;
 
 export class Ordering {
   private readonly call: Call;
   private readonly origins: Partial<Record<HouseId, string>>;
   private readonly orders = new Map<string, Order>();
+  private readonly exports = new Map<string, ReturnType<typeof commonExports>>();
 
   /** @a origins: a test's stand-ins for the houses. */
   constructor(origins: Partial<Record<HouseId, string>> = {}, call: Call = fetch) {
@@ -159,43 +163,21 @@ export class Ordering {
   async prepare(doc: OrderedBoard, house: string, variant: string): Promise<OrderSummary> {
     if (!Object.hasOwn(HOUSES, house)) throw fail(400, `unknown board house (${Object.keys(HOUSES).join(", ")})`);
     const { odb, files } = HOUSES[house as HouseId];
-    const facts = boardFacts(doc.save().data);
-    const fields = fieldNames(facts);
-    const columns = [...PART_COLUMNS, ...fields].join(",");
-    const layers = [...facts.copper, "F.Paste", "B.Paste", "F.SilkS", "B.SilkS", "F.Mask", "B.Mask", "Edge.Cuts"].join(",");
-    const of: PcbExportOptions = variant ? { variant } : {};
-    const [gerbers, drill, pos, bom, netlist, stats, odbpp] = await made(doc, [
-      ["gerbers", { layers, "subtract-soldermask": true, "check-zones": true, ...of }],
-      ["drill", { format: "excellon", "drill-origin": "absolute", "excellon-units": "mm", "excellon-zeros-format": "decimal" }],
-      ["pos", { format: "csv", units: "mm", side: "both", ...of }],
-      ["bom", { fields: columns, labels: columns, "group-by": "", "ref-range-delimiter": "", ...of }],
-      ["ipcd356", {}],
-      ["stats", { format: "json", units: "mm" }],
-      ...(odb ? [["odb", { compression: "zip", units: "mm", ...of }] as [string, PcbExportOptions]] : []),
-    ]);
-    const text = (r: PcbExportResult) => Buffer.from(r.files[0]?.data ?? "", "base64").toString("utf8");
-    const { board } = JSON.parse(text(stats)) as { board: { has_outline: boolean; width: string | null; height: string | null } };
-    if (!board.has_outline) throw fail(422, "The board has no closed outline yet. Draw one on Edge.Cuts, so a board house knows its shape.");
-
-    const parts = orderParts(facts, fields, text(bom), text(pos));
+    const title = doc.name.replace(/[\\/:*?"<>|]/g, "-");
+    const { seq, width, height, facts, parts, plots, netlist } = await this.common(doc, variant);
+    // (Of the same revision, whatever was drawn since)
+    const [odbpp] = odb ? await made(doc, [["odb", { compression: "zip", units: "mm", ...ofVariant(variant) }]], seq) : [];
     const placed = parts.filter((p) => p.place && !p.dnp);
     const bought = parts.filter((p) => p.inBom && !p.dnp);
     const count = new Map<string, number>();
     for (const p of parts) count.set(p.reference, (count.get(p.reference) ?? 0) + 1);
-    const title = doc.name.replace(/[\\/:*?"<>|]/g, "-");
-    const data = files({
-      name: title,
-      plots: { ...filesOf(gerbers), ...filesOf(drill) },
-      netlist: Object.values(filesOf(netlist))[0],
-      odb: odbpp && Object.values(filesOf(odbpp))[0],
-      parts,
-    });
+    const data = files({ name: title, plots, netlist, odb: odbpp && Object.values(filesOf(odbpp))[0], parts });
     const order: Order = {
       id: randomUUID(),
       house: house as HouseId,
-      seq: gerbers.seq,
-      width: length(board.width),
-      height: length(board.height),
+      seq,
+      width,
+      height,
       copperLayers: facts.copper.length,
       parts: placed.length,
       unnumbered: house === "jlcpcb" ? bought.filter((p) => !lcscOf(p)).map((p) => p.reference) : [],
@@ -209,6 +191,20 @@ export class Ordering {
     this.orders.set(order.id, order);
     this.forget();
     return summary(order);
+  }
+
+  /** What every house gets of the board as it is now: made once, however many houses somebody looks at. */
+  private common(doc: OrderedBoard, variant: string) {
+    const key = JSON.stringify([doc.id, doc.seq, variant]);
+    let making = this.exports.get(key);
+    if (!making) {
+      making = commonExports(doc, variant);
+      this.exports.set(key, making);
+      making.catch(() => this.exports.delete(key));
+      // (They are a board's Gerbers and a few tables)
+      setTimeout(() => this.exports.delete(key), COMMON_MS).unref();
+    }
+    return making;
   }
 
   /** The prepared order @a id of the board @a doc. */
@@ -262,9 +258,40 @@ const length = (text: string | null) => Number.parseFloat((text ?? "").replaceAl
 
 const filesOf = (r: PcbExportResult): Files => Object.fromEntries(r.files.map((f) => [f.name, new Uint8Array(Buffer.from(f.data, "base64"))]));
 
+const ofVariant = (variant: string): PcbExportOptions => (variant ? { variant } : {});
+
+/** The exports that each house's files are made from. */
+async function commonExports(doc: OrderedBoard, variant: string) {
+  const facts = boardFacts(doc.save().data);
+  const fields = fieldNames(facts);
+  const columns = [...PART_COLUMNS, ...fields].join(",");
+  const layers = [...facts.copper, "F.Paste", "B.Paste", "F.SilkS", "B.SilkS", "F.Mask", "B.Mask", "Edge.Cuts"].join(",");
+  const of = ofVariant(variant);
+  const [gerbers, drill, pos, bom, netlist, stats] = await made(doc, [
+    ["gerbers", { layers, "subtract-soldermask": true, "check-zones": true, ...of }],
+    ["drill", { format: "excellon", "drill-origin": "absolute", "excellon-units": "mm", "excellon-zeros-format": "decimal" }],
+    ["pos", { format: "csv", units: "mm", side: "both", ...of }],
+    ["bom", { fields: columns, labels: columns, "group-by": "", "ref-range-delimiter": "", ...of }],
+    ["ipcd356", {}],
+    ["stats", { format: "json", units: "mm" }],
+  ]);
+  const text = (r: PcbExportResult) => Buffer.from(r.files[0].data, "base64").toString("utf8");
+  const { board } = JSON.parse(text(stats)) as { board: { has_outline: boolean; width: string | null; height: string | null } };
+  if (!board.has_outline) throw fail(422, "The board has no closed outline yet. Draw one on Edge.Cuts, so a board house knows its shape.");
+  return {
+    seq: gerbers.seq,
+    width: length(board.width),
+    height: length(board.height),
+    facts,
+    parts: orderParts(facts, fields, text(bom), text(pos)),
+    plots: { ...filesOf(gerbers), ...filesOf(drill) },
+    netlist: Object.values(filesOf(netlist))[0],
+  };
+}
+
 /** The exports @a wanted of @a doc; throws what KiCad had to say about the first that failed. */
-async function made(doc: OrderedBoard, wanted: [string, PcbExportOptions][]) {
-  const results = await doc.pcbExports(wanted.map(([command, options]) => ({ command, options })));
+async function made(doc: OrderedBoard, wanted: [string, PcbExportOptions][], seq?: number) {
+  const results = await doc.pcbExports(wanted.map(([command, options]) => ({ command, options })), { seq });
   for (const [i, r] of results.entries()) {
     if (r.ok && r.files.length) continue;
     const said = r.report.filter((l) => l.severity === "error").map((l) => l.text.trim());
