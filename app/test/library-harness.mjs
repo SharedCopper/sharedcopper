@@ -136,7 +136,35 @@ const textBox = (p, text) => ev(p, (t) => {
 export const allowClipboard = async (ctx) => {
   if (engine === "chromium") await ctx.grantPermissions(["clipboard-read", "clipboard-write"], { origin: base });
 };
-export const context = (name, o = {}) => browser.newContext(signedIn(supported({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: 1, ...o }), name));
+export const context = async (name, o = {}) => {
+  const ctx = await browser.newContext(signedIn(supported({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: 1, ...o }), name));
+  await ctx.addInitScript(namesResizeLoops);
+  return ctx;
+};
+/** In the page: "ResizeObserver loop completed…" doesn't say of what, so the console has what changed its size again. */
+function namesResizeLoops() {
+  const seen = new Map();
+  const of = (el) => `${el.tagName?.toLowerCase()}${el.id ? `#${el.id}` : ""}${typeof el.className === "string" && el.className ? `.${el.className.trim().replace(/\s+/g, ".")}` : ""}`;
+  const size = (el) => `${el.clientWidth}x${el.clientHeight}`;
+  const Native = window.ResizeObserver;
+  window.ResizeObserver = class extends Native {
+    constructor(f) {
+      super((entries, me) => {
+        for (const { target } of entries) seen.set(target, size(target));
+        f(entries, me);
+      });
+    }
+    unobserve(el) {
+      super.unobserve(el);
+      seen.delete(el);
+    }
+  };
+  addEventListener("error", (e) => {
+    if (!/^ResizeObserver loop/.test(e.message)) return;
+    const again = [...seen].filter(([el, was]) => el.isConnected && size(el) !== was).map(([el, was]) => `${of(el)} ${was} -> ${size(el)}`);
+    console.error(`ResizeObserver loop: ${again.join(", ") || "nothing that is still another size"}`);
+  });
+}
 export function watch(name, page) {
   page.on("pageerror", (e) => {
     pageErrors.push(`${name}: ${e.message}`);
