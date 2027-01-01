@@ -661,6 +661,6 @@ Pin and gate swaps belong to the router's thread. Not started without a yes, bec
 ## Things not to do
 
 - Nothing on the build host from 2026-12-31 12:15 AM to 7:00 AM PST (08:15-15:00Z).
-- Deploys are the ops repo's Renovate bump, which works again (it deployed SharedCopper on 2026-12-31). Don't change the pin by hand without asking. The third landing is live: `4c3b2f2e`, deployed by hand on 2027-01-01 at 12:57 AM PST (08:57Z) with Cameron's yes.
+- Deploys are the ops repo's Renovate bump, which works again (it deployed SharedCopper on 2026-12-31). Don't change the pin by hand without asking. The third landing has been live since 2027-01-01 12:57 AM PST (08:57Z), and `7de9b166` (nearly every STM32 in the pin planner) since 1:08 AM PST (09:08Z). Cameron, 2027-01-01: "i want all our new features live", so the fourth landing is deployed by hand too, once its gate and its build pass: change SharedCopper's pin in the ops repo, from a worktree of its own.
 - No strategy, and nothing from the private checklist's comparisons, in this repo.
 - No comments or review tools (B2) without a yes: a new surface.
