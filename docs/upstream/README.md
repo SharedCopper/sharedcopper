@@ -224,6 +224,9 @@ Bugs a desktop user can hit, fixable on their own with no web code.
 - **No patch.** Import Graphics with Place at and a scale other than 1 puts the graphics in the wrong place: both dialogs
   (`DIALOG_IMPORT_GRAPHICS` and `DIALOG_IMPORT_GFX`) divide the position by the scale, but `MapCoordinate()` adds the
   offset after scaling. X = 50 mm at scale 2 lands at 25 mm. Our `import_graphics.cpp` leaves the division out.
+- **No patch.** Import Specctra Session gives a via the wrong hole when its padstack has the Default class's drill and its
+  net's class has another: `SPECCTRA_DB::makeVIA()` stores such a drill as undefined, and the via then has its own class's.
+  A 0.7 mm via with a 0.4 mm hole comes back with the 0.6 mm hole of its class. Our `autoroute.cpp` writes the drill.
 - **No patch.** Footprint editor: Duplicate and Increment of several pads gives them all the same number.
   `GetNextPadNumber()` asks the footprint, and the copies aren't in it yet. (Ours counts the numbers it has given.)
 

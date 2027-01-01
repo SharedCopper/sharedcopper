@@ -287,7 +287,13 @@ Tests: `scripts/project-sync/smoke.sh` with `STEPS=scripts/project-sync/swap` (t
 - [x] `build-fcfd043`: a pad's round hole sent where it reaches beyond the copper, no least number of spokes where the project
   ignores starved pads, and boards with a zone that crosses itself route, which two of the large public boards did not
   (`server/test/router-rules-test.ts` C47 to C51)
-- [ ] `build-fcfd043` and this version live
+- [x] `build-fcfd043` live 2026-12-31 8:46 PM PST (2027-01-01 04:46Z)
+- [x] A routed via keeps the router's hole where its net's class has another than Default: KiCad's session import leaves
+  such a drill out (`server/test/router-rules-test.ts` C52). That was every `annular_width` and hole clearance error on
+  the Pico 2 board and trashpandapaws
+- [x] `scripts/pin-swap-test.sh` mixes the pins up before SharedCopper Router's run: `1442f0e` routes the demo as designed,
+  without a via, and so had no reason to swap
+- [ ] `build-1442f0e` and this version live, then `interf_u` and the Pico 2 board once more
 - [x] Holes and edges near pads as far as a track can end in the pad, arcs within 0.004 mm, and no pours over barcodes
   of copper: from router commit `52b9ceb` on, pours go where a rule area only forbids tracks and vias, so what they may not
   fill has to be in `no_pour` (`server/test/router-rules-test.ts` C30 to C32)

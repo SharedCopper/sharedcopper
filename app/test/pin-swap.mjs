@@ -12,7 +12,8 @@
 //   W6  the swapped part gone from the schematic when the routes arrive: the run fails, the board is as it was
 //   W7  the server refuses the schematic's half: the board's is taken back
 //   W8  Freerouting gets no swaps: with it the fields change nothing
-// With --router-bin <SharedCopper Router's program> it runs W2 and W3 on that router instead.
+// With --router-bin <SharedCopper Router's program> it runs W2 and W3 on that router instead, after a run of
+// swap-router.mjs that mixes the pins up: a router only swaps where that makes its tracks better.
 //
 //   node app/test/pin-swap.mjs --server server/src/main.ts --core <dir> --fonts <dir> --fplib <dir> --app <dist>
 //     --jar <freerouting.jar> --demos <kicad demos> --out <dir> [--router-bin <program>] [--port <n>]
@@ -53,7 +54,7 @@ const server = spawn(
   withTestAccount([serverPath, "--core", opt("core"), "--fonts", opt("fonts"), "--fplib", opt("fplib"), "--app", opt("app"), "--port", String(port), "--data", join(out, "data")]),
   {
     stdio: ["ignore", "pipe", "pipe"],
-    env: { ...process.env, FREEROUTING_JAR: opt("jar"), SHAREDCOPPER_ROUTER: realRouter ?? fileURLToPath(new URL("swap-router.mjs", import.meta.url)), SWAP_ROUTER_DIR: routerDir, AUTOROUTE_THREADS: "4" },
+    env: { ...process.env, FREEROUTING_JAR: opt("jar"), SHAREDCOPPER_ROUTER: fileURLToPath(new URL("swap-router.mjs", import.meta.url)), SWAP_ROUTER_DIR: routerDir, ...(realRouter && { SWAP_ROUTER_THEN: realRouter }), AUTOROUTE_THREADS: "4" },
   },
 );
 const serverLog = [];
@@ -185,6 +186,10 @@ try {
   // ---- W2 a run with swaps
   await tag("P3", P3);
   await tag("U2", "units");
+  if (realRouter) {
+    const mixed = await run();
+    check("W2 the pins are mixed up first", mixed.status === "done" && mixed.result?.swapped?.length > 0, mixed);
+  }
   const s0 = await converged();
   const actionsBefore = await toUpdate();
   const netsBefore = { P3: await nets("P3"), U2: await nets("U2") };

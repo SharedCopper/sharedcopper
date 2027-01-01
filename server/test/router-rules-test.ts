@@ -229,6 +229,18 @@ check("C28 a condition that does not compile is an error too", /^rule "y", line 
 const skipped = (await side.exportDsn(smallBoard(bad), { keepExisting: true, skipBrokenRules: true })).rules as BoardRules;
 check("C24 left out where the run says so, all of them", /^rule "x", line 4: /.test(skipped.brokenRules ?? "") && skipped.customRules === 0 && !skipped.gaps.length && skipped.edgeClearance === plain.edgeClearance && skipped.keepouts.length === plain.keepouts.length, skipped.brokenRules);
 
+// A session's vias on a net whose class has another drill than Default (0.6 mm): one with Default's, one with its own class's, and one that is on the board already, without a drill of its own
+const classes = JSON.parse(project) as { net_settings: { classes: { name: string; via_drill: number }[] } };
+classes.net_settings.classes.find((c) => c.name === "POWER")!.via_drill = 0.8;
+const viaNamed = (drill: number) => `"Via[0-1]_1600:${drill}_um"`;
+const holed = small.replace(/\)$/, `(via (at 30 15) (size 1.6) (layers "F.Cu" "B.Cu") (net ${NETS.indexOf("GND")})))`);
+const session = `(session small.ses (base_design small.dsn) (placement (resolution um 10)) (was_is) (routes (resolution um 10) (parser (host_cad "KiCad's Pcbnew") (host_version "test"))
+  (library_out ${[600, 800].map((d) => `(padstack ${viaNamed(d)} (shape (circle F.Cu 16000 0 0)) (shape (circle B.Cu 16000 0 0)) (attach off))`).join(" ")})
+  (network_out (net GND (via ${viaNamed(600)} 340000 -150000) (via ${viaNamed(800)} 380000 -150000) (via ${viaNamed(800)} 300000 -150000)))))`;
+const vias = await side.importSes({ ...smallBoard(""), pro: new TextEncoder().encode(JSON.stringify(classes)), pcb: new TextEncoder().encode(holed) }, session, { routable: [], swaps: [], save: true });
+const drills = Object.fromEntries([...new TextDecoder().decode(vias.pcb!).matchAll(/^\t\(via\r?\n([\s\S]*?)^\t\)/gm)].map(([, b]) => [/\(at ([\d.]+) /.exec(b)?.[1], /\(drill ([\d.]+)\)/.exec(b)?.[1]]));
+check("C52 a via keeps the session's drill where its net's class has another, and one that was there stays as it was", vias.added === 2 && vias.kept === 1 && vias.removed === 0 && drills["34"] === "0.6" && drills["38"] === "0.8" && drills["30"] === "0.8", { ...vias, pcb: undefined, ops: undefined, drills });
+
 if (values["router-bin"]) {
   const router = sharedCopperRouterFromEnv({ SHAREDCOPPER_ROUTER: resolve(values["router-bin"]) }, 4)!;
   const run = (rules: string, options = {}) => autoroute(side, router, () => smallBoard(rules), { timeLimit: 15, ...options }, () => undefined, new AbortController().signal, { save: true }).catch((e: Error) => e);

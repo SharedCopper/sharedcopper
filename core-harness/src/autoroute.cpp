@@ -499,6 +499,19 @@ std::string SHAREDCOPPER::AutorouteImportSes( int aBoard, const std::string& aSe
             db.LoadSESSION( reader );
             db.FromSESSION( board, rec );
             skipped = db.GetSkippedCount();
+
+            // The import leaves a drill out where it is the Default class's. Without one, a via has that of its own
+            // net's class, which can be another
+            const int usual = board->GetDesignSettings().m_NetSettings->GetDefaultNetclass()->GetViaDrill();
+
+            for( const std::unique_ptr<BOARD_ITEM>& item : rec.m_added )
+            {
+                if( item->Type() != PCB_VIA_T )
+                    continue;
+
+                if( auto* via = static_cast<PCB_VIA*>( item.get() ); via->GetDrill() == UNDEFINED_DRILL_DIAMETER )
+                    via->SetDrill( usual );
+            }
         }
         catch( const IO_ERROR& ioe )
         {
