@@ -281,8 +281,8 @@ Tests: `scripts/project-sync/smoke.sh` with `STEPS=scripts/project-sync/swap` (t
 - [x] `build-6de937f` released and pinned in ops (Cameron, 2026-12-30: yes)
 - [x] `build-c66d4a6` released and pinned in ops in place of `build-6de937f`, 2026-12-30 10:06 PM PST (2026-12-31 06:06Z).
   `52b9ceb` was never released: it refused designs whose thermal spokes are 2147 mm wide, which means as wide as the pad
-- [ ] The pinned router live, and this version. The ops repo's deploys are paused until 2026-12-31 4:00 PM PST
-  (2027-01-01 00:00Z); starting them sooner needs Cameron's yes
+- [x] The pinned router (`build-587417c`) and this version live, checked 2026-12-31 4:45 PM PST (2027-01-01 00:45Z): the
+  program's sha256 in the running container is the pin's, and `/health` lists both routers at `fb3dc6aa`, which has `d7145877`
 - [x] Holes and edges near pads as far as a track can end in the pad, arcs within 0.004 mm, and no pours over barcodes
   of copper: from router commit `52b9ceb` on, pours go where a rule area only forbids tracks and vias, so what they may not
   fill has to be in `no_pour` (`server/test/router-rules-test.ts` C30 to C32)
