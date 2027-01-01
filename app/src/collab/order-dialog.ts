@@ -51,7 +51,7 @@ const size = (bytes: number) => (bytes < 1e6 ? `${Math.max(1, Math.round(bytes /
 
 async function answer<T>(res: Response): Promise<T> {
   const body = (await res.json().catch(() => ({}))) as T & { error?: string };
-  if (!res.ok) throw new Error(body.error || `The server answered with an error (HTTP ${res.status}).`);
+  if (!res.ok) throw new Error(body.error || `The server returned an error (HTTP ${res.status}).`);
   return body;
 }
 
@@ -150,7 +150,7 @@ export class OrderDialog {
     this.order = null;
     this.shell.error.textContent = "";
     this.shell.ok.hidden = true;
-    this.say(`Making the files for ${this.at.name}…`);
+    this.say(`Preparing files for ${this.at.name}…`);
     // (With the last edits)
     await this.deps.session.settled();
     const { house } = this;
@@ -197,8 +197,8 @@ export class OrderDialog {
       });
       note("warning", errors === null ? "DRC hasn't checked this board yet. " : `DRC found ${count(errors, "error")} on this board. `, look);
     }
-    if (o.shared.length) note("warning", `More than one part is called ${some(o.shared)}. Give each part its own reference, or ${name} can't tell them apart.`);
-    if (o.unnumbered.length) note("tag", `For assembly, you'll choose ${count(o.unnumbered.length, "part")} on ${name}'s page: ${some(o.unnumbered)}. To skip that next time, put each part's LCSC number in a field named LCSC.`);
+    if (o.shared.length) note("warning", `Several parts share the ${o.shared.length === 1 ? "reference" : "references"} ${some(o.shared)}. Give each part its own, or ${name} can't tell them apart.`);
+    if (o.unnumbered.length) note("tag", `${count(o.unnumbered.length, "part")} ${o.unnumbered.length === 1 ? "has" : "have"} no LCSC number: ${some(o.unnumbered)}. If you order assembly, you'll pick ${o.unnumbered.length === 1 ? "it" : "them"} on ${name}'s page. To have a part matched for you, put its number in a field named LCSC.`);
 
     const files = el("ul", "order-files");
     for (const f of o.files) {
@@ -213,14 +213,14 @@ export class OrderDialog {
       const zip = Object.assign(el("a", "order-zip", "Download All"), { href: this.url(o.id, "files"), download: "" });
       all.append(head, files, zip);
       const where = this.houses!.send
-        ? `The files go to ${name} when you click Send, and its page opens in a new tab. You order and pay there.`
+        ? `Send to ${name} uploads these files and opens the order page in a new tab. Nothing is ordered until you check out there.`
         : `Only people who can change this board can send it to ${name}. You can download the files and upload them there yourself.`;
       this.found.replaceChildren(sum, ...notes, all, el("p", "dlg-note", where));
     } else {
-      const how = `${name} takes the files on its own page: the Gerbers first, then the BOM and the placement file if you choose assembly. There, check in the preview that each part sits the right way around.`;
-      this.found.replaceChildren(sum, ...notes, files, el("p", "dlg-note", o.files.length > 1 ? how : `${name} takes the files on its own page.`));
+      const how = `You upload these files to ${name} yourself, on the page that opens: the Gerber zip first, then the BOM and the positions if you choose assembly. Check each part's position and rotation in the preview there. Nothing is ordered until you check out.`;
+      this.found.replaceChildren(sum, ...notes, files, el("p", "dlg-note", o.files.length > 1 ? how : `You upload this file to ${name} yourself, on the page that opens. Nothing is ordered until you check out there.`));
     }
-    this.shell.ok.textContent = upload ? `Send to ${name}` : `Download and Open ${name}`;
+    this.shell.ok.textContent = upload ? `Send to ${name}` : `Download Files and Open ${name}`;
     this.shell.ok.hidden = upload && !this.houses!.send;
     this.shell.ok.disabled = false;
   }
@@ -241,7 +241,7 @@ export class OrderDialog {
         // (A browser drops a download that starts right after another)
         await new Promise((r) => setTimeout(r, 300));
       }
-      this.opened(tab, page, `Downloaded ${count(order.files.length, "file")}.`);
+      this.opened(tab, page, `Started downloading ${count(order.files.length, "file")}.`);
       return false;
     }
     if (tab) {
@@ -253,7 +253,7 @@ export class OrderDialog {
     this.shell.ok.textContent = `Sending to ${name}…`;
     try {
       const { url } = await answer<{ url: string }>(await fetch(this.url(order.id, "send"), { method: "POST" }));
-      this.opened(tab, url, `${name} has your board.`);
+      this.opened(tab, url, `Uploaded to ${name}.`);
     } catch (e) {
       tab?.close();
       if (turn === this.turn) this.shell.error.textContent = (e as Error).message;
@@ -268,13 +268,14 @@ export class OrderDialog {
 
   /** Shows @a url in @a tab, and how to get there if the browser blocked it. */
   private opened(tab: Window | null, url: string, what: string) {
+    const { name } = this.at;
     if (tab) {
       tab.opener = null;
       tab.location.href = url;
     }
     const p = el("p", "order-note check");
     const words = el("span", "", `${what} `);
-    words.append(Object.assign(el("a", "", tab ? "Open its page again" : "Open its page"), { href: url, target: "_blank", rel: "noopener noreferrer" }));
+    words.append(Object.assign(el("a", "", tab ? `Open ${name} Again` : `Open ${name}`), { href: url, target: "_blank", rel: "noopener noreferrer" }));
     p.append(icon("check"), words);
     this.found.querySelector(".order-note.check")?.remove();
     this.found.append(p);

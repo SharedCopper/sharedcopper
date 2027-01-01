@@ -1611,13 +1611,16 @@ pay on the board house's own site.
 1. Choose the **Board House**. A board with [design variants](#design-variants) also has **Design Variant**.
 2. Check the board's size, its copper layers, and its number of parts. Anything to look at before you order is listed
    below, such as errors that DRC found.
-3. For **PCBWay** or **AISLER**, click **Send to PCBWay** or **Send to AISLER**. The files are uploaded, and the order
-   page opens in a new tab.
-4. For **JLCPCB**, click **Download and Open JLCPCB**. Add the Gerbers on the page that opens. If you choose assembly,
-   it asks for the BOM and the placement file (`-positions.csv`) later.
+3. Send or download the files:
+   - For **PCBWay** or **AISLER**, click **Send to PCBWay** or **Send to AISLER**. SharedCopper uploads the files and
+     opens the order page in a new tab.
+   - For **JLCPCB**, click **Download Files and Open JLCPCB**. SharedCopper downloads the files to your computer and
+     opens JLCPCB's page in a new tab. Upload the Gerber zip (`-gerbers.zip`) there. If you choose assembly, JLCPCB
+     asks for the BOM (`-bom.csv`) and the placement file (`-positions.csv`) after that.
 
-Nothing is sent to a board house until you click **Send**. If you can view a board but not change it, you can't send it,
-but you can download the files.
+Nothing leaves SharedCopper until you click **Send to PCBWay** or **Send to AISLER**, and nothing is ordered until you
+check out on the board house's site. If you can view a board but not change it, you can download the files and upload
+them yourself.
 
 For assembly, a board house looks up each part by its number:
 
@@ -1626,12 +1629,13 @@ For assembly, a board house looks up each part by its number:
 
 Parts marked **Do not Populate** aren't placed.
 
-JLCPCB draws some parts turned differently from KiCad, so SharedCopper corrects the rotation of common packages. Check
-each part in JLCPCB's preview before you order. To correct a part yourself, add one of these fields to it. They work as
-in the KiCad plugin Fabrication Toolkit:
+JLCPCB expects some parts rotated differently from KiCad, so SharedCopper adjusts common packages. Check each part in
+JLCPCB's preview before you order. To adjust a part yourself, add one of these fields to it. They work as in the KiCad
+plugin Fabrication Toolkit:
 
 - `FT Rotation Offset`: degrees to turn it counterclockwise, such as `90`.
-- `FT Position Offset`: how far to move it in its own directions, in millimeters, such as `0.5,-1`.
+- `FT Position Offset`: how far to move it in millimeters, as `x,y` along the part's own axes (y up, seen from the
+  part's side), such as `0.5,-1`.
 - `FT Origin`: `Anchor` or `Center`. Without it, surface-mount parts are placed by their anchor and other parts by the
   middle of their pads.
 - `FT Layer Override`: `top` or `bottom`.

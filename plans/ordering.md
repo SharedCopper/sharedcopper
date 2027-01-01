@@ -1,6 +1,6 @@
 # Ordering boards
 
-Status (2027-01-01): steps 1 and 2 in progress on the roadmap branch, after the fourth landing. Part of B4 in [parity.md](parity.md); the parts database in B4 is its own work.
+Status (2027-01-01): steps 1 and 2 are built and go out with the fourth landing, once the page test has passed on the build host. Part of B4 in [parity.md](parity.md); the parts database in B4 is its own work.
 
 ## Goal
 
@@ -41,7 +41,7 @@ From the board to a board house's order page in a few clicks, with the files mad
   - [ ] The page test passes, and the dialog looked at in its screenshots
   - [x] One upload of a made-up test board to each house, to see that its order page opens
 - [ ] 2. JLCPCB: the files as a download, and a link to its order page (built with step 1; its test is the same)
-- [ ] The guide (written), and a review of the texts
+- [x] The guide, and a review of the texts (Gemini, 2027-01-01)
 - [ ] 3. JLCPCB's API. Needs access: **Cameron applies**, from the JLCPCB account with the most orders (their review looks at past orders). To find out from its documentation: whether an order can go into each person's own account
 
 ## Findings

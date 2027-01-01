@@ -111,7 +111,7 @@ const HOUSES: Record<HouseId, BoardHouse> = {
       const callback = at(sent.callback, origin, "AISLER");
       for (const end = Date.now() + AISLER_MS; Date.now() < end; await wait(1000)) {
         const { progress, message } = await json(await call(callback));
-        if (progress === -1) throw fail(422, `AISLER couldn't read the board: ${String(message)}`);
+        if (progress === -1) throw fail(422, typeof message === "string" && message ? `AISLER couldn't read the board: ${message}` : "AISLER couldn't read the board.");
         if (Number(progress) >= 100) break;
       }
       return sent.redirect;
@@ -131,7 +131,7 @@ function at(url: unknown, origin: string, name: string) {
   const to = typeof url === "string" ? URL.parse(url, origin) : null;
   const host = own.hostname.replace(/^www\./, "");
   if (!to || to.protocol !== own.protocol || (to.host !== own.host && to.hostname !== host && !to.hostname.endsWith(`.${host}`))) {
-    throw fail(502, `${name} answered in a way that SharedCopper doesn't know. Download the files and upload them on its site instead.`);
+    throw fail(502, `${name} sent an unexpected reply. Download the files and upload them on ${name}'s site instead.`);
   }
   return to.href;
 }
@@ -161,7 +161,7 @@ export class Ordering {
 
   /** @a house's files for the board @a doc, of its design variant @a variant ("" the default). */
   async prepare(doc: OrderedBoard, house: string, variant: string): Promise<OrderSummary> {
-    if (!Object.hasOwn(HOUSES, house)) throw fail(400, `unknown board house (${Object.keys(HOUSES).join(", ")})`);
+    if (!Object.hasOwn(HOUSES, house)) throw fail(400, `Unknown board house. There are ${Object.keys(HOUSES).join(", ")}.`);
     const { odb, files } = HOUSES[house as HouseId];
     const title = doc.name.replace(/[\\/:*?"<>|]/g, "-");
     const { seq, width, height, facts, parts, plots, netlist } = await this.common(doc, variant);
@@ -211,7 +211,7 @@ export class Ordering {
   private of(doc: string, id: string) {
     this.forget();
     const order = this.orders.get(id);
-    if (!order || order.doc !== doc) throw fail(404, "These files aren't kept anymore. Open Order Boards again to have them made.");
+    if (!order || order.doc !== doc) throw fail(404, "These files have expired. Close and reopen Order Boards to make them again.");
     return order;
   }
 
@@ -227,7 +227,7 @@ export class Ordering {
   /** One of the files of the prepared order @a id. */
   file(doc: string, id: string, name: string) {
     const { data } = this.of(doc, id);
-    if (!Object.hasOwn(data, name)) throw fail(404, `there is no file ${name}`);
+    if (!Object.hasOwn(data, name)) throw fail(404, `File not found: ${name}`);
     return data[name];
   }
 
@@ -235,7 +235,7 @@ export class Ordering {
   async send(doc: string, id: string): Promise<string> {
     const order = this.of(doc, id);
     const { name, upload, origin: real } = HOUSES[order.house];
-    if (!upload) throw fail(400, `${name} takes no uploads from here`);
+    if (!upload) throw fail(400, `SharedCopper can't upload to ${name}. Download the files and upload them on ${name}'s site.`);
     const origin = this.origins[order.house] ?? real;
     const signal = AbortSignal.timeout(SEND_MS);
     const call: Call = (url, init) => this.call(url, { ...init, signal, redirect: "error", headers: { "user-agent": "SharedCopper", accept: "application/json" } });
@@ -244,7 +244,7 @@ export class Ordering {
     } catch (e) {
       if ((e as { status?: number }).status) throw e;
       console.error(`order of ${doc} at ${name}: ${(e as Error).message}`);
-      throw fail(502, `${name} didn't take the files (${signal.aborted ? "it took too long" : (e as Error).message}). Try again, or download them and upload them on its site.`);
+      throw fail(502, `${signal.aborted ? `The upload to ${name} took too long` : `${name} didn't take the files (${(e as Error).message})`}. Try again, or download the files and upload them on ${name}'s site.`);
     }
   }
 }
@@ -257,6 +257,9 @@ function summary({ doc: _, title: __, data: ___, until: ____, ...s }: Order): Or
 const length = (text: string | null) => Number.parseFloat((text ?? "").replaceAll(",", "")) || 0;
 
 const filesOf = (r: PcbExportResult): Files => Object.fromEntries(r.files.map((f) => [f.name, new Uint8Array(Buffer.from(f.data, "base64"))]));
+
+/** The exports, as an error names them. */
+const LABELS: Record<string, string> = { gerbers: "Gerbers", drill: "drill files", pos: "placement file", bom: "BOM", ipcd356: "netlist", stats: "board statistics", odb: "ODB++ file" };
 
 const ofVariant = (variant: string): PcbExportOptions => (variant ? { variant } : {});
 
@@ -277,7 +280,7 @@ async function commonExports(doc: OrderedBoard, variant: string) {
   ]);
   const text = (r: PcbExportResult) => Buffer.from(r.files[0].data, "base64").toString("utf8");
   const { board } = JSON.parse(text(stats)) as { board: { has_outline: boolean; width: string | null; height: string | null } };
-  if (!board.has_outline) throw fail(422, "The board has no closed outline yet. Draw one on Edge.Cuts, so a board house knows its shape.");
+  if (!board.has_outline) throw fail(422, "The board has no closed outline. Draw one on the Edge.Cuts layer so the board house knows its shape.");
   return {
     seq: gerbers.seq,
     width: length(board.width),
@@ -295,7 +298,7 @@ async function made(doc: OrderedBoard, wanted: [string, PcbExportOptions][], seq
   for (const [i, r] of results.entries()) {
     if (r.ok && r.files.length) continue;
     const said = r.report.filter((l) => l.severity === "error").map((l) => l.text.trim());
-    throw fail(422, said.join(" ") || r.error || `the ${wanted[i][0]} export failed`);
+    throw fail(422, said.join(" ") || r.error || `SharedCopper couldn't make the ${LABELS[wanted[i][0]]}.`);
   }
   return results;
 }

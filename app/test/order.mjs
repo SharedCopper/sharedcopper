@@ -84,7 +84,7 @@ try {
     {
       facts: text.includes(`${Number(order.width.toFixed(2))} × ${Number(order.height.toFixed(2))} mm`) && order.width > 10 && text.includes(`${order.copperLayers} copper layers`) && text.includes(`${order.parts} parts`),
       files: order.files.some((f) => f.name === "PCBWay_bom.csv") && order.files.some((f) => f.name.endsWith(".drl")) && text.includes(`${order.files.length} files for PCBWay`),
-      where: text.includes("The files go to PCBWay when you click Send"),
+      where: text.includes("Send to PCBWay uploads these files"),
       button: (await send(alice).textContent()) === "Send to PCBWay",
       nothingSent: !seen.length,
     },
@@ -96,10 +96,10 @@ try {
     await tab.waitForURL(`${origin}/quote`, { timeout: 30000 });
     const up = seen.find((s) => s.url === "/Common/KiCadUpFile/");
     const names = Object.keys(unzipSync(new Uint8Array(await up.form.get("upload[file]").arrayBuffer())));
-    const done = await until(async () => (await said(alice)).includes("PCBWay has your board."));
+    const done = await until(async () => (await said(alice)).includes("Uploaded to PCBWay."));
     step(
       "A2 sent, and the page opened",
-      { files: names.sort().join() === order.files.map((f) => f.name).sort().join(), size: Number(up.form.get("boardWidth")) === order.width, done, alone: (await tab.title()) === "House alone", again: (await dialog(alice).getByRole("link", { name: "Open its page again" }).getAttribute("href")) === `${origin}/quote` },
+      { files: names.sort().join() === order.files.map((f) => f.name).sort().join(), size: Number(up.form.get("boardWidth")) === order.width, done, alone: (await tab.title()) === "House alone", again: (await dialog(alice).getByRole("link", { name: "Open PCBWay Again" }).getAttribute("href")) === `${origin}/quote` },
       { names, title: await tab.title() },
     );
     await tab.close();
@@ -113,7 +113,7 @@ try {
     answer.status = 200;
     const next = await tabOf(alice, () => send(alice).click());
     await next.waitForURL(`${origin}/quote`, { timeout: 30000 });
-    step("A3 a house that fails", { closed, said: message.includes("PCBWay didn't take the files") && message.includes("download them"), again: (await until(async () => (await said(alice)).includes("PCBWay has your board."))) }, { message });
+    step("A3 a house that fails", { closed, said: message.includes("PCBWay didn't take the files") && message.includes("download the files"), again: (await until(async () => (await said(alice)).includes("Uploaded to PCBWay."))) }, { message });
     await next.close();
   }
 
@@ -143,7 +143,7 @@ try {
     await alice.page.keyboard.press("Escape");
     await openDialog(alice);
     const remembered = await ev(alice, () => window.sharedcopper.collab.order.order.house);
-    step("A5 JLCPCB", { all, names: downloads.sort().join() === "To order-bom.csv,To order-gerbers.zip,To order-positions.csv", nothingSent: seen.length === before, remembered: remembered === "jlcpcb", numbers: /For assembly, you'll choose \d+ parts on JLCPCB's page: .+, and \d+ more\./.test(jlc) }, { downloads, jlc });
+    step("A5 JLCPCB", { all, names: downloads.sort().join() === "To order-bom.csv,To order-gerbers.zip,To order-positions.csv", nothingSent: seen.length === before, remembered: remembered === "jlcpcb", numbers: /\d+ parts have no LCSC number: .+, and \d+ more\./.test(jlc) }, { downloads, jlc });
   }
 
   if (runs("A6")) {
