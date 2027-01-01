@@ -333,6 +333,9 @@ export function stm32(die: Die, line: string): Chip {
   const kinds = Object.entries(KINDS)
     .map(([kind, signals]) => [kind, Object.fromEntries(Object.entries(signals).map(([s, p]) => [s, has(p)]).filter(([, p]) => p))] as const)
     .filter(([, signals]) => Object.keys(signals).length);
+  // An F373's timers have one low side each: no three on the timer that has three high ones.
+  const motor = kinds.find(([kind]) => kind === 'Motor PWM')?.[1];
+  if (motor && !motor.WL) for (const low of ['UL', 'VL']) delete motor[low];
   const [title, revision, file] = SOURCES[die.name];
   return {
     name: line,

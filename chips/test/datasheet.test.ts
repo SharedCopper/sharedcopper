@@ -15,7 +15,7 @@ const read = (name: string) =>
     .filter(l => l && !l.startsWith('#'))
     .map(l => l.split(' '));
 /** Those with a table here: one STM32 for all of them, which are made the same way. */
-const chips = await Promise.all(['STM32G431CBU6', 'RP2040', 'ESP32-WROOM-32E'].map(async part => (await chipOf(part))!.chip));
+const chips = await Promise.all(['STM32G431CBU6', 'RP2040', 'RP2350A', 'RP2350B', 'ESP32-WROOM-32E', 'ESP32-S3', 'ESP32-C3', 'ESP32-C6'].map(async part => (await chipOf(part))!.chip));
 const chip = (name: string): Chip => chips.find(c => c.name === name)!;
 const squash = (s: string) => s.replaceAll('_', '');
 const same = (what: string, ours: Iterable<string>, theirs: Iterable<string>) =>
@@ -23,23 +23,26 @@ const same = (what: string, ours: Iterable<string>, theirs: Iterable<string>) =>
 const pinsOf = (pkg: Package) => Object.entries(pkg.pins).map(([pin, pad]) => `${squash(pad)} ${pin}`);
 
 test('what the pads do at reset', () => {
-  // A pad with no pull in the datasheet floats. The ESP32's GPIO1 has a pull-up during reset, then sends the boot messages.
-  const drives: Record<string, string[]> = { ESP32: ['GPIO1'], STM32G431: [], RP2040: [] };
-  // The STM32's reset pin has its pull-up in table 11.
-  const elsewhere = ['PG10 Pull-Up'];
+  // A pad with no pull in the datasheet floats. An ESP32's serial output has a pull-up during reset, then sends the boot
+  // messages.
+  const drives: Record<string, string> = { ESP32: 'GPIO1', 'ESP32-S3': 'GPIO43', 'ESP32-C3': 'GPIO21', 'ESP32-C6': 'GPIO16' };
+  // The STM32's reset pin has its pull-up in table 11, and MTCK has one in a note under the ESP32-S3's and C3's tables.
+  const elsewhere = ['STM32G431 PG10 Pull-Up', 'ESP32-S3 GPIO39 Pull-Up', 'ESP32-C3 GPIO6 Pull-Up'];
   for (const c of chips) {
-    const theirs = read(c.name.toLowerCase()).filter(r => r[0] === 'RESET').map(([, pad, pull]) => `${pad} ${pull}`);
+    const rows = read(c.name.toLowerCase().replace(/^(rp2350)[ab]$/, '$1')).filter(r => r[0] === 'RESET');
+    const theirs = rows.map(([, pad, pull]) => `${pad.replace('QSPISS', 'QSPICSn')} ${pull}`);
     const ours = Object.entries(c.pads).flatMap(([pad, { startup }]) =>
       startup?.idle ? [`${squash(pad)} ${startup.idle === 'pulled down' ? 'Pull-Down' : 'Pull-Up'}`] : [],
     );
-    same(c.name, ours.filter(x => !elsewhere.includes(x)), theirs);
-    same(c.name, Object.keys(c.pads).filter(p => c.pads[p].startup?.idle === 'driven'), drives[c.name]);
+    const more = c.name === 'RP2350A' ? theirs.filter(x => Number(/^GPIO(\d+)/.exec(x)?.[1]) >= 30) : [];
+    same(c.name, ours.filter(x => !elsewhere.includes(`${c.name} ${x}`)), theirs.filter(x => !more.includes(x)));
+    same(c.name, Object.keys(c.pads).filter(p => c.pads[p].startup?.idle === 'driven'), drives[c.name] ? [drives[c.name]] : []);
   }
-  // ESP32 datasheet, table 3-1; DS12589, 3.7; RP2040 datasheet, 2.8.1.
+  // ESP32 datasheet, table 3-1; DS12589, 3.7; RP2040 datasheet, 2.8.1; RP2350 datasheet, 5.2.
   const readAtReset = (name: string) => Object.entries(chip(name).pads).filter(([, p]) => p.startup?.low || p.startup?.high).map(([pad]) => pad);
   same('ESP32', readAtReset('ESP32'), ['GPIO0', 'GPIO2', 'GPIO5', 'GPIO12', 'GPIO15']);
   same('STM32G431', readAtReset('STM32G431'), ['PB8']);
-  same('RP2040', readAtReset('RP2040'), ['QSPI_CSn']);
+  for (const c of ['RP2040', 'RP2350A', 'RP2350B']) same(c, readAtReset(c), ['QSPI_CSn']);
 });
 
 test('RP2040: functions and pins', async () => {
@@ -63,6 +66,37 @@ test('RP2040: functions and pins', async () => {
     pins.map(p => p[1]).filter(p => p.includes('/')),
   );
 });
+
+for (const letter of ['A', 'B'])
+  test(`RP2350${letter}: functions and pins`, async () => {
+    const c = chip(`RP2350${letter}`);
+    const rows = read('rp2350');
+    const plain = (f: { name: string }) =>
+      f.name === 'GPIO'
+        ? 'SIO'
+        : squash(f.name.replace(/SM\d_IO$/, '').replace(/^HSTX_D\d$/, 'HSTX').replace(/^TRACE_D(?=\d)/, 'TRACEDATA').replace('QSPI_CSn', 'QMICS0n').replace(/^QSPI_/, 'QMI'));
+    const gpios = rows.filter(r => r[0] === 'GPIO').slice(0, letter === 'A' ? 30 : 48);
+    same('GPIOs', Object.keys(c.pads).filter(p => p.startsWith('GPIO')), gpios.map(r => `GPIO${r[1]}`));
+    const bank1 = rows.filter(r => r[0] === 'BANK1');
+    assert.equal(bank1.length, 8);
+    for (const [bank, n, ...cells] of [...gpios, ...bank1]) {
+      // (Table 5 has the clock as QSPI_SCK, the pin tables as QSPI_SCLK)
+      const pad = bank === 'GPIO' ? `GPIO${n}` : n.replace(/^(QSPI|USB)/, '$1_').replace('SCK', 'SCLK');
+      const ours = c.pads[pad].functions.filter(f => f.set).map(f => `${f.set!.slice(1)}=${plain(f).replace('QMISCLK', 'QMISCK')}`);
+      same(pad, ours, cells);
+    }
+
+    const pins = rows.filter(r => r[0] === 'PIN').map(([, pad, a, b]) => [pad, letter === 'A' ? a : b]).filter(([, pin]) => pin !== '-');
+    const pkg = (await chipOf(`RP2350${letter}`))!.pkg;
+    same('pins', pinsOf(pkg), pins.map(([pad, pin]) => `${pad.split('ADC')[0].replace('QSPISS', 'QSPICSn')} ${pin}`));
+    same(
+      'ADC',
+      Object.entries(c.pads).flatMap(([pad, { functions }]) =>
+        functions.filter(f => f.name.startsWith('ADC')).map(f => `${pad}${f.name.replace('_IN', '')}`),
+      ),
+      pins.map(p => p[0]).filter(p => p.includes('ADC')),
+    );
+  });
 
 test('STM32G431: functions and pins', () => {
   const c = chip('STM32G431');
@@ -132,7 +166,8 @@ test('ESP32: wired functions, matrix signals, and pins', async () => {
       .replace(/^U(\d)(?=[RTC])/, 'UART$1')
       .replace(/^HSPI/, 'SPI2')
       .replace(/^VSPI/, 'SPI3')
-      .replace(/^SPI(?=[A-Z])/, 'FLASH');
+      .replace(/^SPI(?=[A-Z])/, 'FLASH')
+      .replace(/^MT/, 'JTAGMT');
   // Left out: the SD host's port 1, and quad SPI's two extra lines.
   const leftOut = /^\d=(GPIO|HS1|[HV]SPI(HD|WP)$)/;
 
@@ -184,3 +219,62 @@ test('ESP32: wired functions, matrix signals, and pins', async () => {
   const module = rows.filter(r => r[0] === 'MODULE').map(r => `${r[1]} ${r[2]}`);
   same('module pins', pinsOf((await chipOf('ESP32-WROOM-32E'))!.pkg), module);
 });
+
+for (const [name, modules] of [
+  ['ESP32-S3', ['WROOM-1', 'WROOM-2', 'MINI-1']],
+  ['ESP32-C3', ['WROOM-02', 'MINI-1']],
+  ['ESP32-C6', ['WROOM-1', 'MINI-1']],
+] as const)
+  test(`${name}: wired functions, matrix signals, pins, and the start`, async () => {
+    const c = chip(name);
+    const rows = read(name.toLowerCase());
+    const of = (what: string) => rows.filter(r => r[0] === what).map(r => r.slice(1));
+    /** What the datasheet calls a function: our names are ESP-IDF's, and `set` has the signals. */
+    const signals = (set?: string) => /\((.*)\)$/.exec(set ?? '')?.[1].split(', ').map(squash) ?? [];
+
+    // Left out, as the modules say: eight data lines and the second flash bus, clock outputs, and two modem lines.
+    const leftOut = /^\d=(SUBSPI|F?SPI(IO\d|DQS)|SPICLK[NP]DIFF|CLKOUT\d)|^LPUARTD[TS]RN$/;
+    same('pads', Object.keys(c.pads), of('PAD').map(r => r[0]));
+    for (const [pad, ...cells] of of('PAD')) {
+      const ours = c.pads[pad].functions
+        .filter(f => !f.set?.startsWith('GPIO matrix') && f.name !== 'GPIO')
+        .map(f => {
+          const mux = /^IO MUX function (\d)/.exec(f.set ?? '')?.[1];
+          return mux ? `${mux}=${signals(f.set)[0]}` : squash(f.name);
+        });
+      const theirs = cells.map(x => x.split(':')[0]).filter(x => !leftOut.test(x));
+      same(`${pad} wired`, ours, theirs.map(x => x.replace(/^LP(UART|I2C)(.*?)N?$/, 'LP$10$2')));
+    }
+
+    // Left out of the matrix besides those: the flash bus (it stays on its own pads), a second clock for I2S to receive
+    // with, what is no part of a use here (sigma-delta, Motor PWM's inputs, PARLIO), and what never leaves the chip.
+    const unused = new RegExp(
+      '^(-|SPI(Q|D|HD|WP|D\\d|DQS|CS\\d)(in|out)|SPICLKout|SUBSPI.*|FSPI(IO\\d|DQS)(in|out)|CLKOUTout\\d|U\\dD[ST]R(in|out)|' +
+        'I2S\\d?I(BCK|WS)(in|out)|I2S\\d?(ISD\\din|OSD1out)|gpiosd\\dout|pwm\\d(sync|f|cap)\\din|parl.*|' +
+        'twai\\d?(busoffon|clkout|standby)|sd-?host(ccmdod|card|data|rstn).*|sdiotohostintout|' +
+        'siginfunc\\d*|(Core1|cpu|proalone)gpio(in|out)\\d|gpio(bt|wlan).*|antsel\\d+|usb.*|extadcstart)$',
+    );
+    const theirs = of('MATRIX').flatMap(([n, ...cells]) => cells.map(x => `${n} ${x.replace(/outmux$/, 'out')}`));
+    const ours = Object.values(c.pads).flatMap(p => p.functions).flatMap(f => {
+      const n = /^GPIO matrix signal (\d+) /.exec(f.set ?? '')?.[1];
+      return n ? signals(f.set).map(s => `${n} ${s}`) : [];
+    });
+    const has = new Set(ours);
+    same('matrix signals', ours, theirs.filter(x => has.has(x) || !unused.test(x.split(' ')[1])));
+
+    same('chip pins', pinsOf((await chipOf(name))!.pkg), of('PIN').filter(r => r[0] === '0').map(r => `${r[1]} ${r[2]}`));
+    if (name === 'ESP32-C6')
+      same('small chip pins', pinsOf((await chipOf('ESP32-C6FH4'))!.pkg), of('PIN').filter(r => r[0] === '1').map(r => `${r[1]} ${r[2]}`));
+    for (const m of modules)
+      same(m, pinsOf((await chipOf(`${name}-${m}`))!.pkg), of('MODULE').filter(r => r[0] === m.toLowerCase()).map(r => `${r[1]} ${r[2]}`));
+
+    const startup = Object.entries(c.pads).flatMap(([pad, p]) => (p.startup ? [[pad, p.startup] as const] : []));
+    same(
+      'glitches',
+      startup.flatMap(([pad, { glitch }]) => (glitch === 'both' ? ['low', 'high'] : glitch ? [glitch] : []).map(l => `${pad} ${l}`)),
+      of('GLITCH').map(r => r.join(' ')),
+    );
+    // GPIO3 and GPIO15 choose where JTAG is, and only once a fuse for that is burned.
+    const jtag = { 'ESP32-S3': 'GPIO3', 'ESP32-C6': 'GPIO15', 'ESP32-C3': '' }[name];
+    same('read at reset', startup.filter(([, s]) => s.low || s.high).map(([pad]) => pad), of('STRAP').map(r => r[0]).filter(p => p !== jtag));
+  });
