@@ -2,7 +2,7 @@
 
 Goal: pick what each pin of a chip does, for any chip, see conflicts and why, and let the router move what may move. What STM32CubeMX does for pins, for all chips.
 
-Status (2027-01-01): steps 1, 2, and the STM32 part of 5 are done and on `master`. Steps 3, 4, and 6 are not started.
+Status (2027-01-01): steps 1, 2, and 5 are done. Steps 3, 4, and 6 are not started, and need Cameron's word.
 
 ## What Cameron asked for (2026-12-28)
 
@@ -31,10 +31,11 @@ Status (2027-01-01): steps 1, 2, and the STM32 part of 5 are done and on `master
   - [x] Landed on `master` at `5a86b073` by the roadmap thread (2026-12-31), as Cameron agreed on 2026-12-30
 - [ ] 3. Back from a routed board (the choice in the schematic came with the panel): a moved pin's new function, marked as a firmware change
 - [ ] 4. The router gets the uses (`pins` in its constraints) from the design
-- [ ] 5. More chips (Cameron, 2026-12-31: "keep going")
+- [x] 5. More chips (Cameron, 2026-12-31: "keep going")
   - [x] Every STM32 from ST's data but those in `SKIP` and `UNCHECKED` (`chips/scripts/stm32-table.ts`): 80 dies, 238 product lines, the F1's remaps too
   - [x] Compared with the datasheets and with KiCad's symbols (see Findings), and `app/test/pin-planner.mjs` with an eight-pin STM32G030 beside the others: 12 of 12 on a local run with the core of `4c3b2f2e`'s image
-  - [ ] What the repo's users need next. Recommended: RP2350 and ESP32-S3, C3, and C6. KiCad has symbols for most of them, and they are what new boards use
+  - [x] RP2350 (A, B, and the RP2354), ESP32-S3, C3, and C6, bare and as modules (Cameron, 2027-01-01: "do it"). Each compared with its datasheet, both ways, and with KiCad's symbols
+  - Checked locally (the build host was booked): chip tests, app typecheck and unit tests, and the browser test (13 of 13 with an ESP32-S3R8V added). The core did not change, so the KiCad 10.0.8 round trip of the STM32 step still stands
 - [ ] 6. Modules from other people, sandboxed
 
 ## The design
@@ -62,6 +63,12 @@ Changes from the first proposal, and why:
 
 ## Findings
 
+- **RP2350, ESP32-S3, C3, and C6** (2027-01-01): every pin, wired function, matrix signal, pull, and glitch agrees with the datasheets, both ways, but for what the modules name as left out. KiCad's 18 symbols for the RP2 and ESP32 chips we know (596 pins) show no difference.
+- **JTAG on an ESP32 could never be planned**: its signals were called `MTCK`, `MTMS`, and so on, so each was an instance of its own, and all signals of a use must be on one. They are `JTAG_MTCK` now. An STM32F373 offered a Motor PWM with low sides that no timer of its has. A test now places every kind on some package, and a sweep did so for all 238 STM32 lines.
+- **A row of pins took up only what its first pin takes.** On an RP2350B a PIO block reaches GPIO0 to 31 or 16 to 47, so a row has to agree with itself: `options.ts` now joins what all its pins take.
+- What the memory in a package changes is on the package (`taken`, `avoid`, `config`): an ESP32-S3 with R8 loses GPIO33 to 37, one with R8V or R16V has GPIO47 and 48 at 1.8 V and its flash supply set by fuses, so GPIO45 no longer matters. A module's name without its memory (KiCad's `ESP32-S3-WROOM-1`) has the PSRAM's pins as ones to avoid.
+- Some ESP32-S3 and C3 pads move for 5 ns to 60 µs as the chip gets power (`glitch`). It counts only for a signal that must be at the other level.
+- Not in a table we could read, so taken from the datasheet by eye: which pins an ESP32-C3FH4X and FH4AZ leave unconnected, and what each ESP32-S3 variant's memory takes.
 - **All STM32s against their datasheets** (2027-01-01): all 80 dies, both ways. Of 32,808 alternate functions, 31,688 agree by name and number; the rest are other spellings, or on pads that weren't read (below). What ST's data had wrong is in `CORRECTIONS` (`chips/modules/stm32.ts`): break inputs with the comparator's number (L4+, WB, and WL), an F100's CEC that moves with a remap, three numbers missing on the F04x, two functions on the U535, and ULPI pins on an F723 that has none. ST also gives numbers to analog inputs that take none (F0, L1).
 - Not read from the datasheets, so only as good as ST's data: ports C to F of the STM32F05x, F03x, F07x, and F09x in part, half of the H7R/S's pads, and everything but alternate functions (ADC inputs, wake-up pins) on all but the G431.
 - Left out on purpose: `LPGPIO` (U5, U3) and the 10BASE-T1S pins (DIE47C), which ST's data doesn't list.

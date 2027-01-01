@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// The format, the options, and the solver, on one real sort of design for each of the three chips.
+// The format, the options, and the solver, on one real sort of design for each sort of chip.
 
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -8,12 +8,16 @@ import { test } from 'node:test';
 import { problems } from '../format.ts';
 import { chipOf, entries, load } from '../modules/index.ts';
 import { type Choice, choices, clashes, type Need, type Option, routerPins, type Use } from '../options.ts';
+import { newUse } from '../plan.ts';
 import { solve } from '../solve.ts';
 
 /** The chips of these tests. */
 const known = new Map(
   await Promise.all(
-    ['ESP32-WROOM-32E', 'RP2040', 'STM32G431CBU6'].map(async part => [part, (await chipOf(part))!] as const),
+    [
+      ...['STM32G431CBU6', 'RP2040', 'RP2350B', 'ESP32-WROOM-32E'],
+      ...['ESP32-S3', 'ESP32-S3R8V', 'ESP32-S3-WROOM-1-N8R8', 'ESP32-C3', 'ESP32-C6'],
+    ].map(async part => [part, (await chipOf(part))!] as const),
   ),
 );
 const optionsOf = (part: string, need: Need) => choices(known.get(part)!.chip, known.get(part)!.pkg, need);
@@ -59,8 +63,33 @@ test('part numbers and KiCad symbols find their package', async () => {
   assert.equal(await name('RP2040'), 'QFN-56');
   assert.equal(await name('ESP32-WROOM-32E'), 'ESP32-WROOM-32E');
   assert.equal(await name('ESP32-WROOM-32E-R2'), 'ESP32-WROOM-32E with PSRAM');
-  assert.equal(await name('ESP32-S3'), undefined);
+  assert.equal(await name('RP2350A'), 'QFN-60');
+  assert.equal(await name('RP2354B'), 'QFN-80');
+  assert.equal(await name('ESP32-S3'), 'QFN-56');
+  assert.equal(await name('ESP32-S3R8V'), 'QFN-56 with 1.8 V PSRAM');
+  assert.equal(await name('ESP32-S3-WROOM-1'), 'ESP32-S3-WROOM-1');
+  assert.equal(await name('ESP32-S3-WROOM-1U-N16'), 'ESP32-S3-WROOM-1 without PSRAM');
+  assert.equal(await name('ESP32-S3-WROOM-1-N4R2'), 'ESP32-S3-WROOM-1 with PSRAM');
+  assert.equal(await name('ESP32-S3-WROOM-1-N16R8'), 'ESP32-S3-WROOM-1 with octal PSRAM');
+  assert.equal(await name('ESP32-S3-WROOM-1-N16R16VA'), 'ESP32-S3-WROOM-1 with 1.8 V PSRAM');
+  assert.equal(await name('ESP32-S3-WROOM-2-N32R8V'), 'ESP32-S3-WROOM-2');
+  assert.equal(await name('ESP32-C3FH4'), 'QFN-32 with flash');
+  assert.equal(await name('ESP32-C3-WROOM-02-N4'), 'ESP32-C3-WROOM-02');
+  assert.equal(await name('ESP32-C6-MINI-1-N4'), 'ESP32-C6-MINI-1');
+  // Another chip, and a board with one of these on it.
+  assert.equal(await name('ESP32-S2'), undefined);
+  assert.equal(await name('ESP32-C3-DevKitM-1'), undefined);
   assert.equal(await name('ATmega328P'), undefined);
+});
+
+test('all signals of each kind fit on one of the packages at once', async () => {
+  for (const entry of entries.filter(e => !e.name.includes('STM32') || /STM32(G431|F373)/.test(e.parts.join()))) {
+    const chip = await load(entry);
+    for (const kind of Object.keys(chip.kinds)) {
+      const need = { uses: [newUse(chip, { uses: [], chip: [] }, kind)], config: Object.keys(chip.config ?? {}) };
+      assert.ok(chip.packages.some(pkg => solve(choices(chip, pkg, need)).ok), `${chip.name}: ${kind}`);
+    }
+  }
 });
 
 test('STM32G431: a design that fits stays where it is', () => {
@@ -163,6 +192,65 @@ test('ESP32: input-only pins, pins to avoid, and Wi-Fi', () => {
   const s = solve(adc(7, ['Wi-Fi']));
   assert.ok(!s.ok && 'clash' in s);
   assert.deepEqual(s.notes, ['ADC2 is not free: Wi-Fi uses it.']);
+});
+
+test('RP2350B: a PIO block reaches 32 pins, the lower or the upper ones', () => {
+  const io = (name: string, pin: string, on: string): Use => ({ name, kind: 'PIO', on, signals: [{ signal: 'IO', at: [pin], locked: true }] });
+  const uses = (a: string, b: string) => optionsOf('RP2350B', { uses: [io('low', '77', a), io('high', '58', b)] }); // GPIO0 and GPIO47
+  assert.deepEqual(clash(uses('PIO0SM0', 'PIO0SM1')), ['low.IO', 'high.IO']);
+  plan(uses('PIO0SM0', 'PIO1SM0'));
+  const both = clashes(uses('PIO0SM0', 'PIO0SM1').map(c => ({ id: c.id, option: c.options[0] })));
+  assert.equal(both[0].why, 'both need PIO0 reach, one for GPIO0 to 31 and one for GPIO16 to 47');
+
+  // A row is within one or the other, whichever pad it starts on.
+  const row = (width: number) => optionsOf('RP2350B', { uses: [{ name: 'leds', kind: 'PIO', signals: [{ signal: 'IO', width }] }] })[0].options;
+  const reach = new Set(row(20).map(o => `${o.pins[0]} ${o.takes[`${o.function.slice(0, 4)} reach`]}`));
+  assert.ok(reach.has('77 GPIO0 to 31')); // from GPIO0 on
+  assert.ok(reach.has('25 GPIO16 to 47')); // from GPIO24 on
+  assert.ok(row(32).length && !row(33).length);
+});
+
+test('ESP32-S3: what the memory inside takes, its supply, and the second ADC', () => {
+  const out = (part: string, pin: string, more: Partial<Use['signals'][0]> = {}) =>
+    optionsOf(part, { uses: [{ name: 'x', kind: 'GPIO', signals: [{ signal: 'OUT', at: [pin], locked: true, holds: 'nothing', ...more }] }] })[0];
+  assert.equal(out('ESP32-S3-WROOM-1-N8R8', '28').notes[0], "GPIO35 is not free: the module's PSRAM uses it.");
+  assert.match(out('ESP32-S3R8V', '36').options[0].avoid!, /1\.8 V/); // GPIO48
+  assert.equal(out('ESP32-S3', '36').options[0].avoid, undefined);
+
+  // GPIO45 high at reset means a flash at 1.8 V, unless the fuses say what it gets. In a chip with PSRAM they do.
+  assert.equal(out('ESP32-S3', '51', { holds: 'high' }).options.length, 0);
+  assert.equal(out('ESP32-S3R8V', '51', { holds: 'high' }).options[0].avoid, undefined);
+
+  // GPIO18 moves by itself at power-up: bad for a gate that must stay off, and nothing to an LED.
+  assert.equal(out('ESP32-S3', '24').options[0].avoid, undefined);
+  assert.equal(
+    out('ESP32-S3', '24', { needs: 'low' }).options[0].avoid,
+    'GPIO18 goes high for a moment at power-up, but this signal must stay low.',
+  );
+
+  const adc2 = (features: string[]) =>
+    optionsOf('ESP32-S3', { uses: [use('volts', 'ADC', 'IN')], features })[0].options.filter(o => o.function.startsWith('ADC2')).length;
+  assert.equal(adc2([]), 10);
+  assert.equal(adc2(['Wi-Fi']), 0);
+});
+
+test('ESP32-C3 and C6: USB, the pins of the start, and the one that powers the flash', () => {
+  for (const [part, dm, dp, boot, supply, pad] of [
+    ['ESP32-C3', '25', '26', '15', '18', 'GPIO11'],
+    ['ESP32-C6', '18', '19', '15', '23', 'GPIO27'],
+  ]) {
+    const usb = optionsOf(part, { uses: [use('usb', 'USB', 'DP DM')] });
+    assert.deepEqual(Object.values(plan(usb)), [`${dp} USB_D+`, `${dm} USB_D-`]);
+    assert.ok(usb.every(c => c.options.every(o => !o.avoid)));
+
+    const out = (pin: string, holds: 'low' | 'high' | 'nothing', config?: string[]) =>
+      optionsOf(part, { uses: [{ name: 'x', kind: 'GPIO', signals: [{ signal: 'OUT', at: [pin], locked: true, holds }] }], config })[0];
+    assert.equal(out(dp, 'nothing').options[0].avoid, 'Used to load and debug firmware over USB.');
+    assert.equal(out(boot, 'low').options.length, 0);
+    assert.equal(out(boot, 'high').options[0].avoid, undefined);
+    assert.deepEqual(out(supply, 'nothing').notes, [`The setting "VDD_SPI as GPIO" would free ${pad}.`]);
+    assert.equal(out(supply, 'nothing', ['VDD_SPI as GPIO']).options.length, 1);
+  }
 });
 
 test('pins that are read at reset, or do something of their own then', () => {

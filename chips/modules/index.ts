@@ -24,6 +24,11 @@ export const entries: Entry[] = [
     }),
   ),
   { name: 'the RP2040', parts: ['RP2040*'], load: async () => (await import('./rp2040.ts')).default },
+  { name: 'the RP2350', parts: ['RP2350A*', 'RP2354A*'], load: async () => (await import('./rp2350.ts')).rp2350('A') },
+  { name: 'the RP2350', parts: ['RP2350B*', 'RP2354B*'], load: async () => (await import('./rp2350.ts')).rp2350('B') },
+  { name: 'the ESP32-S3', parts: ['ESP32-S3*'], load: async () => (await import('./esp32s3.ts')).default },
+  { name: 'the ESP32-C3', parts: ['ESP32-C3*'], load: async () => (await import('./esp32c3.ts')).default },
+  { name: 'the ESP32-C6', parts: ['ESP32-C6*'], load: async () => (await import('./esp32c6.ts')).default },
   { name: 'the ESP32', parts: ['ESP32*'], load: async () => (await import('./esp32.ts')).default },
 ];
 

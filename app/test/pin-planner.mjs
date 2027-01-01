@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The pin planner end to end (plans/pin-planner.md): the panel (app/src/schematic/pin-planner-panel.ts), the chip modules
 // (chips/), and the core's half (core-harness/src/sch_pins.h) with the document server and headless Chromium pages (Alice,
-// Bob) on one project with an STM32G431, an RP2040, and an STM32G030 (pin-planner-project.mjs).
+// Bob) on one project with an STM32G431, an RP2040, an STM32G030, and an ESP32-S3 (pin-planner-project.mjs).
 //   P1  the Properties panel offers Plan Pins on a chip; it opens the planner on it; nothing sent
 //   P2  a use finds its nets by their names; Apply sets the pins' functions and the field as one edit everyone gets
 //   P3  two signals on one pin: the reason is there, and Apply is off; once the flash may move, it does, and Apply moves
@@ -13,6 +13,7 @@
 //   P8  Bob moves the chip and edits its plan while Alice plans: hers stays, and it says so; Revert shows his
 //   P9  phone width: the planner fits; taps add a use and apply it
 //   P10 a pin that joins several pads: KiCad names the pad with the function, and the plan reads back the same
+//   P11 a chip with memory inside (the ESP32-S3R8V): its pins are not used, and the fuses it comes with are on and fixed
 // Then the project downloaded for KiCad 10.0 is written to <out>/kicad10/ for scripts/compare/sch-v10-check.sh.
 //
 //   node pin-planner.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --fplib <dir> --symlib <dir>
@@ -347,6 +348,28 @@ try {
       ok: c.converged && c.seq === seq + 1 && s.field === "uart: UART | TX 5, RX 6" && JSON.stringify(s.alts) === JSON.stringify({ 5: "USART1_TX (PA9)", 6: "USART1_RX (PA10)" }) &&
         JSON.stringify(his) === JSON.stringify(["TX 5 USART1_TX", "RX 6 USART1_RX"]),
       s, his,
+    });
+  }
+
+  // P11 memory inside the package
+  {
+    const { seq } = await schServer();
+    await ev(alice, () => window.sharedcopper.project.pinPlanner.open("U4"));
+    await choose(alice, panel(alice, '[data-key="add"]'), "Camera");
+    const fused = panel(alice, '[data-key="chip-Flash supply fused"]');
+    const sw = { on: await fused.getAttribute("aria-checked"), fixed: await fused.isDisabled() };
+    await fused.scrollIntoViewIfNeeded();
+    await shot(alice, "P11");
+    await applied(alice, seq);
+    const c = await converge(all);
+    const s = await onServer("U4");
+    const pins = [...(s.field ?? "").matchAll(/ (\d+) \(CAM_\w+\)/g)].map((m) => Number(m[1]));
+    // GPIO26 and GPIO33 to GPIO37 are the PSRAM's, and GPIO47 and GPIO48 work at 1.8 V
+    const not = [28, 38, 39, 40, 41, 42, 36, 37];
+    step({
+      name: "P11 the pins of the memory inside stay free, and the fuses the chip comes with are on and fixed",
+      ok: c.converged && c.seq === seq + 1 && pins.length === 12 && !pins.some((p) => not.includes(p)) && sw.on === "true" && sw.fixed,
+      s, sw, pins,
     });
   }
 

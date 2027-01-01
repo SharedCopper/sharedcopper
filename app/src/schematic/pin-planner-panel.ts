@@ -645,14 +645,17 @@ export class PinPlannerPanel {
     box.append(make("div", "props-group", "Chip"));
     for (const name of names) {
       const { draft } = v;
-      const on = draft.chip.includes(name);
+      const made = !!v.subject.pkg.config?.includes(name); // by the maker, for good
+      const on = made || draft.chip.includes(name);
       const sw = new Switch(name, on, (set) =>
         this.change({ ...draft, chip: set ? [...draft.chip, name] : draft.chip.filter((n) => n !== name) }),
       );
       sw.el.dataset.key = `chip-${name}`;
+      sw.el.disabled = made;
       box.append(sw.el);
       const c = config?.[name];
-      if (c) box.append(make("div", "pins-note", `${c.how}${c.permanent ? " Once written, the chip can't be changed back." : ""}`));
+      const more = made ? " This part comes that way." : c?.permanent ? " Once written, the chip can't be changed back." : "";
+      if (c) box.append(make("div", "pins-note", c.how + more));
     }
     return [box];
   }

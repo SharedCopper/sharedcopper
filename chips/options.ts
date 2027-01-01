@@ -102,6 +102,9 @@ function atStartup(
   }
   if (needs && (!holds || holds === 'nothing') && idle && idle !== needs)
     return { avoid: `${pad} is ${s.idle} until the firmware runs, and must be ${needs}: it needs an external pull-${needs === 'high' ? 'up' : 'down'}.` };
+  const glitch = needs === 'high' ? 'low' : 'high';
+  if (needs && (s.glitch === glitch || s.glitch === 'both'))
+    return { avoid: `${pad} goes ${glitch} for a moment at power-up, but this signal must stay ${needs}.` };
   return {};
 }
 
@@ -115,7 +118,7 @@ export function choices(chip: Chip, pkg: Package, need: Need): Choice[] {
     if (!takes) throw new Error(`${chip.name} has no "${f}"`);
     Object.assign(always, takes);
   }
-  const config = new Set(need.config);
+  const config = new Set([...(need.config ?? []), ...(pkg.config ?? [])]);
   for (const c of config) if (!chip.config?.[c]) throw new Error(`${chip.name} has no setting "${c}"`);
   const shared = Object.entries(chip.shared ?? {}).map(([p, setting]) => ({ is: matcher(p), setting }));
   const rows = Object.entries(chip.rows ?? {}).map(([p, pads]) => ({ is: matcher(p), pads }));
@@ -175,7 +178,10 @@ export function choices(chip: Chip, pkg: Package, need: Need): Choice[] {
           const pins = pads.map(p => pinOf.get(p)!);
           if (pins.some(p => occupied.has(p))) continue;
           if (signal.locked && (pins.join() !== at.join() || (signal.function ?? fn.name) !== fn.name)) continue;
-          const takes = takesOf(use, id, fn);
+          // Each pad of a row may take something up (on an RP2350B, where a PIO reaches), and they must agree.
+          const extra = fns.map(f => f!.takes ?? {});
+          if (!extra.every((t, i) => extra.slice(i + 1).every(o => agrees(t, o)))) continue;
+          const takes = takesOf(use, id, { ...fn, takes: Object.assign({}, ...extra) });
           const gone = Object.keys(always).find(k => k in takes && takes[k] !== always[k]);
           if (gone) {
             notes.add(`${gone} is not free: ${always[gone]} uses it.`);
@@ -195,7 +201,8 @@ export function choices(chip: Chip, pkg: Package, need: Need): Choice[] {
             continue;
           }
           const reasons = whole.map(p => fns[pads.indexOf(p)]?.avoid ?? chip.pads[p].avoid);
-          const avoid = [...new Set([...reasons, ...startup.map(s => s.avoid)].filter(Boolean))].join(' ');
+          const here = whole.map(p => pkg.avoid?.[p]);
+          const avoid = [...new Set([...reasons, ...here, ...startup.map(s => s.avoid)].filter(Boolean))].join(' ');
           for (const way of fn.ways ?? [fn]) {
             const option = { pins, function: fn.name, takes: { ...takes, ...way.takes } };
             options.push({ ...option, ...(way.set && { set: way.set }), ...(avoid && { avoid }) });

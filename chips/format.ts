@@ -36,6 +36,8 @@ export interface Startup {
   needs?: Level;
   /** The lasting setting (Chip.config) with which the pad isn't read. */
   unless?: string;
+  /** A level the chip itself puts there for a moment as it powers up, too short to matter for most things. */
+  glitch?: Level | 'both';
 }
 
 export interface Pad {
@@ -56,8 +58,12 @@ export interface Package {
    * to avoid for, goes for the pin. Power pins are left out.
    */
   pins: Record<string, string>;
-  /** Pads that something inside the package uses, and what: { GPIO16: "the module's PSRAM" }. */
+  /** Pads that something inside the package uses, and what: { GPIO16: "the module's PSRAM uses it" }. */
   taken?: Record<string, string>;
+  /** Why to avoid a pad in this package, besides the pad's own reason: "Works at 1.8 V here." */
+  avoid?: Record<string, string>;
+  /** Lasting settings (Chip.config) that the maker has already made in it. */
+  config?: string[];
 }
 
 /**
@@ -142,7 +148,9 @@ export function problems(chip: Chip): string[] {
   for (const pkg of chip.packages) {
     for (const [pin, pads] of Object.entries(pkg.pins))
       for (const pad of pads.split(' ')) if (!chip.pads[pad]) out.push(`${pkg.name} pin ${pin}: no pad "${pad}"`);
-    for (const pad of Object.keys(pkg.taken ?? {})) if (!chip.pads[pad]) out.push(`${pkg.name}: no pad "${pad}"`);
+    for (const pad of Object.keys({ ...pkg.taken, ...pkg.avoid }))
+      if (!chip.pads[pad]) out.push(`${pkg.name}: no pad "${pad}"`);
+    for (const c of pkg.config ?? []) if (!chip.config?.[c]) out.push(`${pkg.name}: no config "${c}"`);
   }
   const all = [...names];
   const instances = [...new Set(all.map(instanceOf))];

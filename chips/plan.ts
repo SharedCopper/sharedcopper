@@ -55,6 +55,10 @@ const USUAL: Record<string, string[]> = {
   SWD: ['SWDIO', 'SWCLK'],
   USB: ['DP', 'DM'],
   I2S: ['SCK', 'WS', 'SD', 'SDO'],
+  'Low-power UART': ['TX', 'RX'],
+  Flash: ['CLK', 'CS', 'D0', 'D1', 'D2', 'D3'],
+  Camera: ['XCLK', 'PCLK', 'VSYNC', 'HREF', 'D0', 'D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7'],
+  'Parallel LCD': ['WR', 'DC', 'CS', 'D0', 'D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7'],
 };
 /** Kinds whose signals are each a choice, not parts of one thing. */
 const ONE_OF = new Set(['GPIO', 'Clock', 'Pulses', 'DAC', 'ADC', 'PWM', 'Counter', 'Touch', 'PIO']);

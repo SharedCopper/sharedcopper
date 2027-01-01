@@ -51,6 +51,7 @@ Rules between pins, from the usual to the odd:
 | Wi-Fi has ADC2 to itself | `takes: { ADC2: 'ADC' }` on its functions, and `features: { 'Wi-Fi': { ADC2: 'Wi-Fi' } }` |
 | The whole peripheral moves at once (STM32F1 remap, AVR PORTMUX) | `takes: { 'USART1 remap': '1' }` on each function of that position. Where several positions give the pad the same function, `ways` lists them |
 | A bank of pins has one voltage | `takes: { 'bank 3': '1.8 V' }` |
+| Part of a package is different (a pad at 1.8 V, memory inside that uses pads, fuses already burned) | `avoid`, `taken`, and `config` on the package |
 | It works, but costs something (the debug port, a weak output) | `avoid`, with the reason. It is used only if nothing else fits, and the router never moves anything there |
 
 `takes` is what most of these are made of: things, each with a value. Two choices that name the same thing with the same value share it, and with different values exclude each other.
@@ -64,6 +65,7 @@ Some pads are read at reset and are free after that, and some have a pull or sen
 | The pad has a pull, or sends something | `idle: 'pulled up'`, `'pulled down'`, or `'driven'` |
 | BOOT0 must be low (STM32), or GPIO0 must be high (ESP32) | What the wrong level does, and the right one: `high: 'the loader starts ...', needs: 'low'` |
 | The level chooses something, and the chip starts either way | Only what the unusual level does: `low: 'there are no boot messages.'` |
+| It puts the pad at a level for a moment as it gets power | `glitch`: `'low'`, `'high'`, or `'both'`. It matters only to a signal that must be at the other level |
 | An option byte or a fuse turns that off | `unless`, with a name from the chip's `config`, which says how, and whether it is `permanent` |
 | A pad is something else until an option byte frees it (the reset pin) | `config` on the pad. It counts for the whole pin, whatever other pads are joined to it there |
 
@@ -77,6 +79,8 @@ A design says what the board does to a signal then (`holds`: a level, or nothing
 
 Compare it with the maker's datasheet, both ways, and not with memory or with another tool's data: ST's own pin data has the STM32G431's `PVD_IN` on the wrong pin. `scripts/datasheet-tables.py` reads the tables out of the PDFs into `test/datasheets/`, and `test/datasheet.test.ts` compares them.
 
+An ESP32 after the first one is a table in the datasheet's own names (`modules/esp32c3.ts`), and `modules/espressif.ts` makes the module of it.
+
 ```bash
 cd chips && bun install && bun run typecheck && bun run test
 ```
@@ -87,7 +91,7 @@ cd chips && bun install && bun run typecheck && bun run test
 
 ```bash
 node chips/scripts/stm32-table.ts <STM32_open_pin_data>/mcu <its commit>   # writes modules/stm32/
-node chips/scripts/kicad-symbols.ts <symlib>/libs                          # every STM32, RP2040, and ESP32 symbol of KiCad's against the modules
+node chips/scripts/kicad-symbols.ts <symlib>/libs                          # every STM32, RP2040, RP2350, and ESP32 symbol of KiCad's against the modules
 ```
 
 A die has one table, and each product line (STM32F030) says what it lacks of that. What the data doesn't say is in `modules/stm32.ts`, from the datasheets listed there: how BOOT0 is read, the pulls after reset, weak pins, and which peripherals share hardware. So are its mistakes: compare a new die's alternate functions with its datasheet, both ways, and put what differs in `CORRECTIONS`. KiCad's symbols come from older versions of the same data, so a difference there is a question for the datasheet, and agreement proves only that the pins and packages were read right.
