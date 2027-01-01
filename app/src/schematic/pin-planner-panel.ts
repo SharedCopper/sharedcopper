@@ -120,6 +120,8 @@ export class PinPlannerPanel {
   private by: "use" | "pin" = "use";
   private applying = false;
   private asked = 0;
+  /** The chip shown, or on its way: a change that comes in meanwhile doesn't put another in its place. */
+  private showing: string | undefined;
   private readonly menu: PopupMenu;
   private readonly body = make("div", "pins-body");
   /** A press in the panel: what is under it stays until the click is through. */
@@ -180,8 +182,9 @@ export class PinPlannerPanel {
   async open(ref?: string) {
     const chips = await this.listChips();
     const selected = this.host.selectedSymbol();
-    const wanted = ref ?? chips.find((p) => selected && p.uuids.includes(selected))?.ref ?? this.view?.ref;
+    const wanted = ref ?? chips.find((p) => selected && p.uuids.includes(selected))?.ref ?? this.showing;
     const chip = chips.find((p) => p.ref === wanted) ?? chips[0];
+    this.showing = chip?.ref;
     if (this.view?.ref !== chip?.ref) this.view = null;
     this.el.hidden = false;
     if (chip) await this.load(chip);
@@ -192,9 +195,10 @@ export class PinPlannerPanel {
   /** The schematic changed: the chip again, with the plan being made if there is one. */
   async refresh() {
     const chips = await this.listChips();
-    const chip = chips.find((p) => p.ref === this.view?.ref);
+    const chip = chips.find((p) => p.ref === this.showing);
     if (chip) return this.load(chip);
-    if (this.view) this.host.onMessage(`${this.view.ref} is no longer on the schematic`);
+    if (this.showing) this.host.onMessage(`${this.showing} is no longer on the schematic`);
+    this.showing = chips[0]?.ref;
     this.view = null;
     if (chips[0]) await this.load(chips[0]);
     else this.render();

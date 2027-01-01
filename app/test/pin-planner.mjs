@@ -335,19 +335,27 @@ try {
   // P10 eight pins, several pads on each
   {
     const { seq } = await schServer();
-    await ev(alice, () => window.sharedcopper.project.pinPlanner.open("U3"));
+    // (A change that comes in while it opens doesn't bring back another chip)
+    const opened = await ev(alice, async () => {
+      const planner = window.sharedcopper.project.pinPlanner;
+      await planner.open("U1");
+      await Promise.all([planner.open("U3"), planner.refresh()]);
+      return planner.view?.ref;
+    });
     await choose(alice, panel(alice, '[data-key="add"]'), "UART");
     await applied(alice, seq);
     const c = await converge(all);
     const s = await onServer("U3");
     await ev(bob, () => window.sharedcopper.project.pinPlanner.open("U3"));
     const his = await ev(bob, () => window.sharedcopper.project.pinPlanner.view.draft.uses.flatMap((u) => u.signals.map((x) => `${x.signal} ${x.at} ${x.function}`)));
+    const said = await ev(alice, () => document.getElementById("status")?.textContent);
     await shot(bob, "P10");
+    await shot(alice, "P10a");
     step({
       name: "P10 a pin of several pads gets the function by KiCad's name for it, and reads back the same",
-      ok: c.converged && c.seq === seq + 1 && s.field === "uart: UART | TX 5, RX 6" && JSON.stringify(s.alts) === JSON.stringify({ 5: "USART1_TX (PA9)", 6: "USART1_RX (PA10)" }) &&
+      ok: opened === "U3" && c.converged && c.seq === seq + 1 && s.field === "uart: UART | TX 5, RX 6" && JSON.stringify(s.alts) === JSON.stringify({ 5: "USART1_TX (PA9)", 6: "USART1_RX (PA10)" }) &&
         JSON.stringify(his) === JSON.stringify(["TX 5 USART1_TX", "RX 6 USART1_RX"]),
-      s, his,
+      opened, s, his, c, seq, said,
     });
   }
 
