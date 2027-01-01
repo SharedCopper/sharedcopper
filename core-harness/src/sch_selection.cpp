@@ -829,6 +829,26 @@ std::string SHAREDCOPPER::SchEditMirror( int aSch, bool aVertical, double aX, do
 }
 
 
+std::string SHAREDCOPPER::SchSelectionDeletable( int aSch, const std::string& aJson )
+{
+    STATE* s = stateOf( aSch );
+
+    if( !s )
+        return noViewer();
+
+    const json in = json::parse( aJson, nullptr, false );
+
+    json j = s->Deletable( in.is_object() ? in : json::object(),
+                           [&]( const KIID& aId ) -> EDA_ITEM*
+                           {
+                               return GetSchematic( aSch )->ResolveItem( aId, nullptr, true );
+                           } );
+    s->view->UpdateItems();
+    s->view->MarkDirty();
+    return j.dump();
+}
+
+
 std::string SHAREDCOPPER::SchEditDeleteSelection( int aSch, double aX, double aY )
 {
     STATE* s = stateOf( aSch );

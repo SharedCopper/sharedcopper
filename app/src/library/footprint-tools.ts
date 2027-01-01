@@ -17,6 +17,7 @@ import { groupingKey, groupingMenu, insideGroup, runGrouping } from "../collab/g
 import { BARCODE_CLASS, BarcodePropertiesDialog, PCB_BARCODE_TOOL } from "../collab/barcode-dialog";
 import { ReferenceImagePropertiesDialog } from "../collab/image-dialog";
 import { ImportGraphicsDialog } from "../collab/import-dialog";
+import { DELETE_HINT, DeleteItems } from "../collab/delete-items";
 import { MeasureTool } from "../collab/measure";
 import { OutlinesDialog } from "../collab/outlines-dialog";
 import { PopupMenu, type MenuItem } from "../collab/menu";
@@ -55,7 +56,7 @@ export const GRIDS: { label: string; nm: number }[] = [
 ];
 
 /** The drawing tool's (collab/drawing.ts), and the ones that are tools of their own. */
-export type FootprintTool = Exclude<PcbDrawToolName, "via" | "viaStitch" | "viaStack" | "subGrid" | PcbTuneToolName> | "ruleArea" | "renumber" | "measure" | "barcode";
+export type FootprintTool = Exclude<PcbDrawToolName, "via" | "viaStitch" | "viaStack" | "subGrid" | PcbTuneToolName> | "ruleArea" | "renumber" | "measure" | "deleteItems" | "barcode";
 /** The one in use: adding a barcode is one click and a dialog, not a tool that stays. */
 type ToolInUse = Exclude<FootprintTool, "barcode">;
 
@@ -89,18 +90,21 @@ const TOOLS: (BarTool<BarToolName> | ToolFlyout<BarToolName>)[][] = [
   [...tools(PCB_PAD_TOOLS), RULE_AREA],
   [...GRAPHICS, { label: "Modify Shapes", of: tools(PCB_SHAPE_EDIT_TOOLS) }, { label: "Draw Dimensions", of: tools(PCB_DIMENSION_TOOLS) }, IMPORT],
   tools([PCB_ANCHOR_TOOL]),
-  [{ tool: "measure", label: "Measure Tool", icon: "measure" }],
+  [
+    { tool: "deleteItems", label: "Delete Items", icon: "eraser" },
+    { tool: "measure", label: "Measure Tool", icon: "measure" },
+  ],
 ];
 
 /** The tools whose commands start them, and may as well while another is in use. */
-const KEYED_TOOLS = ["line", "arc", "circle", "polygon", "bezier", "text", "orthogonalDimension", "ruleArea", "importGraphics", "anchor", "measure"] as const satisfies FootprintTool[];
+const KEYED_TOOLS = ["line", "arc", "circle", "polygon", "bezier", "text", "orthogonalDimension", "ruleArea", "importGraphics", "anchor", "deleteItems", "measure"] as const satisfies FootprintTool[];
 
 /** One of the drawing tool's. */
-const isDrawn = (tool: ToolInUse): tool is Exclude<ToolInUse, "" | "ruleArea" | "renumber" | "measure"> =>
-  !["", "ruleArea", "renumber", "measure"].includes(tool);
+const isDrawn = (tool: ToolInUse): tool is Exclude<ToolInUse, "" | "ruleArea" | "renumber" | "measure" | "deleteItems"> =>
+  !["", "ruleArea", "renumber", "measure", "deleteItems"].includes(tool);
 
 /** The rest are for the pointer what these tools of the board's are (pointers/when.ts); renumbering picks pads. */
-const POINTER_TOOLS = { "": "select", ruleArea: "zone", measure: "measure", renumber: "constrain" } as const;
+const POINTER_TOOLS = { "": "select", ruleArea: "zone", measure: "measure", deleteItems: "deleteItems", renumber: "constrain" } as const;
 
 /** F.Silkscreen: where KiCad's footprint editor draws at first. */
 export const SILKSCREEN = 5;
@@ -145,6 +149,7 @@ export class FootprintTools {
   readonly select: SelectMoveTool;
   readonly drawing: PcbDrawingTool;
   readonly measure: MeasureTool;
+  readonly deleteItems: DeleteItems;
   readonly renumber: RenumberPads;
   readonly padDialog: PadDialog;
   readonly pads: PadActions;
@@ -243,6 +248,14 @@ export class FootprintTools {
     });
     const hint = new DrawingHint(this.drawing, stage, () => view.layers);
     this.measure = new MeasureTool(client, "fp", { onEnd: () => this.tool === "measure" && this.use(""), onMessage: status });
+    this.deleteItems = new DeleteItems({
+      deletable: (at) => client.request("sharedcopper.select.v1.Deletable", at ? { x: at.x, y: at.y } : {}),
+      remove: async (kiid) => {
+        const r = await edits.edit(() => client.request("sharedcopper.edit.v1.Delete", { kiids: [kiid] }));
+        return r.ok ? undefined : `Can't delete: ${r.error}`;
+      },
+      status,
+    });
     this.renumber = new RenumberPads({
       client,
       view,
@@ -400,6 +413,7 @@ export class FootprintTools {
     await this.end();
     this.use(tool);
     if (tool === "measure") await this.measure.start();
+    else if (tool === "deleteItems") await this.select.select([]);
     else if (isDrawn(tool)) {
       if (isShapeEditTool(tool)) await this.select.select([]);
       await this.drawing.setTool(tool, opts);
@@ -412,6 +426,7 @@ export class FootprintTools {
     if (this.select.keyboardDragging) await this.select.cancel();
     if (!was) return;
     if (was === "measure") await this.measure.stop();
+    else if (was === "deleteItems") await this.deleteItems.stop();
     else if (was === "renumber") await this.renumber.finish();
     else if (was === "ruleArea") await this.ruleArea.cancel();
     else await this.drawing.stop();
@@ -451,6 +466,8 @@ export class FootprintTools {
           text: `Renumber Pads: Click pads or drag over them. Next: ${this.renumber.next}. Click a numbered pad again to free its number.`,
           actions: { Cancel: () => this.renumber.cancel(), ...done },
         };
+      case "deleteItems":
+        return { text: DELETE_HINT, actions: done };
       case "measure":
         return { text: "Measure Tool: Click or drag. Hold Shift for 45° steps. Esc clears the ruler.", actions: done };
       case "ruleArea":
@@ -702,7 +719,7 @@ export class FootprintTools {
     }
     if (this.tool) {
       const it = isDrawn(this.tool) ? this.drawing : this[this.tool];
-      if (it.key(e)) return true;
+      if ("key" in it && it.key(e)) return true;
       if (e.key === "Escape") void this.setTool("");
       // (The selection's keys do nothing meanwhile)
       return e.key === "Escape" || deletes;

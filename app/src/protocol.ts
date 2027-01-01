@@ -521,6 +521,14 @@ export type SymDrawKey = "finish" | "back" | "posture" | "cycle" | "cancel";
 export type SymArcEditMode = "center" | "endpoints" | "angle";
 
 /** One UI event of the symbol editor's tools (core-harness/src/sym_tools.h). */
+/** What a click of the Delete Items tool deletes; without a kiid, nothing is there. */
+export interface DeletableItem {
+  ok: boolean;
+  error?: string;
+  kiid?: string;
+  locked?: boolean;
+}
+
 export type SymToolEvent =
   | { op: "configure"; dragAction?: "select" | "dragSelected" | "dragAny"; filter?: Record<string, boolean>; syncPins?: boolean; /** Edit points show. */ editable?: boolean; /** In nm. */ grid?: number }
   | ({ op: "click" | "disambiguate" | "double" | "dragStart"; mods: number } & SymAt)
@@ -528,6 +536,8 @@ export type SymToolEvent =
   | ({ op: "areaMove" | "areaEnd" } & SymAt)
   | { op: "cancel" | "get" | "moveCancel" | "placeCancel" }
   | { op: "set"; kiids: string[] }
+  /** KiCad's Interactive Delete Tool, as sharedcopper.schselect.v1.Deletable. */
+  | ({ op: "deletable"; take?: boolean } & Partial<SymAt>)
   | ({ op: "moveBegin" } & SymAt & SymPick)
   | { op: "properties" | "pin"; kiid: string }
   | ({ op: "newPin" } & SymAt)
@@ -4538,6 +4548,9 @@ export interface Requests extends GerberRequests {
   "sharedcopper.schselect.v1.Lasso": [{ points: number[]; end: boolean }, SchSelectionResult];
   "sharedcopper.schselect.v1.Cancel": [Record<string, never>, SchSelectionResult & { cleared?: string }];
   "sharedcopper.schselect.v1.Set": [{ kiids: string[] }, SchSelectionResult];
+  /** eeschema's Interactive Delete Tool: what a click there deletes, bright until the next call; {}: nothing is. With
+   *  "take" it is selected instead, for the Delete that follows. */
+  "sharedcopper.schselect.v1.Deletable": [{ x?: number; y?: number; take?: boolean }, DeletableItem];
   "sharedcopper.schselect.v1.Get": [Record<string, never>, SchSelectionResult];
   /** Enter the selected group, as a double click on it does; leave it, and it is selected. */
   "sharedcopper.schselect.v1.EnterGroup": [Record<string, never>, SchSelectionResult];
@@ -5016,6 +5029,8 @@ export interface Requests extends GerberRequests {
   "sharedcopper.select.v1.Choose": [SelectionChoice, SelectionResult & ActionItems & { properties?: boolean; ops?: CapturedOp[] }];
   "sharedcopper.select.v1.Command": [{ command: SelectionCommand; x: number; y: number }, SelectionResult & { ops?: CapturedOp[] }];
   "sharedcopper.select.v1.Brighten": [{ kiids: string[] }, SelectionResult];
+  /** pcbnew's Interactive Delete Tool: what a click there deletes, bright until the next call; {}: nothing is. */
+  "sharedcopper.select.v1.Deletable": [{ x?: number; y?: number }, DeletableItem];
   "sharedcopper.select.v1.DoubleClick": [{ x: number; y: number; mods: number }, SelectionResult & { properties?: boolean }];
   "sharedcopper.select.v1.DragStart": [
     { x: number; y: number; mods: number },

@@ -417,6 +417,7 @@ interface KiCadCore extends CanvasCore {
   selectionCommand(board: number, command: string, x: number, y: number): string;
   selectionEndAction(board: number): string;
   selectionCandidates(board: number, x: number, y: number): string;
+  selectionDeletable(board: number, json: string): string;
   schLoad(files: Record<string, Uint8Array>, root: string): number;
   schFree(sch: number): void;
   schSheets(sch: number): string;
@@ -511,6 +512,7 @@ interface KiCadCore extends CanvasCore {
   schEditToggleAttribute(sch: number, name: string, x: number, y: number): string;
   schCommand(sch: number, json: string): string;
   schSelectionActions(sch: number): string;
+  schSelectionDeletable(sch: number, json: string): string;
   schEditSetPinAlt(sch: number, pinKiid: string, alt: string): string;
   schChangeSymbolsInfo(sch: number, json: string): string;
   schChangeSymbols(sch: number, json: string): string;
@@ -1422,6 +1424,9 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   },
   "sharedcopper.schedit.v1.Command"(request) {
     return schEdit((c, s) => c.schCommand(s, JSON.stringify(request)));
+  },
+  "sharedcopper.schselect.v1.Deletable"(at) {
+    return schEdit((c, s) => c.schSelectionDeletable(s, JSON.stringify(at)));
   },
   "sharedcopper.schselect.v1.Actions"() {
     return JSON.parse(need().schSelectionActions(needSch()));
@@ -2688,6 +2693,9 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
   },
   "sharedcopper.select.v1.Brighten"({ kiids }) {
     return edit((c, b) => c.selectionBrighten(b, JSON.stringify(kiids)));
+  },
+  "sharedcopper.select.v1.Deletable"(at) {
+    return edit((c, b) => c.selectionDeletable(b, JSON.stringify(at)));
   },
   "sharedcopper.select.v1.DoubleClick"({ x, y, mods }) {
     return edit((c, b) => c.selectionDoubleClick(b, x, y, mods));

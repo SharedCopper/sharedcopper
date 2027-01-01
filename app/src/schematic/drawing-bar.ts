@@ -11,6 +11,7 @@ import { Segmented } from "../collab/controls";
 import { PopupMenu } from "../collab/menu";
 import { polygonHints, SHAPE_HINTS, stepHint, type Hints } from "../collab/shape-hints";
 import { LASSO_HINT } from "../collab/tools";
+import { DELETE_HINT } from "../collab/delete-items";
 import { ToolBar, type BarTool } from "../collab/tool-bar";
 import { badgeClass } from "../collab/auto-check";
 import { iconSvg, type IconName } from "../icons";
@@ -24,8 +25,8 @@ import { tapText } from "../fingers";
 /** (The other tools' icons have the tool's name.) */
 const toolIcon = (tool: SchDrawToolName): IconName => (tool === "" ? "select" : tool === "lines" ? "line" : tool);
 
-/** The toolbar's: "lasso" is the selection tool too. */
-type BarToolName = SchDrawToolName | "lasso";
+/** The toolbar's: "lasso" is the selection tool too, and deleting items takes the clicks from it. */
+type BarToolName = SchDrawToolName | "lasso" | "deleteItems";
 
 const barTool = (tool: SchDrawToolName): BarTool<BarToolName> => ({ ...DRAW_TOOLS.find((t) => t.tool === tool)!, icon: toolIcon(tool) });
 const SHAPES: SchDrawToolName[] = ["rectangle", "circle", "ellipse", "arc", "ellipseArc", "bezier", "polygon"];
@@ -37,6 +38,7 @@ const GROUPS = [
   (["text", "textBox", "table"] as const).map(barTool),
   [barTool("lines"), { label: "Shapes", of: SHAPES.map(barTool) }, barTool("image")],
   (["symbol", "power", "sheet"] as const).map(barTool),
+  [{ tool: "deleteItems" as const, label: "Delete Items", icon: "eraser" as const }],
 ];
 
 /** The edit actions a group starts with: a line before each. */
@@ -227,6 +229,8 @@ export class DrawingBar {
     bar.setAttribute("aria-label", "Draw");
     const drawing = (this.drawing = tools.drawing);
     this.bar = new ToolBar<BarToolName>(bar, "sch", GROUPS, tipHost, (tool) => {
+      if (tool === "deleteItems") return void tools.toggleDeleting();
+      if (tools.deleting) tools.picker?.cancel();
       if (!tool || tool === "lasso") tools.lasso = !!tool;
       void drawing.setTool(tool === "lasso" ? "" : tool);
     });
@@ -247,6 +251,7 @@ export class DrawingBar {
     this.cancel = action("Cancel", () => {
       if (tools.moving) return void tools.cancelMove();
       if (drawing.state.tool) return void drawing.cancel();
+      if (tools.deleting) return tools.picker?.cancel();
       tools.lasso = false;
       this.sync();
     });
@@ -283,7 +288,7 @@ export class DrawingBar {
 
   /** The drawing tools' state changed, or what follows the pointer. */
   sync(s: SchDrawResult = this.drawing.state) {
-    this.bar.sync(s.tool || (this.tools.lasso ? "lasso" : ""));
+    this.bar.sync(s.tool || (this.tools.deleting ? "deleteItems" : this.tools.lasso ? "lasso" : ""));
     const { moving, holding } = this.tools;
     const only = (text: string, cancel: string) => {
       this.hint.hidden = false;
@@ -294,6 +299,7 @@ export class DrawingBar {
     if (holding && moving?.kind === "key") return only(MOVES[moving.what].join(": "), "Cancel");
     if (s.unfolding) return only("Unfold Bus: Click to place the label[ ({sch.rotateCcw} rotates)], then draw its wire", "Cancel");
     if (s.pin) return only(`Sheet Pin: Click along the sheet's edge to place ${s.pin}`, "Done");
+    if (this.tools.deleting) return only(DELETE_HINT, "Done");
     if (!s.tool && this.tools.lasso) return only(LASSO_HINT, "Done");
     if (s.tool !== "arc" && this.menu.isOpen) this.menu.cancel();
     this.lineMode.set(s.lineMode);

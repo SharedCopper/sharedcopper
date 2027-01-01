@@ -8,7 +8,7 @@ const SHIFT = 1, CTRL = 2, ALT = 4;
 const board = (s: Partial<BoardPointerState>) =>
   boardPointer({ mods: 0, box: null, holding: false, tool: "select", draw: "", drawing: false, handle: false, picking: false, readOnly: false, panning: false, ...s });
 const sch = (s: Partial<SchematicPointerState>) =>
-  schematicPointer({ mods: 0, box: null, holding: false, draw: "", placing: false, handle: false, picking: false, panning: false, ...s });
+  schematicPointer({ mods: 0, box: null, holding: false, draw: "", placing: false, handle: false, picking: false, deleting: false, panning: false, ...s });
 const symbol = (s: Partial<SymbolPointerState>) =>
   symbolPointer({ mods: 0, box: null, holding: false, tool: "", placing: false, handle: false, panning: false, ...s });
 
@@ -92,6 +92,12 @@ describe("which pointer", () => {
     expect(symbol({ handle: true })).toBe("move");
     expect(symbol({ handle: true, box: SHIFT })).toBe("add");
     expect(symbol({ panning: true, tool: "pin" })).toBe("grabbing");
+  });
+
+  test("deleting items, which has the canvas as a pick does", () => {
+    expect(board({ tool: "deleteItems", picking: true, mods: SHIFT })).toBe("eraser");
+    expect(sch({ deleting: true, picking: true })).toBe("eraser");
+    expect(symbol({ tool: "deleteItems" })).toBe("eraser");
   });
 });
 

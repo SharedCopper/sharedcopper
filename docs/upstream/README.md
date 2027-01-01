@@ -110,6 +110,8 @@ Bugs a desktop user can hit, fixable on their own with no web code.
 - **0220** The symbol library's fields table lets you set **Exclude From BOM** and the other attributes on a derived symbol.
   Library files store them only for its root, so what was set is gone once the library is read again. The patch shows the
   root's there, read-only, as the table already does for the two power attributes.
+- Not yet a patch: the Interactive Delete Tool passes over the pins in the symbol editor, because
+  `SCH_COLLECTOR::DeletableItems` has no `SCH_PIN_T` (it still has `LIB_SYMBOL_T`). Seen in our tests of the same code.
 - Not yet a patch: a field added in the symbol library's fields table shows on every symbol's drawing, at its origin. In
   Symbol Properties a new field starts hidden.
 - **0219** A field added to a turned footprint (by the fields table, a property or a netlist update) has another angle over

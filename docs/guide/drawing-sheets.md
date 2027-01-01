@@ -29,6 +29,7 @@ The toolbar above the page has:
 - **Add Image…**: a PNG, JPEG, BMP, or GIF, such as a logo. You can also drop it on the page or paste it.
 - **Import Graphics…** (`Ctrl+Shift+F`): the shapes of a DXF or SVG file, or of an image traced in black and white.
 - **Append Drawing Sheet…**: everything in another `.kicad_wks` file, in the same places.
+- **Delete Items**: deletes each item you click, until you press `Esc`.
 
 Drag an item to move it, or press `M`, and click where it goes. Drag the ends of a line, the corners or edges of a
 rectangle, or the corners of an image to change its size. Items keep to the grid. Hold `Shift` to place them freely, and

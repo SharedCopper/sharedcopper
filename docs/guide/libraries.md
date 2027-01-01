@@ -311,6 +311,9 @@ libraries, and desktop KiCad: what you paste follows the pointer until you click
 follow the pointer until you click, or go to **X** and **Y** at once if you turn on **Place at**. [Importing
 graphics](board-editor.md#importing-graphics) explains the dialog's options.
 
+**Delete Items** (the eraser) deletes each item you click. What a click would delete lights up under the pointer. `Esc` or
+**Done** ends the tool.
+
 **Move Symbol Anchor** changes the symbol's origin, the point that places it on a schematic. You can move and rotate
 fields, such as the reference designator and the value, like anything else, and change their text in the panel. In a
 derived symbol, you can change only the fields.
@@ -455,6 +458,9 @@ click. A whole footprint, copied from the list, is pasted into the library as a 
 
 The button with the grid's size sets the grid, and `N` switches to the next one. **Custom…** there adds a
 [size of your own](board-editor.md#grids).
+
+**Delete Items** (the eraser) deletes each item you click. What a click would delete lights up under the pointer. `Esc` or
+**Done** ends the tool.
 
 **Measure Tool** (`Ctrl+Shift+M`) measures between two points: click both, or drag. Hold `Shift` to measure in 45° steps.
 Press `Esc` to clear the ruler, and again to stop.

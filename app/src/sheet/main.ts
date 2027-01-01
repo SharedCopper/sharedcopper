@@ -40,6 +40,7 @@ import { SheetList } from "./list";
 import { SheetPanel } from "./panel";
 import { openPageDialog, pageName } from "./preview-page";
 import { pageFor, rememberPage } from "./remembered-page";
+import { DELETE_HINT } from "../collab/delete-items";
 import { GRIDS, SheetTools, type SheetTool } from "./tools";
 import { SheetView } from "./view";
 import { tapText } from "../fingers";
@@ -446,6 +447,7 @@ async function open() {
         { tool: "importGraphics", label: "Import Graphics…", icon: "importGraphics" },
         { tool: "append", label: "Append Drawing Sheet…", icon: "sheet" },
       ],
+      [{ tool: "deleteItems", label: "Delete Items", icon: "eraser" }],
     ],
     stage,
     run,
@@ -464,7 +466,9 @@ async function open() {
           ? busy ? "Draw Rectangles: click the opposite corner" : "Draw Rectangles: click a corner, or drag"
           : tool === "text"
             ? "Add Text: click where it goes"
-            : "";
+            : tool === "deleteItems"
+              ? DELETE_HINT
+              : "";
     $("draw-hint").hidden = !says;
     hintText.textContent = tapText(says);
     hintEnd.textContent = busy ? "Cancel" : "Done";

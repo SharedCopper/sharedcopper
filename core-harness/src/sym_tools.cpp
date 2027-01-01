@@ -845,6 +845,14 @@ const HANDLERS& handlers()
           {
               return simpleEdit( s, in, SCH_ACTIONS::swap, [&]( const TOOL_EVENT& e ) { return s.edit->Swap( e ); } );
           } },
+        { "deletable",
+          []( TOOLS& s, const json& in )
+          {
+              json j = s.Deletable( in, [&]( const KIID& aId ) -> EDA_ITEM*
+                                    { return itemOf( s.State().m_symbol, kiidStr( aId ) ); }, true );
+              SymViewerRefresh( s.lib );
+              return j;
+          } },
         { "delete",
           []( TOOLS& s, const json& in )
           {

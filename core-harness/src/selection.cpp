@@ -1374,6 +1374,55 @@ std::string SHAREDCOPPER::SelectionCandidates( int aBoard, double aX, double aY 
 }
 
 
+std::string SHAREDCOPPER::SelectionDeletable( int aBoard, const std::string& aJson )
+{
+    STATE* s = stateOf( aBoard );
+
+    if( !s )
+        return noViewer();
+
+    const json  in = json::parse( aJson, nullptr, false );
+    json        out = { { "ok", true } };
+    json        bright = json::array();
+
+    if( in.is_object() && in.contains( "x" ) && in.contains( "y" ) )
+    {
+        const double x = in["x"].get<double>();
+        const double y = in["y"].get<double>();
+        const bool   footprintEditor = ForFootprintEditor( GetToolManager( aBoard ) );
+
+        GetSessionControls( aBoard )->SetMouse( VECTOR2D( x, y ) );
+
+        // A footprint goes as a whole: on a board none of its pads and texts is deleted by itself
+        const std::vector<BOARD_ITEM*> found = s->tool->CollectPoint(
+                pt( x, y ),
+                [&]( const VECTOR2I&, GENERAL_COLLECTOR& aCollector, PCB_SELECTION_TOOL* )
+                {
+                    const std::vector<KICAD_T>& types = GENERAL_COLLECTOR::BoardLevelItems;
+
+                    for( int i = aCollector.GetCount() - 1; i >= 0 && !footprintEditor; --i )
+                    {
+                        const bool own = std::find( types.begin(), types.end(), aCollector[i]->Type() ) != types.end();
+
+                        if( !own || aCollector[i]->GetParentFootprint() )
+                            aCollector.Remove( i );
+                    }
+                } );
+
+        // (KiCad does nothing where it can't tell which of several is meant; the first one is bright here, so it's clear)
+        if( !found.empty() )
+        {
+            out["kiid"] = kiidStr( found.front()->m_Uuid );
+            out["locked"] = found.front()->IsLocked();
+            bright.push_back( out["kiid"] );
+        }
+    }
+
+    SelectionBrighten( aBoard, bright.dump() );
+    return out.dump();
+}
+
+
 void SHAREDCOPPER::SelectionAfterCommit( int aBoard )
 {
     auto it = g_states.find( aBoard );

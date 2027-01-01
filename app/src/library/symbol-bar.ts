@@ -5,6 +5,7 @@
 // (the phone's way to them).
 
 import { ARC_MODES } from "../collab/arc-modes";
+import { DELETE_HINT } from "../collab/delete-items";
 import { PopupMenu } from "../collab/menu";
 import { polygonHints, SHAPE_HINTS, stepHint, type Hints } from "../collab/shape-hints";
 import { ToolBar, type BarTool } from "../collab/tool-bar";
@@ -32,6 +33,7 @@ export const SYMBOL_TOOLS: (BarTool<SymbolTool> & { hints?: Hints })[] = [
   { tool: "bezier", label: "Draw Bézier Curves", icon: "bezier" },
   { tool: "lines", label: "Draw Lines", icon: "line", hints: ["Click the start", "Click the next point; double-click[ or press {sym.finish}] to finish"] },
   { tool: "polygon", label: "Draw Polygons", icon: "polygon", hints: polygonHints("sym.finish") },
+  { tool: "deleteItems", label: "Delete Items", icon: "eraser", hints: [DELETE_HINT.replace("Delete Items: ", ""), ""] },
   { tool: "anchor", label: "Move Symbol Anchor", icon: "anchor", hints: ["Click the new anchor, the point that places the symbol on a schematic", ""] },
 ];
 

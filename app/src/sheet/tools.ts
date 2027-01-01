@@ -11,7 +11,7 @@ import type { SheetCorner, SheetDrawing, SheetDrawnItem, SheetItemPatch, SheetIt
 import { boxAround, boxed, boxOf, cornersFor, ends, hit, inside, movedBy, placeOf, pointAt, round, snapped, type Box, type Point } from "./geometry";
 import type { SheetDrag, SheetInput, SheetView } from "./view";
 
-export type SheetTool = "" | "line" | "rect" | "text";
+export type SheetTool = "" | "line" | "rect" | "text" | "deleteItems";
 
 const SHIFT = 1;
 const CTRL = 2;
@@ -306,6 +306,7 @@ export class SheetTools implements SheetInput {
     if (this.placing) return void this.finishPlacing();
     if (this.moving) return void (this.moving.byKey && this.finishMove());
     if (this.tool === "text") return void this.newText(p, e);
+    if (this.tool === "deleteItems") return void this.deleteAt(p);
     if (this.tool) return this.shapeClick();
     const under = this.under(p);
     const mods = clickModsOf(e);
@@ -336,8 +337,8 @@ export class SheetTools implements SheetInput {
     if (this.placing) this.placeTo(p, e);
     else if (this.moving) this.moveTo(p, e);
     else if (this.shape) this.shapeTo(p, e);
-    else if (!this.tool) {
-      const handle = this.handleAt(p);
+    else if (!this.tool || this.tool === "deleteItems") {
+      const handle = this.tool ? null : this.handleAt(p);
       const over = handle ? null : (this.under(p)[0]?.kiid ?? null);
       const changed = over !== this.hovered || !handle !== !this.handle;
       this.handle = handle;
@@ -555,6 +556,14 @@ export class SheetTools implements SheetInput {
     this.d.redraw();
   }
 
+  /** KiCad's Interactive Delete Tool: a click deletes what is outlined. */
+  private async deleteAt(p: Point) {
+    const [item] = this.under(p);
+    if (!item) return this.d.status("Nothing there to delete.");
+    this.hovered = null;
+    if (await this.d.edit({ remove: [item.kiid] })) this.d.status("Deleted. Undo brings it back.");
+  }
+
   private async newText(p: Point, e: { shiftKey: boolean }) {
     const [corner] = cornersFor(p, p, this.frame);
     const kiids = await this.d.edit({ add: [{ type: "text", text: "Text", start: pointAt(this.drawn(p, e), corner, this.frame) }] });
@@ -663,7 +672,8 @@ export class SheetTools implements SheetInput {
     else if (plain && arrow && this.selection.length && !this.busy && this.d.editable()) {
       const by = this.grid * (e.shiftKey ? 10 : 1);
       void this.nudge(arrow[0] * by, arrow[1] * by);
-    } else if (keys.is(e, "ds.delete")) void this.remove();
+    } else if (keys.is(e, "ds.deleteItems")) this.setTool(this.tool === "deleteItems" ? "" : "deleteItems");
+    else if (keys.is(e, "ds.delete")) void this.remove();
     else if (keys.is(e, "ds.move")) this.move();
     else if (keys.is(e, "ds.rotateCcw") || keys.is(e, "ds.rotateCw")) void this.rotate(keys.is(e, "ds.rotateCw") ? -90 : 90);
     else if (keys.is(e, "ds.gridNext") || keys.is(e, "ds.gridPrevious")) {

@@ -35,7 +35,7 @@ export interface Selecting {
 const selecting = (s: Selecting): PointerName => (s.holding ? "move" : s.box !== null ? boxPointer(s.box) : clickPointer(s.mods));
 
 export interface BoardPointerState extends Selecting {
-  tool: "select" | "route" | "zone" | "draw" | "place" | "measure" | "constrain";
+  tool: "select" | "route" | "zone" | "draw" | "place" | "measure" | "constrain" | "deleteItems";
   /** The drawing tool running (tool "draw"), and whether its item is begun. */
   draw: PcbDrawToolName;
   drawing: boolean;
@@ -70,6 +70,7 @@ const BOARD_DRAW: Partial<Record<PcbDrawToolName, PointerName>> = {
 
 export function boardPointer(s: BoardPointerState): Shown {
   if (s.panning) return "grabbing";
+  if (s.tool === "deleteItems") return "eraser";
   if (s.picking) return "cross";
   if (s.readOnly) return "select";
   switch (s.tool) {
@@ -94,6 +95,8 @@ export interface SchematicPointerState extends Selecting {
   /** A point of what is selected is under the pointer, or being dragged. */
   handle: boolean;
   picking: boolean;
+  /** A click deletes what is there. */
+  deleting: boolean;
   panning: boolean;
 }
 
@@ -121,6 +124,7 @@ const SCHEMATIC_DRAW: Partial<Record<SchDrawToolName, PointerName>> = {
 
 export function schematicPointer(s: SchematicPointerState): Shown {
   if (s.panning) return "grabbing";
+  if (s.deleting) return "eraser";
   if (s.picking) return "cross";
   if (!s.draw) return s.handle && s.box === null ? "move" : selecting(s);
   return s.placing ? "cross" : (SCHEMATIC_DRAW[s.draw] ?? "cross");
@@ -138,6 +142,7 @@ export interface SymbolPointerState extends Selecting {
 export function symbolPointer(s: SymbolPointerState): Shown {
   if (s.panning) return "grabbing";
   if (!s.tool) return s.handle && s.box === null ? "move" : selecting(s);
+  if (s.tool === "deleteItems") return "eraser";
   if (s.placing || s.tool === "pin" || s.tool === "anchor") return "cross";
   return s.tool === "text" || s.tool === "textBox" ? "text" : "draw";
 }
@@ -156,5 +161,5 @@ export function sheetPointer(s: SheetPointerState): Shown {
   if (s.panning) return "grabbing";
   if (s.placing) return "cross";
   if (!s.tool) return s.handle && s.box === null ? "move" : selecting(s);
-  return s.tool === "text" ? "text" : "draw";
+  return s.tool === "deleteItems" ? "eraser" : s.tool === "text" ? "text" : "draw";
 }

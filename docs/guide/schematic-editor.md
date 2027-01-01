@@ -55,6 +55,8 @@ KiCad's eeschema selection and move tools run directly in the browser:
 - **Rotate, mirror, swap, and delete**: press `R` to rotate 90° counterclockwise (`Shift+R` clockwise), `X` to mirror
   horizontally, `Y` to mirror vertically, `Alt+S` to swap selected items' positions, and `Delete` to delete. `R`, `X`,
   `Y`, and `Alt+S` also work while a move is in progress.
+- **Delete Items**: click the eraser in the toolbar, then click each item to delete. What a click would delete lights up
+  under the pointer. `Esc` or **Done** ends the tool.
 - **Clipboard**: use the toolbar buttons or `Ctrl+C` (**Copy**), `Ctrl+X` (**Cut**), `Ctrl+V` (**Paste**), and
   `Ctrl+D` (**Duplicate**). Clipboard data uses KiCad's native format, so you can copy and paste between sheets,
   between projects, and to or from desktop KiCad. Pasted or duplicated items follow the pointer until you click (`Esc`

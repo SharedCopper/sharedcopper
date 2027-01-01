@@ -47,7 +47,7 @@
  *   schMoveTo(sch, x, y, snap), schMoveEnd(sch) -> ops,
  *   schMoveCancel(sch); schEditRotate(sch, clockwise, x, y), schEditMirror(sch, vertical, x, y),
  *   schEditDeleteSelection(sch, x, y) -> ops; schEditSwap(sch, kind, x, y), schEditToggleAttribute(sch,
- *   name, x, y) -> ops; schSelectionActions(sch) -> what the context menus offer; schCommand(sch, json) -> ops
+ *   name, x, y) -> ops; schSelectionActions(sch) -> what the context menus offer; schSelectionDeletable(sch, json); schCommand(sch, json) -> ops
  *   (align, justify, table rows, ...: sch_commands.h)
  *   schEditGroup(sch, action, kiidsJson, name) -> ops ("group", "ungroup", "add", "remove", "block"; sch_groups.h)
  *
@@ -408,6 +408,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_sch )
     emscripten::function( "schEditSwap", &SHAREDCOPPER::SchEditSwap );
     emscripten::function( "schEditToggleAttribute", &SHAREDCOPPER::SchEditToggleAttribute );
     emscripten::function( "schSelectionActions", &SHAREDCOPPER::SchSelectionActions );
+    emscripten::function( "schSelectionDeletable", &SHAREDCOPPER::SchSelectionDeletable );
     emscripten::function( "schCommand", &SHAREDCOPPER::SchCommand );
     emscripten::function( "schChangeSymbolsInfo", &SHAREDCOPPER::SchChangeSymbolsInfo );
     emscripten::function( "schChangeSymbols", &SHAREDCOPPER::SchChangeSymbols );

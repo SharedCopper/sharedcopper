@@ -191,6 +191,7 @@ step library-compare bash "$S/library-compare-test.sh" cairo webgpu
 step part-image bash "$S/part-image-test.sh" cairo webgpu
 step symbol-uses-smoke bash "$S/symbol-uses/smoke.sh"
 step find-symbols bash "$S/find-symbols-test.sh" cairo webgpu
+step delete-items bash "$S/delete-items-test.sh" cairo webgpu
 step git-start bash "$S/git-start-test.sh"
 step footprint-wizard bash "$S/footprint-wizard-test.sh" cairo webgpu
 step library-tables-smoke bash "$S/library-tables/smoke.sh"

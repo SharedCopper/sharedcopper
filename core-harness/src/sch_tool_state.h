@@ -19,6 +19,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -90,6 +91,16 @@ struct SCH_TOOL_STATE
     /// clockwise it is what is inside, else what it touches.
     nlohmann::json Lasso( const nlohmann::json& aPoints, bool aEnd );
     nlohmann::json Cancel();
+
+    /// eeschema's Interactive Delete Tool (SCH_TOOL_BASE::InteractiveDelete()): what a click there deletes, bright until
+    /// the next call; with "take" it is selected instead, for the edit tool. @a aIn: {"x", "y", "take"}, or {} for
+    /// nothing. {"ok", "kiid", "locked"}, without a kiid where nothing is. @a aPins: pins too (the symbol editor's;
+    /// KiCad's list of what can be deleted leaves them out).
+    nlohmann::json Deletable( const nlohmann::json& aIn, const std::function<EDA_ITEM*( const KIID& )>& aResolve,
+                              bool aPins = false );
+
+private:
+    KIID m_bright = niluuid;
 };
 
 

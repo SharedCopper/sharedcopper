@@ -132,6 +132,10 @@ std::string SelectionEndAction( int aBoard );
 /// "top","topType","topClass","bbox"}].
 std::string SelectionCandidates( int aBoard, double aX, double aY );
 
+/// pcbnew's Interactive Delete Tool (PCB_CONTROL::InteractiveDelete()): what a click there deletes, brightened until the
+/// next call. @a aJson: {"x", "y"}, or {} for nothing. {"ok", "kiid", "locked"}, without a kiid where nothing is.
+std::string SelectionDeletable( int aBoard, const std::string& aJson );
+
 /// After a commit on the board: items that a commit replaced (remote footprint edits are a remove
 /// and an add) are selected again by KIID; items that went are dropped.
 void SelectionAfterCommit( int aBoard );

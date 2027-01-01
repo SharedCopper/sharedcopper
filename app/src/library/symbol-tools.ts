@@ -10,6 +10,7 @@ import type { CoreClient } from "../client";
 import { TextClipboard } from "../clipboard";
 import { DialogShell } from "../collab/dialog-shell";
 import { PopupMenu, type MenuItem } from "../collab/menu";
+import { DeleteItems } from "../collab/delete-items";
 import { MoveQueue } from "../collab/route";
 import type { CollabSession } from "../collab/session";
 import { boxModsOf, clickModsOf, dragModsOf, LongClick, modsOf } from "../collab/tools";
@@ -27,9 +28,9 @@ import type { ItemAction } from "./item-panel";
 type Point = { x: number; y: number };
 
 /** What a click on the canvas does: selects (""), asks for a new pin or text, puts the anchor there, or draws a shape. */
-export type SymbolTool = "" | "pin" | "text" | "anchor" | SymShapeTool;
+export type SymbolTool = "" | "pin" | "text" | "anchor" | "deleteItems" | SymShapeTool;
 
-const isShape = (tool: SymbolTool): tool is SymShapeTool => !["", "pin", "text", "anchor"].includes(tool);
+const isShape = (tool: SymbolTool): tool is SymShapeTool => !["", "pin", "text", "anchor", "deleteItems"].includes(tool);
 
 /** KiCad's grids for the symbol editor, in mils (N goes to the next). Pins stay on 50 mil, and text on 10 mil. */
 export const GRIDS = [100, 50, 25, 10];
@@ -198,6 +199,7 @@ export class SymbolTools implements ToolHandler {
     const at = { x: world.x, y: world.y };
     if (this.placing && !this.placing.ending) this.placing.moves.push(world);
     else if (this.dragged && !this.dragged.ending) this.dragged.moves.push({ ...at, mods: this.heldMods });
+    else if (this.tool === "deleteItems") this.deleteItems.hover(at);
     else if (isShape(this.tool)) this.d.client.notify("sharedcopper.symtool.v1.Follow", { op: "drawMotion", ...at, mods: this.heldMods });
     else if (this.points) this.motions.push({ ...at, mods: this.heldMods });
   }
@@ -222,6 +224,7 @@ export class SymbolTools implements ToolHandler {
     if (!at || at.consumed) return;
     if (this.tool === "pin") return this.newPin();
     if (this.tool === "text") return this.newText();
+    if (this.tool === "deleteItems") return this.deleteItems.click(world);
     if (this.tool === "anchor") return this.moveAnchor(world, !(mods & 1));
     // (An edit point takes the click)
     await this.motions.flush();
@@ -422,6 +425,8 @@ export class SymbolTools implements ToolHandler {
     await this.cancelPoint();
     await this.cancelPlacing();
     if (tool !== this.tool) {
+      if (this.tool === "deleteItems") await this.deleteItems.stop();
+      if (tool === "deleteItems") await this.select([]);
       const r = isShape(tool) || isShape(this.tool) ? await this.event({ op: "drawTool", tool: isShape(tool) ? tool : "" }) : null;
       if (r && !r.ok) return this.report(r);
       this.tool = tool;
@@ -451,6 +456,18 @@ export class SymbolTools implements ToolHandler {
     this.toolPointer.refresh();
     this.d.onTool();
   }
+
+  /** KiCad's Interactive Delete Tool. */
+  private readonly deleteItems = new DeleteItems({
+    deletable: (at) => this.event({ op: "deletable", ...(at && { x: at.x, y: at.y }) }),
+    remove: async (_, at) => {
+      await this.event({ op: "deletable", x: at.x, y: at.y, take: true });
+      const r = await this.edit({ op: "delete", x: at.x, y: at.y });
+      if (r?.question && (await this.askAnyway(r.question))) await this.act({ op: "delete" }, { anyway: true });
+      return !r || r.ok || r.question ? undefined : r.error;
+    },
+    status: (text) => this.d.status(text),
+  });
 
   /** Runs one question at a time: a click while its dialog comes up asks nothing. */
   private async ask<T>(question: () => Promise<T | null>): Promise<T | null> {
@@ -754,6 +771,7 @@ export class SymbolTools implements ToolHandler {
     else if (turn) void this.act(turn);
     else if (keys.is(e, "sym.move")) void ((this.selection.length || this.over) && this.beginMove(this.pointer, "key"));
     else if (keys.is(e, "sym.properties")) void this.propertiesHere();
+    else if (keys.is(e, "sym.deleteItems")) void this.setTool(this.tool === "deleteItems" ? "" : "deleteItems");
     else if (keys.is(e, "sym.pin")) void this.setTool("pin", this.over);
     else if (keys.is(e, "sym.repeat")) void this.act({ op: "repeat" });
     else if (keys.is(e, "sym.delete")) {

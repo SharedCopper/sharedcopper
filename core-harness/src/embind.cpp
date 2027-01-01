@@ -226,7 +226,7 @@
  *   selectionLasso(h, pointsJson, end),
  *   selectionCancel(h), selectionSet(h, kiidsJson), selectionGet(h), selectionSelectNets(h, namesJson),
  *   selectionExpandConnection(h), selectionEnterGroup(h), selectionLeaveGroup(h),
- *   selectionForAction(h, action, x, y), selectionEndAction(h), selectionCandidates(h, x, y),
+ *   selectionForAction(h, action, x, y), selectionEndAction(h), selectionCandidates(h, x, y), selectionDeletable(h, json),
  *   selectionCommand(h, command, x, y) (selectConnection, selectNet, unrouteSelected, ...)
  */
 
@@ -1046,6 +1046,7 @@ EMSCRIPTEN_BINDINGS( kicad_web_core )
     emscripten::function( "selectionCommand", &SHAREDCOPPER::SelectionCommand );
     emscripten::function( "selectionEndAction", &SHAREDCOPPER::SelectionEndAction );
     emscripten::function( "selectionCandidates", &SHAREDCOPPER::SelectionCandidates );
+    emscripten::function( "selectionDeletable", &SHAREDCOPPER::SelectionDeletable );
 
     emscripten::function( "boardPluginRequest", &boardPluginRequest );
     emscripten::function( "boardPluginTake", &SHAREDCOPPER::BoardPluginTake );

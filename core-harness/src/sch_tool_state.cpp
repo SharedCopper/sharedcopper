@@ -450,3 +450,70 @@ json SCH_TOOL_STATE::Cancel()
     j["cleared"] = cleared;
     return j;
 }
+
+
+json SCH_TOOL_STATE::Deletable( const json& aIn, const std::function<EDA_ITEM*( const KIID& )>& aResolve, bool aPins )
+{
+    EDA_ITEM* found = nullptr;
+
+    if( aIn.contains( "x" ) && aIn.contains( "y" ) )
+    {
+        const VECTOR2I pos = StartEvent( aIn["x"].get<double>(), aIn["y"].get<double>(), 0 );
+        SCH_COLLECTOR  collector;
+
+        std::vector<KICAD_T> types = SCH_COLLECTOR::DeletableItems;
+
+        if( aPins )
+            types.push_back( SCH_PIN_T );
+
+        sel->CollectHits( collector, pos, types );
+
+        for( int i = collector.GetCount() - 1; i >= 0; --i )
+        {
+            if( !sel->Selectable( collector[i] ) )
+                collector.Remove( i );
+        }
+
+        // (KiCad's tool takes one item out of a group; a click selects the group, so that is what goes here)
+        sel->FilterCollectorForHierarchy( collector, false );
+
+        if( collector.GetCount() > 1 )
+            sel->GuessSelectionCandidates( collector, pos );
+
+        // (KiCad does nothing where it can't tell which of several is meant; the first one is bright here, so it's clear)
+        if( collector.GetCount() )
+            found = collector[0];
+    }
+
+    const bool take = found && aIn.value( "take", false );
+    EDA_ITEM*  before = m_bright == niluuid ? nullptr : aResolve( m_bright );
+
+    if( before && ( before != found || take ) )
+        sel->UnbrightenItem( before );
+
+    m_bright = found && !take ? found->m_Uuid : niluuid;
+
+    if( take )
+    {
+        // A whole line, as a click away from its ends selects it
+        if( found->Type() == SCH_LINE_T )
+            found->SetFlags( STARTPOINT | ENDPOINT );
+
+        sel->ClearSelection( true );
+        sel->AddItemToSel( found, true );
+    }
+    else if( found && !found->IsBrightened() )
+    {
+        sel->BrightenItem( found );
+    }
+
+    json out = { { "ok", true } };
+
+    if( found )
+    {
+        out["kiid"] = kiidStr( found->m_Uuid );
+        out["locked"] = static_cast<SCH_ITEM*>( found )->IsLocked();
+    }
+
+    return out;
+}

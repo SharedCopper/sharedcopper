@@ -253,6 +253,9 @@ KiCad's own pcbnew selection tool runs in your browser:
 - **Lock and delete**: press `L` to lock the selection, or the item under the pointer; if anything selected is already
   locked, `L` unlocks all of it (locked items cannot be moved, rotated, or flipped). Press `Delete` or `Backspace` to delete (deleting a selected pad promotes the selection
   to its footprint first; press `Delete` again to delete the footprint).
+- **Delete Items**: click the eraser in the toolbar, then click each item to delete. What a click would delete lights up
+  under the pointer. Footprints and groups are deleted as a whole, and locked items are skipped. `Ctrl+Z` brings the last
+  one back, and `Esc` or **Done** ends the tool. The other editors have it too.
 - **Clipboard**: `Ctrl+C`, `Ctrl+V`, and `Ctrl+D` copy, paste at the pointer, and duplicate in KiCad's clipboard
   format, compatible with desktop pcbnew. As in pcbnew, the pasted copy follows the pointer until you click (press
   `R` / `F` on the way to turn or flip it); `Esc` takes it away. Collaborators see it once it lands, as one undoable

@@ -233,6 +233,7 @@ export class SchematicPane {
         placing: tools.drawing.state.placing,
         handle: tools.handle,
         picking: !!tools.picker,
+        deleting: tools.deleting,
         panning: this.view.panning,
       }),
     );

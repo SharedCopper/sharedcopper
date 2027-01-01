@@ -73,6 +73,7 @@ import { drawableLayers, isShapeEditTool, PcbDrawingTool } from "./drawing";
 import { LineAngleSetting } from "./line-angles";
 import { ConstraintTool, constraintMenu } from "./constraints";
 import { ConstraintsPanel } from "./constraints-panel";
+import { DELETE_HINT, DeleteItems } from "./delete-items";
 import { MeasureTool } from "./measure";
 import { TrackSkew } from "./track-skew";
 import { LayerPairs } from "./layer-pairs";
@@ -1347,6 +1348,33 @@ export async function startCollab(page: CollabPage, params: URLSearchParams, inP
     if (now !== skewOf) trackSkew.boardChanged();
     skewOf = now;
   });
+  // pcbnew's Interactive Delete Tool: it has the pointer until Esc, or until another tool is chosen
+  const deleting = new DeleteItems({
+    deletable: (at) => page.client.request("sharedcopper.select.v1.Deletable", at ? { x: at.x, y: at.y } : {}),
+    remove: async (kiid) => {
+      const r = await session.edit(() => page.client.request("sharedcopper.edit.v1.Delete", { kiids: [kiid] }));
+      return r.ok ? undefined : `Can't delete: ${r.error}`;
+    },
+    status: (text) => page.status(text),
+  });
+  const toggleDeleting = async () => {
+    if (view.tool === deleting) return picker.cancel();
+    setTool("select");
+    if (tool.keyboardDragging) await tool.cancel();
+    await tool.select([]);
+    const sync = (on: boolean) => {
+      $("tool-delete").setAttribute("aria-pressed", String(on));
+      syncToolButtons();
+      pointer?.refresh();
+    };
+    picker.hold(deleting, () => {
+      stepHint.hide();
+      sync(false);
+      void deleting.stop();
+    });
+    sync(true);
+    stepHint.show(DELETE_HINT, { Done: { key: "Esc", run: () => picker.cancel() } });
+  };
   const measure = new MeasureTool(page.client, "board", {
     onState(s) {
       if (s.strings?.length) page.status(`Measure: ${s.strings.join(" · ")}`);
@@ -1568,7 +1596,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams, inP
   let toolName: ToolName = "select";
   const hintsEl = $("tool-hints");
   const syncToolButtons = () => {
-    const selecting = toolName === "select" || toolName === "place";
+    const selecting = (toolName === "select" && view.tool !== deleting) || toolName === "place";
     for (const n of TOOLS) $(`tool-${n}`).setAttribute("aria-pressed", String(n === "select" ? selecting && !tool.lasso : n === toolName));
     $("tool-lasso").setAttribute("aria-pressed", String(selecting && tool.lasso));
   };
@@ -1644,13 +1672,16 @@ export async function startCollab(page: CollabPage, params: URLSearchParams, inP
   };
   for (const n of TOOLS)
     $(`tool-${n}`).addEventListener("click", () => {
+      picker.cancel();
       setTool(n);
       if (n === "select") setLasso(false);
     });
   $("tool-lasso").addEventListener("click", () => {
+    picker.cancel();
     setTool("select");
     setLasso(true);
   });
+  $("tool-delete").addEventListener("click", () => void toggleDeleting());
 
   // pcbnew's placement actions (Align/Distribute) and dialogs (Move Exactly, Position Relative To,
   // Create Array), and the toolbar's Arrange menu
@@ -2335,7 +2366,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams, inP
         mods,
         box: tool.box && tool.boxMods,
         holding: tool.holding,
-        tool: toolName,
+        tool: view.tool === deleting ? "deleteItems" : toolName,
         draw: drawing.tool,
         drawing: !!drawing.state.inProgress,
         handle: pointEditor.hovered || pointEditor.dragging,
@@ -2518,15 +2549,24 @@ export async function startCollab(page: CollabPage, params: URLSearchParams, inP
     }
     if (menus) return;
     if (picker.picking) {
-      if (e.key === "Escape") {
+      const undoes = view.tool === deleting && keys.which(e, ["edit.undo", "edit.redo"]);
+      if (e.key === "Escape" || (view.tool === deleting && keys.is(e, "board.deleteItems"))) {
         e.preventDefault();
         picker.cancel();
+      } else if (undoes) {
+        e.preventDefault();
+        void (undoes === "edit.undo" ? session.undo() : session.redo());
       }
       return;
     }
     if (keys.is(e, "board.trackSkew")) {
       e.preventDefault();
       void trackSkew.pick();
+      return;
+    }
+    if (keys.is(e, "board.deleteItems")) {
+      e.preventDefault();
+      void toggleDeleting();
       return;
     }
     // The local coordinates origin goes to the cursor (pcbnew's Reset Local Coordinates)

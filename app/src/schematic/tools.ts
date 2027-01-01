@@ -40,6 +40,7 @@ import type {
 import { groupingKey, type GroupingState, type GroupingTool } from "../collab/groups";
 import type { CollabSession } from "../collab/session";
 import { PopupMenu, type MenuItem } from "../collab/menu";
+import { DeleteItems } from "../collab/delete-items";
 import { MoveQueue } from "../collab/route";
 import { boxModsOf, clickModsOf, dragModsOf, extendOutline, LongClick, modsOf } from "../collab/tools";
 import { saveBlob } from "../save-blob";
@@ -81,6 +82,7 @@ export interface SchematicToolEvents {
  */
 export interface SchematicPicker {
   click(world: Point, css: Point): void;
+  hover?(world: Point): void;
   cancel(): void;
 }
 
@@ -173,6 +175,25 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
   /** Which of them the pointer is over is asked one move at a time. */
   private readonly over: MoveQueue;
   private pickerNow: SchematicPicker | null = null;
+  private readonly deleteItems = new DeleteItems({
+    deletable: (at) => this.core.request("sharedcopper.schselect.v1.Deletable", at ? { x: at.x, y: at.y } : {}),
+    remove: async (_, at) => {
+      const r = await this.edit(async () => {
+        await this.core.request("sharedcopper.schselect.v1.Deletable", { x: at.x, y: at.y, take: true });
+        return this.core.request("sharedcopper.schedit.v1.Delete", { x: at.x, y: at.y });
+      });
+      return r.ok ? undefined : `Can't delete: ${r.error}`;
+    },
+    status: (text) => this.events.onMessage?.(text),
+  });
+  private readonly deleter: SchematicPicker = {
+    hover: (at) => this.deleteItems.hover(at),
+    click: (at) => void this.deleteItems.click(at),
+    cancel: () => {
+      if (this.pickerNow === this.deleter) this.picker = null;
+      void this.deleteItems.stop();
+    },
+  };
   private readonly clipboard = new TextClipboard((text) => this.events.onMessage?.(text));
 
   private pressAt: { world: Point; css: Point; consumed: boolean; second: boolean } | null = null;
@@ -218,6 +239,20 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
     return this.pickerNow;
   }
 
+  /** eeschema's Interactive Delete Tool has the clicks. */
+  get deleting() {
+    return this.pickerNow === this.deleter;
+  }
+
+  async toggleDeleting() {
+    if (this.deleting) return this.deleter.cancel();
+    if (this.session.locked) return;
+    if (this.moving) await this.cancelMove();
+    if (this.drawing.active) await this.drawing.setTool("");
+    await this.select([]);
+    this.picker = this.deleter;
+  }
+
   set picker(p: SchematicPicker | null) {
     // (One at a time: the one before hears that it's over)
     if (p && this.pickerNow && this.pickerNow !== p) this.pickerNow.cancel();
@@ -243,6 +278,7 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
     this.heldMods = modsOf(e);
     this.events.onPointer?.(world);
     this.drawing.hover(world, e.shiftKey);
+    this.picker?.hover?.(world);
     if (this.moving?.kind === "key") {
       this.moving.moves.push(world);
       this.events.onMoving?.(this.moving.from, world);
@@ -720,6 +756,10 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
             : await this.core.request("sharedcopper.schedit.v1.Mirror", { vertical: turn === "sch.mirrorV", x: at.x, y: at.y });
         this.publish(r);
       });
+      return true;
+    }
+    if (keys.is(e, "sch.deleteItems")) {
+      void this.toggleDeleting();
       return true;
     }
     // eeschema's Swap (during a move the moving items swap and the move goes on)

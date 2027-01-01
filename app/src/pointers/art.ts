@@ -46,6 +46,7 @@ const TOOL_ICONS = {
   measure: "measure",
   wire: "wire",
   bus: "bus",
+  eraser: "eraser",
 } satisfies Record<string, IconName | null>;
 
 export type ArrowPointer = keyof typeof ARROW_BADGES;

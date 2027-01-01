@@ -166,6 +166,9 @@ std::string SchEditSwap( int aSch, const std::string& aKind, double aX, double a
 /// other units), sheets and rule areas, for the current variant. One commit; the ops.
 std::string SchEditToggleAttribute( int aSch, const std::string& aName, double aX, double aY );
 
+/// eeschema's Interactive Delete Tool: what a click there deletes (SCH_TOOL_STATE::Deletable()).
+std::string SchSelectionDeletable( int aSch, const std::string& aJson );
+
 /// What the selection's context menus offer: {"ok", "swap", "swapPins", "swapPinLabels",
 /// "swapUnitLabels", "image" (one image: Convert to Outlines): bool, "table" (the table Table Properties is for: its
 /// KIID, or ""), "attributes": {"<name>": checked} (only when the Attributes menu shows),
