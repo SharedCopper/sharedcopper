@@ -45,6 +45,7 @@ import { InspectReportPanel } from "./inspect-report";
 import { downloadFile, formatName, saveResponse } from "./download-file";
 import { askExport, type ExportReport } from "./export-report";
 import { FabOutputsDialog } from "./fab-outputs";
+import { OrderDialog } from "./order-dialog";
 import { TextGraphicsDialog } from "./text-graphics-dialog";
 import { TrackSizeDialog } from "./track-size-dialog";
 import { TrackViaDialog } from "./track-via-dialog";
@@ -2003,6 +2004,13 @@ export async function startCollab(page: CollabPage, params: URLSearchParams, inP
   );
   // pcbnew's Fabrication Outputs and Plot: kicad-cli's jobs on the server (the page's ⋯ menu opens it)
   const fabOutputs = new FabOutputsDialog({ doc, session, themes: page.themes, variants: () => boardVariants, onMessage: page.status });
+  const order = new OrderDialog({
+    doc,
+    session,
+    variants: () => boardVariants,
+    errors: () => drcPanel.report?.errors ?? session.drc?.report?.errors ?? null,
+    showDrc: () => void drcPanel.show(),
+  });
   // pcbnew's Edit Text and Graphics Properties (Edit menu; here the ⋯ menu): one op group
   const textGraphics = new TextGraphicsDialog({ client: page.client, session, status: page.status, selection: () => itemProperties.kiids });
   // pcbnew's Edit Track & Via Properties (Edit menu; here the ⋯ menu): one op group
@@ -2937,6 +2945,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams, inP
       return modelsForm;
     },
     fabOutputs,
+    order,
     textGraphics,
     trackVia,
     cleanup,

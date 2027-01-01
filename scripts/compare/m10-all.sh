@@ -127,6 +127,8 @@ step via-stitch bash "$S/via-stitch-test.sh" cairo webgpu
 step via-stack-smoke bash "$S/via-stack/smoke.sh"
 step via-stack bash "$S/via-stack-test.sh" cairo webgpu
 step board-variants bash "$S/board-variants-test.sh" cairo webgpu
+step ordering in_image playwright node "$ROOT/server/test/ordering-test.ts" --core-dir "$BUILD/wasm/kicad/extra/core-harness"
+step order bash "$S/order-test.sh" cairo webgpu
 step board-fields-smoke bash "$S/board-fields/smoke.sh"
 step board-fields bash "$S/board-fields-test.sh" cairo webgpu
 step sub-grid-smoke bash "$S/sub-grid/smoke.sh"

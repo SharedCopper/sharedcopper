@@ -35,13 +35,19 @@ From the board to a board house's order page in a few clicks, with the files mad
 ## Steps
 
 - [ ] 1. Files, PCBWay, and AISLER
-  - [ ] `order-files.ts`: the files for each house, with unit tests
-  - [ ] `ordering.ts` and its routes, with tests against a stand-in house
-  - [ ] The dialog, and a page test
-  - [ ] One upload of a made-up test board to each house, to see that its order page opens
-- [ ] 2. JLCPCB: the files as a download, and a link to its order page
-- [ ] The guide, and a review of the texts
+  - [x] `order-board.ts` and `order-files.ts`: the files for each house
+  - [x] `ordering.ts` and its routes, with tests against stand-ins (`server/test/ordering-test.ts`: 37 checks with KiCad's real exports)
+  - [x] The dialog (`app/src/collab/order-dialog.ts`) and its page test (`app/test/order.mjs`), which hasn't run yet: the build host is booked until 2027-01-01 8:00 AM PST
+  - [ ] The page test passes, and the dialog looked at in its screenshots
+  - [x] One upload of a made-up test board to each house, to see that its order page opens
+- [ ] 2. JLCPCB: the files as a download, and a link to its order page (built with step 1; its test is the same)
+- [ ] The guide (written), and a review of the texts
 - [ ] 3. JLCPCB's API. Needs access: **Cameron applies**, from the JLCPCB account with the most orders (their review looks at past orders). To find out from its documentation: whether an order can go into each person's own account
+
+## Findings
+
+- 2027-01-01: PCBWay and AISLER both took a made-up board (40 × 25 mm, 4 layers, 7 parts) from `ordering.ts`. PCBWay answered in 0.3 s with an order page that had 4 layers set, and the zip and a BOM made from it listed. AISLER read it in 6 s.
+- KiCad's placement CSV doesn't double a `"` in a value, so its rows are read by their shape (docs/upstream/README.md).
 
 ## Open questions
 

@@ -31,6 +31,9 @@ Bugs a desktop user can hit, fixable on their own with no web code.
   loop's `break` ends the tool and deletes the dimension (`DrawDimension()`, the `PCB_ACTIONS::properties` branch;
   the `break` looks meant for a `switch`). SharedCopper's drawing doesn't offer `E` mid-dimension (plans/parity.md,
   increment c4).
+- Not yet a patch: a component placement file as CSV doesn't double a `"` in a value or a reference (`1%"` is written
+  `"1%""`), so a spreadsheet or a board house reads that row wrong (`PLACE_FILE_EXPORTER::GenPositionData()`). The BOM
+  export does double them. SharedCopper reads the rows by their shape for its own orders (`server/src/order-board.ts`).
 - **0130** A dimension's text angle is lost through Serialize/Deserialize (0022's bug for board text, in
   `PCB_DIMENSION_BASE::Deserialize()`): a dimension whose text isn't kept aligned comes back at 0°.
 - **0197** `kicad-cli` says only "Failed to load schematic" for a file with a syntax error, without the file, the line, or

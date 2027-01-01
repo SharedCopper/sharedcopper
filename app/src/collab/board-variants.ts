@@ -32,7 +32,11 @@ export function boardVariantsPanel(client: CoreClient, session: CollabSession, b
 export class ExportVariant {
   name = "";
 
-  constructor(private readonly panel: () => VariantsPanel | null) {}
+  /** @a changed: another one was chosen. */
+  constructor(
+    private readonly panel: () => VariantsPanel | null,
+    private readonly changed?: () => void,
+  ) {}
 
   /** The dialog opens. */
   reset() {
@@ -43,7 +47,10 @@ export class ExportVariant {
   field(host: HTMLElement): HTMLElement[] {
     const variants = this.panel()?.state.variants ?? [];
     if (!variants.length) return [];
-    const picker = variantPicker("Design variant", variants, this.name, (name) => (this.name = name), { host });
+    const picker = variantPicker("Design variant", variants, this.name, (name) => {
+      this.name = name;
+      this.changed?.();
+    }, { host });
     picker.dataset.option = "variant";
     return [fieldset("Design Variant", picker)];
   }

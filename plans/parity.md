@@ -2709,7 +2709,8 @@ In order:
       and schematic renders (in `.sharedcopper/renders/`, on branch `sharedcopper/renders` since B3d-3),
       SharedCopper's marker-bounded `README.md` section, `[skip ci]` on every SharedCopper commit.
 - B4. Parts database and sourcing: accounts plan phases 4–5 (shared parts over `.kicad_httplib`,
-  supplier stock and pricing, BOM cost, one-click JLCPCB quote). [PCBJam: roadmap] **Needs yes**.
+  supplier stock and pricing, BOM cost, one-click JLCPCB quote). [PCBJam: roadmap] **Needs yes**, except ordering
+  (Cameron, 2027-01-01: "yes. build it all"): [ordering.md](ordering.md).
 - B5. Agents: an MCP server on the ops API so agents edit as named collaborators (the exchange CLI
   is the seed), scripted edits with review before they land. [PCBJam: roadmap] **Needs yes**.
 - B6. Continuous checks: server-side DRC/ERC after every op group, results live for everyone;

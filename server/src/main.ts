@@ -64,6 +64,7 @@
 //   TERMS_DIR                                  the operator's Terms of Service and Privacy Policy (terms.md and
 //                                              privacy.md there; terms.ts): every user accepts them before anything
 //                                              else. Unset: no terms. Needs a data dir
+//   BOARD_HOUSES                               "off": no ordering of boards (ordering.ts). Unset: PCBWay, AISLER, JLCPCB
 //   CACHE_PURGE                                required with PUBLIC_REPOS=allow: cloudflare (CLOUDFLARE_ZONE_ID and
 //                                              CLOUDFLARE_API_TOKEN, scoped Zone > Cache Purge) or none (no edge cache):
 //                                              public repos' data is purged by tag when who may read it changes
@@ -1533,7 +1534,7 @@ async function boardApi(req: IncomingMessage, res: ServerResponse, id: string, d
   // Ordering the board (ordering.ts): GET lists the board houses; POST {house, variant} has a house's files made; GET
   // .../<oid>/files[/<name>] has them as a zip, or one of them; POST .../<oid>/send uploads them: {url}, the house's page
   if (what === "order") {
-    if (!ordering) return json(res, 404, { error: "this server doesn't order boards (BOARD_HOUSES)" });
+    if (!ordering) return json(res, 404, { error: "Ordering boards is turned off on this server." });
     const [oid, action, name] = parts.slice(4);
     if (oid === undefined && req.method === "GET") return json(res, 200, { houses: ordering.houses(), send: who.write });
     if (oid === undefined && req.method === "POST") {

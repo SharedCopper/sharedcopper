@@ -29,6 +29,7 @@ import type { BoardSetupPanel } from "./collab/board-setup";
 import type { PageSettingsDialog, ProjectSheets } from "./page-settings";
 import type { McadPanel } from "./collab/mcad-panel";
 import type { FabOutputsDialog } from "./collab/fab-outputs";
+import type { OrderDialog } from "./collab/order-dialog";
 import { offerJobsets } from "./jobsets/add";
 import type { JobsetsDialog } from "./jobsets/dialog";
 import type { ImportNetlistDialog, ImportSession } from "./collab/board-imports";
@@ -1470,6 +1471,7 @@ async function startBoard(projectInfo: ProjectInfo | null) {
     if (item) await api.select([item]);
   }
   fabOutputs = api.fabOutputs;
+  order = api.order;
   boardImports = { netlist: api.importNetlist, session: api.importSession };
   textGraphics = api.textGraphics;
   trackVia = api.trackVia;
@@ -1551,6 +1553,7 @@ let addSchematicDialog: AddSchematicDialog | null = null;
 /** Manage Symbol Libraries, Manage Footprint Libraries, and Manage Design Block Libraries (a project's page). */
 let manageLibraries: ((kind: TableKind) => void) | null = null;
 let fabOutputs: FabOutputsDialog | null = null;
+let order: OrderDialog | null = null;
 /** The project's jobsets (a project's page). */
 let jobsets: Promise<JobsetsDialog> | null = null;
 let textGraphics: TextGraphicsDialog | null = null;
@@ -1642,6 +1645,7 @@ function openDocMenu() {
       [
         ...(fabOutputs
           ? [
+              { id: "order", label: "Order Boards…" },
               { id: "fab-outputs", label: "Fabrication Outputs…" },
               { id: "export-3d", label: "Export 3D…" },
               { id: "import-netlist", label: "Import Netlist…" },
@@ -1720,6 +1724,7 @@ function openDocMenu() {
       else if (id === "rebuild") bulkEdits?.rebuild();
       else if (id === "reannotate") void reannotate?.open();
       else if (id === "fab-outputs") fabOutputs?.open();
+      else if (id === "order") void order?.open();
       else if (id === "export-3d") void openExport3d();
       else if (id === "jobsets") void openJobsets();
       else if (id === "import-netlist") boardImports?.netlist.choose();

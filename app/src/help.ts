@@ -9,6 +9,7 @@ import { iconSvg } from "./icons";
 /** Each topic's page and heading anchor in the guide. */
 export const HELP = {
   "fab-outputs": "board-editor#fabrication-outputs",
+  order: "board-editor#ordering-boards",
   "import-netlist": "board-editor#importing-a-netlist",
   "pad-properties": "board-editor#pad-properties",
   placement: "board-editor#placement-tools",

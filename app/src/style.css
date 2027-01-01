@@ -7548,6 +7548,96 @@ body:has(.popup-menu:not([hidden])) .touch-bar {
   width: min(560px, 94vw);
 }
 
+/* Order Boards (collab/order-dialog.ts) */
+.order-dialog {
+  width: min(500px, 94vw);
+}
+
+/* (As tall with its files as while they are made: nothing jumps under the pointer) */
+.order-found {
+  min-height: 150px;
+  align-content: start;
+}
+
+.order-found p {
+  margin: 0;
+}
+
+.order-facts {
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+}
+
+.order-note {
+  display: flex;
+  gap: 8px;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.order-note .ic {
+  flex: none;
+  margin-top: 1px;
+  color: var(--muted);
+}
+
+.order-note.warning .ic {
+  color: var(--warn);
+}
+
+.order-note.check .ic {
+  color: var(--ok);
+}
+
+.order-note .link-btn {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--accent);
+  font: inherit;
+}
+
+.order-files {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 30dvh;
+  overflow: auto;
+}
+
+.order-files li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12.5px;
+}
+
+.order-files a {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.order-files .dlg-note {
+  flex: none;
+}
+
+.order-all summary {
+  cursor: pointer;
+  font-size: 12.5px;
+}
+
+.order-all[open] summary {
+  margin-bottom: 6px;
+}
+
+.order-zip {
+  display: inline-block;
+  margin-top: 8px;
+  font-size: 12.5px;
+}
+
 .fab-look {
   display: flex;
   align-items: center;

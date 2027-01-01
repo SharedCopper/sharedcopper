@@ -1602,6 +1602,40 @@ schematic. See [Jobsets](projects.md#jobsets).
 To check the files before you send them out, click **Open in Gerber Viewer** under **Gerbers** or **Drill Files**. See
 [Gerber viewer](gerber-viewer.md).
 
+## Ordering boards
+
+Open the `⋯` (**More actions**) menu and click **Order Boards…** to go from your board to a board house's order page.
+SharedCopper makes the files the way that board house wants them, whatever the board's plot settings are. You order and
+pay on the board house's own site.
+
+1. Choose the **Board House**. A board with [design variants](#design-variants) also has **Design Variant**.
+2. Check the board's size, its copper layers, and its number of parts. Anything to look at before you order is listed
+   below, such as errors that DRC found.
+3. For **PCBWay** or **AISLER**, click **Send to PCBWay** or **Send to AISLER**. The files are uploaded, and the order
+   page opens in a new tab.
+4. For **JLCPCB**, click **Download and Open JLCPCB**. Add the Gerbers on the page that opens. If you choose assembly,
+   it asks for the BOM and the placement file (`-positions.csv`) later.
+
+Nothing is sent to a board house until you click **Send**. If you can view a board but not change it, you can't send it,
+but you can download the files.
+
+For assembly, a board house looks up each part by its number:
+
+- **JLCPCB** uses the LCSC number. Put it in a field named `LCSC` (`LCSC Part #` and `JLCPCB Part #` work too).
+- **PCBWay** and **AISLER** use the manufacturer's part number. Put it in a field named `MPN`.
+
+Parts marked **Do not Populate** aren't placed.
+
+JLCPCB draws some parts turned differently from KiCad, so SharedCopper corrects the rotation of common packages. Check
+each part in JLCPCB's preview before you order. To correct a part yourself, add one of these fields to it. They work as
+in the KiCad plugin Fabrication Toolkit:
+
+- `FT Rotation Offset`: degrees to turn it counterclockwise, such as `90`.
+- `FT Position Offset`: how far to move it in its own directions, in millimeters, such as `0.5,-1`.
+- `FT Origin`: `Anchor` or `Center`. Without it, surface-mount parts are placed by their anchor and other parts by the
+  middle of their pads.
+- `FT Layer Override`: `top` or `bottom`.
+
 ## MCAD sync
 
 MCAD ProSTEP IDX exchange is in progress. It links a board with SolidWorks (via SharedCopper's IDX 4.5 add-in) or
