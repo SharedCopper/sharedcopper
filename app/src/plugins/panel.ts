@@ -271,6 +271,7 @@ export class PluginPanel {
     cancelAnimationFrame(this.frame);
     removeEventListener("resize", this.fit);
     this.grows.disconnect();
+    cancelAnimationFrame(this.fitting);
     this.room.menu.close();
     if (under === this) {
       under = null;
@@ -357,8 +358,12 @@ export class PluginPanel {
     else if (size) this.place(size);
   }
 
-  /** (A picture has its size only once it is read) */
-  private readonly grows = new ResizeObserver(() => this.fits && this.next && this.fitted(false));
+  /** (A picture has its size only once it is read.) In the next frame: a new height can take the scroll bar away, and so change what is being watched. */
+  private readonly grows = new ResizeObserver(() => {
+    cancelAnimationFrame(this.fitting);
+    this.fitting = requestAnimationFrame(() => this.fits && this.next && this.fitted(false));
+  });
+  private fitting = 0;
 
   /** As high as what it holds, as far as the page has room. @a first: it wasn't seen yet, and goes in the middle. */
   private fitted(first: boolean) {
