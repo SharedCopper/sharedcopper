@@ -293,7 +293,9 @@ Tests: `scripts/project-sync/smoke.sh` with `STEPS=scripts/project-sync/swap` (t
   the Pico 2 board and trashpandapaws
 - [x] `scripts/pin-swap-test.sh` mixes the pins up before SharedCopper Router's run: `1442f0e` routes the demo as designed,
   without a via, and so had no reason to swap
-- [ ] `build-1442f0e` and this version live, then `interf_u` and the Pico 2 board once more
+- [x] `build-1442f0e` live 2026-12-31 9:33 PM PST (2027-01-01 05:33Z)
+- [ ] The version with the vias' holes live, then `interf_u` and the Pico 2 board once more
+- [ ] Next router release: `afb5d06` or later (a clearance error beside an `insideArea` rule area)
 - [x] Holes and edges near pads as far as a track can end in the pad, arcs within 0.004 mm, and no pours over barcodes
   of copper: from router commit `52b9ceb` on, pours go where a rule area only forbids tracks and vias, so what they may not
   fill has to be in `no_pour` (`server/test/router-rules-test.ts` C30 to C32)
