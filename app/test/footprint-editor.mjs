@@ -697,6 +697,16 @@ try {
     const gone = await until(async () => (await numbers(alice, "Move")) === "1");
     await bob.page.keyboard.press("Control+z");
     const again = await until(async () => (await numbers(alice, "Move")) === "1,2,3");
+    // Held still for a while, and dragged then: a pad, and a box
+    await deselect(bob);
+    const third = await padIn(alice, "Move", "3");
+    await dragBetween(bob, [third.x, third.y], [third.x + 1, third.y], undefined, 800);
+    const held = await until(async () => Math.abs((await padIn(alice, "Move", "3")).x - third.x - 1) <= 0.25, 10000);
+    await bob.page.keyboard.press("Control+z");
+    const putBack = await until(async () => (await padIn(alice, "Move", "3")).x === third.x);
+    await deselect(bob);
+    await dragBetween(bob, [1.4, -1.2], [6, 1.2], undefined, 800);
+    const heldBox = await selects(bob, 2);
     step("P2 a pad dragged lands on the grid, and the others see it on the way; M, R, F, and Esc; a box and Delete; undo", {
       panel: /Pad Properties…/.test(panel) && /Pad Number/.test(panel) && !/Net/.test(panel),
       seen,
@@ -709,6 +719,9 @@ try {
       many,
       gone,
       again,
+      held,
+      putBack,
+      heldBox,
       converged: await converge([alice, bob]),
     }, { panel: String(panel).slice(0, 500), before, at1, turned });
   }

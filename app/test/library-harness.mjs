@@ -232,9 +232,11 @@ export async function boxAll(p) {
   await p.page.mouse.up();
 }
 /** A left drag between two points (mm); @a midway runs before the button goes up. */
-export async function dragBetween(p, [x0, y0], [x1, y1], midway = async () => {}) {
+/** (@a hold: how long the press stays still first. KiCad's long click comes after 500 ms) */
+export async function dragBetween(p, [x0, y0], [x1, y1], midway = async () => {}, hold = 0) {
   await moveTo(p, x0, y0);
   await p.page.mouse.down();
+  await sleep(hold);
   await moveTo(p, (x0 + x1) / 2, (y0 + y1) / 2);
   await moveTo(p, x1, y1);
   await midway();

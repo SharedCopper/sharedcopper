@@ -379,6 +379,8 @@ try {
     const a = await client(x0, y0), b = await client(x1, y1);
     await alice.page.mouse.move(a.x, a.y);
     await alice.page.mouse.down();
+    // (Held still past KiCad's long click: a drag goes on after it)
+    await alice.page.waitForTimeout(700);
     for (let i = 1; i <= 6; i++) await alice.page.mouse.move(a.x + ((b.x - a.x) * i) / 6, a.y + ((b.y - a.y) * i) / 6);
     await alice.page.mouse.up();
     // The box's selection is the core's answer to its end

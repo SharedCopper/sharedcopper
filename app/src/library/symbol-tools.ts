@@ -13,7 +13,7 @@ import { PopupMenu, type MenuItem } from "../collab/menu";
 import { DeleteItems } from "../collab/delete-items";
 import { MoveQueue } from "../collab/route";
 import type { CollabSession } from "../collab/session";
-import { boxModsOf, clickModsOf, dragModsOf, LongClick, modsOf } from "../collab/tools";
+import { boxModsOf, clickModsOf, dragModsOf, dragsOn, LongClick, modsOf } from "../collab/tools";
 import type { CommandId } from "../keys/commands";
 import { keys } from "../keys/keys";
 import { ToolPointer } from "../pointers/pointer";
@@ -110,7 +110,7 @@ export class SymbolTools implements ToolHandler {
   private readonly clipboard: TextClipboard;
   private readonly motions: MoveQueue;
   private toolKey = "";
-  private pressAt: { world: Point; css: Point; consumed: boolean } | null = null;
+  private pressAt: { world: Point; css: Point; long?: Promise<{ pending?: unknown } | null> } | null = null;
   private readonly longPress = new LongClick();
   private heldMods = 0;
   private areaMoves: MoveQueue | null = null;
@@ -177,7 +177,7 @@ export class SymbolTools implements ToolHandler {
   press(world: Point, css: Point, e: PointerEvent): Promise<boolean> {
     this.heldMods = modsOf(e);
     this.longPress.stop();
-    this.pressAt = { world, css, consumed: false };
+    this.pressAt = { world, css };
     if (!this.moving && !this.tool) {
       const at = this.pressAt;
       this.longPress.start(e, () => this.longClick(at));
@@ -221,7 +221,7 @@ export class SymbolTools implements ToolHandler {
     if (this.placing) return this.finishPlacing();
     const mods = modsOf(e);
     if (isShape(this.tool)) return this.drawClick(world, mods);
-    if (!at || at.consumed) return;
+    if (!at || at.long) return;
     if (this.tool === "pin") return this.newPin();
     if (this.tool === "text") return this.newText();
     if (this.tool === "deleteItems") return this.deleteItems.click(world);
@@ -252,18 +252,12 @@ export class SymbolTools implements ToolHandler {
 
   /** The left drag passed the threshold: eeschema's selection tool decides what it does. */
   async dragStart(_world: Point, e: PointerEvent, held = false): Promise<DragMode> {
-    // The drag began after the long click's time: the long click takes the press
-    const long = this.longPress.due(e);
-    if (long) {
-      const done = long();
-      this.pressAt = null;
-      await done;
-      return "none";
-    }
+    // The drag began after the long click's time: the long click comes first
+    void this.longPress.due(e)?.();
     this.longPress.stop();
     const at = this.pressAt;
     this.pressAt = null;
-    if (!at || at.consumed || this.moving || this.dragged || this.tool) return "none";
+    if (!at || !(await dragsOn(at.long)) || this.moving || this.dragged || this.tool) return "none";
     const start = at.world;
     const mods = dragModsOf(e, held);
     if (!held && (await this.beginPoint(start, modsOf(e)))) return "item";
@@ -943,12 +937,12 @@ export class SymbolTools implements ToolHandler {
     this.menu.open({ at, label: "Clarify selection", items, onChoose: (id) => choose(id === "more" ? "" : id, more || id === "more") });
   }
 
-  private async longClick(at: { world: Point; css: Point; consumed: boolean }) {
+  private async longClick(at: NonNullable<typeof this.pressAt>) {
     if (this.pressAt !== at) return;
     // Once the timer has fired, the release is not a click
-    at.consumed = true;
     const mods = this.heldMods;
     const { x, y } = at.world;
-    await this.step({ kind: "disambiguate", x, y, mods }, at.css, () => this.event({ op: "disambiguate", x, y, mods }));
+    at.long = this.step({ kind: "disambiguate", x, y, mods }, at.css, () => this.event({ op: "disambiguate", x, y, mods }));
+    await at.long;
   }
 }

@@ -579,6 +579,13 @@ try {
     const boxed = await selects(bob, 2);
     const many = await until(async () => /2 items selected/.test(await bob.page.textContent("#item-info")), 10000);
     await bob.page.screenshot({ path: join(out, "pins-selected.png") });
+    // Held still for a while, and dragged then
+    await deselect(bob);
+    const end = middle(dragged);
+    await dragBetween(bob, end, [end[0] + 2.54, end[1]], undefined, 800);
+    const held = await until(async () => (await pinIn(alice, "Pins", "1")).x === dragged.x + 2.54, 10000);
+    await bob.page.keyboard.press("Control+z");
+    const putBack = await until(async () => same(await pinIn(alice, "Pins", "1"), dragged));
     step("P2 a pin dragged lands on the grid, and the others see it on the way; M, R, and Esc; a box selects", {
       panel: /Pin Number/.test(panel) && /Pin Properties…/.test(panel),
       seen,
@@ -588,6 +595,8 @@ try {
       undone,
       boxed,
       many,
+      held,
+      putBack,
       converged: await converge([alice, bob]),
     }, { panel: String(panel).slice(0, 400), before, dragged, kept, turned });
   }

@@ -80,6 +80,7 @@ export const DISAMBIGUATION_DELAY_MS = 500;
  * frame, which on a busy machine comes well after the timer, so the timer's long click waits for that
  * frame: a drag that began in time reaches the tool there first and stops it, as pcbnew's drag stops
  * its timer. A release or a drag start that came after the long click's time takes it at once (due()).
+ * A drag goes on after it, as pcbnew's does, unless the clarification menu came up.
  */
 export class LongClick {
   private armed: { time: number; fire: () => Promise<void> } | null = null;
@@ -121,6 +122,13 @@ export class LongClick {
     this.stop();
     return fire;
   }
+}
+
+/** Whether a drag goes on after its press's long click, if there was one: not once that asked which item is meant. */
+export async function dragsOn(long?: Promise<{ pending?: unknown } | null>) {
+  if (!long) return true;
+  const r = await long;
+  return !!r && !r.pending;
 }
 
 /** The platform KiCad would run on here: Alt disambiguates except on Windows, Ctrl is Cmd on macOS. */
@@ -279,7 +287,7 @@ export class SelectMoveTool implements ToolHandler {
   /** The router's state after the last move of a track drag (its preview), null outside one. */
   routerDragState: RouterState | null = null;
 
-  private pressAt: { world: Point; css: Point; consumed: boolean; second: boolean } | null = null;
+  private pressAt: { world: Point; css: Point; long?: Promise<SelectionResult | null>; second: boolean } | null = null;
   private readonly longPress = new LongClick();
   /** Modifiers held now (the long click reads them when it fires, as pcbnew's wxGetMouseState). */
   private heldMods = 0;
@@ -345,7 +353,7 @@ export class SelectMoveTool implements ToolHandler {
       return Promise.resolve(false);
     }
     // The second press of a double click is not a click of its own (wx reports a double click)
-    this.pressAt = { world, css, consumed: false, second: e.detail >= 2 };
+    this.pressAt = { world, css, second: e.detail >= 2 };
     // pcbnew's point editor takes a press on the handle under the pointer
     // (For a finger dragStart() asks: nothing hovers before it)
     if (this.pointEditor?.hovered && !this.pressAt.second && e.pointerType !== "touch") {
@@ -392,7 +400,7 @@ export class SelectMoveTool implements ToolHandler {
       void this.pointEditor?.up(world, modsOf(e));
       return;
     }
-    if (!at || at.consumed || at.second) return;
+    if (!at || at.long || at.second) return;
     const mods = clickModsOf(e);
     return this.step({ kind: "click", x: world.x, y: world.y, mods }, css, () =>
       this.core.request("sharedcopper.select.v1.Click", { x: world.x, y: world.y, mods }),
@@ -441,19 +449,13 @@ export class SelectMoveTool implements ToolHandler {
 
   /** The left drag passed the threshold: KiCad's selection tool decides what it does. */
   async dragStart(_world: Point, e: PointerEvent, held = false): Promise<DragMode> {
-    // The drag began after the long click's time: the long click takes the press
-    const long = this.longPress.due(e);
-    if (long) {
-      const done = long();
-      this.pressAt = null;
-      await done;
-      return "none";
-    }
+    // The drag began after the long click's time: the long click comes first
+    void this.longPress.due(e)?.();
     this.longPress.stop();
     const at = this.pressAt;
     this.pressAt = null;
     if (this.pointDrag) return "item";
-    if (!at || at.consumed) return "none";
+    if (!at || !(await dragsOn(at.long))) return "none";
     const start = at.world;
     const mods = dragModsOf(e, held);
     const finger = e.pointerType === "touch" && !held;
@@ -1231,14 +1233,14 @@ export class SelectMoveTool implements ToolHandler {
     });
   }
 
-  private async longClick(at: { world: Point; css: Point; consumed: boolean }) {
+  private async longClick(at: NonNullable<typeof this.pressAt>) {
     if (this.pressAt !== at) return;
     // pcbnew: once the timer has fired, the release is not a click
-    at.consumed = true;
     const mods = this.heldMods;
-    await this.step({ kind: "disambiguate", x: at.world.x, y: at.world.y, mods }, at.css, () =>
+    at.long = this.step({ kind: "disambiguate", x: at.world.x, y: at.world.y, mods }, at.css, () =>
       this.core.request("sharedcopper.select.v1.Disambiguate", { x: at.world.x, y: at.world.y, mods }),
     );
+    await at.long;
   }
 
   private startMove(start: Point, kiids: string[], hover: boolean, how: PickUp = {}, exact = false) {
