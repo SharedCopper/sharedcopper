@@ -661,6 +661,6 @@ Pin and gate swaps belong to the router's thread. Not started without a yes, bec
 ## Things not to do
 
 - Nothing on the build host from 2026-12-31 12:15 AM to 7:00 AM PST (08:15-15:00Z).
-- Don't switch the ops repo's Renovate workflow back on. If something should be live before that, ask.
+- Deploys are the ops repo's Renovate bump, which works again (it deployed SharedCopper on 2026-12-31). Don't change the pin by hand without asking. The third landing goes live with its next run (Cameron, 2026-12-31: "morning is fine"); check `/health` after it.
 - No strategy, and nothing from the private checklist's comparisons, in this repo.
 - No comments or review tools (B2) without a yes: a new surface.
