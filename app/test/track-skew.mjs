@@ -115,12 +115,14 @@ const says = (p, re) => until(async () => re.test(await hint(p)));
 const shot = (p, name) => p.page.screenshot({ path: join(out, `${name}.png`) });
 /** What the pointer is at: its net and the value there. */
 const valueAt = (p) => ev(p, () => { const a = window.sharedcopper.collab.trackSkew.at; return a && { net: a.track.net, value: a.value }; });
-/** The overlay's color at a point of the board. (The tracks are thin: their edges' shade is in it.) */
+/** The overlay's color at a point of the board: the strongest of the pixels around it, as a thin track's edges are shaded. */
 const tint = (p, x, y) =>
   ev(p, ([wx, wy]) => {
     const { view, overlay } = window.sharedcopper.collab;
     const c = view.worldToCss(wx * 1e6, wy * 1e6), k = Math.max(1, devicePixelRatio);
-    return [...overlay.canvas.getContext("2d").getImageData(Math.round(c.x * k), Math.round(c.y * k), 1, 1).data];
+    const { data } = overlay.canvas.getContext("2d").getImageData(Math.round(c.x * k) - 1, Math.round(c.y * k) - 1, 3, 3);
+    const pixels = Array.from({ length: 9 }, (_, i) => [...data.slice(i * 4, i * 4 + 4)]);
+    return pixels.sort((p, q) => q[3] * Math.max(q[0], q[1], q[2]) - p[3] * Math.max(p[0], p[1], p[2]))[0];
   }, [x, y]);
 const color = ([r, g, b, a]) => (a < 200 ? "none" : r > 190 && g > 190 && b > 190 ? "white" : b > 190 && r < 100 ? "blue" : r > 190 && b < 110 ? "red" : `${r},${g},${b}`);
 const tints = async (p) => {
