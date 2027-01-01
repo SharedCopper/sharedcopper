@@ -22,4 +22,4 @@ Goal: the last of KiCad's core tools that had no counterpart here, found by a th
 - [x] Automatic placement
 - [x] Guide, shortcut tables, tests (`arrow-keys`, new checks in `board-moves-smoke`)
 - [x] Review of the texts
-- [ ] The gate on the build host: Firefox, WebKit, WebGPU, the native build
+- [x] The gate on the build host (passed and merged 2026-12-31): Firefox, WebKit, WebGPU, the native build

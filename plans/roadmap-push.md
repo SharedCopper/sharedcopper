@@ -1,6 +1,6 @@
 # Roadmap push: build everything that's approved and not built
 
-Status (2026-12-31): **Two landings are on `master`.** The first: M12, M13, M14, M17, M16's dialogs, items 9a to 9c4, P6, P2, P5, and B8. The second: B6, B1's and B3's leftovers, B9, B10, the catalog's themes and libraries, 9d1, and 9d2. **The third is written, and its gate runs on the build host since 2026-12-31** (branch `t3/sharedcopper-build-out-the-rest-of-the`): M18 with Python plugins, windows made with wxPython, and the project's files; M15, the simulator; the PCB Calculator; items 9d3 to 9e16; keys that can be changed; the pin planner ([pin-planner.md](pin-planner.md), from its own thread). Cameron said yes to the sandbox on `master` once its tests pass on the build host (2026-12-30). A fourth has begun on the same branch: `kicad-cli` for Python plugins.
+Status (2026-12-31): **Three landings are on `master`.** The first: M12, M13, M14, M17, M16's dialogs, items 9a to 9c4, P6, P2, P5, and B8. The second: B6, B1's and B3's leftovers, B9, B10, the catalog's themes and libraries, 9d1, and 9d2. The third (2026-12-31, `5a86b073`): M18 with Python plugins, windows made with wxPython, and the project's files; M15, the simulator; the PCB Calculator; items 9d3 to 9e16; keys that can be changed; the pin planner ([pin-planner.md](pin-planner.md), from its own thread). **The fourth is written, and its gate is next** (branch `t3/sharedcopper-build-out-the-rest-of-the`): `kicad-cli` for Python plugins, and items 9f and 9g.
 
 ## Goal
 
@@ -33,7 +33,7 @@ Checked against the code on 2026-12-28.
 12. **P5: browsers and devices.** Merged; a measured first load is left. Steps below.
 13. **M18: plugins.** The design is written, and its sandbox was tried in three browsers: [m18-plugins.md](m18-plugins.md). The questions are answered: it merges once its tests pass on the build host (Cameron, 2026-12-30). Steps a to e are written: the box, panels with the PCB Calculator, the design API, layers over the canvas and checks, and installing one. So is g, the simulator ([m15-simulator.md](m15-simulator.md)). f (Python) and h (KiCad's catalog: themes, libraries, and plugins) are written too, and so are f2 (the project's files) and i, the stand-in for wxPython (Cameron, 2026-12-30: "sure"). `kicad-cli` for Python plugins is written, for the fourth landing. 15 of the catalog's 35 plugins do their work here.
 14. **B track without "needs yes":** B6 continuous checks ([b6-continuous-checks.md](b6-continuous-checks.md)), B8 follow mode, soft locks, and offline editing, B9 remote compute ([b9-remote-compute.md](b9-remote-compute.md)), B10 placement links ([b10-placement-links.md](b10-placement-links.md)), and what was left of B1 ([history-everywhere.md](history-everywhere.md)) and B3 ([merge-files.md](merge-files.md)). All merged.
-15. **KiCad's jobsets** (M11 g left them for later): written, [jobsets.md](jobsets.md). They go with the third landing.
+15. **KiCad's jobsets** (M11 g left them for later): written, [jobsets.md](jobsets.md). Merged with the third landing.
 
 Why M12 e and f come before M13: they build on the library documents while those are fresh.
 
@@ -489,7 +489,7 @@ Pin and gate swaps belong to the router's thread. Not started without a yes, bec
 - [x] a: Edit Library Links; b: Compare with Library: core, page, guide, a core test (`library-links-smoke`), a browser test (`library-links`), a unit test, gate steps
 - [x] c: Pinned libraries: the choosers, the library browsers, and Assign Footprints; browser tests (`library-loop` K1 to K3)
 - [x] Gemini review. 16 points, all taken, some in other words
-- [ ] The gate, merge
+- [x] The gate, merge: passed and merged 2026-12-31
 
 ### Steps in 9d1
 

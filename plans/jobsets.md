@@ -24,7 +24,7 @@ A jobset is a list of a project's outputs with their options (Gerbers, a BOM, a 
 - [x] c. The page: Jobsets on the `⋯` menu: run, stop, what each job said, downloads
 - [x] d. The page: add from the export dialogs, rename, order, remove, destinations
 - [x] Guide, unit tests, a browser test (`jobsets`), gate steps, Gemini review
-- [ ] The gate, merge
+- [x] The gate, merge: passed and merged 2026-12-31
 
 ## Findings
 

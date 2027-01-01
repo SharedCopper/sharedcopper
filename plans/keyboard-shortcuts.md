@@ -91,7 +91,7 @@ Each command has an id, a name, the editor and the state it works in (Select too
 - [x] f. Changing keys in the `?` overlay, saved with the account
 - [x] The guide and `shortcuts.md`; a Gemini 4 Neon review, with screenshots of the side bars in light and dark (2026-12-30, [Review: keys on the side bars, and changing keys](t3-thread://v2/ab3781d7-a1dd-4bbb-b3e9-6331e19b7569/thread:delegated-task:command%3Amcp%3A08ed6985-4079-4e87-95b1-19c248342a56%3Adelegate-task%3A2a77b74f-bf19-45c5-9c70-c3bb15358920): nearly all taken, such as clearer command names, a refused key that says what it's kept for, `Enter` to move a key that another command has, and fainter keycaps, though never under a 4.5:1 contrast. Not taken: a heading for changing keys in the guide's page, whose headings are the editors)
 - [x] Tests (`side-bar-keys`, `keys.test.ts`, `fingers.test.ts`): a unit test for clashes among the defaults and for the guide's page; a browser test that presses each side bar key and checks the control, the highlight, and a changed key after a reload
-- [ ] The gate, merge
+- [x] The gate, merge: passed and merged 2026-12-31
 
 c and d can land before e: the keys that exist already get the new look.
 
