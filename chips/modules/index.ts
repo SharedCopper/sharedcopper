@@ -29,6 +29,10 @@ export const entries: Entry[] = [
   { name: 'the ESP32-S3', parts: ['ESP32-S3*'], load: async () => (await import('./esp32s3.ts')).default },
   { name: 'the ESP32-C3', parts: ['ESP32-C3*'], load: async () => (await import('./esp32c3.ts')).default },
   { name: 'the ESP32-C6', parts: ['ESP32-C6*'], load: async () => (await import('./esp32c6.ts')).default },
+  { name: 'the ESP32-S2', parts: ['ESP32-S2*'], load: async () => (await import('./esp32s2.ts')).default },
+  { name: 'the ESP32-C5', parts: ['ESP32-C5*'], load: async () => (await import('./esp32c5.ts')).default },
+  { name: 'the ESP32-H2', parts: ['ESP32-H2*'], load: async () => (await import('./esp32h2.ts')).default },
+  { name: 'the ESP32-P4', parts: ['ESP32-P4*'], load: async () => (await import('./esp32p4.ts')).default },
   { name: 'the ESP32', parts: ['ESP32*'], load: async () => (await import('./esp32.ts')).default },
 ];
 

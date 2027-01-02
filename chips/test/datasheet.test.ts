@@ -15,7 +15,11 @@ const read = (name: string) =>
     .filter(l => l && !l.startsWith('#'))
     .map(l => l.split(' '));
 /** Those with a table here: one STM32 for all of them, which are made the same way. */
-const chips = await Promise.all(['STM32G431CBU6', 'RP2040', 'RP2350A', 'RP2350B', 'ESP32-WROOM-32E', 'ESP32-S3', 'ESP32-C3', 'ESP32-C6'].map(async part => (await chipOf(part))!.chip));
+const parts = [
+  ...['STM32G431CBU6', 'RP2040', 'RP2350A', 'RP2350B', 'ESP32-WROOM-32E'],
+  ...['ESP32-S2', 'ESP32-S3', 'ESP32-C3', 'ESP32-C5', 'ESP32-C6', 'ESP32-H2', 'ESP32-P4'],
+];
+const chips = await Promise.all(parts.map(async part => (await chipOf(part))!.chip));
 const chip = (name: string): Chip => chips.find(c => c.name === name)!;
 const squash = (s: string) => s.replaceAll('_', '');
 const same = (what: string, ours: Iterable<string>, theirs: Iterable<string>) =>
@@ -25,9 +29,14 @@ const pinsOf = (pkg: Package) => Object.entries(pkg.pins).map(([pin, pad]) => `$
 test('what the pads do at reset', () => {
   // A pad with no pull in the datasheet floats. An ESP32's serial output has a pull-up during reset, then sends the boot
   // messages.
-  const drives: Record<string, string> = { ESP32: 'GPIO1', 'ESP32-S3': 'GPIO43', 'ESP32-C3': 'GPIO21', 'ESP32-C6': 'GPIO16' };
+  const drives: Record<string, string> = {
+    ...{ ESP32: 'GPIO1', 'ESP32-S2': 'GPIO43', 'ESP32-S3': 'GPIO43', 'ESP32-C3': 'GPIO21' },
+    ...{ 'ESP32-C5': 'GPIO11', 'ESP32-C6': 'GPIO16', 'ESP32-H2': 'GPIO24', 'ESP32-P4': 'GPIO37' },
+  };
   // The STM32's reset pin has its pull-up in table 11, and MTCK has one in a note under the ESP32-S3's and C3's tables.
   const elsewhere = ['STM32G431 PG10 Pull-Up', 'ESP32-S3 GPIO39 Pull-Up', 'ESP32-C3 GPIO6 Pull-Up'];
+  // The serial outputs of these two have no pull in the tables.
+  elsewhere.push('ESP32-C5 GPIO11 Pull-Up', 'ESP32-P4 GPIO37 Pull-Up');
   for (const c of chips) {
     const rows = read(c.name.toLowerCase().replace(/^(rp2350)[ab]$/, '$1')).filter(r => r[0] === 'RESET');
     const theirs = rows.map(([, pad, pull]) => `${pad.replace('QSPISS', 'QSPICSn')} ${pull}`);
@@ -224,43 +233,56 @@ for (const [name, modules] of [
   ['ESP32-S3', ['WROOM-1', 'WROOM-2', 'MINI-1']],
   ['ESP32-C3', ['WROOM-02', 'MINI-1']],
   ['ESP32-C6', ['WROOM-1', 'MINI-1']],
+  ['ESP32-S2', ['WROOM', 'WROVER', 'SOLO-2', 'MINI-1', 'MINI-2']],
+  ['ESP32-H2', ['MINI-1', 'WROOM-02C']],
+  ['ESP32-C5', ['WROOM-1', 'MINI-1']],
+  ['ESP32-P4', []],
 ] as const)
   test(`${name}: wired functions, matrix signals, pins, and the start`, async () => {
     const c = chip(name);
     const rows = read(name.toLowerCase());
     const of = (what: string) => rows.filter(r => r[0] === what).map(r => r.slice(1));
     /** What the datasheet calls a function: our names are ESP-IDF's, and `set` has the signals. */
-    const signals = (set?: string) => /\((.*)\)$/.exec(set ?? '')?.[1].split(', ').map(squash) ?? [];
+    const signals = (set = '') => [...set.matchAll(/(\d+) \(([^)]*)\)/g)].flatMap(([, n, s]) => s.split(', ').map(x => `${n} ${squash(x)}`));
 
-    // Left out, as the modules say: eight data lines and the second flash bus, clock outputs, and two modem lines.
-    const leftOut = /^\d=(SUBSPI|F?SPI(IO\d|DQS)|SPICLK[NP]DIFF|CLKOUT\d)|^LPUARTD[TS]RN$/;
+    // Left out, as the modules say: eight data lines and the second flash bus, clock outputs, two modem lines, and the
+    // analog comparators.
+    const leftOut = /^\d=(SUBSPI|F?SPI2?(IO\d|DQS)|SPICLK[NP]DIFF|CLKOUT\d)|^LPUARTD[TS]RN$|^(ZCD|PADCOMP|ANACOMP)\d$/;
+    /** The ESP32-P4's words for what the others have too. */
+    const plain = (x: string) =>
+      x
+        .replace(/^(TOUCH|ADC\d)CHANNEL/, (_, what) => (what === 'TOUCH' ? what : `${what}CH`))
+        .replace(/^USB1P1([NP])(\d)$/, (_, np, n) => `USB${n}D${np === 'N' ? '-' : '+'}`)
+        .replace(/^LPUART([RT]XD)PAD$/, 'LPUART$1');
     same('pads', Object.keys(c.pads), of('PAD').map(r => r[0]));
     for (const [pad, ...cells] of of('PAD')) {
       const ours = c.pads[pad].functions
-        .filter(f => !f.set?.startsWith('GPIO matrix') && f.name !== 'GPIO')
-        .map(f => {
-          const mux = /^IO MUX function (\d)/.exec(f.set ?? '')?.[1];
-          return mux ? `${mux}=${signals(f.set)[0]}` : squash(f.name);
-        });
+        .filter(f => !f.set?.startsWith('GPIO matrix') && !/^GPIO(_IN)?$/.test(f.name))
+        .map(f => signals(f.set)[0]?.replace(' ', '=') ?? squash(f.name));
       const theirs = cells.map(x => x.split(':')[0]).filter(x => !leftOut.test(x));
-      same(`${pad} wired`, ours, theirs.map(x => x.replace(/^LP(UART|I2C)(.*?)N?$/, 'LP$10$2')));
+      same(`${pad} wired`, ours, theirs.map(x => plain(x).replace(/^LP(UART|I2C)(.*?)N?$/, 'LP$10$2')));
     }
 
     // Left out of the matrix besides those: the flash bus (it stays on its own pads), a second clock for I2S to receive
-    // with, what is no part of a use here (sigma-delta, Motor PWM's inputs, PARLIO), and what never leaves the chip.
+    // with, what is no part of a use here (sigma-delta, Motor PWM's inputs, PARLIO, I3C), and what never leaves the chip.
     const unused = new RegExp(
-      '^(-|SPI(Q|D|HD|WP|D\\d|DQS|CS\\d)(in|out)|SPICLKout|SUBSPI.*|FSPI(IO\\d|DQS)(in|out)|CLKOUTout\\d|U\\dD[ST]R(in|out)|' +
+      '^(-|—|SPI(Q|D|HD|WP|D\\d|DQS|CS\\d)(in|out)|SPICLKout|SUBSPI.*|FSPI(IO\\d|DQS)(in|out)|CLKOUTout\\d|U\\dD[ST]R(in|out)|' +
+        // (the second SPI's lines for a display, and the parallel port of the ESP32-S2's I2S)
+        'FSPI(HSYNC|VSYNC|DE|CD)out|SPI3(CD|DQS)out|I2S0([IO]DATA(in|out)\\d+|I[HV](SYNC|ENABLE))|' +
         'I2S\\d?I(BCK|WS)(in|out)|I2S\\d?(ISD\\din|OSD1out)|gpiosd\\dout|pwm\\d(sync|f|cap)\\din|parl.*|' +
-        'twai\\d?(busoffon|clkout|standby)|sd-?host(ccmdod|card|data|rstn).*|sdiotohostintout|' +
+        // (and of the ESP32-P4: its SD host's second four data lines, and the RMII data that its own pads have)
+        'sdcard(cdata[4-7]2(in|out)|detect.*|int.*|writeprt.*)|sd(datastrobe|rstn|ccmdod).*|spi2(io\\d|dqs)(in|out)|gmac.*|' +
+        'uart\\d(dsr|dtr|slpclk)(in|out)|i2s\\di(bck|ws)(in|out)|i2s\\d(isd|osd)\\d(in|out)|i3c.*|ulpi.*|emacptp.*|' +
+        'pcntrstin\\d|cteant\\d+|constant\\dout|coregpio.*|anacomp\\dout|' +
+        'twai\\d?(busoffon|clkout|standby)(out)?|sd-?host(ccmdod|card|data|rstn).*|sdiotohostintout|' +
         'siginfunc\\d*|(Core1|cpu|proalone)gpio(in|out)\\d|gpio(bt|wlan).*|antsel\\d+|usb.*|extadcstart)$',
     );
     const theirs = of('MATRIX').flatMap(([n, ...cells]) => cells.map(x => `${n} ${x.replace(/outmux$/, 'out')}`));
     const ours = Object.values(c.pads).flatMap(p => p.functions).flatMap(f => {
-      const n = /^GPIO matrix signal (\d+) /.exec(f.set ?? '')?.[1];
-      return n ? signals(f.set).map(s => `${n} ${s}`) : [];
+      return f.set?.startsWith('GPIO matrix') ? signals(f.set) : [];
     });
     const has = new Set(ours);
-    same('matrix signals', ours, theirs.filter(x => has.has(x) || !unused.test(x.split(' ')[1])));
+    same('matrix signals', ours, theirs.filter(x => has.has(x) || !unused.test(x.split(' ')[1].replace('pad', ''))));
 
     same('chip pins', pinsOf((await chipOf(name))!.pkg), of('PIN').filter(r => r[0] === '0').map(r => `${r[1]} ${r[2]}`));
     if (name === 'ESP32-C6')
@@ -274,7 +296,11 @@ for (const [name, modules] of [
       startup.flatMap(([pad, { glitch }]) => (glitch === 'both' ? ['low', 'high'] : glitch ? [glitch] : []).map(l => `${pad} ${l}`)),
       of('GLITCH').map(r => r.join(' ')),
     );
-    // GPIO3 and GPIO15 choose where JTAG is, and only once a fuse for that is burned.
-    const jtag = { 'ESP32-S3': 'GPIO3', 'ESP32-C6': 'GPIO15', 'ESP32-C3': '' }[name];
-    same('read at reset', startup.filter(([, s]) => s.low || s.high).map(([pad]) => pad), of('STRAP').map(r => r[0]).filter(p => p !== jtag));
+    // The first of each chooses where JTAG is, and only once a fuse for that is burned. The rest matter only when
+    // another pad has already chosen a download, and the ESP32-C5's GPIO2 has no meaning in the datasheet.
+    const idle: Record<string, string[]> = {
+      ...{ 'ESP32-S3': ['GPIO3'], 'ESP32-C6': ['GPIO15'], 'ESP32-H2': ['GPIO25'] },
+      ...{ 'ESP32-C5': ['GPIO7', 'GPIO26', 'GPIO2'], 'ESP32-P4': ['GPIO34', 'GPIO37', 'GPIO38'] },
+    };
+    same('read at reset', startup.filter(([, s]) => s.low || s.high).map(([pad]) => pad), of('STRAP').map(r => r[0]).filter(p => !idle[name]?.includes(p)));
   });

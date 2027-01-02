@@ -133,7 +133,8 @@ def espressif(name, pages, matrix, modules):
     # The IO MUX: pin, GPIO, and a name and type for each function. A second package starts at its first GPIO again.
     seen = set()
     for table in found:
-        at = column(table, "F0", "3Type")
+        # (the first function's column is "F0" or "0", and the type beside it has a footnote's number in some)
+        at = next((a for f in ("F0", "0") for kind in ("3Type", "Type") if (a := column(table, f, kind))), None)
         for r in table[at[0] + 1 :] if at else []:
             if not (r[0].isdigit() and re.fullmatch(r"GPIO\d+", r[1])):
                 continue
@@ -142,7 +143,7 @@ def espressif(name, pages, matrix, modules):
             seen.add((package, r[1]))
             lines.append(f"PIN {package} {r[1]} {r[0]}")
             first = at[1][0]
-            mux = [(i // 2, r[first + i], r[first + i + 1]) for i in range(0, len(r) - first - 1, 2)]
+            mux = [(i // 2, r[first + i].strip("–"), r[first + i + 1]) for i in range(0, len(r) - first - 1, 2)]
             pads[r[1]] = [f"{n}={f}:{kind}" for n, f, kind in mux if f and not re.fullmatch(r"GPIO\d+", f)]
             gpio_of[(package, r[0])] = gpio_of[mux[0][1]] = r[1]
     # The analog functions, and the low-power IO MUX's.
@@ -150,9 +151,11 @@ def espressif(name, pages, matrix, modules):
         head = " ".join(c for r in table[:2] for c in r)
         if "AnalogFunction" in head or "LPIOMUXFunction" in head:
             for r in table[2:]:
-                pad = next((m[1] for c in r[:3] if (m := re.fullmatch(r"(?:RTC|LP)?(GPIO\d+)", c))), None)
-                for c in r if pad else []:
-                    if c and not re.fullmatch(r"\d+|—|(RTC|LP)?GPIO\d+|VDDSPI", c):
+                # (or by the pin's number, where the pad has another name there: XTAL_32K_P)
+                pad = next((m[1] for c in r[:3] if (m := re.fullmatch(r"(?:RTC|LP)?(GPIO\d+)", c))), gpio_of.get((0, r[0])))
+                for c in r[(1 if pad and r[0].isdigit() else 0) :] if pad else []:
+                    c = re.sub(r"^\d(?=LP)", "", c)  # a footnote
+                    if c and not re.fullmatch(r"\d+|[—–]|[IO]1?(/O)?(/T)?|(RTC|LP)?GPIO\d+|VDDSPI", c) and c not in pads[pad]:
                         pads[pad].append(c)
     lines += [" ".join(["PAD", pad, *cells]) for pad, cells in pads.items()]
     # What the pads do at reset and right after: a pull-up, a pull-down, or USB's own.
@@ -180,12 +183,16 @@ def espressif(name, pages, matrix, modules):
             lines += [f"STRAP {gpio_of.get(r[0], r[0])} {r[1]}" for r in table[1:]]
             break
     for r in rows(f"{name}-trm.pdf", *matrix):
-        if len(r) == 7 and r[0].isdigit():
-            lines.append(f"MATRIX {r[0]} {r[1]} {r[4]}")
+        if len(r) in (6, 7) and r[0].isdigit():
+            lines.append(f"MATRIX {r[0]} {r[1] or '-'} {r[4] or '-'}")
     for module in modules:
-        for r in rows(f"{name}-{module}.pdf", 9, 13):
-            if len(r) == 4 and r[1].isdigit():
-                lines += [f"MODULE {module} {f} {r[1]}" for f in r[3].split(",") if re.fullmatch(r"GPIO\d+", f)]
+        seen = set()  # (the C5's have a second table, for a variant)
+        for r in rows(f"{name}-{module}.pdf", 9, 16):
+            if len(r) == 4 and r[1].isdigit() and r[1] not in seen:
+                seen.add(r[1])
+                gpios = [m[0] for f in r[3].split(",") if (m := re.match(r"GPIO\d+", f))]
+                # (a footnote's number after it, like GPIO26 2, is no part of the name)
+                lines += [f"MODULE {module} {g if g in pads else g[:-1]} {r[1]}" for g in gpios]
     what = f"{name.upper()}: its datasheet, section 2; its reference manual, the GPIO matrix; its modules' datasheets"
     write(f"{name}.txt", what, lines)
 
@@ -198,6 +205,10 @@ chips = {
     "esp32-s3": lambda: espressif("esp32-s3", (16, 24), (483, 492), ["wroom-1", "wroom-2", "mini-1"]),
     "esp32-c3": lambda: espressif("esp32-c3", (16, 21), (169, 173), ["wroom-02", "mini-1"]),
     "esp32-c6": lambda: espressif("esp32-c6", (16, 23), (257, 261), ["wroom-1", "mini-1"]),
+    "esp32-s2": lambda: espressif("esp32-s2", (12, 28), (177, 181), ["wroom", "wrover", "solo-2", "mini-1", "mini-2"]),
+    "esp32-h2": lambda: espressif("esp32-h2", (12, 21), (229, 236), ["mini-1", "wroom-02c"]),
+    "esp32-c5": lambda: espressif("esp32-c5", (16, 32), (317, 322), ["wroom-1", "mini-1"]),
+    "esp32-p4": lambda: espressif("esp32-p4", (13, 35), (991, 1002), []),
 }
 for name in only or chips:
     chips[name]()

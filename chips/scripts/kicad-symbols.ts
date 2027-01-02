@@ -37,13 +37,14 @@ function pinsOf(text: string): Pin[] {
 /** What KiCad's names for the pins of an ESP32 or an RP2 are in the datasheets, where that is something else. */
 const aliases: Record<string, string> = {
   RXD0: 'U0RXD', TXD0: 'U0TXD', SPICLK_N: 'GPIO48', SPICLK_P: 'GPIO47', QSPI_SS: 'QSPI_CSn', SENSOR_VP: 'GPIO36', SENSOR_VN: 'GPIO39',
+  MTD0: 'MTDO', MDTI: 'MTDI', // (misprints, on the ESP32-S2)
 };
 /** The pad a pin's name says: "PA9/PA11" (PA11, and PA9 by a setting), "IO4", "MTMS", "USB_D-/IO19". */
 function padOf(chip: Chip, pin: string): string | undefined {
   const st = /^(?:PA(?:9|10)\/)?(P[A-Z]\d+(_C)?)/.exec(pin)?.[1];
   if (st) return st;
   for (const part of pin.replace(/~\{(.*?)\}/, '$1').split('/')) {
-    const name = aliases[part] ?? part.replace(/^IO(?=\d+$)/, 'GPIO');
+    const name = aliases[part] ?? part.replace(/^IO0?(?=\d+$)/, 'GPIO');
     if (/^GPIO\d+$/.test(name) || chip.pads[name]) return name;
     const is = Object.keys(chip.pads).find(p =>
       name === 'VDD_SPI'
