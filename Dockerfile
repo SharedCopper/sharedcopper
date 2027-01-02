@@ -231,6 +231,8 @@ COPY app/src/account-types.ts app/src/account-types.ts
 COPY app/src/convert-formats.ts app/src/convert-formats.ts
 COPY app/src/core-errors.ts app/src/core-errors.ts
 COPY app/src/repo-urls.ts app/src/repo-urls.ts
+COPY app/src/places/places.ts app/src/places/places.ts
+COPY app/src/keys/commands.ts app/src/keys/commands.ts
 COPY app/src/feedback-types.ts app/src/feedback-types.ts
 COPY app/src/thumbnail-kinds.ts app/src/thumbnail-kinds.ts
 COPY app/src/viewstate-keys.ts app/src/viewstate-keys.ts

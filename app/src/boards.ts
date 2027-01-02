@@ -1196,6 +1196,14 @@ async function loadCopy(path: string) {
   nameInput.select();
 }
 
+/** Open what was just made: at the place the person came for (&go=, places/open.ts), if they came for one. */
+function openNew(url: string) {
+  const to = new URL(url, location.href);
+  const place = new URLSearchParams(location.search).get("go");
+  if (place) to.searchParams.set("go", place);
+  location.href = to.href;
+}
+
 /** Make the project named in the form (empty, from the chosen template, or a copy), and open it. */
 async function createProject(org: string, folder: string[]) {
   submit.disabled = true;
@@ -1209,7 +1217,7 @@ async function createProject(org: string, folder: string[]) {
     });
     const body = (await res.json()) as { url?: string; error?: string };
     if (!res.ok || !body.url) throw new Error(body.error ?? `HTTP ${res.status}`);
-    location.href = body.url;
+    openNew(body.url);
   } catch (err) {
     tell(`Couldn't ${copy ? "make the copy" : "create the project"}: ${(err as Error).message}`, true);
     submit.disabled = false;
@@ -1270,7 +1278,7 @@ $<HTMLFormElement>("upload").addEventListener("submit", async (e) => {
     const res = await fetch(url, { method: "POST", body: form });
     const body = (await res.json()) as { url?: string; error?: string };
     if (!res.ok || !body.url) throw new Error(body.error ?? `HTTP ${res.status}`);
-    location.href = body.url;
+    openNew(body.url);
   } catch (err) {
     tell(`${start === "git" ? "Couldn't create the project" : "Upload failed"}: ${(err as Error).message}`, true);
     submit.disabled = false;

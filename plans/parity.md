@@ -2716,7 +2716,8 @@ In order:
 - B6. Continuous checks: server-side DRC/ERC after every op group, results live for everyone;
   named versions produce fab outputs automatically (M11g jobs).
 - B7. Embeds and deep links: a read-only embeddable viewer for READMEs and docs, links to a sheet, a
-  net or an item. **Needs yes** (a new surface).
+  net or an item. **Needs yes** (a new surface), except links that open a tool, panel, dialog, or setting
+  (Cameron, 2027-01-02: "a direct link that opens a current project"): `/go/<place>`, `app/src/places/`.
 - B8. Collaboration extras: follow mode, soft region locks (KiCad issue #25837's idea), offline
   editing that rebases on reconnect.
 - B9. Remote compute: heavy fills, DRC and the router on server workers (feasibility report §3.4b).

@@ -1540,6 +1540,28 @@ export async function startCollab(page: CollabPage, params: URLSearchParams, inP
     },
     status: page.status,
   });
+  /** An entry of the Draw menu was chosen, there or by a link. */
+  const chooseDraw = (id: string) => {
+    if (id.startsWith("origin")) {
+      setTool("select");
+      origins.choose(id);
+    } else if (id.startsWith("constraint")) {
+      if (id.startsWith("constraint:") && toolName !== "select") setTool("select");
+      constraints.choose(id);
+    } else if (id === "importGraphics") void importDialog.open();
+    else if (id === "design-block") void placeDesignBlock();
+    else if (id === "append-board") void appendBoard.open();
+    else if (id === "drill-symbols") void drillSymbolsDialog.open();
+    else if (id === "drill-map") void addDrillMap();
+    else if (id.startsWith("board-table:")) void placeBoardTable(id.slice(12) as BoardTableKind);
+    else if (id.startsWith("microwave:")) {
+      setTool("select");
+      void microwaveDialog.open(id.slice(10) as MicrowaveKind);
+    } else if (id === "barcode") {
+      setTool("select");
+      void barcodeDialog.add();
+    } else startDrawing(id as PcbDrawToolName);
+  };
   const openDrawMenu = () => {
     const r = drawBtn.getBoundingClientRect();
     drawBtn.setAttribute("aria-expanded", "true");
@@ -1561,25 +1583,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams, inP
       ],
       onChoose: (id) => {
         done();
-        if (id.startsWith("origin")) {
-          setTool("select");
-          origins.choose(id);
-        } else if (id.startsWith("constraint")) {
-          if (id.startsWith("constraint:") && toolName !== "select") setTool("select");
-          constraints.choose(id);
-        } else if (id === "importGraphics") void importDialog.open();
-        else if (id === "design-block") void placeDesignBlock();
-        else if (id === "append-board") void appendBoard.open();
-        else if (id === "drill-symbols") void drillSymbolsDialog.open();
-        else if (id === "drill-map") void addDrillMap();
-        else if (id.startsWith("board-table:")) void placeBoardTable(id.slice(12) as BoardTableKind);
-        else if (id.startsWith("microwave:")) {
-          setTool("select");
-          void microwaveDialog.open(id.slice(10) as MicrowaveKind);
-        } else if (id === "barcode") {
-          setTool("select");
-          void barcodeDialog.add();
-        } else startDrawing(id as PcbDrawToolName);
+        chooseDraw(id);
       },
       onCancel: done,
     });
@@ -1703,6 +1707,15 @@ export async function startCollab(page: CollabPage, params: URLSearchParams, inP
   });
   const arrangeBtn = $<HTMLButtonElement>("arrange-btn");
   const arrangeMenu = new PopupMenu(document.body);
+  /** An entry of the Arrange menu was chosen, there or by a link. */
+  const chooseArrange = (id: string) => {
+    if (id === "placement-links") {
+      void placementLinks.open();
+      return;
+    }
+    if (toolName !== "select") setTool("select");
+    void placement.run(id);
+  };
   const openArrangeMenu = () => {
     const n = tool.selection.length;
     const r = arrangeBtn.getBoundingClientRect();
@@ -1730,12 +1743,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams, inP
       ],
       onChoose: (id) => {
         done();
-        if (id === "placement-links") {
-          void placementLinks.open();
-          return;
-        }
-        if (toolName !== "select") setTool("select");
-        void placement.run(id);
+        chooseArrange(id);
       },
       onCancel: done,
     });
@@ -3018,6 +3026,8 @@ export async function startCollab(page: CollabPage, params: URLSearchParams, inP
     commands,
     drawing,
     drawMenu,
+    chooseDraw,
+    chooseArrange,
     startDrawing,
     pointEditor,
     toolPointer: pointer,

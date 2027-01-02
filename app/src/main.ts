@@ -13,7 +13,7 @@ import type { CommandId } from "./keys/commands";
 import { controlReady, commandTip, keyed, keyHints, pressControl, tooltipsOf } from "./keys/controls";
 import type { Editor } from "./keys/commands";
 import { keys } from "./keys/keys";
-import type { FrameEvent, FrameGpuEvent, HitItem, ItemInfo, LayerInfo, Renderer, TableKind } from "./protocol";
+import type { BoardSetupPage, FrameEvent, FrameGpuEvent, HitItem, ItemInfo, LayerInfo, Renderer, SchDrawToolName, SchSetupPage, TableKind } from "./protocol";
 import { crosshairOffered, type CrosshairStyle } from "./pointers/crosshair";
 import { toolPointersOffered } from "./pointers/pointer";
 import { ThemeController, type CanvasThemeMode } from "./theme";
@@ -22,7 +22,7 @@ import { BoardView, type RendererInfo, type ViewCallbacks } from "./view";
 import { CursorReadout } from "./coords";
 import { RENDERER_KEY, savedRenderer, startCore } from "./core-start";
 import { installTestHooks } from "./testing";
-import { PopupMenu, type MenuItem } from "./collab/menu";
+import { PopupMenu, type MenuEntry, type MenuItem } from "./collab/menu";
 import { showConnection } from "./collab/connection";
 import { DocumentDeletedError } from "./collab/session";
 import { DeleteDialog, type DeleteTarget } from "./collab/delete-doc";
@@ -81,6 +81,9 @@ import { attachTooltip } from "./tooltip";
 import { isShowing, QUICK_PRESETS, shownWith, type LayerPreset } from "./layer-presets";
 import { LoadingScreen, projectParts } from "./loading";
 import { Views, type View, type ViewMode } from "./views";
+import { rememberProject } from "./places/last";
+import { modeOf, openPlace, sayNotOpened, type PlacePage } from "./places/open";
+import { menuLabel, placeOf, type MenuEntryId, type MenuPlaceId } from "./places/places";
 import type { ViewState } from "./viewstate";
 import type { Export3DDialog } from "./export3d/dialog";
 import type { Pane3D } from "./view3d/pane";
@@ -1290,6 +1293,7 @@ async function showProject(info: ProjectInfo, user: string, board: BoardSide | n
     onViewChange: () => follow?.viewChanged(),
     projectSheets,
     openSheet: params.get("sheet"),
+    openMode: modeOf(params.get("go")),
     libraryEditor: { symbol: libraryPages("symbols", info.id), footprint: libraryPages("footprints", info.id) },
     onRenderer: (r) => {
       if (r.fallback) status("WebGPU unavailable, using software canvas");
@@ -1537,6 +1541,7 @@ async function startBoard(projectInfo: ProjectInfo | null) {
   trackSkew = api.trackSkew;
   selectionKiids = api.selectionKiids;
   mcad = api.mcad;
+  boardPlaces = { chooseDraw: api.chooseDraw, chooseArrange: api.chooseArrange };
   let info = projectInfo;
   if (!info) {
     // A board's page: a board alone deletes on its own; a project's board only with its project
@@ -1620,6 +1625,8 @@ let startMeasure: (() => void) | null = null;
 let trackSkew: TrackSkew | null = null;
 let selectionKiids: () => string[] = () => [];
 let mcad: McadPanel | null = null;
+/** The board's Draw and Arrange menus. */
+let boardPlaces: Pick<NonNullable<ReturnType<PlacePage["board"]>>, "chooseDraw" | "chooseArrange"> | null = null;
 /** A board alone that has a project file: download it (its project's download has it otherwise). */
 let projectFileDownload: (() => void) | null = null;
 
@@ -1631,6 +1638,49 @@ function offerDelete(target: DeleteTarget) {
   deleteDialog = new DeleteDialog(target, deletedNotice);
   docMenuBtn.hidden = false;
 }
+
+/** What the ⋯ menu's entries that are places too open (places/places.ts), by a link or from the menu; null: not on this page. */
+const menuPlaces: Record<MenuPlaceId, (() => void) | null> = {
+  get "board-setup"() { return boardSetup && (() => void boardSetup!.show()); },
+  get "page-settings"() { return pageSettings && (() => void pageSettings!.open()); },
+  get find() { return boardFind && (() => boardFind!.show()); },
+  get "net-inspector"() { return netInspector && (() => void netInspector!.show()); },
+  get "zone-manager"() { return zoneManager && (() => void zoneManager!.show()); },
+  get constraints() { return constraintsPanel && (() => void constraintsPanel!.show()); },
+  get "board-variants"() { return boardVariants && (() => void boardVariants!.show()); },
+  get "board-fields"() { return footprintFields && (() => void footprintFields!().show()); },
+  get "board-stats"() { return boardStats && (() => void boardStats!.show()); },
+  get "inspect-clearance"() { return inspectReport && (() => void inspectReport!.clearance(selectionKiids())); },
+  get "inspect-constraints"() { return inspectReport && (() => void inspectReport!.constraints(selectionKiids())); },
+  get "track-skew"() { return trackSkew && (() => void trackSkew!.pick()); },
+  get measure() { return startMeasure; },
+  get "track-via"() { return trackVia && (() => void trackVia!.open()); },
+  get teardrops() { return teardrops && (() => void teardrops!.open()); },
+  get cleanup() { return cleanup && (() => void cleanup!.open()); },
+  get "unused-pads"() { return bulkEdits && (() => bulkEdits!.unusedPads.open()); },
+  get "swap-layers"() { return bulkEdits && (() => bulkEdits!.swapLayers.open()); },
+  get "global-deletions"() { return bulkEdits && (() => bulkEdits!.globalDeletions.open()); },
+  get "embed-models"() { return bulkEdits && (() => bulkEdits!.embedModels.open()); },
+  get "text-graphics"() { return textGraphics && (() => void textGraphics!.open()); },
+  get reannotate() { return reannotate && (() => void reannotate!.open()); },
+  get "placement-areas"() { return placementAreas && (() => void placementAreas!.open()); },
+  get order() { return order && (() => void order!.open()); },
+  get "fab-outputs"() { return fabOutputs && (() => fabOutputs!.open()); },
+  get "export-3d"() { return fabOutputs && (() => void openExport3d()); },
+  get jobsets() { return project && (() => void openJobsets()); },
+  get mcad() { return mcad && (() => mcad!.openLink()); },
+  get "symbol-libraries"() { return manageLibraries && (() => manageLibraries!("symbol")); },
+  get "footprint-libraries"() { return manageLibraries && (() => manageLibraries!("footprint")); },
+  get "block-libraries"() { return manageLibraries && (() => manageLibraries!("block")); },
+  get "save-symbols"() { return project && (() => void saveToLibrary("symbols")); },
+  get "save-footprints"() { return boardSession && (() => void saveToLibrary("footprints")); },
+  plugins: () => void openPlugins(),
+  get share() { return shareDialog && (() => void shareDialog!.open()); },
+  get "update-files"() { return updateFilesDialog && (() => updateFilesDialog!.open()); },
+};
+
+/** An entry of the menu: none for a place that isn't on this page. */
+const menuEntry = (id: MenuEntryId, cmd?: CommandId): MenuEntry[] => (id in menuPlaces && !menuPlaces[id as MenuPlaceId] ? [] : [{ id, label: menuLabel(id), ...(cmd ? { cmd } : {}) }]);
 
 function openDocMenu() {
   const dialog = deleteDialog;
@@ -1645,89 +1695,81 @@ function openDocMenu() {
     // (grouped: setup, inspection, bulk edits, outputs, the file)
     items: [
       [
-        ...(boardSetup ? [{ id: "board-setup", label: "Board Setup…" }] : []),
-        ...(pageSettings ? [{ id: "page-settings", label: "Page Settings…" }] : []),
+        ...menuEntry("board-setup"),
+        ...menuEntry("page-settings"),
       ],
       [
-        ...(boardFind ? [{ id: "find", label: "Find…", cmd: "board.find" as const }] : []),
-        ...(netInspector ? [{ id: "net-inspector", label: "Net Inspector" }] : []),
-        ...(zoneManager ? [{ id: "zone-manager", label: "Zone Manager" }] : []),
-        ...(constraintsPanel ? [{ id: "constraints", label: "Geometric Constraints" }] : []),
-        ...(boardVariants ? [{ id: "board-variants", label: "Design Variants" }] : []),
-        ...(footprintFields ? [{ id: "board-fields", label: "Footprint Fields Table" }] : []),
-        ...(boardStats ? [{ id: "board-stats", label: "Board Statistics" }] : []),
-        ...(inspectReport
-          ? [
-              { id: "inspect-clearance", label: "Clearance Resolution" },
-              { id: "inspect-constraints", label: "Constraints Resolution" },
-            ]
-          : []),
-        ...(trackSkew ? [{ id: "track-skew", label: "Track Skew", cmd: "board.trackSkew" as const }] : []),
-        ...(startMeasure ? [{ id: "measure", label: "Measure Tool", cmd: "board.measure" as const }] : []),
+        ...menuEntry("find", "board.find"),
+        ...menuEntry("net-inspector"),
+        ...menuEntry("zone-manager"),
+        ...menuEntry("constraints"),
+        ...menuEntry("board-variants"),
+        ...menuEntry("board-fields"),
+        ...menuEntry("board-stats"),
+        ...menuEntry("inspect-clearance"),
+        ...menuEntry("inspect-constraints"),
+        ...menuEntry("track-skew", "board.trackSkew"),
+        ...menuEntry("measure", "board.measure"),
       ],
       [
-        ...(trackVia ? [{ id: "track-via", label: "Edit Track & Via Properties…" }] : []),
-        ...(teardrops ? [{ id: "teardrops", label: "Edit Teardrops…" }] : []),
-        ...(cleanup ? [{ id: "cleanup", label: "Cleanup Tracks & Vias…" }] : []),
+        ...menuEntry("track-via"),
+        ...menuEntry("teardrops"),
+        ...menuEntry("cleanup"),
         ...(bulkEdits
           ? [
-              { id: "unused-pads", label: "Remove Unused Pads…" },
-              { id: "swap-layers", label: "Swap Layers…" },
-              { id: "global-deletions", label: "Global Deletions…" },
-              { id: "embed-models", label: "Embed 3D Models…" },
-              { id: "rebuild", label: "Rebuild Patterns and Stitching" },
+              ...menuEntry("unused-pads"),
+              ...menuEntry("swap-layers"),
+              ...menuEntry("global-deletions"),
+              ...menuEntry("embed-models"),
+              ...menuEntry("rebuild"),
             ]
           : []),
-        ...(textGraphics ? [{ id: "text-graphics", label: "Edit Text and Graphics Properties…" }] : []),
-        ...(reannotate ? [{ id: "reannotate", label: "Reannotate by Position…" }] : []),
-        ...(placementAreas ? [{ id: "placement-areas", label: "Generate Placement Rule Areas…" }] : []),
-        ...(repeatLayout ? [{ id: "repeat:layout", label: "Repeat Layout…" }] : []),
+        ...menuEntry("text-graphics"),
+        ...menuEntry("reannotate"),
+        ...menuEntry("placement-areas"),
+        ...(repeatLayout ? menuEntry("repeat:layout") : []),
       ],
       [
         ...(fabOutputs
           ? [
-              { id: "order", label: "Order Boards…" },
-              { id: "fab-outputs", label: "Fabrication Outputs…" },
-              { id: "export-3d", label: "Export 3D…" },
-              { id: "import-netlist", label: "Import Netlist…" },
-              { id: "import-session", label: "Import Specctra Session…" },
+              ...menuEntry("order"),
+              ...menuEntry("fab-outputs"),
+              ...menuEntry("export-3d"),
+              ...menuEntry("import-netlist"),
+              ...menuEntry("import-session"),
             ]
           : []),
-        ...(project ? [{ id: "jobsets", label: "Jobsets…" }] : []),
-        ...(mcad ? [{ id: "mcad", label: "Link MCAD tool…" }] : []),
+        ...menuEntry("jobsets"),
+        ...menuEntry("mcad"),
       ],
       [
-        ...(manageLibraries
-          ? [
-              { id: "symbol-libraries", label: "Manage Symbol Libraries…" },
-              { id: "footprint-libraries", label: "Manage Footprint Libraries…" },
-              { id: "block-libraries", label: "Manage Design Block Libraries…" },
-            ]
-          : []),
-        ...(project ? [{ id: "save-symbols", label: "Save Symbols to Library…" }] : []),
-        ...(boardSession ? [{ id: "save-footprints", label: "Save Footprints to Library…" }] : []),
+        ...menuEntry("symbol-libraries"),
+        ...menuEntry("footprint-libraries"),
+        ...menuEntry("block-libraries"),
+        ...menuEntry("save-symbols"),
+        ...menuEntry("save-footprints"),
         ...(browserAt("symbols")
           ? [
-              { id: "browse-symbols", label: "Symbol Library Browser" },
-              { id: "browse-footprints", label: "Footprint Library Browser" },
+              ...menuEntry("browse-symbols"),
+              ...menuEntry("browse-footprints"),
             ]
           : []),
       ],
       [
         ...areas.menu(),
       ],
-      [...plugins.menu([...(views.shows("board") || views.shows("3d") ? ["pcb"] : []), ...(views.shows("sch") ? ["schematic"] : [])]), { id: "plugins", label: "Plugins…" }],
+      [...plugins.menu([...(views.shows("board") || views.shows("3d") ? ["pcb"] : []), ...(views.shows("sch") ? ["schematic"] : [])]), ...menuEntry("plugins")],
       [
-        ...(shareDialog ? [{ id: "share", label: "Share & access…" }] : []),
-        ...(repoInfo?.projects.length ? [{ id: "project-files", label: "Project Files" }] : []),
-        ...(repoInfo ? [{ id: "repo-settings", label: "Repository settings" }] : []),
+        ...menuEntry("share"),
+        ...(repoInfo?.projects.length ? menuEntry("project-files") : []),
+        ...(repoInfo ? menuEntry("repo-settings") : []),
       ],
       [
-        ...(projectFileDownload ? [{ id: "project-file", label: "Download Project File" }] : []),
-        ...(updateFilesDialog ? [{ id: "update-files", label: "Update Files…" }] : []),
-        ...(addSchematicDialog ? [{ id: "add-schematic", label: "Add a Schematic…" }] : []),
-        ...(repoInfo && signedInMe?.user ? [{ id: "copy", label: "Make a Copy" }] : []),
-        ...(historyDock.panels.size ? [{ id: "compare-file", label: "Compare with File…" }] : []),
+        ...(projectFileDownload ? menuEntry("project-file") : []),
+        ...menuEntry("update-files"),
+        ...(addSchematicDialog ? menuEntry("add-schematic") : []),
+        ...(repoInfo && signedInMe?.user ? menuEntry("copy") : []),
+        ...(historyDock.panels.size ? menuEntry("compare-file") : []),
         ...mergeCopy.menu(),
         ...(dialog ? [{ id: "delete", label: `Delete ${dialog.kind}…`, danger: true, icon: "trash" as const }] : []),
       ],
@@ -1736,55 +1778,21 @@ function openDocMenu() {
       .flatMap<MenuItem>((g, i) => (i ? ["separator", ...g] : g)),
     onChoose: (id) => {
       done();
-      if (id === "board-setup") void boardSetup?.show();
+      if (id in menuPlaces) menuPlaces[id as MenuPlaceId]?.();
       else if (id.startsWith("area:")) void areas.choose(id);
       else if (id.startsWith("plugin:")) plugins.choose(id);
-      else if (id === "plugins") void openPlugins();
-      else if (id === "page-settings") void pageSettings?.open();
-      else if (id === "find") boardFind?.show();
-      else if (id === "net-inspector") void netInspector?.show();
-      else if (id === "zone-manager") void zoneManager?.show();
-      else if (id === "placement-areas") void placementAreas?.open();
       else if (id === "repeat:layout") void repeatLayout?.run(id);
-      else if (id === "constraints") void constraintsPanel?.show();
-      else if (id === "board-variants") void boardVariants?.show();
-      else if (id === "board-fields") void footprintFields?.().show();
-      else if (id === "board-stats") void boardStats?.show();
-      else if (id === "inspect-clearance") void inspectReport?.clearance(selectionKiids());
-      else if (id === "inspect-constraints") void inspectReport?.constraints(selectionKiids());
-      else if (id === "measure") startMeasure?.();
-      else if (id === "track-skew") void trackSkew?.pick();
-      else if (id === "text-graphics") void textGraphics?.open();
-      else if (id === "track-via") void trackVia?.open();
-      else if (id === "teardrops") void teardrops?.open();
-      else if (id === "cleanup") void cleanup?.open();
-      else if (id === "unused-pads") bulkEdits?.unusedPads.open();
-      else if (id === "swap-layers") bulkEdits?.swapLayers.open();
-      else if (id === "global-deletions") bulkEdits?.globalDeletions.open();
-      else if (id === "embed-models") bulkEdits?.embedModels.open();
       else if (id === "rebuild") bulkEdits?.rebuild();
-      else if (id === "reannotate") void reannotate?.open();
-      else if (id === "fab-outputs") fabOutputs?.open();
-      else if (id === "order") void order?.open();
-      else if (id === "export-3d") void openExport3d();
-      else if (id === "jobsets") void openJobsets();
       else if (id === "import-netlist") boardImports?.netlist.choose();
       else if (id === "import-session") boardImports?.session.choose();
-      else if (id === "mcad") mcad?.openLink();
-      else if (id === "share") void shareDialog?.open();
       else if (id === "project-files" && repoInfo) location.href = `${repoInfo.url}/-/files`;
       else if (id === "repo-settings" && repoInfo) location.href = `${repoInfo.url}/-/settings`;
       else if (id === "copy" && repoInfo) location.href = `/new?copy=${encodeURIComponent(repoInfo.path)}`;
       else if (id === "compare-file") compareFile.choose();
       else if (id.startsWith("merge:") && repoInfo) void mergeCopy.choose(id, repoInfo.path);
       else if (id === "project-file") projectFileDownload?.();
-      else if (id === "symbol-libraries") manageLibraries?.("symbol");
-      else if (id === "footprint-libraries") manageLibraries?.("footprint");
-      else if (id === "block-libraries") manageLibraries?.("block");
-      else if (id === "save-symbols" || id === "save-footprints") void saveToLibrary(id === "save-symbols" ? "symbols" : "footprints");
       else if (id === "browse-symbols") window.open(browserAt("symbols")!, "_blank", "noopener");
       else if (id === "browse-footprints") window.open(browserAt("footprints")!, "_blank", "noopener");
-      else if (id === "update-files") updateFilesDialog?.open();
       else if (id === "add-schematic") addSchematicDialog?.open();
       else dialog?.open();
     },
@@ -1836,8 +1844,64 @@ async function startProject(id: string) {
   if (after !== null) void updateFilesDialog.reopenAfterImport(after);
 }
 
+// ---- A link to a place (/go/<place>, which leads here with ?go=<place>)
+const placePage: PlacePage = {
+  views,
+  menu: () => menuPlaces,
+  board: () =>
+    boardPlaces && boardSession && {
+      readOnly: boardSession.readOnly,
+      ...boardPlaces,
+      showSetup: (page) => void boardSetup?.show(page as BoardSetupPage),
+    },
+  schematic: () =>
+    project && {
+      readOnly: project.session.readOnly,
+      openFromBar: project.openFromBar,
+      setTool: (tool) => project!.drawing.setTool(tool as SchDrawToolName),
+      showSetup: (page) => void project!.setup.show(page as Exclude<SchSetupPage, "simulation">),
+    },
+  plugin(identifier, action) {
+    const on = plugins.list.on.some((p) => p.key === identifier);
+    if (on) plugins.choose(`plugin:${identifier}:${action}`);
+    return on;
+  },
+  copyUrl(place) {
+    if (!repoInfo) return null;
+    const copy = `/new?copy=${encodeURIComponent(repoInfo.path)}&go=${encodeURIComponent(place)}`;
+    return signedInMe?.user ? copy : `/login?next=${encodeURIComponent(copy)}`;
+  },
+  signInUrl(place) {
+    // (No answer about who they are: a server without accounts)
+    if (!signedInMe || signedInMe.user) return null;
+    return `/login?next=${encodeURIComponent(`${location.pathname}?go=${encodeURIComponent(place)}`)}`;
+  },
+};
+
+/** What the address asks for is opened once: a reload shows what the person did since. */
+async function goToPlace() {
+  const at = new URL(location.href);
+  const id = at.searchParams.get("go");
+  if (!id) return;
+  at.searchParams.delete("go");
+  history.replaceState(history.state, "", at);
+  const place = placeOf(id);
+  if (!place || "page" in place) return;
+  // (A plugin's place needs the list of them)
+  if ("plugin" in place.open) await plugins.list.load();
+  const came = await openPlace(place, placePage);
+  if (came !== "opened") sayNotOpened(place, came, placePage);
+  document.documentElement.dataset.place = `${id} ${came}`;
+}
+
 if (repoPage || docParam) {
-  const opened = () => void (repoInfo && mergeCopy.opened(repoInfo.path));
+  const opened = () => {
+    if (repoInfo) {
+      void mergeCopy.opened(repoInfo.path);
+      rememberProject({ path: repoInfo.path, url: location.pathname });
+    }
+    return goToPlace();
+  };
   opening = pageTarget.then(
     (target) => {
       if (target?.kind === "project") return startProject(target.id).then(opened).catch((err) => failed(err, "Failed to load project"));

@@ -12,6 +12,7 @@
 //   /<repo path>/-/files[/<folder>]  every file of a repo's project (files.ts)
 //   /<repo path>/-/settings       a repo's settings (repo-settings.ts): <org>[/<folder path>]/<repo>
 //   /admin/feedback               server admins: the feedback sent from the app (feedback-admin.ts)
+//   /go/<place>                   a tool, panel, dialog, or setting, in the project used last (go.ts)
 //   /terms, /privacy              the server's terms, and accepting them (legal.ts; only where it has terms)
 //   /admin/names                  server admins: the other names orgs' owners asked for (names-admin.ts)
 
@@ -39,6 +40,7 @@ async function route() {
   if (segs.length === 2 && segs[0] === "admin" && segs[1] === "feedback") return (await import("./feedback-admin")).feedbackAdminPage(main, me);
   if (segs.length === 2 && segs[0] === "admin" && segs[1] === "names") return (await import("./names-admin")).namesAdminPage(main, me);
   if (segs.length >= 4 && segs.at(-2) === "-" && segs.at(-1) === "settings") return (await import("./repo-settings")).repoSettingsPage(main, me, segs.slice(0, -2).join("/"));
+  if (segs.length >= 2 && segs[0] === "go") return (await import("./go")).goPage(main, me, segs.slice(1).join("/"));
   const dash = segs.indexOf("-");
   if (dash >= 2 && segs[dash + 1] === "files") return (await import("./files")).filesPage(main, me, segs.slice(0, dash).join("/"), segs.slice(dash + 2).join("/"));
   if (segs.length >= 2 && dash < 0) return (await import("./folder")).folderPage(main, me, segs);

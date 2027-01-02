@@ -10,7 +10,7 @@ import { h } from "../pages/ui";
 import type { GuidePage } from "./types";
 
 /** The guide's pages in reading order; a page not listed here follows them. */
-const ORDER = ["index", "accounts", "projects", "board-editor", "schematic-editor", "libraries", "drawing-sheets", "sync", "together", "simulator", "gerber-viewer", "pcb-calculator", "plugins", "writing-plugins", "history", "git", "touch", "shortcuts", "feedback"];
+const ORDER = ["index", "accounts", "projects", "board-editor", "schematic-editor", "libraries", "drawing-sheets", "sync", "together", "simulator", "gerber-viewer", "pcb-calculator", "plugins", "writing-plugins", "history", "git", "touch", "shortcuts", "links", "feedback"];
 
 const modules = import.meta.glob<GuidePage>("../../../docs/guide/*.md", { eager: true, import: "default" });
 const rank = (slug: string) => (ORDER.includes(slug) ? ORDER.indexOf(slug) : ORDER.length);

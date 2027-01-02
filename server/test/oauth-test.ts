@@ -54,7 +54,7 @@ const http = createServer((req, res) => {
       if (!("viewer" in who)) return json(res, who.status, { error: who.error }, { "WWW-Authenticate": who.challenge });
       return json(res, 200, who.viewer);
     }
-    if (await accountsRoute({ auth: server, accounts, access, thumbnailOf: () => null, publicUrl: settings.publicUrl, setup, orgChanged: async () => {}, accessChanged: async () => {}, quotas, terms: null }, req, res, parts)) return;
+    if (await accountsRoute({ auth: server, accounts, access, thumbnailOf: () => null, publicUrl: settings.publicUrl, setup, orgChanged: async () => {}, accessChanged: async () => {}, quotas, terms: null, sample: null }, req, res, parts)) return;
     res.writeHead(404).end();
   })().catch((e) => {
     res.writeHead((e as { status?: number }).status ?? 500, { "content-type": "application/json" }).end(JSON.stringify({ error: (e as Error).message }));

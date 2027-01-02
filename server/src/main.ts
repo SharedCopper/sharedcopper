@@ -84,6 +84,8 @@
 //   FEEDBACK_UPSTREAM_URL (https://sharedcopper.com/api/app-feedback)  where copies of feedback go when the sender
 //                                              asks to send one to the SharedCopper developers (feedback.ts); off:
 //                                              the dialog doesn't offer it. Needs PUBLIC_URL (each copy names its server)
+//   SAMPLE_PROJECT                             the path of the (public) repo that a link to a tool opens for someone
+//                                              without a project (/go/<place>: app/src/pages/go.ts); default: none
 //   SHAREDCOPPER_SOURCE                        the source repository's URL; with the revision,
 //                                              /source redirects to that commit's tree (the
 //                                              AGPL/GPL source offer every page links to)
@@ -207,6 +209,7 @@ import { header } from "../../chips/pinmap.ts";
 import { PinMaps } from "./pin-map.ts";
 import type { ProjectFiles } from "../../app/src/account-types.ts";
 import type { ColorTheme } from "../../app/src/color-theme.ts";
+import { placeOf } from "../../app/src/places/places.ts";
 import { THEMES_VIEW_KEY, USER_VIEW_KEYS, viewStateKB } from "../../app/src/viewstate-keys.ts";
 import { isPersonalKind, isThumbnailKind, THUMBNAIL_IMAGE_MAX_BYTES } from "../../app/src/thumbnail-kinds.ts";
 import { GitHubApp, MirrorConfigError, MirrorSecrets, MirrorService } from "./git-mirror.ts";
@@ -317,6 +320,7 @@ const cfg = {
   revision: env.SHAREDCOPPER_REVISION || null,
   source: env.SHAREDCOPPER_SOURCE?.replace(/\/+$/, "") || null,
   publicUrl: env.PUBLIC_URL?.replace(/\/+$/, "") || null,
+  sample: env.SAMPLE_PROJECT || null,
 };
 
 const metricsPort = metricsPortFromEnv(env, cfg.port);
@@ -338,6 +342,8 @@ for (const [k, v] of [["GITHUB_API_URL", cfg.githubApiUrl], ["GITHUB_URL", cfg.g
   if (!/^https?:\/\/[^/]/.test(v)) throw new Error(`${k} must be an http(s) URL (got ${JSON.stringify(v)})`);
 if (cfg.publicUrl && !/^https?:\/\/[^/]+$/.test(cfg.publicUrl))
   throw new Error(`PUBLIC_URL must be the server's http(s) origin, without a path (got ${JSON.stringify(env.PUBLIC_URL)})`);
+if (cfg.sample && !/^[a-z0-9-]+(\/[^/\s]+)+$/.test(cfg.sample))
+  throw new Error(`SAMPLE_PROJECT must be a repo's path, such as examples/blinky (got ${JSON.stringify(env.SAMPLE_PROJECT)})`);
 if (!Number.isFinite(cfg.docIdleS) || cfg.docIdleS < 0)
   throw new Error(`DOC_IDLE_S must be a number of seconds, 0 or more (0: never close idle documents; got ${JSON.stringify(env.DOC_IDLE_S)})`);
 const coreOptions = {
@@ -2652,7 +2658,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     return mcpRoute(mcpHost, req, res);
   }
   // Invites and the first account's setup link (/join/<code>, /setup/<code>, /api/invites: accounts-http.ts)
-  if (auth && accounts && access && setup && quotas && (await accountsRoute({ auth, accounts, access, thumbnailOf, publicUrl: cfg.publicUrl, setup, orgChanged, accessChanged, quotas, terms }, req, res, parts))) return;
+  if (auth && accounts && access && setup && quotas && (await accountsRoute({ auth, accounts, access, thumbnailOf, publicUrl: cfg.publicUrl, setup, orgChanged, accessChanged, quotas, terms, sample: cfg.sample }, req, res, parts))) return;
   if (parts[0] === "api" && parts[1] === "me" && parts[2] === "libraries") return ownedLibrariesApi(req, res, null, parts.slice(3), url.searchParams);
   if (parts[0] === "api" && parts[1] === "orgs" && parts[3] === "libraries") return ownedLibrariesApi(req, res, parts[2], parts.slice(4), url.searchParams);
   if (parts[0] === "api" && parts[1] === "viewstate") return viewStateApi(req, res, parts);
@@ -2713,6 +2719,9 @@ async function route(req: IncomingMessage, res: ServerResponse) {
   // An organization's library in its editor: /<org>/-/symbols/<name> (the page asks /api/orgs/<org>/libraries, so the
   // shell says nothing of it)
   if (appDir && accounts && parts.length === 4 && parts[1] === "-" && (parts[2] === "symbols" || parts[2] === "footprints") && !slugProblem(parts[0]) && sendPage(req, res, appDir, "library.html", "shell", cfg.publicUrl)) return;
+  // A link to a tool, panel, dialog, or setting (the app's places.ts), before the repos, whose paths look the same
+  if (appDir && accounts && parts.length >= 2 && parts[0] === "go" && (req.method === "GET" || req.method === "HEAD"))
+    if (sendPage(req, res, appDir, "account.html", "shell", cfg.publicUrl, placeOf(parts.slice(1).join("/")) ? 200 : 404)) return;
   // Repos (repo-http.ts): /api/repos/<repo path>, /<repo path>/..., /<repo path>.git/..., /<org>/<folder path>
   if (repoHttp && (await repoRoute(repoHttp, req, res, parts, url))) return;
   if (parts[0] === "api") return json(res, 404, { error: "unknown endpoint" });

@@ -1176,6 +1176,55 @@ label:is(:hover, :focus-within) > [data-keycap]::after {
   }
 }
 
+/* What a link opened (places/open.ts) */
+.place-lit {
+  animation: place-lit 0.8s ease-out 3;
+}
+
+@keyframes place-lit {
+  from {
+    box-shadow: 0 0 0 3px var(--accent);
+  }
+}
+
+/* ... or why it didn't */
+.place-note {
+  position: absolute;
+  z-index: 40;
+  left: 50%;
+  bottom: 20px;
+  transform: translateX(-50%);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  width: max-content;
+  max-width: min(calc(100% - 24px), 560px);
+  box-sizing: border-box;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 25%);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.place-note > span {
+  flex: 1 1 220px;
+}
+
+/* (A link that looks like the button beside it) */
+.place-note > a {
+  display: inline-flex;
+  padding: 4px 9px;
+  border: 1px solid var(--accent-fill);
+  border-radius: 6px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
 /* ... said over the canvas if its control can't be seen */
 .key-change {
   position: fixed;
@@ -1209,6 +1258,11 @@ label:is(:hover, :focus-within) > [data-keycap]::after {
 
   .key-change {
     animation: none;
+  }
+
+  .place-lit {
+    animation: none;
+    outline: 3px solid var(--accent);
   }
 }
 

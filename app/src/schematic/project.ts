@@ -46,7 +46,7 @@ import type { PlacementLinksDialog } from "../collab/placement-links-dialog";
 import { PlacementLinksPanel } from "./placement-links-panel";
 import { PinPlannerPanel } from "./pin-planner-panel";
 import { ErcPanel } from "./erc-panel";
-import { DrawingBar, EditBar } from "./drawing-bar";
+import { DrawingBar, EditBar, type EditActions } from "./drawing-bar";
 import { SheetPinsPanel } from "./sheet-pins-panel";
 import { FootprintsPanel } from "./footprints-panel";
 import { FieldsPanel } from "../fields/panel";
@@ -164,6 +164,8 @@ export async function openProject(opts: {
   projectSheets(): ProjectSheets | null;
   /** The sheet the page's link names (its path or its file), or null. */
   openSheet: string | null;
+  /** What a link to a tool shows first, in place of what this user saw last; null: no such link. */
+  openMode: ViewMode | null;
   /** The library editor's pages. */
   libraryEditor: Record<LibraryKind, LibraryPages>;
   /** The schematic arrived from the server, then the core opened it. */
@@ -766,7 +768,7 @@ export async function openProject(opts: {
     status: opts.status,
     place: (text, at) => tools.placeGraphics(text, at),
   });
-  const editBar = new EditBar($("sch-draw"), $("sch-stage"), {
+  const editActions: EditActions = {
     cut: () => void tools.copy(true),
     copy: () => void tools.copy(false),
     paste: () => void tools.paste(),
@@ -800,7 +802,17 @@ export async function openProject(opts: {
     },
     plot: () => plotPanel.toggle(),
     netlist: () => netlistPanel.toggle(),
-  });
+  };
+  const editBar = new EditBar($("sch-draw"), $("sch-stage"), editActions);
+  /** What a button of the bar opens, for a link: it opens, and one that is open stays. */
+  const openFromBar = (id: string) => {
+    const isOpen: Partial<Record<string, boolean>> = {
+      annotate: annotatePanel.shown, syncPins: sheetPins.shown, erc: ercPanel.visible, updatePcb: updatePcb.shown, updateSch: updateSch.shown, assignFootprints: footprints.shown,
+      fieldsTable: fieldsTable.shown, decoupling: decoupling.visible, pinPlanner: pinPlanner?.visible, changeSymbols: changeSymbols?.shown, variants: variants.shown, setup: setup.shown,
+      find: findPanel.shown, netNav: netNav.shown, plot: plotPanel.shown, netlist: netlistPanel.shown,
+    };
+    if (!isOpen[id]) editActions[id as keyof EditActions](editBar.el.querySelector<HTMLButtonElement>(`[data-action="${id}"]`)!);
+  };
   pressView();
   // Watching only (view-only.ts), or a version from the history on the canvas: the drawing and edit bars are off, and so
   // are the editing keys and pastes
@@ -1032,7 +1044,7 @@ export async function openProject(opts: {
     true,
   );
 
-  views.set(saved.mode ?? (board ? (matchMedia("(max-width: 900px)").matches ? "board" : "split") : "sch"), false, saved.beside);
+  views.set(opts.openMode ?? saved.mode ?? (board ? (matchMedia("(max-width: 900px)").matches ? "board" : "split") : "sch"), false, saved.beside);
   // A link to a sheet (?sheet=: its path, or its file for the first sheet that shows it) goes to it, else where this user was
   const linked = opts.openSheet && (pane.sheet(opts.openSheet) ?? pane.sheets.find((s) => s.file === opts.openSheet));
   if (linked) {
@@ -1265,6 +1277,7 @@ export async function openProject(opts: {
     /** The board's copy of the project file's shared pieces (net classes, text variables). */
     boardPieces: () => client.request("sharedcopper.boardsetup.v1.Get", {}).then((r) => ({ ...r, pieces: r.pages })),
     viewState,
+    openFromBar,
     setMode: (mode: ViewMode, byUser = true) => views.set(mode, byUser),
     mode: () => views.mode,
     sheets: () => pane.sheets,

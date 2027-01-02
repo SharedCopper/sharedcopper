@@ -74,9 +74,10 @@ export const bad = (status: number, message: string) => Object.assign(new Error(
 
 /**
  * Serve one of the app's HTML pages (class `shell`, or `private` for a private repo's), its og:image made absolute
- * with @a origin (PUBLIC_URL): link previews need an absolute image URL. Without an origin it stays relative.
+ * with @a origin (PUBLIC_URL): link previews need an absolute image URL. Without an origin it stays relative. @a status:
+ * 404 for a page that says there is nothing at its address.
  */
-export function sendPage(req: IncomingMessage, res: ServerResponse, root: string, page: string, cache: "shell" | "private", origin: string | null) {
+export function sendPage(req: IncomingMessage, res: ServerResponse, root: string, page: string, cache: "shell" | "private", origin: string | null, status: 200 | 404 = 200) {
   const file = normalize(join(root, page));
   if (!(file + sep).startsWith(normalize(root + sep)) || !existsSync(file) || !statSync(file).isFile()) return false;
   let html = readFileSync(file, "utf8");
@@ -84,13 +85,13 @@ export function sendPage(req: IncomingMessage, res: ServerResponse, root: string
   const body = Buffer.from(html);
   const etag = `"${createHash("sha256").update(body).digest("base64url").slice(0, 22)}"`;
   const headers: Record<string, string> = { ...isolation, "Content-Type": types[".html"], ...cacheHeaders(cache), ETag: etag };
-  if (req.headers["if-none-match"] === etag) {
+  if (status === 200 && req.headers["if-none-match"] === etag) {
     res.writeHead(304, headers);
     res.end();
     return true;
   }
   headers["Content-Length"] = String(body.length);
-  res.writeHead(200, headers);
+  res.writeHead(status, headers);
   res.end(req.method === "HEAD" ? undefined : body);
   return true;
 }

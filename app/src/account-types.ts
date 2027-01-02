@@ -95,6 +95,8 @@ export interface Me {
   invitations: InvitationForMe[];
   /** The server allows public repos (PUBLIC_REPOS=allow). */
   publicRepos: boolean;
+  /** The path of the repo that someone without a project of their own can look around in (SAMPLE_PROJECT), or null. */
+  sample: string | null;
   /** The server has terms that every user accepts (/terms, /privacy; server/src/terms.ts). */
   terms: boolean;
   /** Whether the signed-in user accepted the server's current terms: null signed out, or on a server without terms. */

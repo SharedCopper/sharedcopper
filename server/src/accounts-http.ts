@@ -100,6 +100,8 @@ export interface AccountsHttp {
   quotas: Quotas;
   /** The server's terms (terms.ts; TERMS_DIR), or null without them. */
   terms: Terms | null;
+  /** The path of the repo that people without a project can look around in (SAMPLE_PROJECT), or null. */
+  sample: string | null;
 }
 
 const encodePath = (path: string) => path.split("/").map(encodeURIComponent).join("/");
@@ -216,7 +218,7 @@ async function signInMethods(d: AccountsHttp, req: IncomingMessage, res: ServerR
 /** Who is signed in (a session, or a token: Authorization: Bearer scp_...), their orgs and open invitations. */
 async function me(d: AccountsHttp, req: IncomingMessage, res: ServerResponse) {
   const v = await d.auth.requestViewer(req);
-  if (!v) return json(res, 200, { user: null, orgs: [], folders: [], invitations: [], publicRepos: d.access.publicRepos, terms: d.terms !== null, termsAccepted: null } satisfies Me);
+  if (!v) return json(res, 200, { user: null, orgs: [], folders: [], invitations: [], publicRepos: d.access.publicRepos, sample: d.sample, terms: d.terms !== null, termsAccepted: null } satisfies Me);
   const orgs = await d.accounts.userOrgs(v.userId);
   const body: Me = {
     user: { id: v.userId, name: v.name, handle: orgs.find((o) => o.personalOf === v.userId)?.slug ?? null, admin: v.admin },
@@ -232,6 +234,7 @@ async function me(d: AccountsHttp, req: IncomingMessage, res: ServerResponse) {
     folders: (await d.accounts.userFolders(v.userId)).map((f) => ({ id: f.id, org: f.org, orgName: f.orgName, path: f.path, name: f.name, role: f.role, url: `/${encodePath(`${f.org}/${f.path}`)}` })),
     invitations: await d.accounts.userInvitations(v.userId),
     publicRepos: d.access.publicRepos,
+    sample: d.sample,
     terms: d.terms !== null,
     termsAccepted: d.terms ? await d.terms.accepted(v.userId) : null,
   };

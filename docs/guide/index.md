@@ -109,6 +109,7 @@ type what you're looking for. `Enter` starts the selected tool, opens the dialog
   small screen.
 - [Keyboard shortcuts](shortcuts.md): complete shortcut tables for global actions, each editor, the 3D view, and the
   Gerber viewer.
+- [Links to a tool](links.md): a link that opens a tool, panel, dialog, or setting in the project you used last.
 - [Sending feedback](feedback.md): the **Feedback** button, screenshots with highlight and black-out boxes, pointing at
   what you mean, the details you choose to include, and the **Feedback received** page for server admins.
 

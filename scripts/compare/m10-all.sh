@@ -253,6 +253,7 @@ step side-bar-keys bash "$S/side-bar-keys-test.sh"
 step command-search bash "$S/command-search-test.sh"
 step arrow-keys bash "$S/arrow-keys-test.sh"
 step guide bash "$S/guide-test.sh"
+step places bash "$S/places-test.sh"
 step tool-pointers bash "$S/tool-pointers-test.sh" chromium
 step sch-find-smoke bash "$S/sch-find/smoke.sh"
 step sch-find bash "$S/sch-find-test.sh" cairo webgpu

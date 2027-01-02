@@ -2,7 +2,7 @@
 //
 // Who this page is to the people it works with: a name, and the colour it always has.
 
-import { currentAccount } from "../account";
+import { currentAccount, hasAccounts } from "../account";
 
 /** Each at least 4.5:1 under the white initials, and clear on the dark canvas. */
 const PALETTE = ["#ca480a", "#1875c7", "#27843a", "#ae3ec9", "#9d6500", "#0c7f93", "#d6336c"];
@@ -24,11 +24,12 @@ function storedName() {
   }
 }
 
-/** The name this page goes by: the account's when signed in (the server names peers by it anyway); otherwise
- *  ?name=, the one stored in this browser, or asked for once. */
+/** The name this page goes by: the account's when signed in, Guest when signed out (the server names peers so anyway);
+ *  on a server without accounts, ?name=, the one stored in this browser, or asked for once. */
 export async function resolveName(params: URLSearchParams): Promise<string> {
   const account = await currentAccount();
   if (account) return account.name;
+  if (await hasAccounts()) return "Guest";
   const fromUrl = params.get("name");
   if (fromUrl) return fromUrl;
   const stored = storedName();
