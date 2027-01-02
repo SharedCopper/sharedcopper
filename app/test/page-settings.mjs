@@ -140,6 +140,7 @@ const whole = (p, of) =>
     (board) => {
       const { collab, project } = window.sharedcopper;
       if (board) return collab.view.setViewport(-20e6, -20e6, 0.45e6);
+      project.pane.fit();
     },
     of === "board",
   );
