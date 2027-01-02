@@ -52,6 +52,7 @@ import { join, relative } from "node:path";
 import { createRequire } from "node:module";
 import { WEBGPU_FLAGS } from "./webgpu-flags.mjs";
 import { editsSince } from "./edits-since.mjs";
+import { tooWide } from "./site-places.mjs";
 import { TEST_ORG, signedIn, withTestAccount } from "../../server/test/test-org.ts";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
@@ -1109,6 +1110,13 @@ try {
       });
     }
     await solo.ctx.close();
+
+    // B24 beside the board: what a page has in it stays inside the panel, also a button named after what it deletes
+    const beside = await open("Beside", board.url, { width: 1280, height: 800 });
+    await openSetup(beside, "Net Classes");
+    const wide = await tooWide(beside.page, "board-setup");
+    step({ name: "B24 every page of Board Setup fits its panel, filled in", ...checked({ fits: !Object.keys(wide).length }), wide });
+    await beside.ctx.close();
 
     // B8 phone width
     await other.ctx.close();

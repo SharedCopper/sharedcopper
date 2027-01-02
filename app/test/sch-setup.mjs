@@ -34,6 +34,7 @@ import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { join, relative } from "node:path";
 import { createRequire } from "node:module";
 import { WEBGPU_FLAGS } from "./webgpu-flags.mjs";
+import { tooWide } from "./site-places.mjs";
 import { TEST_ORG, signedIn, withTestAccount } from "../../server/test/test-org.ts";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
@@ -395,6 +396,16 @@ try {
         fields: sb.base["field-templates"].schematic.drawing.field_names[0]?.name === "MPN",
       }),
     });
+  }
+
+  // D17 beside the sheet: what a page has in it stays inside the panel, also the pin map's 12 columns
+  {
+    const beside = await open("Beside", { width: 1280, height: 800 });
+    await ev(beside, () => window.sharedcopper.project.setMode("sch"));
+    await openSetup(beside, "Net Classes");
+    const wide = await tooWide(beside.page, "sch-setup");
+    step({ name: "D17 every page of Schematic Setup fits its panel, filled in", ...checked({ fits: !Object.keys(wide).length }), wide });
+    await beside.ctx.close();
   }
 
   // D9 phone width: the panel and the pin map fit; a tap on a chip changes the page

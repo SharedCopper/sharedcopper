@@ -7502,8 +7502,20 @@ body:has(.popup-menu:not([hidden])) .touch-bar {
 /* Schematic Setup and Board Setup */
 .setup-body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   min-width: 0;
+}
+
+/* (Never wider than the panel: a button named after what it deletes wraps) */
+.setup-body :is(.panel-group, .setup-row, .setup-fields, .setup-fields li) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.setup-body .props-actions button {
+  max-width: 100%;
+  white-space: normal;
+  text-align: start;
 }
 
 .setup-row {
@@ -7562,12 +7574,14 @@ body:has(.popup-menu:not([hidden])) .touch-bar {
 
 /* The Pin Conflicts Map: numbered rows and columns, the lower triangle of cells */
 .pinmap {
+  width: 100%;
+  max-width: 325px;
+  table-layout: fixed;
   border-collapse: collapse;
   font-size: 11px;
 }
 
 .pinmap th {
-  width: 22px;
   height: 22px;
   padding: 0;
   font-weight: 500;
@@ -7580,9 +7594,11 @@ body:has(.popup-menu:not([hidden])) .touch-bar {
 }
 
 .pinmap-cell {
-  width: 22px;
-  height: 22px;
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
   padding: 0;
+  line-height: 1;
   border: 1px solid var(--border);
   border-radius: 3px;
   background: color-mix(in srgb, var(--ok) 18%, var(--panel));
