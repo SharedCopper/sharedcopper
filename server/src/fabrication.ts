@@ -21,6 +21,17 @@ const PARTS: { command: string; folder: string; file?: string; options: PcbExpor
   { command: "bom", folder: "assembly", file: "-bom.csv", options: { "group-by": "Value,Footprint,DNP", "ref-range-delimiter": "" } },
 ];
 
+/** What goes with Gerbers that are measured from the board's drill/place file origin: the holes and the parts from there too.
+ *  (`board-plot-params` has the Gerbers do as the board says; the other exports have to be told.) */
+const OWN_ORIGIN: Record<string, PcbExportOptions> = { drill: { "drill-origin": "plot" }, pos: { "use-drill-file-origin": true } };
+
+/** Whether the plot settings in the board's file (@a data) measure its Gerbers from the drill/place file origin. */
+function plotsFromOwnOrigin(data: Uint8Array): boolean {
+  const text = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+  const at = text.indexOf("(useauxorigin ");
+  return at >= 0 && /^\(useauxorigin\s+(yes|true)\)/.test(text.toString("latin1", at, at + 40));
+}
+
 const keyOf = (board: string, seq: number) => `boards/${board}/fabrication/${seq}.zip`;
 
 export class FabricationFiles {
@@ -63,7 +74,11 @@ export class FabricationFiles {
 
   private async make(doc: DocSession, seq: number, key: string) {
     const files: Record<string, Uint8Array> = {};
-    const results = await doc.pcbExports(PARTS, { seq, jobs: this.jobs });
+    const origin = plotsFromOwnOrigin(doc.save(seq).data) ? OWN_ORIGIN : {};
+    const results = await doc.pcbExports(
+      PARTS.map(({ command, options }) => ({ command, options: { ...options, ...origin[command] } })),
+      { seq, jobs: this.jobs },
+    );
     for (const [i, { command, folder, file }] of PARTS.entries()) {
       const r = results[i];
       if (!r.ok) {

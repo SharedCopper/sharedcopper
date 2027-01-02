@@ -15,7 +15,8 @@
 //   K10 F4 and Shift+F4 go through the violations of the check looked at last, in Split too
 //   K11 what puts a violation right is on its row: Update PCB, a text's dialog, a symbol's footprint, Update Symbol
 // And what the server makes by itself for a version that gets a name (server/src/fabrication.ts):
-//   F1  the version's fabrication files are there: Gerbers, drill files, placement, and BOM, from History's menu too
+//   F1  the version's fabrication files are there: Gerbers, drill files, placement, and BOM, from History's menu too; the
+//       holes and the parts are inside the board's outline (this board plots from its own drill/place file origin)
 //   F2  the board changes, and they stay that version's; the Gerber viewer opens them
 //   F3  without its name they're gone; one without a name has none
 // Usage: as library-editor.mjs
@@ -439,6 +440,12 @@ try {
     await shot(dora, "f1");
     const files = there ? unzipSync(readFileSync(kept)) : {};
     const names = Object.keys(files);
+    const points = (file, re, per) => [...String.fromCharCode(...(files[names.find((n) => file.test(n))] ?? [])).matchAll(re)].map(([, x, y]) => [x / per, y / per]);
+    const outline = points(/-edge_cuts\.g\w+$/i, /^X(-?\d+)Y(-?\d+)D0[12]\*/gm, 1e6);
+    const [xs, ys] = [0, 1].map((i) => outline.map((p) => p[i]));
+    const inside = (all) => all.length > 0 && all.every(([x, y]) => x > Math.min(...xs) && x < Math.max(...xs) && y > Math.min(...ys) && y < Math.max(...ys));
+    const holes = points(/\.drl$/, /^X(-?[\d.]+)Y(-?[\d.]+)/gm, 1);
+    const parts = points(/-positions\.csv$/, /^"?[A-Z]+\d+"?,.*?,(-?\d[\d.]*),(-?\d[\d.]*),/gm, 1);
     step(
       "F1 a named version's fabrication files",
       {
@@ -446,9 +453,11 @@ try {
         "made with the name": named.ok && !!there,
         gerbers: names.some((n) => /^gerbers\/.+-top_copper\.gbr$/.test(n)) && names.some((n) => /^gerbers\/.+\.drl$/.test(n)),
         assembly: ["positions", "bom"].every((n) => /[RC]\d+/.test(String.fromCharCode(...(files[`assembly/complex_hierarchy-${n}.csv`] ?? [])))),
+        "the holes are in the board": inside(holes),
+        "and the parts": inside(parts),
         "from the menu": /Rev A- to fab\.zip$/.test(download.suggestedFilename()) && readFileSync(await download.path()).equals(readFileSync(kept)),
       },
-      { none: none.status, names, file: download.suggestedFilename() },
+      { none: none.status, names, file: download.suggestedFilename(), outline: outline.slice(0, 5), holes: holes.slice(0, 3), parts: parts.slice(0, 3) },
     );
 
     const before = readFileSync(kept);
