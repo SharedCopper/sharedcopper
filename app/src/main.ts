@@ -10,7 +10,8 @@
 import "./feedback/errors";
 import { CoreClient } from "./client";
 import type { CommandId } from "./keys/commands";
-import { commandTip, keyed, keyHints, pressControl, tooltipsOf } from "./keys/controls";
+import { controlReady, commandTip, keyed, keyHints, pressControl, tooltipsOf } from "./keys/controls";
+import type { Editor } from "./keys/commands";
 import { keys } from "./keys/keys";
 import type { FrameEvent, FrameGpuEvent, HitItem, ItemInfo, LayerInfo, Renderer, TableKind } from "./protocol";
 import { crosshairOffered, type CrosshairStyle } from "./pointers/crosshair";
@@ -58,6 +59,8 @@ import { icon } from "./icons";
 import type { Me } from "./account-types";
 import { resolveName } from "./collab/identity";
 import { HistoryDock } from "./collab/history-dock";
+import { CommandSearch } from "./command-search/box";
+import { commandSource, EARLIER, VIEW_ONLY } from "./command-search/entries";
 import { CompareFile } from "./collab/compare-file";
 import { MergeCopy } from "./collab/merge-copy";
 import { startCollab, type CollabPage } from "./collab/ui";
@@ -77,7 +80,7 @@ import { fitToolbar } from "./toolbar-fit";
 import { attachTooltip } from "./tooltip";
 import { isShowing, QUICK_PRESETS, shownWith, type LayerPreset } from "./layer-presets";
 import { LoadingScreen, projectParts } from "./loading";
-import { Views, type ViewMode } from "./views";
+import { Views, type View, type ViewMode } from "./views";
 import type { ViewState } from "./viewstate";
 import type { Export3DDialog } from "./export3d/dialog";
 import type { Pane3D } from "./view3d/pane";
@@ -874,7 +877,7 @@ fitButton.addEventListener("click", () => {
 
 // ---- The board in 3D (view3d/), loaded when it is first shown
 let pane3d: Pane3D | null = null;
-let loading3d = false;
+let opening3d: Promise<void> | null = null;
 type Saved3D = NonNullable<ViewState["view3d"]>;
 /** The live board's view state of it, once the session has it. */
 let saved3d: { readonly state: Saved3D; save(state: Saved3D): void } | null = null;
@@ -985,9 +988,9 @@ async function openExport3d() {
   }
 }
 
-async function open3d() {
-  if (pane3d || loading3d) return;
-  loading3d = true;
+const open3d = () => (opening3d ??= load3d().finally(() => (opening3d = null)));
+async function load3d() {
+  if (pane3d) return;
   try {
     const { Pane3D } = await import("./view3d/pane");
     pane3d = new Pane3D({
@@ -1012,8 +1015,6 @@ async function open3d() {
     pane3d.setVisible(views.shows("3d"));
   } catch (e) {
     status(`The 3D view didn't load: ${(e as Error).message}`);
-  } finally {
-    loading3d = false;
   }
 }
 
@@ -1026,6 +1027,45 @@ views.onChange((byUser) => {
 });
 /** Where Alt+3 goes back to. */
 let before3d: ViewMode = "board";
+
+// ---- Ctrl+K: any command by its name (command-search/). (Its key comes before the 3D view's, below.)
+const VIEW_OF: Partial<Record<Editor, View>> = { "Board editor": "board", "Schematic editor": "sch", "3D view": "3d" };
+/** The live board, for the command search. */
+let liveBoard: Awaited<ReturnType<typeof startCollab>> | null = null;
+new CommandSearch($("command-search-btn"), [
+  commandSource({
+    editors() {
+      const has = (v: View) => (v === "board" ? !!view && !views.boardless : views.has(v));
+      const active = (Object.keys(VIEW_OF) as Editor[]).filter((e) => VIEW_OF[e] === views.active && has(views.active));
+      return [...new Set([...active, ...(Object.keys(VIEW_OF) as Editor[]).filter((e) => has(VIEW_OF[e]!))])];
+    },
+    state(editor) {
+      const session = editor === "Schematic editor" ? project?.session : boardSession;
+      const selected = editor === "Schematic editor" ? !!project?.tools.selection.length : !!liveBoard?.tool.selection.length;
+      return { session, selected, viewOnly: session?.readOnly ? VIEW_ONLY : undefined, stopped: session?.viewing ? EARLIER : undefined };
+    },
+    offers(c) {
+      // (To and from the 3D view: only the way from where they are)
+      if (c.id === "3d.back" || c.id.endsWith(".show3d")) return views.has("3d") && VIEW_OF[c.editor] === views.active;
+      // (The 3D view has its own Home, and no zoom to go back to)
+      if (c.id.startsWith("view.")) return views.active !== "3d" && (!!view || !!project);
+      if (c.id.startsWith("edit.")) return !!boardSession || !!project;
+      // (A board file that is only looked at here: what its side bar has)
+      return c.editor !== "Board editor" || collabMode || controlReady(c.id) !== undefined;
+    },
+    unfit: (id) => (id === "sch.arcEditMode" ? !project?.tools.points?.arcEditMode : !!liveBoard?.unfit(id)),
+    async ready(c) {
+      const to = VIEW_OF[c.editor];
+      if (!to) return;
+      if (to === "3d" && !views.shows("3d")) before3d = views.mode;
+      views.use(to);
+      if (to === "3d") await open3d();
+      if (to === "board") await liveBoard?.readyFor(c);
+    },
+    status,
+  }),
+]);
+
 /** What a key does to the selection or the page also in the 3D view. */
 const BESIDE_3D = ["board.properties", "board.delete", "edit.undo", "edit.redo"] as const satisfies CommandId[];
 window.addEventListener(
@@ -1406,6 +1446,7 @@ async function startBoard(projectInfo: ProjectInfo | null) {
   document.body.classList.add("collab");
   const api = await startCollab(collabPage, params, !!projectInfo);
   boardSession = api.session;
+  liveBoard = api;
   const ownLayers = () => api.view.layers.filter((l) => l.kind !== "object");
   boardDesign = {
     overlay: api.overlay,

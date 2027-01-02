@@ -22,6 +22,9 @@ the list there has your own keys.
 Keys shown flat, such as the arrow keys and the ones you hold while you drag, can't be changed. `Esc`, `Enter`, `Tab`,
 and the keys that the browser keeps for itself, such as `Ctrl+T` and `Ctrl+W`, can't be given to a command.
 
+**To find a command by its name** instead, press `Ctrl+K`. It shows each command's key too. See
+[Find any command](index.md#find-any-command).
+
 Your keys are saved with your account, or in this browser when you're signed out.
 
 ## Everywhere
@@ -29,6 +32,7 @@ Your keys are saved with your account, or in this browser when you're signed out
 | Keys | Action |
 |---|---|
 | `?` | Show keyboard shortcuts |
+| `Ctrl+K` | Find any tool or command by name |
 | `Home` | Zoom to fit |
 | `Alt+Z` | Go back to the previous zoom and position |
 | `Alt+Shift+Z` | Go forward to the next zoom and position |

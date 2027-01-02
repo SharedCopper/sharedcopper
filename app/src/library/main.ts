@@ -22,6 +22,8 @@ import { $, failed, join, people, showConnection, status } from "../doc-page";
 import type { Follow } from "../collab/follow";
 import type { FieldsPanel } from "../fields/panel";
 import { tooltipsOf } from "../keys/controls";
+import { CommandSearch } from "../command-search/box";
+import { aboutSelection, commandSource, VIEW_ONLY } from "../command-search/entries";
 import { keys } from "../keys/keys";
 import { LoadingScreen } from "../loading";
 import { api, h } from "../pages/ui";
@@ -305,6 +307,25 @@ async function openLibrary<Row extends PartRow>(lib: LibraryPage<Row>, own: Retu
   }
 
   $<HTMLButtonElement>("fit").addEventListener("click", () => view.fit());
+  new CommandSearch($("command-search-btn"), [
+    commandSource({
+      editors: () => [lib.editor],
+      state: () => ({
+        session,
+        selected: tools!.selected(),
+        viewOnly: editor.editable ? undefined : VIEW_ONLY,
+        stopped: editor.current ? undefined : `No ${kind.noun} is shown`,
+      }),
+      ready: async (c) => {
+        // (With the focus in the list, the keys are about the part, not what is on the canvas)
+        if ($("parts").contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
+        if (aboutSelection(c)) await tools!.select();
+      },
+      unfit: (id) => !!tools!.unfit?.(id),
+      blocked: (id) => tools!.blocked?.(id),
+      status,
+    }),
+  ]);
   let shortcuts: ShortcutsOverlay | null = null;
   const openShortcuts = () => (shortcuts ??= new ShortcutsOverlay()).open(lib.editor);
   $<HTMLButtonElement>("help-btn").addEventListener("click", openShortcuts);

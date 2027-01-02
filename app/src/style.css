@@ -128,6 +128,25 @@ body {
   clip-path: inset(50%);
 }
 
+.toolbar:is([data-fit="1"], [data-fit="2"], [data-fit="3"]) .toolbar-right {
+  gap: 4px;
+}
+
+#command-search-btn {
+  flex: none;
+}
+
+/* (As much as a finger needs, in a row without the room to show it) */
+.fingers .toolbar-left > #command-search-btn {
+  position: relative;
+}
+
+.fingers .toolbar-left > #command-search-btn::after {
+  content: "";
+  position: absolute;
+  inset: -8px;
+}
+
 .toolbar[data-fit="3"] {
   flex-wrap: wrap;
   padding-block: 6px;
@@ -2639,7 +2658,6 @@ body.project:not(.showing-board):not(.showing-sch) .right-dock {
 .tooltip {
   position: absolute;
   z-index: 30;
-  max-width: 16em;
   padding: 4px 8px;
   background: var(--text);
   color: var(--panel);
@@ -7667,6 +7685,151 @@ body:has(.popup-menu:not([hidden])) .touch-bar {
 @media (max-width: 480px) {
   .dlg-labelled {
     grid-template-columns: 1fr;
+  }
+}
+
+/* ---- The command search (command-search/box.ts) */
+.command-search {
+  width: min(600px, calc(100vw - 20px));
+  /* (Its top stays where it is while the list under it gets shorter) */
+  margin: min(12vh, 110px) auto auto;
+  max-height: min(560px, 76vh);
+  padding: 0;
+  overflow: hidden;
+  flex-direction: column;
+}
+
+.command-search[open] {
+  display: flex;
+}
+
+.cs-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px 8px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.cs-icon {
+  display: flex;
+  color: var(--muted);
+}
+
+.cs-head input,
+.cs-head input:focus {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 0;
+  border: 0;
+  outline: 0;
+  box-shadow: none;
+  background: none;
+  /* (16px: a phone zooms in on less) */
+  font-size: 16px;
+}
+
+.cs-list {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  min-height: 0;
+  padding: 6px;
+}
+
+.cs-list:empty {
+  display: none;
+}
+
+.cs-heading {
+  padding: 10px 10px 4px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.cs-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  scroll-margin-block: 6px;
+}
+
+.cs-option[aria-selected="true"] {
+  background: var(--accent-soft);
+}
+
+.cs-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 1px 10px;
+  min-width: 0;
+}
+
+.cs-where,
+.cs-why {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.cs-option[aria-disabled="true"] {
+  cursor: default;
+}
+
+.cs-option[aria-disabled="true"] .cs-name,
+.cs-option[aria-disabled="true"] .cs-key {
+  color: var(--muted);
+}
+
+.cs-why {
+  font-style: italic;
+}
+
+/* (Chosen all the same: this is why not) */
+.cs-no .cs-why {
+  animation: cs-no 1.2s;
+}
+
+@keyframes cs-no {
+  0%,
+  60% {
+    color: var(--accent);
+  }
+}
+
+.cs-key {
+  flex-shrink: 0;
+}
+
+.cs-empty {
+  padding: 18px 16px;
+}
+
+/* A finger has no keys to press, and a phone's keyboard takes the lower half */
+.fingers .cs-key {
+  display: none;
+}
+
+.fingers .cs-option {
+  min-height: 44px;
+}
+
+@media (max-width: 760px), (max-height: 500px) {
+  .command-search {
+    margin-top: 10px;
+  }
+
+  /* (Where it is goes under every name, not only under the long ones) */
+  .cs-name {
+    flex-basis: 100%;
+  }
+
+  .fingers .command-search {
+    max-height: 55dvh;
   }
 }
 

@@ -766,11 +766,11 @@ export class SymbolTools implements ToolHandler {
     else if (keys.is(e, "sym.move")) void ((this.selection.length || this.over) && this.beginMove(this.pointer, "key"));
     else if (keys.is(e, "sym.properties")) void this.propertiesHere();
     else if (keys.is(e, "sym.deleteItems")) void this.setTool(this.tool === "deleteItems" ? "" : "deleteItems");
-    else if (keys.is(e, "sym.pin")) void this.setTool("pin", this.over);
+    else if (keys.is(e, "sym.pin")) void this.setTool("pin", this.over && keys.atPointer(e));
     else if (keys.is(e, "sym.repeat")) void this.act({ op: "repeat" });
     else if (keys.is(e, "sym.delete")) {
       // (The corner under the pointer goes first)
-      if (this.points?.hovered && this.points.corners.remove) void this.edit({ op: "corner", what: "remove", ...at });
+      if (keys.atPointer(e) && this.points?.hovered && this.points.corners.remove) void this.edit({ op: "corner", what: "remove", ...at });
       else void this.act({ op: "delete" });
     } else return false;
     return true;

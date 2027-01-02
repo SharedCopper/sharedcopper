@@ -7,9 +7,10 @@
 
 import { Segmented } from "./collab/controls";
 import { iconSvg } from "./icons";
-import { chordOf, chordParts, shownChord } from "./keys/chord";
+import { chordOf, shownChord } from "./keys/chord";
 import type { CommandId, Editor as Section } from "./keys/commands";
-import { COMMANDS, keys, type Command } from "./keys/keys";
+import { chord } from "./keys/keycaps";
+import { COMMANDS, keys, short, type Command } from "./keys/keys";
 import { loadKeys, saveKeys } from "./keys/saved";
 import { h } from "./pages/ui";
 import { attachTooltip } from "./tooltip";
@@ -18,23 +19,9 @@ export type Editor = Exclude<Section, "Everywhere">;
 
 void loadKeys();
 
-/** A chord ("Ctrl+Shift+L") as <kbd>s joined by +. */
-function chord(text: string): HTMLElement {
-  const out = h("span", { className: "chord" });
-  chordParts(shownChord(text, false)).forEach((k, i) => {
-    if (i) out.append("+");
-    out.append(h("kbd", { text: k }));
-  });
-  return out;
-}
-
 /** @a chords in words. */
 const inWords = (chords: readonly string[]) => chords.map((c) => shownChord(c, false)).join(" or ");
 const listed = (names: string[]) => new Intl.ListFormat("en", { type: "conjunction" }).format(names);
-
-const upToColon = (c: Command) => c.action.split(":")[0];
-/** What a command does, short enough for a sentence. (“Selection filter: pads” isn't the only selection filter.) */
-const short = (c: Command) => (COMMANDS.some((o) => o !== c && o.editor === c.editor && upToColon(o) === upToColon(c)) ? c.action : c.action.split(/[:;(]/)[0].trim());
 
 /** The key that is being changed. */
 interface Change {

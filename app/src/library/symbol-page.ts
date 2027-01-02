@@ -174,6 +174,10 @@ function symbolTools(kind: SymbolKind, { client, editor, view, session, stage, t
       await tools.paste(text);
       return true;
     },
+    selected: () => tools.selection.length > 0,
+    select: () => tools.tool && tools.setTool(""),
+    unfit: (id) => id === "sym.arcEditMode" && !tools.points?.arcEditMode,
+    blocked: (id) => (["sym.pin", "sym.repeat", "sym.deleteItems", "sym.importGraphics"].includes(id) && !ownEditable() ? "A derived symbol has its parent's pins and shapes" : undefined),
     test: { tools, panel },
   };
 }

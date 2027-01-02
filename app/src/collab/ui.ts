@@ -88,7 +88,7 @@ import { ViaStitchPropertiesDialog } from "./via-stitch-dialog";
 import { PointEditor } from "./point-edit";
 import type { CommandId } from "../keys/commands";
 import { keyed, keyHints, pressControl, showChange, tooltipsOf } from "../keys/controls";
-import { keys } from "../keys/keys";
+import { keys, type Command } from "../keys/keys";
 import { DrawingHint, toolMenuItems } from "./drawing-bar";
 import { TuningSettingsDialog } from "./tuning-dialog";
 import { ChangeFootprintDialog } from "./exchange-dialog";
@@ -2604,7 +2604,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams, inP
     const drawKey = KEYED_TOOLS.find((t) => keys.is(e, `board.${t}`));
     if (drawKey) {
       e.preventDefault();
-      startDrawing(drawKey, page.coords.last ?? tool.pointer);
+      startDrawing(drawKey, keys.atPointer(e) ? (page.coords.last ?? tool.pointer) : undefined);
       return;
     }
     if (keys.is(e, "board.importGraphics")) {
@@ -2797,13 +2797,13 @@ export async function startCollab(page: CollabPage, params: URLSearchParams, inP
     } else if (keys.is(e, "board.deleteFull")) {
       e.preventDefault();
       void tool.deleteFullTrack();
-    } else if (keys.is(e, "board.unrouteSegment") && tool.selectedItems.length && tool.selectedItems.every((i) => i.class === "PCB_TRACK" || i.class === "PCB_ARC")) {
+    } else if (tool.selectedItems.length && tool.selectedItems.every((i) => i.class === "PCB_TRACK" || i.class === "PCB_ARC") && keys.is(e, "board.unrouteSegment")) {
       // pcbnew's Unroute Segment, on tracks: the next one is selected
       e.preventDefault();
       void commands.unroute("unrouteSegment");
     } else if (keys.is(e, "board.delete")) {
       e.preventDefault();
-      void tool.deleteAtPointer();
+      void (keys.atPointer(e) ? tool.deleteAtPointer() : tool.deleteSelection());
     } else if (keys.is(e, "edit.undo")) {
       e.preventDefault();
       void session.undo();
@@ -2922,6 +2922,24 @@ export async function startCollab(page: CollabPage, params: URLSearchParams, inP
     route,
     view,
     setTool,
+    /** For the command search: is what is selected nothing for @a id? */
+    unfit(id: CommandId) {
+      const of = (...classes: string[]) => tool.selectedItems.filter((i) => classes.includes(i.class)).length;
+      const tracks = of("PCB_TRACK", "PCB_ARC");
+      if (id === "board.unrouteSegment") return !tracks || tracks < tool.selectedItems.length;
+      if (id === "board.optimizeTracks" || id === "board.spreadTracks") return !tracks;
+      if (id === "board.cutout") return !of("ZONE");
+      return id === "board.openFootprint" && !inspector.shownFootprint;
+    },
+    /** For the command search: leave what would take @a command's key for itself. */
+    async readyFor({ id, when }: Command) {
+      const deletes = view.tool === deleting && ["board.deleteItems", "edit.undo", "edit.redo"].includes(id);
+      if (picker.picking && !deletes) picker.cancel();
+      if (tool.keyboardDragging && !when.includes("moving")) await tool.cancel();
+      // (What is about the selection is the Select tool's)
+      const has = when.includes(toolName) || (toolName === "draw" && when.includes("vias"));
+      if (when.includes("select") && !has) setTool("select");
+    },
     contextMenu,
     arrangeMenu,
     openArrangeMenu,

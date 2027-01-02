@@ -19,14 +19,14 @@ Status (2027-01-02): **in progress.**
 
 ## Steps
 
-- [ ] The matching, the words (KiCad's names and other tools'), and unit tests
-- [ ] The command source: what each command needs, and why it can't run now
-- [ ] The box, its button in every editor, and `app.commandSearch` in the command list
-- [ ] Hooks in the five pages
-- [ ] Whoever can only view can also use Find, the last highlight, and the next violation by key (the menus had them already)
-- [ ] The guide: a section, and the row in `shortcuts.md`
-- [ ] Browser test `command-search`: every command that is listed as ready is taken by a handler, in every editor
-- [ ] A Gemini 4 Neon review of the texts and the UX
+- [x] The matching, the words (KiCad's names and other tools'), and unit tests
+- [x] The command source: what each command needs, and why it can't run now
+- [x] The box, its button in every editor, and `app.commandSearch` in the command list
+- [x] Hooks in the five pages
+- [x] Whoever can only view can also use Find, the last highlight, and the next violation by key (the menus had them already)
+- [x] The guide: a section, and the row in `shortcuts.md`
+- [x] Browser test `command-search`: every command that is listed as ready is taken by a handler, in every editor
+- [x] A Gemini 4 Neon review of the texts and the UX (2027-01-02)
 - [ ] On `master` with a green image build
 - [ ] The places as the second source
 
@@ -34,6 +34,9 @@ Status (2027-01-02): **in progress.**
 
 - No command had `Ctrl+K`.
 - A sent key that no handler asks for does nothing, without a word. `keys.send()` now returns whether one took it, so the box can say so, and the browser test can check the whole list.
+- On a phone, the board page's tools scroll sideways, and a button at their end is out of view (x = 837 of 390 px). On that page the button is beside the presence pill instead, which stays put.
+- Some commands want one kind of thing selected (tracks, a zone, an arc). Listed as ready, they answered only after they were chosen. The pages now say what is selected is nothing for them (`unfit`), and the list gives the reason.
+- From the review, taken: clearer reasons for the commands that work at the pointer, the key's full name in them, “Go back to live first” (the button's own words), “No command matches”, a command that can't run ranks lower, a larger touch area for the button, and the guide's wording. Not taken: a second button that clears the text (✕ closes here as in every other dialog), and the button beside Help on the board page (it scrolls out of view there on a phone).
 
 ## Things not to do
 

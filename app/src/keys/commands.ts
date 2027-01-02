@@ -31,6 +31,7 @@ export const GROUPS = [
     editor: "Everywhere",
     commands: {
       "app.shortcuts": ["?", "Show keyboard shortcuts", "any"],
+      "app.commandSearch": ["Ctrl+K", "Find any tool or command by name", "any"],
       "view.fit": ["Home", "Zoom to fit", "any"],
       "view.back": ["Alt+Z", "Go back to the previous zoom and position", "any"],
       "view.forward": ["Alt+Shift+Z", "Go forward to the next zoom and position", "any"],

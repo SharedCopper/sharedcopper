@@ -702,7 +702,7 @@ export class FootprintTools {
     }
     const starts = KEYED_TOOLS.find((t) => keys.is(e, `fp.${t}`));
     if (starts) {
-      void this.setTool(starts, this.place());
+      void this.setTool(starts, keys.atPointer(e) ? this.place() : undefined);
       return true;
     }
     if (keys.is(e, "fp.padEdit")) {

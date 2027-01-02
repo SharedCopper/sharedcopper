@@ -23,6 +23,8 @@ import { followViewOnly } from "../collab/view-only";
 import { startCore } from "../core-start";
 import { $, failed, join, people, showConnection, status } from "../doc-page";
 import { commandTip, keyed, pressControl, tooltipsOf } from "../keys/controls";
+import { CommandSearch } from "../command-search/box";
+import { aboutSelection, commandSource, VIEW_ONLY } from "../command-search/entries";
 import { keys } from "../keys/keys";
 import { LibraryHistory } from "../library/history";
 import { ToolBar } from "../collab/tool-bar";
@@ -554,6 +556,14 @@ async function open() {
   undo.addEventListener("click", () => void unwind("undo"));
   redo.addEventListener("click", () => void unwind("redo"));
   $("fit").addEventListener("click", () => view.fit());
+  new CommandSearch($("command-search-btn"), [
+    commandSource({
+      editors: () => ["Drawing sheet editor"],
+      state: () => ({ session, selected: tools.selection.length > 0, viewOnly: editable() ? undefined : VIEW_ONLY }),
+      ready: (c) => aboutSelection(c) && tools.tool && tools.setTool(""),
+      status,
+    }),
+  ]);
   let shortcuts: ShortcutsOverlay | null = null;
   const openShortcuts = () => (shortcuts ??= new ShortcutsOverlay()).open("Drawing sheet editor");
   $("help-btn").addEventListener("click", openShortcuts);

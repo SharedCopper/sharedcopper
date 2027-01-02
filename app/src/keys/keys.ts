@@ -33,6 +33,10 @@ export const COMMANDS: readonly Command[] = (GROUPS as readonly CommandGroup[]).
   })),
 );
 
+const upToColon = (c: Command) => c.action.split(":")[0];
+/** What a command does, short enough for a sentence. (“Selection filter: pads” isn't the only selection filter.) */
+export const short = (c: Command) => (COMMANDS.some((o) => o !== c && o.editor === c.editor && upToColon(o) === upToColon(c)) ? c.action : c.action.split(/[:;(]/)[0].trim());
+
 const BY_ID = new Map<string, Command>(COMMANDS.map((c) => [c.id, c]));
 
 /** The editors' prefixes in the commands' ids. */
@@ -76,7 +80,8 @@ export class Keys {
   private taken = new Map<CommandId, readonly string[]>();
   private readonly listeners = new Set<() => void>();
   private last: { event: KeyboardEvent; chord: string | null } | null = null;
-  private readonly sent = new WeakMap<KeyboardEvent, CommandId>();
+  /** The commands that were sent, and whether a handler asked for them. */
+  private readonly sent = new WeakMap<KeyboardEvent, { id: CommandId; heard: boolean }>();
 
   command(id: CommandId): Command {
     return BY_ID.get(id)!;
@@ -89,18 +94,31 @@ export class Keys {
 
   /** Is this key press one of @a id's? (Whether it applies now is the caller's to know.) */
   is(e: KeyboardEvent, id: CommandId): boolean {
-    const meant = this.sent.get(e);
-    if (meant) return meant === id;
+    const sent = this.sent.get(e);
+    if (sent) {
+      if (sent.id === id) sent.heard = true;
+      return sent.id === id;
+    }
     if (this.last?.event !== e) this.last = { event: e, chord: chordOf(e) };
     const { chord } = this.last;
     return chord !== null && this.of(id).includes(chord);
   }
 
-  /** Do what the key of @a id does now, whatever it is: for a button that stands in for a key. */
-  send(id: CommandId, at: EventTarget = document.body) {
+  /**
+   * Do what the key of @a id does now, whatever it is: for a button that stands in for a key. False: nothing on the page
+   * took it.
+   */
+  send(id: CommandId, at: EventTarget = document.body): boolean {
     const e = new KeyboardEvent("keydown", { key: "Unidentified", bubbles: true, cancelable: true });
-    this.sent.set(e, id);
+    const sent = { id, heard: false };
+    this.sent.set(e, sent);
     at.dispatchEvent(e);
+    return sent.heard;
+  }
+
+  /** Was a key pressed, so that the pointer is where the person means? (Else a button or the command search sent it.) */
+  atPointer(e: KeyboardEvent): boolean {
+    return !this.sent.has(e);
   }
 
   /** The first of @a ids whose key this is. */

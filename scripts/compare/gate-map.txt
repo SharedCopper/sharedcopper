@@ -17,7 +17,7 @@
 # patches/kicad/ touch. A path no rule matches runs everything: when in doubt, run the step.
 
 area pcb: order ordering delete-items board-module-smoke asserts-smoke view3d-smoke view3d pcb-drawing-smoke import-graphics pcb-drawing item-properties-smoke item-properties track-edit-smoke track-via cleanup-edit-smoke bulk-edit-smoke cleanup-teardrops board-commands-smoke board-commands board-moves-smoke board-moves place-vias-smoke place-vias via-stitch-smoke via-stitch via-stack-smoke via-stack board-variants board-fields-smoke board-fields sub-grid-smoke sub-grid router-tracks-smoke router-tracks microwave-smoke microwave generator-edit-smoke generator-edit board-setup-smoke board-setup import-settings page-settings pcb-exports-smoke pcb-exports drc-smoke drc net-find-smoke net-find find-properties-smoke find-properties compare-file board-files-smoke board-files net-chains-smoke net-chains library-links-smoke library-links inspect-smoke inspect measure-smoke measure pcb-skew-smoke track-skew layer-pairs-smoke layer-pairs saved-views-smoke saved-views board-tables-smoke board-tables board-reannotate-smoke board-reannotate board-append-smoke board-append repeat-layout-smoke repeat-layout net-colors-smoke net-colors collab-smoke router-smoke router-rules zones-smoke zone-edits zone-manager constraints-smoke constraints basics-smoke selection-smoke placement-smoke collab collab-webgpu layout selection placement viewstate zoom gpu decoupling exchange app app-webgpu remote-fill
-area sch: library-fields-smoke library-fields lib-compare-smoke library-compare part-image symbol-uses-smoke find-symbols footprint-wizard library-tables-smoke library-tables library-editor-smoke library-editor arrow-keys footprint-editor-smoke footprint-editor browsers library-loop org-libraries project-files other-half sharing follow areas checks sch-history history merge-copy offline touch drawing-sheet-smoke drawing-sheet side-bar-keys tool-pointers guide sch-groups-smoke sch-shapes-smoke sch-commands-smoke sheet-drawing design-blocks-smoke design-blocks project-sync-smoke project-sync-oracle project-sync pin-swap-smoke pin-swap cvpcb-smoke cvpcb sch-decoupling-smoke sch-decoupling pin-planner fields-table-smoke fields-table sch-symbols-smoke sch-symbols sch-setup-smoke sch-setup sch-find-smoke sch-find sch-exports-smoke sch-exports jobsets-smoke jobsets sch-collab-smoke sch-collab project schview
+area sch: library-fields-smoke library-fields lib-compare-smoke library-compare part-image symbol-uses-smoke find-symbols footprint-wizard library-tables-smoke library-tables library-editor-smoke library-editor arrow-keys footprint-editor-smoke footprint-editor browsers library-loop org-libraries project-files other-half sharing follow areas checks sch-history history merge-copy offline touch drawing-sheet-smoke drawing-sheet side-bar-keys command-search tool-pointers guide sch-groups-smoke sch-shapes-smoke sch-commands-smoke sheet-drawing design-blocks-smoke design-blocks project-sync-smoke project-sync-oracle project-sync pin-swap-smoke pin-swap cvpcb-smoke cvpcb sch-decoupling-smoke sch-decoupling pin-planner fields-table-smoke fields-table sch-symbols-smoke sch-symbols sch-setup-smoke sch-setup sch-find-smoke sch-find sch-exports-smoke sch-exports jobsets-smoke jobsets sch-collab-smoke sch-collab project schview
 area gerber: gerber-smoke gerbers
 area corpus: convert convert-test sch m0 plotrefs
 area service: git-start jobs load-errors router metrics catalog themes loading plugin-smoke plugins simulator-smoke image deploy
@@ -163,7 +163,7 @@ core-harness/test/export-3d-smoke.mjs -> view3d-smoke
 core-harness/test/fp-models-smoke.mjs -> view3d-smoke
 app/src/zip.ts -> view3d
 # (every editor's keys come from here)
-app/src/keys/** -> side-bar-keys guide saved-views board-commands selection layout track-via pcb-drawing measure sch-collab library-editor footprint-editor drawing-sheet gerbers view3d app touch arrow-keys
+app/src/keys/** -> side-bar-keys command-search guide saved-views board-commands selection layout track-via pcb-drawing measure sch-collab library-editor footprint-editor drawing-sheet gerbers view3d app touch arrow-keys
 app/test/unit/** -> app
 core-harness/src/courtyard_conflicts.* -> board-moves-smoke board-moves collab-smoke router-smoke
 core-harness/src/pcb_measure.cpp -> measure footprint-editor
@@ -452,12 +452,15 @@ app/src/touch-bar.ts -> touch
 app/src/module-memory.ts -> touch browsers convert
 app/src/fingers.ts -> touch side-bar-keys
 app/src/shortcuts-overlay.ts -> side-bar-keys guide
+app/src/command-search/** -> command-search
 app/src/pointers/** -> tool-pointers themes app
 app/test/tool-pointers.mjs -> tool-pointers
 scripts/tool-pointers-test.sh -> tool-pointers
 app/test/side-bar-keys.mjs -> side-bar-keys
+app/test/command-search.mjs -> command-search
 app/test/arrow-keys.mjs -> arrow-keys
 scripts/side-bar-keys-test.sh -> side-bar-keys
+scripts/command-search-test.sh -> command-search
 scripts/arrow-keys-test.sh -> arrow-keys
 app/src/phone-panes.ts -> touch drawing-sheet gerbers library-editor footprint-editor item-properties project sheet-drawing selection
 app/src/toolbar-fit.ts -> touch layout project

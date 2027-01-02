@@ -773,7 +773,8 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
     const tool = KEYED_TOOLS.find((of) => keys.is(e, `sch.${of}`));
     if (tool && !this.moving) {
       const s = this.drawing.state;
-      if (s.tool === tool && (s.drawing || s.placing)) void this.drawing.click(this.pointer, false);
+      if (!keys.atPointer(e)) void this.drawing.setTool(tool);
+      else if (s.tool === tool && (s.drawing || s.placing)) void this.drawing.click(this.pointer, false);
       else if (tool === "busEntry" || tool === "noConnect" || tool === "junction")
         void this.drawing.setTool(tool).then(() => this.drawing.click(this.pointer, false));
       else void this.drawing.startAt(tool, this.pointer);
@@ -829,7 +830,7 @@ export class SchematicTools implements ToolHandler, GroupingTool, GroupingState 
         return does(() => this.editField(FIELD_KEYS[id], at));
       case "sch.delete":
         // (The corner under the pointer goes first)
-        return does(() => (this.points?.hovered && this.points.corners.remove ? this.corner("remove", at) : this.remove()));
+        return does(() => (keys.atPointer(e) && this.points?.hovered && this.points.corners.remove ? this.corner("remove", at) : this.remove()));
       default:
         return false;
     }

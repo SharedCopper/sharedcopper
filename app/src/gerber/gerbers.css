@@ -602,7 +602,7 @@ body.gv-page:not(.gv-empty) .inspector {
     display: none;
   }
 
-  .toolbar :is(.brand span, .gv-title, #open span) {
+  .toolbar :is(.brand span, .gv-title, .tool-group span, #open span) {
     position: absolute;
     width: 1px;
     height: 1px;

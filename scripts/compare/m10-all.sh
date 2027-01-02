@@ -250,6 +250,7 @@ step page-settings bash "$S/page-settings-test.sh" cairo webgpu
 step drawing-sheet-smoke bash "$S/drawing-sheet/smoke.sh"
 step drawing-sheet bash "$S/drawing-sheet-test.sh"
 step side-bar-keys bash "$S/side-bar-keys-test.sh"
+step command-search bash "$S/command-search-test.sh"
 step arrow-keys bash "$S/arrow-keys-test.sh"
 step guide bash "$S/guide-test.sh"
 step tool-pointers bash "$S/tool-pointers-test.sh" chromium

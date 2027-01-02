@@ -109,16 +109,28 @@ const isOn = (el: Element) => (el.getAttribute("aria-checked") ?? el.getAttribut
 export function pressControl(e: KeyboardEvent, editor: CommandPrefix): boolean {
   for (const el of document.querySelectorAll<HTMLElement>(`[data-keyed][data-cmd^="${editor}."]`)) {
     const { back, run } = keyedControls.get(el)!;
-    const id = el.dataset.cmd as CommandId;
-    const step = keys.is(e, id) ? 1 : back && keys.is(e, back) ? -1 : 0;
     // (What isn't there for this person or this state is hidden; a collapsed panel's controls still work)
-    if (!step || run === false || el.closest("[hidden], [inert]")) continue;
+    if (run === false || el.closest("[hidden], [inert]")) continue;
+    const step = keys.is(e, el.dataset.cmd as CommandId) ? 1 : back && keys.is(e, back) ? -1 : 0;
+    if (!step) continue;
     e.preventDefault();
     // (A held key goes on through sizes, but doesn't flicker a switch)
     if (!e.repeat || back) press(el, step, run);
     return true;
   }
   return false;
+}
+
+/** The side bar control that a press of @a id's key works: whether it can be used now, or undefined: there is none. */
+export function controlReady(id: CommandId): boolean | undefined {
+  let ready: boolean | undefined;
+  for (const el of document.querySelectorAll<HTMLElement>("[data-keyed][data-cmd]")) {
+    const { back, run } = keyedControls.get(el)!;
+    if (run === false || (el.dataset.cmd !== id && back !== id)) continue;
+    if (!el.closest("[hidden], [inert]") && !(el as HTMLButtonElement).disabled) return true;
+    ready = false;
+  }
+  return ready;
 }
 
 function press(el: HTMLElement, step: 1 | -1, run?: (step: 1 | -1) => string | undefined) {

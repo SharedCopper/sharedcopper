@@ -28,6 +28,11 @@ With a drawing tool, or with a part that follows your finger, you can tap where 
 crosshair above your finger shows the place, and lifting your finger puts the point there. Double-tap to finish a wire or
 an outline, or use the buttons on the canvas.
 
+## Find any command
+
+Tap the magnifying glass in the toolbar, type a word or two, and tap the tool, dialog, or setting you want. See
+[Find any command](index.md#find-any-command).
+
 ## Panels on a phone
 
 On a phone, the panels stay folded under the canvas until you open one. The bar there has a button for each panel, such as

@@ -13,6 +13,8 @@ import { PopupMenu } from "../collab/menu";
 import { savedRenderer, startCore } from "../core-start";
 import { iconSvg } from "../icons";
 import { pressControl, tooltipsOf } from "../keys/controls";
+import { CommandSearch } from "../command-search/box";
+import { commandSource } from "../command-search/entries";
 import { keys } from "../keys/keys";
 import { LoadingScreen } from "../loading";
 import { h } from "../pages/ui";
@@ -340,6 +342,16 @@ $("more").addEventListener("click", () => {
   });
 });
 
+new CommandSearch($("command-search-btn"), [
+  commandSource({
+    editors: () => ["Gerber viewer"],
+    state: () => ({ stopped: doc.layers.length && started ? undefined : "Open files first" }),
+    // (It has its own of the keys that are everywhere else, and nothing to undo)
+    offers: (c) => c.editor === "Gerber viewer" || c.id.startsWith("app."),
+    blocked: (id) => (id === "gbr.reload" && !board && !doc.reloadable ? "Open the files again instead" : undefined),
+    status,
+  }),
+]);
 let shortcuts: ShortcutsOverlay | null = null;
 const openShortcuts = () => (shortcuts ??= new ShortcutsOverlay()).open("Gerber viewer");
 $("help-btn").addEventListener("click", openShortcuts);

@@ -193,6 +193,8 @@ async function footprintTools(kind: FootprintKind, { client, editor, view, sessi
     refresh,
     key: (e) => tools.key(e),
     paste: (text) => tools.paste(text),
+    selected: () => tools.select.selection.length > 0,
+    select: () => tools.tool && tools.setTool(""),
     test: { tools, panel, checker },
   };
 }

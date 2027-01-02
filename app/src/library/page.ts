@@ -6,6 +6,7 @@
 import type { CoreClient } from "../client";
 import type { ChooseFootprint } from "../collab/footprint-chooser";
 import type { CollabSession } from "../collab/session";
+import type { CommandId } from "../keys/commands";
 import type { LibraryAt, LibraryPages } from "../libraries";
 import type { LibraryPageKind } from "../repo-urls";
 import type { Editor } from "../shortcuts-overlay";
@@ -49,6 +50,14 @@ export interface PageTools {
   key(e: KeyboardEvent): boolean;
   /** Paste text onto the canvas; false: it isn't something the canvas takes, so it's for the list. */
   paste(text: string): Promise<boolean>;
+  /** Is something on the canvas selected? */
+  selected(): boolean;
+  /** Back to the Select tool, for a command about the selection. */
+  select(): unknown;
+  /** Is what is selected nothing for command @a id? */
+  unfit?(id: CommandId): boolean;
+  /** Why the part shown can't have command @a id, if it can't. */
+  blocked?(id: CommandId): string | undefined;
   /** What the browser tests reach (window.sharedcopperLibrary). */
   test?: Record<string, unknown>;
 }

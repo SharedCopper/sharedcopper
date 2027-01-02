@@ -57,6 +57,19 @@ Follow these steps to bring a KiCad design into SharedCopper, edit it with a tea
    also clone the repository over HTTPS with `git clone https://<host>/<org>/<repo>.git` using an API token from
    `/settings`. See [Git and mirrors](git.md).
 
+## Find any command
+
+In any editor or the Gerber viewer, press `Ctrl+K` (`Cmd+K` on macOS) or click the magnifying glass in the toolbar, and
+type what you're looking for. `Enter` starts the selected tool, opens the dialog, or changes the setting.
+
+- **Any words will do.** Type them in any order, or only their first letters; small typos are fine. What KiCad or another
+  tool calls something works too: **polygon pour** finds **Draw a filled zone**, and **trace** finds **Route tracks**.
+- **Each result says where it belongs** and which key it has, so next time you can press that.
+- **Commands for the other views are listed too.** In a project, choosing one switches to the schematic, the board, or the
+  3D view first.
+- **What you can't use right now is gray, with the reason,** such as **Select something first** or **View only**.
+- **Before you type,** the box lists every command, with the ones you used last at the top.
+
 ## Guide contents
 
 - [Accounts and organizations](accounts.md): signing in without passwords, organizations, member roles, public versus
