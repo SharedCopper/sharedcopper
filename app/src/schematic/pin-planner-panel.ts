@@ -8,7 +8,7 @@
 
 import { PINS_FIELD, plainText } from "../../../chips/field.ts";
 import { CUSTOM, instanceOf, type Level, matcher } from "../../../chips/format.ts";
-import type { Option } from "../../../chips/options.ts";
+import { type Option, settingOf } from "../../../chips/options.ts";
 import { changes, chipMap, type PinMap } from "../../../chips/pinmap.ts";
 import {
   type Applied,
@@ -552,23 +552,15 @@ export class PinPlannerPanel {
     }
     head.append(iconButton("close", `Remove ${use.name}`, `remove-${i}`, () => this.change(this.withUse(i, { signals: [] }))));
     card.append(head);
-    const setting = this.settingOf(v, use);
+    const setting = settingOf(v.subject.chip, v.subject.pkg, use.signals.flatMap((s) => v.live.choices.get(idOf(use, s))?.options ?? []));
     if (setting) {
       const { box, input } = entry(use.setting ?? "", async (text) => this.change(this.withUse(i, { setting: plainText(text) || undefined })));
       input.dataset.key = `setting-${i}`;
-      input.placeholder = "e.g. 20 kHz";
+      input.placeholder = setting === "voltage" ? "e.g. 3.3 V" : "e.g. 20 kHz";
       card.append(labelled(setting[0].toUpperCase() + setting.slice(1), box, input.id));
     }
     card.append(...use.signals.map((s) => this.signalRow(v, use, i, s)));
     return card;
-  }
-
-  /** What uses that share a peripheral must have the same ("frequency"), if this one could. */
-  private settingOf(v: View, use: DraftUse): string {
-    const { shared } = v.subject.chip;
-    const options = use.signals.flatMap((s) => v.live.choices.get(idOf(use, s))?.options ?? []);
-    const instances = new Set(options.map((o) => instanceOf(o.function)));
-    return Object.entries(shared ?? {}).find(([p, setting]) => setting && [...instances].some(matcher(p)))?.[1] ?? "";
   }
 
   private signalRow(v: View, use: DraftUse, i: number, s: DraftSignal) {

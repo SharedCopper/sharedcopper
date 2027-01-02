@@ -51,7 +51,7 @@ test('the modules are in order, are plain data, and need nothing but this folder
   for (const file of readdirSync(dir, { recursive: true, encoding: 'utf8' })) {
     if (!file.endsWith('.ts')) continue;
     for (const [, from] of readFileSync(new URL(file.replaceAll('\\', '/'), dir), 'utf8').matchAll(/(?:^import .*? from |import\()'([^']*)'/gm))
-      assert.match(from, /^(\.\/((stm32|sam|avr|avr-classic|ch32)\/)?[\w-]+\.ts|\.\.\/(format|stm32|sam|avr|avr-classic|ch32)\.ts)$/, file);
+      assert.match(from, /^(\.\/((stm32|sam|avr|avr-classic|ch32|ice40|ecp5)\/)?[\w-]+\.ts|\.\.\/(format|stm32|sam|avr|avr-classic|ch32|ice40|ecp5)\.ts)$/, file);
   }
 });
 
@@ -105,6 +105,13 @@ test('part numbers and KiCad symbols find their package', async () => {
   assert.equal(await name('CH32V30xVxTx'), 'LQFP100');
   assert.equal(await name('CH32X035G8U6'), 'QFN28');
   assert.equal(await name('CH32H417QEU6'), undefined);
+  assert.equal(await name('ICE40UP5K-SG48ITR'), 'QFN-48');
+  assert.equal(await name('ICE40HX1K-TQ144'), 'TQFP-144');
+  assert.equal(await name('ICE40LP1K-CM36A'), 'ucBGA-36A');
+  assert.equal(await name('ICE40LP1K-CM36TR'), 'ucBGA-36');
+  assert.equal(await name('LFE5U-25F-6BG256C'), 'caBGA-256');
+  assert.equal(await name('LFE5UM5G-85F-8BG381x'), 'caBGA-381');
+  assert.equal(await name('LFXP2-5E-5TN144'), undefined);
 });
 
 test('all signals of each kind fit on one of the packages at once', async () => {

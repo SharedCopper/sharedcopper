@@ -40,9 +40,12 @@ const aliases: Record<string, string> = {
   MTD0: 'MTDO', MDTI: 'MTDI', // (misprints, on the ESP32-S2)
   'D+': 'DP', 'D-': 'DM', // (on the AVRs)
   SWDIO: 'SDI_SWDIO', SWCLK: 'SDI_SWCLK', // (on the CH32s)
+  SPI_SDO: 'SPI_SO', SPI_SDI: 'SPI_SI', // (on the iCE40s)
 };
 /** The pad a pin's name says: "PA9/PA11" (PA11, and PA9 by a setting), "IO4", "MTMS", "USB_D-/IO19". */
 function padOf(chip: Chip, pin: string): string | undefined {
+  const lattice = chip.maker === 'Lattice' && /^(IO[BLRT]_\d+[AB]?|P[LRTB]\d+[A-D])(?![A-Z0-9])/i.exec(pin)?.[1].toUpperCase();
+  if (lattice) return lattice;
   const st = /^(?:PA(?:9|10)\/)?(P[A-Z]\d+(_C)?)/.exec(pin)?.[1];
   if (st) return st;
   const parts = pin.replace(/~\{(.*?)\}/, '$1').split('/');
@@ -82,7 +85,7 @@ let symbols = 0;
 let pins = 0;
 let functions = 0;
 
-const libs = only.length ? only.map(l => `${l}.json`) : readdirSync(dir).filter(f => /^(MCU_(ST_STM32|RaspberryPi|Espressif|Nordic|Microchip_(SAM[DELC]|ATmega|ATtiny|AVR)|WCH_RiscV)|RF_Module\.)/.test(f));
+const libs = only.length ? only.map(l => `${l}.json`) : readdirSync(dir).filter(f => /^(MCU_(ST_STM32|RaspberryPi|Espressif|Nordic|Microchip_(SAM[DELC]|ATmega|ATtiny|AVR)|WCH_RiscV)|RF_Module\.|FPGA_Lattice)/.test(f));
 for (const file of libs) {
   const lib: { symbols: Record<string, string> } = JSON.parse(readFileSync(join(dir, file), 'utf8'));
   for (const [symbol, text] of Object.entries(lib.symbols)) {
@@ -117,7 +120,7 @@ for (const file of libs) {
         functions++;
         // "I2C2_SCL (PA9)" where the pin has several pads, and "PA9" for that pad as a GPIO
         const [, called, of = pad ?? own[0]] = /^(\S+)(?: \((P[A-Z]\d+)\))?$/.exec(a) ?? [];
-        const fn = is.chip.maker === 'WCH' ? wch.reduce((name, [from, to]) => name?.replace(from, to), called) : called;
+        const fn = is.chip.maker === 'WCH' ? wch.reduce((name, [from, to]) => name?.replace(from, to), called) : called?.replace(/^GBIN\d$/, '$&_IN');
         // (A symbol of WCH's is for several chips, and has what any of them has.)
         if (is.chip.maker === 'WCH' && fn && !instances.has(fn.split('_')[0])) continue;
         if (!fn || fn === 'NC' || trigger.test(fn) || fn.replace(/^IO(?=\d+$)/, 'GPIO') === of || here.has(fn)) continue;

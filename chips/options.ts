@@ -13,7 +13,10 @@ export interface Use {
   signals: Signal[];
   /** Only this instance: "SPI1" (a pattern). */
   on?: Pattern;
-  /** For an instance it may share, what has to be the same: "20 kHz". Uses with other settings go elsewhere. */
+  /**
+   * For an instance it may share, what has to be the same: "20 kHz". Uses with other settings go elsewhere. On a chip
+   * with banks, the voltage of its signals: "1.8 V".
+   */
   setting?: string;
 }
 
@@ -74,6 +77,20 @@ export interface Choice {
 }
 
 export const agrees = (a: Takes, b: Takes): boolean => Object.entries(a).every(([k, v]) => !(k in b) || b[k] === v);
+
+/** A voltage as people write it, in one way: 3V3, 3.3, and 3.30V are "3.3 V". */
+export function volts(text: string): string {
+  const [, whole, part = ''] = /^(\d+)(?:[.,](\d+))?\s*V?$/i.exec(text.trim()) ?? /^(\d+)V(\d+)$/i.exec(text.trim()) ?? [];
+  return whole ? `${Number(`${whole}.${part || 0}`)} V` : text.trim();
+}
+
+/** What the uses on a pad may have to agree on, for a use with these choices: "frequency", "voltage", or "". */
+export function settingOf(chip: Chip, pkg: Package, options: Option[]): string {
+  const instances = new Set(options.map(o => instanceOf(o.function)));
+  const shared = Object.entries(chip.shared ?? {}).find(([p, setting]) => setting && [...instances].some(matcher(p)))?.[1];
+  if (shared) return shared;
+  return options.some(o => o.pins.some(pin => pkg.pins[pin].split(' ').some(pad => chip.pads[pad].bank))) ? 'voltage' : '';
+}
 
 const repeated = (names: string[]) => names.find((n, i) => names.indexOf(n) !== i);
 
@@ -183,6 +200,8 @@ export function choices(chip: Chip, pkg: Package, need: Need): Choice[] {
           const extra = fns.map(f => f!.takes ?? {});
           if (!extra.every((t, i) => extra.slice(i + 1).every(o => agrees(t, o)))) continue;
           const takes = takesOf(use, id, { ...fn, takes: Object.assign({}, ...extra) });
+          const voltage = use.setting ? volts(use.setting) : fn.voltage;
+          for (const { bank } of pads.map(p => chip.pads[p])) if (bank && voltage) takes[pkg.banks?.[bank] ?? bank] = voltage;
           const gone = Object.keys(always).find(k => k in takes && takes[k] !== always[k]);
           if (gone) {
             notes.add(`${gone} is not free: ${always[gone]} uses it.`);

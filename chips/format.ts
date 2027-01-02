@@ -26,6 +26,8 @@ export interface Fn {
    * Ethernet MAC is on goes there in a design with Ethernet.
    */
   with?: string;
+  /** The voltage its pad's bank must have for it, where the use doesn't say one: "2.5 V" for LVDS. */
+  voltage?: string;
 }
 
 export type Level = 'low' | 'high';
@@ -50,6 +52,8 @@ export interface Pad {
   /** Why not to use this pad unless someone says so: "Used to load firmware." */
   avoid?: string;
   startup?: Startup;
+  /** Its bank, on a chip whose banks each have the voltage the design gives them (an FPGA): "bank 3". */
+  bank?: string;
   /** It is something else until this lasting setting (Chip.config) frees it, and so is its whole pin: the reset pin. */
   config?: string;
 }
@@ -69,6 +73,8 @@ export interface Package {
   avoid?: Record<string, string>;
   /** Lasting settings (Chip.config) that the maker has already made in it. */
   config?: string[];
+  /** Banks that have another's supply pin in this package: { "bank 1": "bank 2" }. */
+  banks?: Record<string, string>;
 }
 
 /**
@@ -165,6 +171,8 @@ export function problems(chip: Chip): string[] {
     for (const pad of Object.keys({ ...pkg.taken, ...pkg.avoid }))
       if (!chip.pads[pad]) out.push(`${pkg.name}: no pad "${pad}"`);
     for (const c of pkg.config ?? []) if (!chip.config?.[c]) out.push(`${pkg.name}: no config "${c}"`);
+    for (const b of Object.entries(pkg.banks ?? {}).flat())
+      if (!Object.values(chip.pads).some(p => p.bank === b)) out.push(`${pkg.name}: no pad is in "${b}"`);
   }
   const all = [...names];
   const instances = [...new Set(all.map(instanceOf))];

@@ -377,9 +377,9 @@ Select items on the canvas and use the controls in the **Selection** group of th
 
 ## Pin Planner
 
-The **Pin Planner** assigns functions to a microcontroller's pins and shows which choices conflict and why. Click **Pin
-Planner** in the schematic toolbar, or select a chip and click **Plan Pins…** in the **Selection** group of the right
-dock. It knows:
+The **Pin Planner** assigns functions to the pins of a microcontroller or an FPGA and shows which choices conflict and
+why. Click **Pin Planner** in the schematic toolbar, or select a chip and click **Plan Pins…** in the **Selection**
+group of the right dock. It knows:
 
 - Most STM32 chips. Not yet supported: the MP1, MP2, N6, WB0, WBA, and WL3 series, and some U3 chips.
 - The RP2040 and RP2350 (A and B, and the RP2354 with flash inside).
@@ -401,6 +401,7 @@ dock. It knows:
   (ATmega3290 and ATmega6490), and the ATtiny26, 28, and 43U.
 - WCH's RISC-V chips: the CH32V002 to CH32V007, CH32V103, CH32V203, CH32V205, CH32V208, CH32V303 to CH32V317, CH32V407,
   CH32V467, CH32L103, CH32X033, and CH32X035. Not yet supported: the CH32H, CH32M, CH32F, and CH5xx chips.
+- Lattice's FPGAs: the iCE40 LP, HX, Ultra, UltraLite, and UltraPlus (not the iCE40LM), and the ECP5 and ECP5-5G.
 
 1. Under **By Use**, click **Add Use…** and choose what the pins are for, such as **SPI** or **Motor PWM**, then name
    it. If nets on the chip match by name (`FLASH_SCK` for the SCK of `flash`), the planner starts from those pins.
@@ -423,11 +424,14 @@ dock. It knows:
 - **Conflicts**: when a plan doesn't fit, the planner lists the reasons, and **Apply** is off until it does.
 - **Shared timers**: PWM signals can share a timer only at the same frequency. Give each use its **Frequency** (`20 kHz`),
   written the same way for uses that may share one.
+- **FPGA banks**: every pin of a bank has the same voltage. Give each use its **Voltage** (`3.3 V`), and the planner keeps
+  different voltages in different banks. It doesn't check a use without one. LVDS and DDR3 already have theirs (2.5 V and
+  1.5 V).
 - **While the Chip Starts**: some pins are read at reset or pulled up or down until your firmware runs. The planner
   won't use a pin that would stop the chip from starting, and shows a warning on other pins to avoid. If your board
   holds a signal high or low, or needs it to stay at one level, set that in the signal's menu under **While the Chip
   Starts**.
-- **Chip** settings: turn on what else the design uses, such as **Wi-Fi**, and settings you will write into the chip
+- **Chip** settings: turn on what else the design uses, such as **Wi-Fi** or an FPGA's **PLL**, and settings you will write into the chip
   itself, such as **BOOT0 pin off**. The planner only relies on those you turn on.
 
 The plan is in an ordinary symbol field named `SharedCopper Pins`, so the files open in KiCad as before, and KiCad keeps

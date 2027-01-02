@@ -55,7 +55,7 @@ Rules between pins, from the usual to the odd:
 | Wi-Fi has ADC2 to itself | `takes: { ADC2: 'ADC' }` on its functions, and `features: { 'Wi-Fi': { ADC2: 'Wi-Fi' } }` |
 | The whole peripheral moves at once (STM32F1 remap, AVR PORTMUX) | `takes: { 'USART1 remap': '1' }` on each function of that position. Where several positions give the pad the same function, `ways` lists them |
 | One peripheral moves another (Ethernet on a CH32V307 moves the SD card's pins) | `takes: { 'Ethernet MAC': 'on' }` on both, and `with: 'Ethernet MAC'` on the one that moves: without the other in the design, its new pins are to avoid |
-| A bank of pins has one voltage | `takes: { 'bank 3': '1.8 V' }` |
+| A bank of pins has the voltage the design gives it (an FPGA) | `bank: 'bank 3'` on the pads. A use's setting is then its voltage, and `voltage: '2.5 V'` on a function is what it needs where the use doesn't say. `banks` on a package joins banks that have one supply pin there |
 | Part of a package is different (a pad at 1.8 V, memory inside that uses pads, fuses already burned) | `avoid`, `taken`, and `config` on the package |
 | It works, but costs something (the debug port, a weak output) | `avoid`, with the reason. It is used only if nothing else fits, and the router never moves anything there |
 
@@ -82,7 +82,7 @@ A design says what the board does to a signal then (`holds`: a level, or nothing
 
 ## Checking a module
 
-Compare it with the maker's datasheet, both ways, and not with memory or with another tool's data: ST's own pin data has the STM32G431's `PVD_IN` on the wrong pin. `scripts/datasheet-tables.py` reads the tables out of the PDFs into `test/datasheets/`, and `test/datasheet.test.ts`, `test/sam.test.ts`, `test/avr.test.ts`, `test/avr-classic.test.ts`, and `test/ch32.test.ts` compare them.
+Compare it with the maker's datasheet, both ways, and not with memory or with another tool's data: ST's own pin data has the STM32G431's `PVD_IN` on the wrong pin. `scripts/datasheet-tables.py` reads the tables out of the PDFs into `test/datasheets/`, and `test/datasheet.test.ts`, `test/sam.test.ts`, `test/avr.test.ts`, `test/avr-classic.test.ts`, and `test/ch32.test.ts` compare them. Lattice publishes its pinouts as files, which `scripts/lattice-pinouts.py` reads and `test/lattice.test.ts` compares.
 
 An ESP32 after the first one is a table in the datasheet's own names (`modules/esp32c3.ts`), and `modules/espressif.ts` makes the module of it. `modules/nordic.ts` does the same for Nordic's: on an nRF52 a peripheral's signal goes to any GPIO, and on an nRF54L each peripheral has one port, with its clock on some pins only.
 
@@ -96,7 +96,7 @@ cd chips && bun install && bun run typecheck && bun run test
 
 ```bash
 node chips/scripts/stm32-table.ts <STM32_open_pin_data>/mcu <its commit>   # writes modules/stm32/
-node chips/scripts/kicad-symbols.ts <symlib>/libs                          # every STM32, RP2040, RP2350, ESP32, nRF, SAM, AVR, and CH32 symbol of KiCad's against the modules
+node chips/scripts/kicad-symbols.ts <symlib>/libs                          # every STM32, RP2040, RP2350, ESP32, nRF, SAM, AVR, CH32, iCE40, and ECP5 symbol of KiCad's against the modules
 ```
 
 A die has one table, and each product line (STM32F030) says what it lacks of that. What the data doesn't say is in `modules/stm32.ts`, from the datasheets listed there: how BOOT0 is read, the pulls after reset, weak pins, and which peripherals share hardware. So are its mistakes: compare a new die's alternate functions with its datasheet, both ways, and put what differs in `CORRECTIONS`. KiCad's symbols come from older versions of the same data, so a difference there is a question for the datasheet, and agreement proves only that the pins and packages were read right.
@@ -126,3 +126,15 @@ node chips/scripts/ch32-table.ts <folder with ch32-device-data>   # writes modul
 ```
 
 The data gives a part every peripheral of its pin table, and a small one has fewer: the script takes away what the datasheet's comparison of the parts doesn't give it, and corrects what the data has wrong or leaves out. How a chip starts, the reset pin's option byte, and the crystal's pins are in `modules/ch32.ts`.
+
+### Lattice
+
+`modules/ice40/` comes from [Project IceStorm](https://github.com/YosysHQ/icestorm) (ISC, [license](licenses/icestorm.txt)), and `modules/ecp5/` from [Project Trellis's database](https://github.com/YosysHQ/prjtrellis-db) (CC0-1.0):
+
+```bash
+node chips/scripts/fpga-table.ts <icestorm> <its commit> <prjtrellis-db> <its commit>   # writes modules/ice40/ and modules/ecp5/
+```
+
+Both know a pad by its place on the die, and the script works out Lattice's name for it. The UltraLite isn't in IceStorm, so its two packages are in the script, from Lattice's pinout file.
+
+An FPGA's own logic goes on any pin, so `modules/fpga.ts` has the kinds for that (SPI, UART, and so on), each on `GPIO`. What only some pins can do is in `modules/ice40.ts` and `modules/ecp5.ts`: clocks, pairs, the flash the chip loads from, the pads a PLL takes the input of, a byte of DDR3, and the SerDes.

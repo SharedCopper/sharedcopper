@@ -6,6 +6,8 @@ import { type Chip, literal, type Package, packageOf } from '../format.ts';
 import { lines as avrLines } from './avr/index.ts';
 import { lines as classicLines } from './avr-classic/index.ts';
 import { lines as ch32Lines } from './ch32/index.ts';
+import { lines as ecp5Lines } from './ecp5/index.ts';
+import { lines as ice40Lines } from './ice40/index.ts';
 import { lines as samLines } from './sam/index.ts';
 import { lines } from './stm32/index.ts';
 
@@ -64,6 +66,26 @@ export const entries: Entry[] = [
       load: async () => {
         const [{ ch32 }, { family }] = await Promise.all([import('./ch32.ts'), load()]);
         return ch32(family, line);
+      },
+    }),
+  ),
+  ...ice40Lines.map(
+    ([line, parts, load]): Entry => ({
+      name: 'the iCE40 FPGAs',
+      parts: parts.split(' '),
+      load: async () => {
+        const [{ ice40 }, { family }] = await Promise.all([import('./ice40.ts'), load()]);
+        return ice40(family, line);
+      },
+    }),
+  ),
+  ...ecp5Lines.map(
+    ([line, parts, load]): Entry => ({
+      name: 'the ECP5 FPGAs',
+      parts: parts.split(' '),
+      load: async () => {
+        const [{ ecp5 }, { family }] = await Promise.all([import('./ecp5.ts'), load()]);
+        return ecp5(family, line);
       },
     }),
   ),
