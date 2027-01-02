@@ -34,6 +34,7 @@
 // (sharedcopper.symlibdoc.v1.*, sharedcopper.fplibdoc.v1.*: an item's parent is its symbol or footprint), or a drawing
 // sheet (sharedcopper.sheetdoc.v1.*). The rules are the same.
 
+import type { ChipModules } from "../chip-modules";
 import type { CoreClient } from "../client";
 import { followPlans, joined, plansOf } from "./swapped-plans";
 import type { EditResult, OpSource } from "../protocol";
@@ -357,6 +358,8 @@ export class CollabSession {
   autorouters: AutorouterInfo[] = [];
   /** A board: its project's schematic, when the page has it open: it follows the pins an autoroute swaps. */
   schematic: CollabSession | null = null;
+  /** A schematic: the chip modules its project has of its own. */
+  chips: ChipModules | null = null;
   /** What this client's last autoroute has to say beyond the job: parts whose pins it could not swap, net classes
    *  that changed with a net's name. */
   autorouteNotes: string[] = [];
@@ -1226,7 +1229,7 @@ export class CollabSession {
       const routed = await this.applyCore(result.ops, true);
       if (!routed.ok) return { ok: false, error: routed.error ?? "the autoroute did not apply" };
       // (Chips whose pins are planned: the plan follows its nets)
-      const plans = await plansOf(this.core, result.swapped).catch((e: unknown) => {
+      const plans = await plansOf(this.core, schematic.chips, result.swapped).catch((e: unknown) => {
         this.autorouteNotes.push(`Couldn't read the pin plans, so they don't follow the swap (${e}): check them in the Pin Planner`);
         return new Map<never, never>();
       });

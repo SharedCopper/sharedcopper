@@ -206,7 +206,7 @@ export class AutorouteControl {
       const r = await exclusiveBoth(session, schematic, async () => {
         const fields = await client.request("sharedcopper.project.v1.Swaps", {});
         if (!fields.ok) return fields;
-        const planned = await plannedSwaps(client, fields.swaps ?? []);
+        const planned = await plannedSwaps(client, schematic.chips, fields.swaps ?? []);
         return { ok: true, error: undefined, swaps: planned.swaps, notes: [...new Set([...(fields.notes ?? []), ...planned.notes])] };
       }).catch((e: unknown) => ({ ok: false, error: String(e), swaps: undefined, notes: undefined }));
       if (!r.ok) {

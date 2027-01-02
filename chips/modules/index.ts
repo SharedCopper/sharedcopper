@@ -118,8 +118,15 @@ export function load(entry: Entry): Promise<Chip> {
   return chip;
 }
 
+/** A chip and the package it is in, and the project's own module (check.ts) that says so, if it isn't ours. */
+export interface Found {
+  chip: Chip;
+  pkg: Package;
+  module?: string;
+}
+
 /** The chip and package a part number or KiCad symbol is, or undefined. */
-export async function chipOf(part: string): Promise<{ chip: Chip; pkg: Package } | undefined> {
+export async function chipOf(part: string): Promise<Found | undefined> {
   const fits = entries
     .map(entry => ({ entry, n: Math.max(...entry.parts.map(p => literal(p, part))) }))
     .filter(f => f.n >= 0)
@@ -130,4 +137,19 @@ export async function chipOf(part: string): Promise<{ chip: Chip; pkg: Package }
     if (pkg) return { chip, pkg };
   }
   return undefined;
+}
+
+/**
+ * What a part of a design is, by its value or else its KiCad symbol. The project's own modules go before ours: somebody
+ * added them for this design.
+ */
+export async function chipFor({ value, symbol }: { value: string; symbol: string }, own: readonly { path: string; chip: Chip }[] = []): Promise<Found | undefined> {
+  for (const part of [value, symbol]) {
+    const fits = own
+      .flatMap(({ path, chip }) => chip.packages.flatMap(pkg => pkg.parts.map(p => ({ chip, pkg, module: path, n: literal(p, part) }))))
+      .filter(f => f.n >= 0)
+      .sort((a, b) => b.n - a.n);
+    if (fits[0]) return { chip: fits[0].chip, pkg: fits[0].pkg, module: fits[0].module };
+  }
+  return (await chipOf(value)) ?? (await chipOf(symbol));
 }

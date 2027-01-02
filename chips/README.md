@@ -10,6 +10,7 @@ A chip module says what each pin of a chip can do and which choices get in each 
 - `solve.ts`: picks one choice for each signal, or names the signals that can't all be placed.
 - `plan.ts`: a plan for one chip on a schematic while someone works on it, and what applying it changes. The app's Pin Planner shows it.
 - `pinmap.ts`: the pin map for the firmware, as JSON and as a C header, and what changed between two of them. The server gives it out (`server/src/pin-map.ts`).
+- `check.ts`: whether data that somebody else made is a module, and the file that a project keeps it in.
 - `field.ts`: the symbol field `SharedCopper Pins`, where the plan is kept.
 
 ## Writing a module
@@ -60,6 +61,31 @@ Rules between pins, from the usual to the odd:
 | It works, but costs something (the debug port, a weak output) | `avoid`, with the reason. It is used only if nothing else fits, and the router never moves anything there |
 
 `takes` is what most of these are made of: things, each with a value. Two choices that name the same thing with the same value share it, and with different values exclude each other.
+
+## Modules for one project
+
+A project can have modules of its own, for a chip that isn't here or in place of one that is. Write the module as one JavaScript file with the chip as its default export, or a function that makes it (`async` is fine):
+
+```js
+/** @type {import('./format.ts').Chip} */
+export default {
+  name: 'EX100',
+  maker: 'Example',
+  // ... as above
+};
+```
+
+The comment is only for your editor, if `format.ts` is beside the file. Use plain JavaScript in one file: TypeScript and `import` don't work. In the schematic editor, open the **Pin Planner** and, under **Chip Modules**, click **Add Chip Module…** ([guide](https://app.sharedcopper.com/docs/schematic-editor#add-a-chip-module)).
+
+The code runs once, in your browser, in the sandbox that plugins run in: no network, no access to the project or to the browser's storage, and 10 seconds to finish. What it exports becomes `chips/<name>.json` in the project's repository:
+
+```jsonc
+{ "format": "sharedcopper-chip", "version": 1, "chip": { "name": "EX100", "maker": "Example" /* ... as above */ } }
+```
+
+Only that data is used from then on, by everyone's editor and by the server. You can also choose such a `.json` file in **Add Chip Module…** (the chip alone is enough there), or push it to `chips/` with Git. Other JSON files in `chips/`, and its subfolders, are ignored.
+
+`check.ts` checks the data's format wherever it is read, and says what is wrong in words for its author. It can't know whether the pins are right: compare them with the datasheet. It allows at most 1 MB for a module and 50 modules for a project. A part number has at least three characters besides `*` and `?`, so that no module takes every chip, and a name can't have characters that the field `SharedCopper Pins` uses to separate things, such as commas. Where a project's module and one from here are both for a part, the project's wins (`chipFor` in `modules/index.ts`).
 
 ## From reset until the firmware runs
 

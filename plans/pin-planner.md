@@ -2,7 +2,7 @@
 
 Goal: pick what each pin of a chip does, for any chip, see conflicts and why, and let the router move what may move. What STM32CubeMX does for pins, for all chips.
 
-Status (2027-01-01): steps 1 to 5 are done, with more chips and custom functions added since. Step 6 is left until someone wants a module of their own.
+Status (2027-01-02): all six steps are done.
 
 ## What Cameron asked for (2026-12-28)
 
@@ -14,6 +14,11 @@ Status (2027-01-01): steps 1 to 5 are done, with more chips and custom functions
 
 ## Decisions
 
+- Step 6 now (Cameron, 2027-01-02: "step 6, dop it").
+- Other people's modules run in the plugins' box in the browser, not in QuickJS on the server as first recommended here. The box (M18) didn't exist when that was written. It has no network, no page, and no origin, it is tested in three browsers, and the server never runs anyone's code.
+- A project's modules are files in `chips/` of its repository, like its plugins in `plugins/`: everybody in the project plans with the same ones, and copies, pushes, and mirrors have them.
+- A project's module goes before ours for the same part, and the panel says so before it is added. The pin map names the file it used.
+- The pin map of every named version uses the modules as they are now, because a correction to a module is a correction for all of them. It gives nothing (409, with the reason) while a module in `chips/` can't be read: a header with a chip missing would compile.
 - Another round of chips: SAM and AVR first, then CH32V, then the iCE40 and ECP5 FPGAs (Cameron, 2027-01-01: "Yes" to that list and order). A commit for each family.
 - More chips, and functions of one's own on every chip (Cameron, 2027-01-01: "Add more chips for now. But we should allow custom functions too"). Read as: signals with names of their own on any pin, for what the planner has no kind for. Chips in this round: nRF52 and nRF54L, and the ESP32-S2, C5, H2, and P4.
 - Step 4 now, the pin map on the mirrors' renders branch too, and step 6 left until someone wants it (Cameron, 2027-01-01: "yes" to the three recommendations).
@@ -63,7 +68,13 @@ Status (2027-01-01): steps 1 to 5 are done, with more chips and custom functions
   - [x] In the panel, by use and pin by pin (P14 of `app/test/pin-planner.mjs`)
   - [x] Copy review by Gemini
   - Checked locally (the build host was booked): chip tests, app typecheck and unit tests, and the browser test (all 17 checks, with the core of `b4bef5d1`'s image). The core did not change, so the KiCad 10.0.8 round trip of step 4 still stands
-- [ ] 6. Modules from other people, sandboxed
+- [x] 6. Modules from other people, sandboxed (Cameron, 2027-01-02: "step 6, dop it")
+  - [x] The check of a module's data (`chips/check.ts`), wherever it is read: in the app, on the server, and for the mirror's renders
+  - [x] The code runs once in the plugins' box (`app/src/chip-modules.ts`), and the project keeps the data as `chips/<name>.json`
+  - [x] **Chip Modules** in the panel: add (it says what was read and for which chips, and asks), what is wrong with one, and remove
+  - [x] The router's list, the plans that follow its swaps, the pin map, and the mirror's renders (`RENDER_VERSION` 6) use the project's modules
+  - [x] Tests: `chips/test/check.test.ts`, P16 of `app/test/pin-planner.mjs`, X8 of `app/test/plugins.mjs` (Chromium, Firefox, and WebKit), and `server/test/git-overlay-test.ts`
+  - [x] Copy review by Gemini, which also found that adding a chip could leave two modules for it, or write over another file
 
 ## The design
 
@@ -107,6 +118,8 @@ Changes from the first proposal, and why:
 
 ## Findings
 
+- **Modules that somebody else wrote** (2027-01-02): a module may be hostile without running anything. Patterns such as `##1` took the regular expressions for ever (refused), a part pattern with many `*` too (`literal` is by hand now), `__proto__` and `constructor` as names were found where nobody had said them (refused, and looked up with `Object.hasOwn`), and a module at all the limits kept the solver busy for 85 s. The solver now stops after looking at 5 million options (`MOST_LOOKS`); ours need at most 184,033. Our 462 chips all pass the check; the largest is the ESP32-P4's, 984 KB as a file, under the limit of 1 MB.
+- **A name of ours broke the field** (2027-01-02, found by that check): the iCE40's feature "PLL, both outputs" has a comma, where the field `SharedCopper Pins` splits, so a plan with it couldn't be read back. It is "PLL with both outputs" now.
 - **CH32V, CH32X0, and CH32L** (2027-01-01): from the CH32 RISC-V User Group's `ch32-device-data` (MIT, commit `f6a7a8fc6e`), compared with WCH's 13 datasheets both ways (functions with their remap position or alternate function, and the pins of 80 parts), and with KiCad's 14 symbols (417 pins, no difference; of 2,084 functions 58 differ, and there KiCad has misspellings such as `USART2_CX`, two signals in one name, or a joined pin's functions under one pad). `PA8` was missing from the pin it shares with `PC9` on the CH32V305F and G, which KiCad's symbol showed and a note in the datasheet confirms. The data gives small parts every peripheral of their family, so the script takes away what the datasheets' comparison tables don't have. Ethernet or high-speed USB moves other peripherals' pins (the SD card's on a CH32V307), which the format now has a word for: `with`, a position that is to avoid unless another use brings what it depends on. WCH's table lines are thin filled shapes, which PyMuPDF skips unless they are given to it as lines. Left out: CH32H, CH32M, CH32F, CH32X3, and CH5xx.
 - **iCE40 and ECP5** (2027-01-01): from Project IceStorm (ISC, commit `3e2956fe3b`) and Project Trellis's database (CC0-1.0, commit `68acbbb9db`), compared with Lattice's 25 pinout files both ways: pins, banks, pairs, clock inputs, and DQS groups, of every package. The one difference is the LP4K in the CM225, where Lattice's file lists 11 I/Os more than IceStorm and the data sheet have. IceStorm counts the clock networks and Lattice the buffers, so the script translates (the comparison showed it: no number was the same). Of KiCad's 22 symbols (4,718 pins) one differs: the ICE5LP1K-SG48 has `RGB0` and `RGB2` the other way round from Lattice's file and IceStorm. New in the format: a pad's `bank`, with one voltage for all of it (a use's setting), a function's default `voltage`, and a package's joined `banks`. A design with 40 signals on 200 pins takes about 40 ms, four bytes of DDR3 with an LCD on an 85F in 756 pins 310 ms, and one that can't fit under 400 ms. Left out: the iCE40LM (Lattice's older parts), the choice of a second configuration by pins (cold boot), the UltraLite's PLL pad (not in its documents), and high-current notes. An FPGA's symbol has a unit for each bank, which no chip in the tests had before: the browser test with an iCE40UP5K showed that the planner failed when a unit wasn't placed. Idea, not asked for: give an FPGA's pin map as a constraints file (`.pcf` and `.lpf`) instead of a C header.
 - **The newer AVRs** (2027-01-01): from Microchip's packs, compared with 24 datasheets both ways (functions with and without PORTMUX, and the pins of every package), and with KiCad's 116 symbols (2,877 pins, no difference). The packs' mistakes are in `CORRECTIONS` in `chips/scripts/avr-table.ts` (the megaAVR 0's TWI0, the AVR EA's SPI0 ALT6, a 32 kHz crystal on the tinyAVR 0), and the datasheets' in `chips/test/avr.test.ts`. The eight-pin tinyAVRs route some signals differently from the rest of their series, so they have tables of their own. UPDI and reset are fuses, so a UPDI pin is offered only once the design says it is off. Left out: AVR LA and SD.
@@ -144,7 +157,7 @@ Changes from the first proposal, and why:
 
 ## Open questions
 
-1. **What runs other people's modules?** Recommended: QuickJS compiled to WebAssembly, on the server, once when a module is added, with limits on time and memory; it has no network or files to begin with. Not before step 6: the modules here are our own code.
+None.
 
 ## With other threads
 

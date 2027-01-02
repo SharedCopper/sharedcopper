@@ -41,6 +41,8 @@ import { createServer, type AddressInfo } from "node:net";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { writeModule } from "../../chips/check.ts";
+import { chipFor } from "../../chips/modules/index.ts";
 import { testAccount, testSession, TEST_ORG, withTestAccount } from "./test-org.ts";
 
 const { values: opt } = parseArgs({
@@ -386,7 +388,7 @@ try {
     JSON.parse(b3.text("index.json")).schematic,
   );
   const pinHeader = b3.text("pin-map.h");
-  const pinMap = JSON.parse(b3.text("pin-map.json") || "null") as { format: string; revision: Record<string, unknown>; chips: { ref: string; pins: unknown[] }[] } | null;
+  const pinMap = JSON.parse(b3.text("pin-map.json") || "null") as { format: string; revision: Record<string, unknown>; chips: { ref: string; part: string; module?: string; pins: unknown[] }[] } | null;
   results.pinMap = { header: pinHeader.slice(0, 2000), revision: pinMap?.revision, chips: pinMap?.chips.map((c) => `${c.ref}: ${c.pins.length} pins`) };
   check(
     "ahead: the pin map for the firmware is there, as a C header and JSON, with the state's versions and no time",
@@ -549,6 +551,31 @@ try {
       !own2.file("pcb-iso-front.png").equals(own1.file("pcb-iso-front.png")) &&
       !own2.file("pcb.step").equals(own1.file("pcb.step")),
     st,
+  );
+  // A chip module of the project's own (chips/, only in git) for the chip it has: the pin map is made with it, and a
+  // broken one is said in the README.md instead
+  const { part } = pinMap!.chips[0];
+  const ownChip = writeModule({ ...(await chipFor({ value: part, symbol: "" }))!.chip, name: "Own" });
+  const pinMaps: { module?: string; header: string; readme: string; result: string }[] = [];
+  for (const text of [ownChip.text, ownChip.text.replace('"maker"', '"makr"'), null]) {
+    hostGit(m1, ["pull", "-q", "--ff-only"]);
+    if (text === null) hostGit(m1, ["rm", "-q", ownChip.path]);
+    else {
+      mkdirSync(join(m1, "chips"), { recursive: true });
+      writeFileSync(join(m1, ownChip.path), text);
+      hostGit(m1, ["add", ownChip.path]);
+    }
+    hostGit(m1, ["commit", "-qm", "A chip module"], "Erin");
+    hostGit(m1, ["push", "-q"]);
+    const { result } = await syncNow(id);
+    const at = rendersAt(`renders7-${pinMaps.length}`);
+    pinMaps.push({ result, module: (JSON.parse(at.text("pin-map.json") || "null") as typeof pinMap)?.chips[0].module, header: at.text("pin-map.h").slice(0, 300), readme: at.text("README.md").split("\n").filter((l) => l.includes("pin map")).join("\n") });
+  }
+  const [own7, broken7, without7] = pinMaps;
+  check(
+    "own chip module: the pin map on the renders branch is made with it; a broken one is said there instead; without it, ours again",
+    own7.module === ownChip.path && !broken7.header && broken7.readme.includes("Couldn't render the pin map: The chip module chips/own.json can't be used: chip can't have \"makr\"") && !broken7.readme.includes("    at ") && without7.header !== "" && without7.module === undefined,
+    pinMaps,
   );
   // docs on the mirror while SharedCopper takes an import of its own: both sides moved
   mkdirSync(join(m1, "docs"), { recursive: true });

@@ -29,10 +29,9 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { FsBlobStore } from "../src/blobs.ts";
-import { FileGitBridge, type GitRef, type GitCommitRecord, type GitCommitStore, type GitName, type GitProjectSource, type GitRenders, type MirrorRemote, type PreviousRenders, type PushInput, type PushOutcome } from "../src/git.ts";
+import { type CommitFiles, FileGitBridge, type GitRef, type GitCommitRecord, type GitCommitStore, type GitName, type GitProjectSource, type GitRenders, type MirrorRemote, type PreviousRenders, type PushInput, type PushOutcome } from "../src/git.ts";
 import { sameState, timeline, uploadCommit, type GitState, type GitStep, type GitVersion } from "../src/git-plan.ts";
 import { MARK_END, MARK_START, RENDERS_REF, type CoarserModel } from "../src/git-readme.ts";
-import type { RepoFiles } from "../src/models.ts";
 
 const { values: opt } = parseArgs({ options: { out: { type: "string" }, port: { type: "string", default: "18700" } } });
 if (!opt.out) throw new Error("--out is required");
@@ -79,6 +78,8 @@ class FakeSource implements GitProjectSource {
   maxFileBytes = 0;
   /** What each render() read of U1_MODEL from the commit (null: none there). */
   u1: (string | null)[] = [];
+  /** What each render() found in the commit's chips/ folder (the project's own chip modules). */
+  chips: string[][] = [];
   /** What render() last got asking for a project file as a file outside the project (none: those are tree()'s). */
   projectFileAsOther: Uint8Array | null | undefined;
   /** Named versions (tags). */
@@ -131,12 +132,13 @@ class FakeSource implements GitProjectSource {
     t.set("fake.kicad_pcb", Buffer.from(this.pcb.get(s.board!)!));
     return t;
   }
-  async render(_id: string, s: GitState, _tree: Map<string, Uint8Array>, other: RepoFiles, previous: PreviousRenders, maxFileBytes: number): Promise<GitRenders> {
+  async render(_id: string, s: GitState, _tree: Map<string, Uint8Array>, other: CommitFiles, previous: PreviousRenders, maxFileBytes: number): Promise<GitRenders> {
     this.renders++;
     // The board's own 3D model (U1: `${KIPRJMOD}/lib/3d/U1.step`) from the commit drawn, as git-source.ts reads it
     const u1Data = await other(U1_MODEL);
     const u1 = u1Data ? Buffer.from(u1Data).toString() : null;
     this.u1.push(u1);
+    this.chips.push((await other.list("chips/")).map((f) => f.path));
     this.projectFileAsOther = await other("fake.kicad_pcb");
     this.maxFileBytes = maxFileBytes;
     let coarser: GitRenders["coarser"];
@@ -862,13 +864,32 @@ try {
     source.renders === renders10i + 2 && source.u1.at(-1) === "ISO-10303-21; U1 v2\n" && JSON.parse(await show((await ours())!, "index.json")).otherFiles?.[U1_MODEL] === u1v2 && (await theirs()) === (await ours()),
     { renders: source.renders - renders10i, u1: source.u1.at(-1) },
   );
+  // The project's own chip modules: a folder that the renders list, so a file added to it, changed, or removed redraws
+  await gitOk(c1, ["pull", "-q"]);
+  const chipsNow = async () => JSON.parse(await show((await ours())!, "index.json")).otherFiles?.["chips/"];
+  const chips10i: unknown[] = [source.chips.at(-1), await chipsNow()];
+  for (const text of ["{}", "{ }", null]) {
+    if (text === null) await gitOk(c1, ["rm", "-q", "chips/x.json"]);
+    else {
+      write(c1, "chips/x.json", text);
+      await gitOk(c1, ["add", "chips/x.json"]);
+    }
+    await gitOk(c1, ["commit", "-q", "-m", "A chip module"]);
+    await gitOk(c1, ["push", "-q", "origin", "HEAD:master"]);
+    const tree = text === null ? null : (await gitOk(c1, ["rev-parse", "HEAD:chips"])).trim();
+    const n = source.renders;
+    await bridge.syncMirror("p1", remote);
+    chips10i.push([source.renders - n, source.chips.at(-1), (await chipsNow()) === tree]);
+  }
+  check("chip modules added, changed, and removed alone: drawn again each time", JSON.stringify(chips10i) === JSON.stringify([[], null, [1, ["chips/x.json"], true], [1, ["chips/x.json"], true], [1, [], true]]), chips10i);
+  const renders10j = source.renders;
   await gitOk(c1, ["pull", "-q"]);
   write(c1, "docs/assembly.md", "Solder U1 first.\n");
   await gitOk(c1, ["add", "docs/assembly.md"]);
   await gitOk(c1, ["commit", "-q", "-m", "Assembly notes"]);
   await gitOk(c1, ["push", "-q", "origin", "HEAD:master"]);
   st = await bridge.syncMirror("p1", remote);
-  check("a file the renders don't read, changed alone: pushed, nothing drawn", st.result === "pushed" && source.renders === renders10i + 2, { st, renders: source.renders - renders10i });
+  check("a file the renders don't read, changed alone: pushed, nothing drawn", st.result === "pushed" && source.renders === renders10j, { st, renders: source.renders - renders10j });
 
   // ---- 12. a README edit on the mirror while SharedCopper has live edits: a fast-forward, then ours on top
   await gitOk(m1, [...adminArgs, "pull", "-q"]);

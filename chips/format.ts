@@ -90,7 +90,7 @@ export type Pattern = string;
  */
 export const CUSTOM = 'Custom';
 
-export const hasKind = (chip: Chip, kind: string): boolean => kind === CUSTOM || kind in chip.kinds;
+export const hasKind = (chip: Chip, kind: string): boolean => kind === CUSTOM || Object.hasOwn(chip.kinds, kind);
 
 export interface Chip {
   name: string;
@@ -132,8 +132,17 @@ export const instanceOf = (fn: string): string => /^(USB_OTG_[FH]S|(OCTO|X)SPIM_
 
 /** How much of a part number a pattern says, or -1 if the part isn't one. */
 export function literal(pattern: string, part: string): number {
-  const re = new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\?/g, '.').replace(/\*/g, '.*')}$`, 'i');
-  return re.test(part) ? pattern.replace(/[*?]/g, '').length : -1;
+  const [p, s] = [pattern.toLowerCase(), part.toLowerCase()];
+  // (By hand: with several `*`, a regular expression can take for ever on a long text)
+  let [i, j, star, from] = [0, 0, -1, 0];
+  while (j < s.length) {
+    if (p[i] === '*') [star, from] = [i++, j];
+    else if (i < p.length && (p[i] === '?' || p[i] === s[j])) [i, j] = [i + 1, j + 1];
+    else if (star >= 0) [i, j] = [star + 1, ++from];
+    else return -1;
+  }
+  while (p[i] === '*') i++;
+  return i === p.length ? pattern.replace(/[*?]/g, '').length : -1;
 }
 
 /** The package a part number or KiCad symbol is, or undefined. */

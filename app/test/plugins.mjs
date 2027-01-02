@@ -8,6 +8,8 @@
 //   X5  the limits: starting, answering, calls at once and waiting, a message's size, messages in a second
 //   X6  what isn't a message, or names what every object has, does nothing
 //   X7  a script that can't be read says so; one that throws goes on
+//   X8  a chip module's code (chip-modules.ts), which runs in a box of its own: what it gives is checked, it gets
+//       nowhere, and it ends
 // The app's modules are its sources, with the types taken out.
 // Usage: as library-editor.mjs
 import { createServer } from "node:http";
@@ -33,6 +35,12 @@ ctx.on("response", (r) => r.url().includes("from=box") && inside.push(r.url()));
 await ctx.route("**/__plugins/*", async (route) => {
   const name = new URL(route.request().url()).pathname.split("/").pop();
   const source = await readFile(new URL(`${name}.ts`, SRC), "utf8");
+  await route.fulfill({ contentType: "text/javascript", headers: { "Cross-Origin-Resource-Policy": "same-origin" }, body: stripTypeScriptTypes(source) });
+});
+// The chip modules' code, with what it reads of the chips
+await ctx.route("**/__own/**", async (route) => {
+  const path = decodeURIComponent(new URL(route.request().url()).pathname.slice("/__own/".length));
+  const source = await readFile(new URL(`../../${path}${path.endsWith(".ts") ? "" : ".ts"}`, import.meta.url), "utf8");
   await route.fulfill({ contentType: "text/javascript", headers: { "Cross-Origin-Resource-Policy": "same-origin" }, body: stripTypeScriptTypes(source) });
 });
 /** What a host that a plugin may send to got. */
@@ -324,6 +332,57 @@ try {
       return r;
     });
     step("X7 errors in the script", { broken: String(got.broken).startsWith("Test Plugin didn't start: "), fine: got.fine === "fine", says: got.says === "no such net", told: got.problems.some((t) => t.includes("on its own")), alive: got.alive, text: got.text === "é 🙂" }, got);
+  }
+
+  if (runs("X8")) {
+    const before = hits.length;
+    const got = await ev(p, async ({ base, OTHER }) => {
+      const { moduleIn } = await import("/__own/app/src/chip-modules.ts");
+      const give = (code, name = "chip.js") => moduleIn(new File([code], name)).then((chip) => ({ chip }), (e) => ({ error: e.message }));
+      const CHIP = `{ name: "T1", maker: "Tester", sources: [{ title: "T1 datasheet", revision: "1", url: "https://example.com/t1.pdf" }], packages: [{ name: "P", parts: ["TEST1*"], pins: { 1: "A" } }], pads: { A: { functions: [{ name: "GPIO" }] } }, kinds: { GPIO: { IN: "GPIO" } } }`;
+      const frames = document.querySelectorAll("iframe").length;
+      const r = {};
+      r.plain = await give(`export default ${CHIP};`);
+      r.later = await give(`const wait = (ms) => new Promise((r) => setTimeout(r, ms)); export default async () => { await wait(20); return ${CHIP}; };`);
+      r.escape = await give(`const tried = [];
+        const t = async (name, f) => { try { await f(); tried.push(name); } catch {} };
+        export default async () => {
+          for (const at of [${JSON.stringify(base)}, ${JSON.stringify(OTHER)}]) {
+            await t("fetch", () => fetch(at + "/?from=box&who=module", { mode: "no-cors" }));
+            await t("import", () => import(at + "/?from=box&who=module"));
+          }
+          await t("page", () => document.title);
+          await t("storage", () => localStorage.length);
+          return { ...${CHIP}, maker: "Got out: " + (tried.join(" ") || "nowhere") };
+        };`);
+      r.none = await give("export const chip = 1;");
+      r.syntax = await give("this is not a module");
+      r.throws = await give(`export default () => { throw new Error("no such part"); };`);
+      r.nothing = await give("export default () => undefined;");
+      r.forged = await give(`export default { ...${CHIP}, toJSON() { return { name: "T1", extra: 1 }; } };`);
+      const t0 = performance.now();
+      let ticks = 0;
+      const timer = setInterval(() => ticks++, 50);
+      r.endless = await give("for (;;);");
+      clearInterval(timer);
+      r.took = performance.now() - t0;
+      r.ticks = ticks;
+      r.left = document.querySelectorAll("iframe").length - frames;
+      return r;
+    }, { base, OTHER });
+    step(
+      "X8 a chip module's code",
+      {
+        "gives a chip": got.plain.chip?.name === "T1" && got.later.chip?.maker === "Tester",
+        "gets nowhere": got.escape.chip?.maker === "Got out: nowhere" && hits.length === before && !inside.length,
+        "says what's wrong": got.none.error === "It has no default export." && /^SyntaxError/.test(got.syntax.error) && got.throws.error === "no such part" && got.nothing.error === "Its default export gives no chip.",
+        "what it gives is checked": Boolean(got.forged.error) && !got.forged.chip,
+        "one that never ends is ended": got.endless.error === "It didn't finish within 10 seconds." && got.took < 15_000,
+        "the page goes on meanwhile": got.ticks > 50,
+        "no box is left": got.left === 0,
+      },
+      got,
+    );
   }
   await sleep(100);
 } catch (e) {

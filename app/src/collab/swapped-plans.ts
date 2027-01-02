@@ -7,6 +7,7 @@
 
 import { PINS_FIELD } from "../../../chips/field.ts";
 import { type Draft, follow, forRouter, fromAlternates, readDraft, type Subject, subjectOf } from "../../../chips/plan.ts";
+import type { ChipModules } from "../chip-modules";
 import type { CoreClient } from "../client";
 import type { AutorouteSwap, AutorouteSwapped, CapturedOp } from "./protocol";
 
@@ -19,15 +20,15 @@ interface Planned {
   problem: string;
 }
 
-/** The chips that say what their pins are for: of the parts @a refs, or all. */
-async function plansOn(core: CoreClient, refs?: Set<string>): Promise<Map<string, Planned>> {
+/** The chips that say what their pins are for: of the parts @a refs, or all. @a chips: the project's own modules. */
+async function plansOn(core: CoreClient, chips: ChipModules | null, refs?: Set<string>): Promise<Map<string, Planned>> {
   const out = new Map<string, Planned>();
   if (refs && !refs.size) return out;
   const { parts } = await core.request("sharedcopper.sch.v1.Parts", {});
-  const { chipOf } = await import("../../../chips/modules/index.ts");
+  const [{ chipFor }, own] = await Promise.all([import("../../../chips/modules/index.ts"), chips?.load()]);
   for (const p of parts) {
     if (refs && !refs.has(p.ref)) continue;
-    const is = (await chipOf(p.value)) ?? (await chipOf(p.symbol));
+    const is = await chipFor(p, own);
     if (!is) continue;
     const r = await core.request("sharedcopper.sch.v1.PartPins", { ref: p.ref, field: PINS_FIELD });
     if (!r.ok) continue;
@@ -39,16 +40,16 @@ async function plansOn(core: CoreClient, refs?: Set<string>): Promise<Map<string
 }
 
 /** Before a swap: the chips of @a swapped that say what their pins are for. */
-export const plansOf = (core: CoreClient, swapped: AutorouteSwapped[]) => plansOn(core, new Set(swapped.map((s) => s.part)));
+export const plansOf = (core: CoreClient, chips: ChipModules | null, swapped: AutorouteSwapped[]) => plansOn(core, chips, new Set(swapped.map((s) => s.part)));
 
 /**
  * What a router may swap, @a fields being what the schematic's Swap fields allow. On a chip with a plan that is only what
  * the chip can do, and signals that may move go anywhere they can.
  */
-export async function plannedSwaps(core: CoreClient, fields: AutorouteSwap[]): Promise<{ swaps: AutorouteSwap[]; notes: string[] }> {
+export async function plannedSwaps(core: CoreClient, own: ChipModules | null, fields: AutorouteSwap[]): Promise<{ swaps: AutorouteSwap[]; notes: string[] }> {
   const planned: AutorouteSwap[] = [];
   const notes: string[] = [];
-  const chips = await plansOn(core);
+  const chips = await plansOn(core, own);
   const inPlan = (s: AutorouteSwap) => s.kind === "pins" && chips.has(s.part);
   for (const [ref, { subject, draft, problem }] of chips) {
     const may = forRouter(subject, draft, fields.filter((s) => s.part === ref && inPlan(s)).map((s) => s.units.flat()));

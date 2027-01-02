@@ -54,12 +54,12 @@ import type {
   ResumeFrom,
   ServerMessage,
 } from "../../app/src/collab/protocol.ts";
-import type { ChipMap } from "../../chips/pinmap.ts";
+import type { ModuleFile } from "../../chips/check.ts";
 import type { ExportReport, KiCadCore } from "./core.ts";
 import { followsFrom } from "./derived.ts";
 import { ItemHistory } from "./item-history.ts";
 import { AUTO_FILL, FILL_AUTHOR, lowerFirst, OWN_SOURCE_WHATS, summaryOf, versionOf, type VersionInfo } from "./history.ts";
-import type { BoardFiles, DrcJob, Jobs, JobsetEntry, JobsetJob, JobsetJobResult, PcbExportOptions, PcbExportResult, SchematicFiles, SchExportKind, SchExportResult } from "./jobs.ts";
+import type { BoardFiles, DrcJob, Jobs, JobsetEntry, JobsetJob, JobsetJobResult, PcbExportOptions, PcbExportResult, PinMapResult, SchematicFiles, SchExportKind, SchExportResult } from "./jobs.ts";
 import { AutorouteCancelled, type BoardSwap, type Router, type SesImport } from "./router/router.ts";
 import { checkpointAtOrBelow, MemoryProjectFileStore, MemoryProposalStore, type DocStorage, type JournalEntry, type ProjectFileStore, type ProposalStore, type StoredProposal, type VersionName } from "./journal.ts";
 import { boardAmong, sheetsAmong } from "./compare-file.ts";
@@ -1080,10 +1080,10 @@ export class DocSession {
   }
 
   /** The pin map (pin-map.ts) of the chips on @a schematic; of a board: with what was on their pads at @a seq. */
-  pinMap(schematic: SchematicFiles, seq?: number): Promise<ChipMap[]> {
+  pinMap(schematic: SchematicFiles, modules: ModuleFile[], seq?: number): Promise<PinMapResult> {
     return this.job(async () => {
       const board = this.model instanceof BoardModel ? await this.boardAt(seq) : null;
-      return this.jobs.pinMap({ schematic, board: board && { pcb: board.pcb, pro: board.pro, stem: board.stem } });
+      return this.jobs.pinMap({ schematic, board: board && { pcb: board.pcb, pro: board.pro, stem: board.stem }, modules });
     });
   }
 

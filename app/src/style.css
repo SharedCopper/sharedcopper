@@ -8590,6 +8590,15 @@ a.help-btn:focus-visible {
   justify-self: start;
 }
 
+.pins-module {
+  display: grid;
+  gap: 1px;
+}
+
+.pins-module .pins-signal {
+  flex: 1 1 auto;
+}
+
 .pins-change {
   display: grid;
   gap: 1px;

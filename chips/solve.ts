@@ -20,6 +20,8 @@ export type Solution =
 const MOVE = 1;
 const AVOID = 100; // rather move anything than use a pin to avoid
 const DEFAULT_LIMIT = 20_000; // steps
+/** Options looked at in all searches of one solve: a chip with far more of them than any real one must not hang a page. */
+const MOST_LOOKS = 5_000_000;
 
 /** Can each set have a member of its own? (Kuhn's matching.) */
 function matches(sets: Set<string>[]): boolean {
@@ -62,7 +64,7 @@ function enough(live: Option[][]): boolean {
 
 const isAt = (c: Choice, o: Option) => c.at.length > 0 && o.pins.join() === c.at.join();
 
-function search(list: Choice[], limit: number, any = false): { picks?: Option[]; done: boolean } {
+function search(list: Choice[], limit: number, looks: { left: number }, any = false): { picks?: Option[]; done: boolean } {
   const costs = new Map<Option, number>();
   const start = list.map(c => {
     for (const o of c.options) costs.set(o, isAt(c, o) ? 0 : (o.avoid ? AVOID : 0) + (c.at.length ? MOVE : 0));
@@ -75,7 +77,8 @@ function search(list: Choice[], limit: number, any = false): { picks?: Option[];
   const picked: Option[] = [];
 
   const go = (live: (Option[] | null)[], spent: number): void => {
-    if (++steps > limit) {
+    for (const options of live) looks.left -= options?.length ?? 0;
+    if (++steps > limit || looks.left < 0) {
       done = false;
       return;
     }
@@ -111,7 +114,8 @@ function search(list: Choice[], limit: number, any = false): { picks?: Option[];
 }
 
 export function solve(list: Choice[], limit = DEFAULT_LIMIT): Solution {
-  const { picks, done } = search(list, limit);
+  const looks = { left: MOST_LOOKS };
+  const { picks, done } = search(list, limit, looks);
   if (picks)
     return {
       ok: true,
@@ -123,7 +127,7 @@ export function solve(list: Choice[], limit = DEFAULT_LIMIT): Solution {
   let clash = list;
   for (const c of list) {
     const without = clash.filter(x => x !== c);
-    const r = search(without, limit, true);
+    const r = search(without, limit, looks, true);
     if (!r.picks && r.done) clash = without;
   }
   return { ok: false, clash: clash.map(c => c.id), notes: [...new Set(clash.flatMap(c => c.notes))] };

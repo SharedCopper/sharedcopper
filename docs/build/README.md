@@ -616,9 +616,11 @@ in the chip modules (`chips/`), which the page plans with; the core reads a chip
 
 ```bash
 bash scripts/pin-planner-test.sh       # the chip modules against their datasheets and the planning (node --test), then
-                                       # two browsers on a project with an STM32G431, an RP2040, an STM32G030, and an ESP32-S3: nets
+                                       # two browsers on a project with an STM32G431, an RP2040, an STM32G030, an ESP32-S3, and a made-up
+                                       # chip that only a module added to the project knows: nets
                                        # found by name, clashes, nets that move, undo, reset pins, others' edits,
                                        # phone width, pins of several pads, memory inside, the pin map of a named version,
+                                       # chip modules added, refused, broken in the repository, and removed,
                                        # the router moving signals marked May Move to pins that can do the same job, and the
                                        # plan following (app/test/swap-router.mjs plays the router; with
                                        # SHAREDCOPPER_ROUTER=<program> once more with the real one ->

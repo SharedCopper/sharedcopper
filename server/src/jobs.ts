@@ -7,6 +7,7 @@
 import { Worker } from "node:worker_threads";
 import type { JobKind } from "../../app/src/account-types.ts";
 import type { AutorouterId, CapturedOp, DrcResult, ErcResult } from "../../app/src/collab/protocol.ts";
+import type { ModuleFile } from "../../chips/check.ts";
 import type { ChipMap } from "../../chips/pinmap.ts";
 import type { CoreOptions, ExportReport } from "./core.ts";
 import type { McadApplyResult } from "./mcad/board-side.ts";
@@ -175,7 +176,11 @@ export interface BoardFiles {
 export interface PinMapJob {
   schematic: SchematicFiles;
   board: BoardFiles | null;
+  /** The chip modules that the project has of its own (project-chips.ts). */
+  modules: ModuleFile[];
 }
+/** The chips' maps, or why there are none: one of the project's own modules is wrong. */
+export type PinMapResult = { chips: ChipMap[] } | { unusable: string };
 
 /** A footprint's 3D model as the board's 3D view finds it (core-harness/src/model_scenes.h PcbModels). */
 export interface PcbModel {
@@ -490,8 +495,8 @@ export class JobRunner {
   }
 
   /** What the chips' pins are for (pin-map.ts). */
-  pinMap(job: PinMapJob): Promise<ChipMap[]> {
-    return this.run<ChipMap[]>("pinMap", job);
+  pinMap(job: PinMapJob): Promise<PinMapResult> {
+    return this.run<PinMapResult>("pinMap", job);
   }
 
   /** Fill every zone (KiCad's Fill All Zones), or only `zones`, on a snapshot of the document at a seq. */
@@ -541,7 +546,7 @@ export class JobRunner {
       pcbModel: (job) => run<PcbModelResult>("pcbModel", job),
       jobset: (job) => run<JobsetJobResult>(jobsetKind(job), job),
       jobsetEntry: (job) => run<JobsetEntry>("jobsetEntry", job),
-      pinMap: (job) => run<ChipMap[]>("pinMap", job),
+      pinMap: (job) => run<PinMapResult>("pinMap", job),
       fill: (job) => run<FillResult>("fill", job),
       exportOlder: (job) => this.exportOlder(job),
     };

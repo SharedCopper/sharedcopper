@@ -31,6 +31,8 @@ export interface ChipMap {
   part: string;
   chip: string;
   package: string;
+  /** The project's own chip module that says what the pins are ("chips/ex100.json"). Left out: SharedCopper's. */
+  module?: string;
   pins: MapPin[];
   /** What the plan relies on besides pins: "Wi-Fi", "BOOT0 pin off". */
   settings: string[];
@@ -68,7 +70,7 @@ const isAuto = (net: string): boolean => /(^|\/)(Net|unconnected)-\(/.test(net);
 const byNumber = (a: string, b: string) => a.localeCompare(b, 'en', { numeric: true });
 const netName = (net: string) => net.replace(/^\//, '');
 
-export function chipMap({ chip, pkg }: { chip: Chip; pkg: Package }, part: MapPart): ChipMap {
+export function chipMap({ chip, pkg, module }: { chip: Chip; pkg: Package; module?: string }, part: MapPart): ChipMap {
   const subject = subjectOf({ chip, pkg }, part.pins);
   const planned = readDraft(subject, part.field);
   const draft: Draft = part.field ? planned.draft : fromAlternates(subject);
@@ -124,6 +126,7 @@ export function chipMap({ chip, pkg }: { chip: Chip; pkg: Package }, part: MapPa
     part: part.value,
     chip: chip.name,
     package: pkg.name,
+    ...(module && { module }),
     pins,
     settings: [...new Set([...(pkg.config ?? []), ...draft.chip])],
     problems,
@@ -220,7 +223,7 @@ export function header(map: PinMap): string {
     '#pragma once',
   ];
   for (const c of map.chips) {
-    lines.push('', `// ${comment(c.ref)}: ${comment(c.part)}`);
+    lines.push('', `// ${comment(c.ref)}: ${comment(c.part)}${c.module ? `, by this project's chip module ${comment(c.module)}` : ''}`);
     for (const p of c.problems) lines.push(`#warning "${comment(`${c.ref}: ${p}`).replaceAll('"', "'")}"`);
     // (A net's own name without its sheets, unless two nets would have it)
     const nets = c.pins.filter(p => !p.use && p.net && !isAuto(p.net));

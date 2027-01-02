@@ -146,8 +146,8 @@ export function readDraft(subject: Subject, text: string): { draft: Draft; error
       continue;
     }
     const signals = u.signals.filter(s => {
-      const missing = s.at!.find(p => !pkg.pins[p] || !pinOf.has(p));
-      if (u.kind !== CUSTOM && !chip.kinds[u.kind][s.signal]) errors.push(`${u.kind} has no ${s.signal} (${u.name})`);
+      const missing = s.at!.find(p => !Object.hasOwn(pkg.pins, p) || !pinOf.has(p));
+      if (u.kind !== CUSTOM && !Object.hasOwn(chip.kinds[u.kind], s.signal)) errors.push(`${u.kind} has no ${s.signal} (${u.name})`);
       else if (missing) errors.push(`there is no pin ${missing} for ${u.name}.${s.signal}`);
       else return true;
       return false;
@@ -160,7 +160,7 @@ export function readDraft(subject: Subject, text: string): { draft: Draft; error
     if (signals.length) uses.push({ ...u, signals });
   }
   const on = field.chip.filter(name => {
-    const known = name in (chip.features ?? {}) || name in (chip.config ?? {});
+    const known = Object.hasOwn(chip.features ?? {}, name) || Object.hasOwn(chip.config ?? {}, name);
     if (!known) errors.push(`${chip.name} has no "${name}"`);
     return known;
   });

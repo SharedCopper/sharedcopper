@@ -30,8 +30,8 @@ export const README = "README.md";
 export const OLD_RENDER_DIR = ".sharedcopper/renders";
 /** Bump to redraw every project's renders on its next sync (new views or options). 4: the board's own 3D models
  *  outside the KiCad project's files (B3d: lib/3d/*.step) are read from the commit (RenderIndex.otherFiles). 5: the pin
- *  map (PIN_MAP_FILES). */
-export const RENDER_VERSION = 5;
+ *  map (PIN_MAP_FILES). 6: with the project's own chip modules (chips/). */
+export const RENDER_VERSION = 6;
 /** The first version whose 3D views and 3D model files are made as now: a redraw keeps them where their inputs are the
  *  same. Bump it with RENDER_VERSION when they change. */
 export const RENDER_3D_VERSION = 4;
@@ -115,7 +115,7 @@ export interface RenderIndex {
   /** Model files exported coarser than usual to fit the file limit (git-source.ts STL_SMALLER): name -> how. */
   coarser?: Record<string, CoarserModel>;
   /** The files outside the KiCad project the renders read (B3d: the board's own 3D models) -> their blob in the commit
-   *  drawn (null: it had none there). The renders are drawn again when one changes, though the state is the same. */
+   *  drawn (null: it had none there), and the folders they list ("chips/": the project's own chip modules) -> their tree. The renders are drawn again when one changes, though the state is the same. */
   otherFiles?: Record<string, string | null>;
 }
 

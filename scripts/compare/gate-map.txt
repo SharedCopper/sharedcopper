@@ -553,6 +553,9 @@ core-harness/src/*swap*.* -> pin-swap pin-planner
 core-harness/src/sch_parts.h -> pin-swap pin-planner
 core-harness/src/sch_pins.* -> pin-planner
 app/src/schematic/pin-planner-panel.ts -> pin-planner
+app/src/schematic/chip-modules-section.ts -> pin-planner
+app/src/chip-modules.ts -> pin-planner plugins
+server/src/project-chips.ts -> pin-planner
 app/test/pin-planner-project.mjs -> pin-planner
 chips/** -> pin-planner image deploy
 app/src/schematic/symbol-chooser.ts -> sch-symbols

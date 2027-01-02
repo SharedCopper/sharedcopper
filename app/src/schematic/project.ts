@@ -9,6 +9,7 @@
 // The schematic is a collaborative document of the project (M9, "sch:<project id>" on the server):
 // the page loads the sheets as the server holds them and applies everyone's edits as they come.
 
+import { ChipModules } from "../chip-modules";
 import type { CoreClient } from "../client";
 import type { HistoryDock } from "../collab/history-dock";
 import { HistoryPanel } from "../collab/history-panel";
@@ -190,6 +191,7 @@ export async function openProject(opts: {
     color: opts.color ?? colorFor(opts.user),
     kind: "schematic",
   });
+  const chips = (session.chips = new ChipModules(project.id));
   const welcome = await session.connect(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/collab`);
   if (!welcome.board) throw new Error("the server's first welcome has no schematic");
   opts.onStep?.("receive");
@@ -632,6 +634,7 @@ export async function openProject(opts: {
       schematic: session,
       board: board?.session ?? null,
       project: project.id,
+      chips,
       selectedSymbol: () => (inspector?.actions?.symbols === 1 ? (tools.selection[0] ?? null) : null),
       onMessage: opts.status,
     },

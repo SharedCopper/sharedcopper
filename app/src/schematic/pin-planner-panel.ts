@@ -35,6 +35,8 @@ import {
   withFunction,
   work,
 } from "../../../chips/plan.ts";
+import type { Found } from "../../../chips/modules/index.ts";
+import type { ChipModules } from "../chip-modules";
 import type { CoreClient } from "../client";
 import { Segmented, Switch } from "../collab/controls";
 import { type MenuItem, PopupMenu } from "../collab/menu";
@@ -43,6 +45,7 @@ import { helpLink } from "../help";
 import { iconSvg } from "../icons";
 import type { SchPart } from "../protocol";
 import { reveal } from "../phone-panes";
+import { ChipModulesSection } from "./chip-modules-section";
 import { downloadPinMap, pinMapUrl, publishedPinMap } from "./pin-map";
 import { entry, labelled } from "./property-rows";
 
@@ -53,6 +56,8 @@ export interface PinPlannerHost {
   board: CollabSession | null;
   /** The project's id. */
   project: string;
+  /** The chip modules the project has of its own. */
+  chips: ChipModules;
   /** The one symbol selected, if one is. */
   selectedSymbol(): string | null;
   onMessage(text: string): void;
@@ -62,6 +67,8 @@ export interface PinPlannerHost {
 interface View {
   ref: string;
   subject: Subject;
+  /** The project's own module that says what the chip can do, if it isn't ours. */
+  module?: string;
   /** The field's text on the schematic, and the plan it says. */
   text: string;
   before: Draft;
@@ -135,8 +142,13 @@ export class PinPlannerPanel {
   /** What is shown (tests read it). */
   view: View | null = null;
   private parts: Promise<SchPart[]> | null = null;
+  /** The project's own modules, as the chips were looked up with. */
+  private own: ReturnType<ChipModules["load"]> | null = null;
   private chips: SchPart[] = [];
-  private known = "";
+  /** Every part of the schematic, and the chip it is. */
+  private known: { part: SchPart; is?: Found }[] = [];
+  readonly modules: ChipModulesSection;
+  private knows = "";
   private by: "use" | "pin" = "use";
   private applying = false;
   private asked = 0;
@@ -157,6 +169,17 @@ export class PinPlannerPanel {
     menuHost: HTMLElement,
   ) {
     this.menu = new PopupMenu(menuHost);
+    this.modules = new ChipModulesSection({
+      modules: host.chips,
+      parts: () => this.known,
+      readOnly: () => host.schematic.readOnly,
+      changed: (focus = "") => {
+        this.focus = focus;
+        this.render();
+      },
+      reload: () => this.reload(),
+      onMessage: host.onMessage,
+    });
     el.setAttribute("aria-labelledby", "sch-pin-planner-title");
     const head = make("div", "panel-head");
     const title = make("h3", "", "Pin Planner");
@@ -203,6 +226,8 @@ export class PinPlannerPanel {
 
   /** Show a chip: @a ref, else the one selected, else the one shown last. */
   async open(ref?: string) {
+    // (Somebody may have added a module since)
+    this.own = null;
     const chips = await this.listChips();
     const selected = this.host.selectedSymbol();
     const wanted = ref ?? chips.find((p) => selected && p.uuids.includes(selected))?.ref ?? this.showing;
@@ -230,20 +255,38 @@ export class PinPlannerPanel {
 
   private async listChips() {
     this.parts ??= this.host.core.request("sharedcopper.sch.v1.Parts", {}).then((r) => r.parts);
-    const [parts, { chipOf, entries }] = await Promise.all([this.parts, library()]);
-    this.known = new Intl.ListFormat("en").format(new Set(entries.map((e) => e.name)));
-    const known = await Promise.all(parts.map(async (p) => (await chipOf(p.value)) ?? (await chipOf(p.symbol))));
-    this.chips = parts.filter((_, i) => known[i]).sort((a, b) => byNumber(a.ref, b.ref));
+    const [parts, { chipFor, entries }, own] = await Promise.all([this.parts, library(), this.ownChips()]);
+    this.knows = new Intl.ListFormat("en").format(new Set(entries.map((e) => e.name)));
+    this.known = await Promise.all(parts.map(async (part) => ({ part, is: await chipFor(part, own) })));
+    this.chips = this.known.flatMap(({ part, is }) => (is ? [part] : [])).sort((a, b) => byNumber(a.ref, b.ref));
     return this.chips;
+  }
+
+  /** The project's own modules; those it had, if they can't be asked for. */
+  private ownChips() {
+    return (this.own ??= this.host.chips.load().catch((e: Error) => {
+      this.host.onMessage(e.message);
+      return this.host.chips.chips;
+    }));
+  }
+
+  /** The project's modules changed: what is a chip may be another now. */
+  private async reload() {
+    this.own = null;
+    const chips = await this.listChips();
+    if (chips.some((p) => p.ref === this.showing)) return this.refresh();
+    this.showing = undefined;
+    await this.open();
   }
 
   private async load(part: SchPart) {
     const asked = ++this.asked;
-    const [r, { chipOf }] = await Promise.all([
+    const [r, { chipFor }, own] = await Promise.all([
       this.host.core.request("sharedcopper.sch.v1.PartPins", { ref: part.ref, field: PINS_FIELD }),
       library(),
+      this.ownChips(),
     ]);
-    const is = (await chipOf(part.value)) ?? (await chipOf(part.symbol));
+    const is = await chipFor(part, own);
     if (asked !== this.asked) return;
     if (!r.ok || !is) {
       this.host.onMessage(r.error ?? `${part.ref} is not a chip the planner knows`);
@@ -259,6 +302,7 @@ export class PinPlannerPanel {
     this.view = {
       ref: part.ref,
       subject,
+      module: is.module,
       text: r.field,
       before,
       problem: r.problem,
@@ -448,8 +492,8 @@ export class PinPlannerPanel {
     const v = this.view;
     if (v) this.body.replaceChildren(...this.content(v));
     else {
-      const none = `The planner doesn't know any chip on this schematic. It knows ${this.known}.`;
-      this.body.replaceChildren(make("div", "dlg-note", none));
+      const none = `The planner doesn't know any chip on this schematic. It knows ${this.knows}.`;
+      this.body.replaceChildren(make("div", "dlg-note", none), this.modules.render());
     }
     const el = key ? this.body.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`) : null;
     el?.focus();
@@ -460,6 +504,7 @@ export class PinPlannerPanel {
 
   private content(v: View): HTMLElement[] {
     const out: HTMLElement[] = [this.chipRow(v)];
+    if (v.module) out.push(make("div", "pins-note", "Its pins come from a chip module in this project, which SharedCopper hasn't checked."));
     const notes = [
       v.problem && `Can't apply a plan to ${v.ref}: ${v.problem}.`,
       ...v.errors.map((e) => `Can't read part of the field "${PINS_FIELD}": ${e}. Apply removes that part.`),
@@ -474,7 +519,7 @@ export class PinPlannerPanel {
       this.by = by;
       this.render();
     });
-    out.push(tabs.el, this.by === "use" ? this.usesView(v) : this.pinsView(v), ...this.settings(v), this.firmware(v), this.footer(v));
+    out.push(tabs.el, this.by === "use" ? this.usesView(v) : this.pinsView(v), ...this.settings(v), this.firmware(v), this.modules.render(), this.footer(v));
     return out;
   }
 
@@ -750,7 +795,7 @@ export class PinPlannerPanel {
     else if (!then) box.append(make("div", "pins-note", `${v.ref} is new since ${name}.`));
     else {
       const value = this.chips.find((c) => c.ref === v.ref)?.value ?? then.part;
-      const moved = changes(then, chipMap(v.subject, { ref: v.ref, value, field: v.text, pins: v.subject.pins }));
+      const moved = changes(then, chipMap({ ...v.subject, module: v.module }, { ref: v.ref, value, field: v.text, pins: v.subject.pins }));
       box.append(make("div", "pins-note", moved.length ? `Pins changed since ${name}. Update the firmware:` : `No pin changes since ${name}.`));
       for (const c of moved) {
         const row = make("div", "pins-change");

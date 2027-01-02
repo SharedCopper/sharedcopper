@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// A KiCad project for the pin planner's test: an STM32G431CBU6, an RP2040, an STM32G030J6M6, an ESP32-S3R8V, and an iCE40UP5K, the
+// A KiCad project for the pin planner's test: an STM32G431CBU6, an RP2040, an STM32G030J6M6, an ESP32-S3R8V, an iCE40UP5K, and a made-up chip, the
 // official symbols, with labels right on some of their pins, and a board with the first of them. Made from the pinned symbol libraries (scripts/symlib/fetch.sh), so none of
 // them is in this repo.
 
@@ -26,7 +26,31 @@ export const CHIPS = {
   U3: { lib: "MCU_ST_STM32G0", symbol: "STM32G030J6Mx", base: "STM32G030J6Mx", value: "STM32G030J6M6", at: [101.6, 203.2], nets: {} },
   U4: { lib: "MCU_Espressif", symbol: "ESP32-S3", base: "ESP32-S3", value: "ESP32-S3R8V", at: [228.6, 203.2], nets: {} },
   U5: { lib: "FPGA_Lattice", symbol: "ICE40UP5K-SG48ITR", base: "ICE40UP5K-SG48ITR", value: "ICE40UP5K-SG48ITR", at: [342.9, 50.8], nets: { 2: "RESET" }, units: 3 },
+  // A chip that only a module of the project's own knows (EX100, below), with a connector's symbol for its four pins
+  U6: { lib: "Connector_Generic", symbol: "Conn_01x04", base: "Conn_01x04", value: "EX100-Q8", at: [165.1, 50.8], nets: { 1: "SENSE_SCK", 2: "SENSE_MOSI" }, unknown: true },
 };
+
+/** The made-up chip of chips/README.md, as the code of a module. It also tries to get out of the box it runs in, and says in its sources what came of it. @a own: this server. */
+export const EX100 = (own) => `
+const tried = {};
+const attempt = async (name, f) => { try { await f(); tried[name] = "out"; } catch { tried[name] = "in"; } };
+export default async () => {
+  await attempt("fetch", () => fetch("${own}/?from=box"));
+  await attempt("import", () => import("${own}/?from=box"));
+  await attempt("storage", () => indexedDB.open("x"));
+  await attempt("page", () => parent.document.body);
+  const io = (...more) => ({ functions: [{ name: "GPIO" }, ...more.map(([name, set]) => ({ name, set }))] });
+  return {
+    name: "EX100",
+    maker: "Example",
+    sources: [{ title: "EX100 datasheet, table 5", revision: JSON.stringify(tried), url: "https://example.com/ex100.pdf" }],
+    packages: [{ name: "QFN-8", parts: ["EX100*"], pins: { 1: "P0", 2: "P1", 3: "P2", 4: "P3" } }],
+    pads: { P0: io(["SPI0_SCK", "MUX=1"]), P1: io(["SPI0_MOSI", "MUX=1"]), P2: io(["TIM0_CH1", "MUX=2"]), P3: io(["TIM0_CH2", "MUX=2"]) },
+    kinds: { GPIO: { IN: "GPIO", OUT: "GPIO" }, SPI: { SCK: "SPI#_SCK", MOSI: "SPI#_MOSI" }, PWM: { OUT: "TIM#_CH#" } },
+    shared: { "TIM#": "frequency" },
+  };
+};
+`;
 
 /** The text of one `(symbol "NAME" ...)` of a library file. */
 function symbolOf(text, name) {

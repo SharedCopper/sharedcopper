@@ -146,6 +146,7 @@
 // new project, empty (new-project.ts) or from one of KiCad's templates (templates.ts)); GET /api/projects/<id> (info);
 // GET /api/projects/<id>/files (what the repository has now); GET /api/projects/<id>/files/<path> (a file as uploaded or last imported);
 // POST /api/projects/<id>/board (an empty board for a project without one: 201 {board, import}; 409 if it has one);
+// GET /api/projects/<id>/chips (the chip modules of its own, project-chips.ts);
 // GET /api/projects/<id>/plugins (those that the project offers, project-plugins.ts), .../plugins/<folder>/<path> (a file of one);
 // POST /api/projects/<id>/files (B3a: import changed files; multipart: zip, or files (+ paths); base, source,
 // author, force, dryRun, remove; see docs/deploy.md); GET /api/projects/<id>/imports (the import log);
@@ -227,6 +228,7 @@ import { Catalog, CatalogModels, catalogRoute, KICAD_CATALOG } from "./catalog.t
 import { libraryDocId, libraryOf, ownedLibraryDocId, parseLibraryDoc, parseOwnedLibraryDoc, type OwnerKind } from "./library-docs.ts";
 import { OwnedLibraries } from "./owned-libs.ts";
 import { OwnedLibraryDocs, type OwnedLibraryDocsOptions } from "./owned-library-docs.ts";
+import { chipFiles } from "./project-chips.ts";
 import { PLUGINS_DIR, projectPlugins } from "./project-plugins.ts";
 import type { JobsetAt } from "../../app/src/jobsets/jobset.ts";
 import { JobsetJobs } from "./jobsets.ts";
@@ -551,7 +553,7 @@ if (projects && db) {
   const publicUrl = cfg.publicUrl;
   const source = new ProjectGitSource({ projects, host, jobs, core, renderer });
   pastProjects = source;
-  pinMaps = new PinMaps(host, source);
+  pinMaps = new PinMaps(host, source, chipModules);
   gitBridge = new FileGitBridge({
     source,
     commits: new DbGitCommitStore(db),
@@ -1934,6 +1936,12 @@ async function projectNow(
   return { ok: true, files, sheets: new Set(Object.keys(sch.files).filter((p) => p.endsWith(".kicad_sch"))), headers };
 }
 
+/** The chip modules that a project has of its own, as its repository has them (project-chips.ts). */
+async function chipModules(id: string) {
+  const git = gitBridge;
+  return git ? chipFiles(await git.otherFiles(id), async (path) => (await git.file(id, `refs/heads/${GIT_BRANCH}`, path))?.bytes ?? null) : [];
+}
+
 /** The files of @a meta's repository as they are now, the project's and any others (account-types.ts ProjectFiles). */
 async function listFiles(meta: ProjectMeta): Promise<ProjectFiles> {
   await projects!.settleLibraries(meta.id);
@@ -2402,6 +2410,12 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
       ...(await dataHeaders(repo)),
     });
     return res.end(data);
+  }
+
+  // The chip modules that the project has of its own (never cached: who adds one plans with it at once)
+  if (what === "chips" && parts.length === 4) {
+    if (req.method !== "GET") return json(res, 405, { error: "method not allowed" });
+    return json(res, 200, { files: await chipModules(id) });
   }
 
   if (what === "plugins") {

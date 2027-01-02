@@ -405,6 +405,8 @@ group of the right dock. It knows:
   CH32V467, CH32L103, CH32X033, and CH32X035. Not yet supported: the CH32H, CH32M, CH32F, and CH5xx chips.
 - Lattice's FPGAs: the iCE40 LP, HX, Ultra, UltraLite, and UltraPlus (not the iCE40LM), and the ECP5 and ECP5-5G.
 
+For any other chip, [add a chip module](#add-a-chip-module) to the project.
+
 1. Under **By Use**, click **Add Use…** and choose what the pins are for, such as **SPI** or **Motor PWM**, then name
    it. If nets on the chip match by name (`FLASH_SCK` for the SCK of `flash`), the planner starts from those pins.
    Other signals get free pins.
@@ -501,6 +503,27 @@ files are also on its `sharedcopper/renders` branch, for the design as it was at
 
 If a chip isn't on the board, its nets there aren't the same as on the schematic, or its plan doesn't fit, the JSON says
 so under `problems`, and the C header has a `#warning` that shows when you compile the firmware.
+
+### Add a chip module
+
+A chip module tells the planner what each pin of a chip can do. If the planner doesn't know your chip, or you want to
+replace its own module for one, add a module to the project:
+
+1. Write the module as a `.js` or `.json` file, or get one from someone else. [Writing a module](https://github.com/sharedcopper/sharedcopper/blob/master/chips/README.md#writing-a-module)
+   has a complete example, explains the rules a module can describe, and shows how to make a file of it.
+2. In the **Pin Planner**, under **Chip Modules**, click **Add Chip Module…** and choose the file. The planner shows the
+   chip's name and packages, and which chips on the schematic it is for. If something is wrong with the file, it says what.
+3. Click **Add to Project**. Everyone in the project can now plan that chip, **May Move** and the pin map included.
+
+SharedCopper checks a module's format, but not its pins: compare them with the datasheet before you rely on a plan. A
+`.js` file runs once, in your browser, when you add it. It runs in a sandbox with no network and no access to your
+project, and has 10 seconds to finish. Your teammates and the server never run it: the project keeps only the resulting
+data, as a file in the `chips/` folder of its [Git repository](git.md). You can also add, change, or remove these files
+with a push. A project can have up to 50 modules.
+
+A chip belongs to a module when the symbol's **Value** or its name in the library matches one of the module's part
+numbers. The project's own modules come before SharedCopper's. To remove one, click **×** beside it, then **Remove**.
+Plans already saved with a symbol stay there, but the planner can't show or change them without a module for that chip.
 
 ## Design Variants
 

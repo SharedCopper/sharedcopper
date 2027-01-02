@@ -7,16 +7,18 @@
 
 import { createHash } from "node:crypto";
 import { posix } from "node:path";
+import { MODULES_DIR } from "../../chips/check.ts";
 import { header, type PinMap } from "../../chips/pinmap.ts";
 import type { KiCadCore } from "./core.ts";
 import type { DocHost, DocLease } from "./doc-host.ts";
-import { GitError, type GitName, type GitProjectSource, type GitRenders, type PreviousRenders, type PushInput, type PushOutcome } from "./git.ts";
+import { type CommitFiles, GitError, type GitName, type GitProjectSource, type GitRenders, type PreviousRenders, type PushInput, type PushOutcome } from "./git.ts";
 import { copperLayersOf, MODEL_FILES, modelFileName, PIN_MAP_FILES, RENDER_3D_VERSION, RENDER_FILES, stableSvg, statMm, type BoardSummary, type CoarserModel, type ModelsSummary } from "./git-readme.ts";
 import { addsBoard, sameState, timeline, uploadCommit, type GitImport, type GitState, type GitStep, type GitVersion } from "./git-plan.ts";
 import { ImportError, type ImportResult } from "./import.ts";
 import type { JobRunner, PcbExportOptions } from "./jobs.ts";
 import type { ItemRow } from "./model.ts";
-import type { BoardRenderer, ModelExports, RenderViews, RepoFiles } from "./models.ts";
+import type { BoardRenderer, ModelExports, RenderViews } from "./models.ts";
+import { chipFiles } from "./project-chips.ts";
 import { kindOf, SCH_DOC_PREFIX, type ProjectMeta, type ProjectStore } from "./projects.ts";
 import { splitRules } from "./rules.ts";
 import type { DocSession } from "./session.ts";
@@ -136,7 +138,7 @@ export class ProjectGitSource implements GitProjectSource {
    * With the 3D views, the board's 3D model files (MODEL_EXPORTS: KiCad's STEP and STL exporters), kept the same way;
    * the viewing STL is made to fit @a maxFileBytes (SMALLER).
    */
-  async render(id: string, state: GitState, tree: Map<string, Uint8Array>, other: RepoFiles, previous: PreviousRenders, maxFileBytes: number): Promise<GitRenders> {
+  async render(id: string, state: GitState, tree: Map<string, Uint8Array>, other: CommitFiles, previous: PreviousRenders, maxFileBytes: number): Promise<GitRenders> {
     const meta = this.projects.meta(id);
     const files = new Map<string, Uint8Array>();
     const errors: string[] = [];
@@ -226,11 +228,14 @@ export class ProjectGitSource implements GitProjectSource {
     if (page) files.set(RENDER_FILES.schematic, svg(page.data));
     else errors.push(`the schematic: ${reason(sch)}`);
     try {
-      const chips = await this.jobs.pinMap({
+      const r = await this.jobs.pinMap({
         schematic: { files: schFiles, root: meta.root, seq: state.schematic },
         board: state.board !== null && pcb ? { pcb, pro: tree.get(`${meta.name}.kicad_pro`) ?? null, stem: meta.name } : null,
+        modules: await chipFiles(await other.list(MODULES_DIR), other),
       });
-      if (chips.length) {
+      if ("unusable" in r) errors.push(`the pin map: ${r.unusable}`);
+      else if (r.chips.length) {
+        const { chips } = r;
         const map: PinMap = { format: "sharedcopper-pin-map", version: 1, project: this.title(id), revision: { schematic: state.schematic, board: state.board }, chips };
         files.set(PIN_MAP_FILES.header, utf8.encode(header(map)));
         files.set(PIN_MAP_FILES.json, utf8.encode(`${JSON.stringify(map, null, 2)}\n`));

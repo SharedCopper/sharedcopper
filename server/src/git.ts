@@ -118,6 +118,9 @@ export interface GitBridge {
 /** The id git gives a file's contents. */
 const blobId = (data: Uint8Array) => createHash("sha1").update(`blob ${data.length}\0`).update(data).digest("hex");
 
+/** The files outside the KiCad project at the commit drawn: what one has, and which there are in a folder ("chips/"). */
+export type CommitFiles = RepoFiles & { list(folder: string): Promise<OtherFile[]> };
+
 /** A file of a repository that isn't the KiCad project's (B3d). */
 export interface OtherFile {
   path: string;
@@ -256,7 +259,7 @@ export interface GitProjectSource {
    *  the files outside the project in the commit drawn: B3d, the board's own 3D models), keeping @a previous ones
    *  whose inputs are the same. @a maxFileBytes is the largest file the renders branch takes: a model file for
    *  viewing is made to fit it. */
-  render(project: string, state: GitState, tree: Map<string, Uint8Array>, other: RepoFiles, previous: PreviousRenders, maxFileBytes: number): Promise<GitRenders>;
+  render(project: string, state: GitState, tree: Map<string, Uint8Array>, other: CommitFiles, previous: PreviousRenders, maxFileBytes: number): Promise<GitRenders>;
   state(project: string): Promise<GitState>;
   /** The first commit (the upload) and its state. */
   initial(project: string): Promise<{ state: GitState; plan: CommitPlan }>;
@@ -857,8 +860,12 @@ export class FileGitBridge implements GitBridge {
     const { repo } = this.paths(project);
     const last = this.commits.last(project);
     if (!last || !existsSync(join(repo, "HEAD"))) return [];
-    const ours = this.projectPaths(project, last.state);
-    const out = (await this.inRepo(repo, ["ls-tree", "-r", "-l", "-z", "--full-tree", last.sha])).stdout.toString("utf8");
+    return this.othersIn(repo, last.sha, this.projectPaths(project, last.state));
+  }
+
+  /** The files of @a commit that aren't @a ours: all, or those in @a folder ("chips/"). */
+  private async othersIn(repo: string, commit: string, ours: (path: string) => boolean, folder?: string): Promise<OtherFile[]> {
+    const out = (await this.inRepo(repo, ["ls-tree", "-r", "-l", "-z", "--full-tree", commit, ...(folder ? ["--", folder] : [])])).stdout.toString("utf8");
     const files: OtherFile[] = [];
     for (const line of out.split("\0")) {
       const m = /^(\d+) \w+ ([0-9a-f]+) +(\d+|-)\t([^]*)$/.exec(line);
@@ -956,9 +963,16 @@ export class FileGitBridge implements GitBridge {
     return (await this.inRepo(repo, ["cat-file", "blob", sha])).stdout;
   }
 
-  /** Whether @a commit has each of @a files (RenderIndex.otherFiles: path -> blob, null for none) as they were. */
+  /** What @a commit has at @a path: a file's blob, or (ending in "/") a folder's tree. Null: nothing. */
+  private async otherAt(repo: string, commit: string, path: string): Promise<string | null> {
+    if (!path.endsWith("/")) return this.blobAt(repo, commit, path);
+    const entry = (await this.inRepo(repo, ["ls-tree", "-z", "--full-tree", commit, "--", path.slice(0, -1)])).stdout.toString("utf8");
+    return /^\d+ tree ([0-9a-f]+)\t/.exec(entry)?.[1] ?? null;
+  }
+
+  /** Whether @a commit has each of @a files (RenderIndex.otherFiles: path -> id, null for none) as they were. */
   private async sameOtherFiles(repo: string, commit: string, files: Record<string, string | null> | undefined) {
-    for (const [path, blob] of Object.entries(files ?? {})) if ((await this.blobAt(repo, commit, path)) !== blob) return false;
+    for (const [path, id] of Object.entries(files ?? {})) if ((await this.otherAt(repo, commit, path)) !== id) return false;
     return true;
   }
 
@@ -1125,15 +1139,22 @@ export class FileGitBridge implements GitBridge {
     const { state } = commit;
     const t0 = performance.now();
     let r: GitRenders;
-    // The files outside the project that the renders read (the board's own 3D models), and their blobs: the renders
+    // The files outside the project that the renders read (the board's own 3D models, and the
+    // project's own chip modules), and what git calls their contents: the renders
     // are drawn again when one changes, though the state is the same (RenderIndex.otherFiles)
     const otherFiles: Record<string, string | null> = {};
-    const other: RepoFiles = async (path) => {
+    const read: RepoFiles = async (path) => {
       if (isProjectPath(path)) return null;
       const blob = await this.blobAt(repo, commit.sha, path);
       otherFiles[path] = blob;
       return blob ? new Uint8Array(await this.readBlob(repo, blob, path)) : null;
     };
+    const other: CommitFiles = Object.assign(read, {
+      list: async (folder: string) => {
+        otherFiles[folder] = await this.otherAt(repo, commit.sha, folder);
+        return this.othersIn(repo, commit.sha, this.projectPaths(project, state), folder);
+      },
+    });
     try {
       // (render() sees every file in `files`, wherever it's kept)
       const index = previous?.index;

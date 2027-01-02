@@ -21,6 +21,9 @@
 //       functions; Apply writes it and the plan reads back; pin by pin, a pin joins it
 //   P13 a router moves the nets that may move, a planned signal only to a pin that can do its job: the plan follows in the
 //       same step, and one undo takes all back; a chip whose nets differ on the board stays, and the run says so
+//   P16 a chip module of the project's own: its code runs in a box that nothing gets out of, one that is wrong or never
+//       ends says so, and nothing is kept until it is added; then everyone plans with it, and the pin map has the chip;
+//       one in the repository that is broken says so; removed, the chip is unknown again
 // Then the project downloaded for KiCad 10.0 is written to <out>/kicad10/ for scripts/compare/sch-v10-check.sh.
 //
 //   node pin-planner.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --fplib <dir> --symlib <dir>
@@ -33,7 +36,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { TEST_ORG, signedIn, withTestAccount } from "../../server/test/test-org.ts";
 import { chipOf } from "../../chips/modules/index.ts";
-import { CHIPS, PROJECT, pinsProject } from "./pin-planner-project.mjs";
+import { CHIPS, EX100, PROJECT, pinsProject } from "./pin-planner-project.mjs";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
 
@@ -486,7 +489,7 @@ try {
       name: "P12 a named version's pin map is as it was then; the one of now warns where the board differs; the planner lists the firmware's changes",
       ok: named.status === 200 && named.body.revision.name === "Rev A" && latest.body.revision.name === "Rev A" && none.status === 404 &&
         JSON.stringify(sck(named)) === JSON.stringify({ pin: "13", pad: "PA5", net: "/FLASH_SCK", use: "flash", kind: "SPI", signal: "SCK", function: "SPI1_SCK", set: "AF5" }) &&
-        u1Of(named).problems.length === 0 && named.body.chips.length === Object.keys(CHIPS).length && /^#define U1_FLASH_SCK_PIN 5$/m.test(c.body) && !/#warning "U1/.test(c.body) &&
+        u1Of(named).problems.length === 0 && named.body.chips.length === Object.values(CHIPS).filter((c) => !c.unknown).length && /^#define U1_FLASH_SCK_PIN 5$/m.test(c.body) && !/#warning "U1/.test(c.body) &&
         u1Of(now).problems.some((p) => /FLASH_SCK/.test(p) && /on the board/.test(p)) && /#warning "U1: Pin/.test(cNow.body) && sck(now).pin !== "13" &&
         /Pins changed since Rev A\. Update the firmware: .*flash\.SCK PA5 · SPI1_SCK \(AF5\) → P/.test(list) && saved.name === "pin-map.h" && saved.text.includes("#pragma once") && /U1_UART_TX_PIN/.test(saved.text),
       named: u1Of(named), now: u1Of(now), none, list, saved, c: c.body.slice(0, 1500),
@@ -561,6 +564,116 @@ try {
         plan.at["uart.TX"] === "10" && plan.at["uart.RX"] === "11" && plan.at["dac.OUT"] === "13" && /Pins swapped: U1 /.test(said) && /U1's pins moved, so its firmware has to change/.test(said) &&
         c2.converged && JSON.stringify(undone) === JSON.stringify(before),
       updated, agreed: agreed.problems, job: { ...job, result: undefined }, swapped: [...moves], moved, followed, plan, problems: map.problems, said, before, after, undone: JSON.stringify(undone) === JSON.stringify(before), was, list, netsBefore, nets, seqs: [s0, s1, b0, b1], c, c2,
+    });
+  }
+
+  // P16 a chip module of the project's own
+  {
+    await ev(alice, () => window.sharedcopper.project.setMode("sch"));
+    const got = [];
+    alice.ctx.on("response", (r) => r.url().includes("from=box") && got.push(r.url())); // (Chromium tells of requests that it refused)
+    const get = async (file) => {
+      const res = await fetch(`${base}/api/projects/${projectId}/${file}`);
+      return { status: res.status, body: file.endsWith(".h") && res.ok ? await res.text() : await res.json() };
+    };
+    const inRepo = async () => (await get("chips")).body.files.map((f) => f.path);
+    const mapped = (m) => m.body.chips?.find((c) => c.ref === "U6");
+    const change = async (path, text) => {
+      const form = new FormData();
+      if (text !== null) form.append("files", new Blob([text]), path.split("/").at(-1));
+      form.append("paths", JSON.stringify(text === null ? [] : [path]));
+      form.append("exact", "1");
+      form.append("remove", JSON.stringify(text === null ? [path] : []));
+      const res = await fetch(`${base}/api/projects/${projectId}/files`, { method: "POST", body: form });
+      if (!res.ok) throw new Error(`${path}: ${await res.text()}`);
+    };
+    const modules = (p) => panel(p, ".pins-modules");
+    const give = async (name, text) => {
+      await modules(alice).locator("input[type=file]").setInputFiles({ name, mimeType: "text/javascript", buffer: Buffer.from(text) });
+      const answer = modules(alice).locator(".dlg-confirm, .dlg-error");
+      await answer.waitFor({ timeout: 30000 });
+      return (await answer.innerText()).replace(/\s+/g, " ");
+    };
+    const known = (p) => ev(p, async () => {
+      const prj = window.sharedcopper.project;
+      await prj.pinPlanner.open();
+      const [u6] = await prj.findSymbols(["U6"]);
+      return prj.pinPlanner.chipWith(u6.uuid);
+    });
+
+    const before = await known(alice);
+    const code = EX100(base);
+    const wrong = await give("wrong.js", code.replace('pins: { 1: "P0"', 'pins: { 1: "P9"').replace('"GPIO" }, SPI', '"GPIO" }, constructor'));
+    const thrown = await give("thrown.js", "export default () => { throw new Error('no such chip') }");
+    const endless = await give("endless.js", "while (true);");
+    const ours = await give("ours.js", code.replace('"EX100*"', '"STM32G431CB*"'));
+    await modules(alice).locator('[data-key="module-cancel"]').click();
+    const asks = await give("ex100.js", code);
+    await modules(alice).scrollIntoViewIfNeeded();
+    await shot(alice, "P16-ask");
+    const none = await inRepo();
+    await modules(alice).locator('[data-key="module-confirm"]').click();
+    await modules(alice).getByText("Used for U6").waitFor({ timeout: 20000 });
+    const kept = (await get("chips")).body.files;
+    const tried = JSON.parse(JSON.parse(kept[0].text).chip.sources[0].revision);
+
+    const { seq } = await schServer();
+    await ev(alice, () => window.sharedcopper.project.pinPlanner.open("U6"));
+    await choose(alice, panel(alice, '[data-key="add"]'), "SPI");
+    await alice.page.keyboard.type("sense");
+    await applied(alice, seq);
+    const c = await converge(all);
+    const s = await onServer("U6");
+    await modules(alice).scrollIntoViewIfNeeded();
+    await shot(alice, "P16");
+    const [map, header] = [await get("pin-map.json"), await get("pin-map.h")];
+    step({
+      name: "P16 a module of the project's own: its code gets nowhere, a wrong one says why, and once added everyone plans with it",
+      ok: before === null && /Can't add wrong\.js: .*is a word that JavaScript keeps for itself/.test(wrong) && /no such chip/.test(thrown) && /didn't finish within 10 seconds/.test(endless) &&
+        /EX100 \(Example\)/.test(ours) && /replaces SharedCopper's own module for U1\./.test(ours) && /it is for U6\./.test(asks) && /checked only the module's format/.test(asks) && !/replaces/.test(asks) && none.length === 0 &&
+        kept.length === 1 && kept[0].path === "chips/ex100.json" && JSON.stringify(tried) === JSON.stringify({ fetch: "in", import: "in", storage: "in", page: "in" }) && !got.length &&
+        c.converged && s.field === "sense: SPI | SCK 1 (SPI0_SCK), MOSI 2 (SPI0_MOSI)" && (await known(bob)) === "U6" &&
+        mapped(map)?.module === "chips/ex100.json" && mapped(map).pins[0].function === "SPI0_SCK" && /U6: EX100-Q8, by this project's chip module chips\/ex100\.json/.test(header.body),
+      before, wrong, thrown, endless, ours, asks, none, tried, got, c, s, map: mapped(map), header: header.status,
+    });
+
+    // The same chip, pushed as a file with another name, is replaced; a file that is no module isn't
+    await change("chips/pushed.json", kept[0].text);
+    const again = await give("ex100.js", code);
+    await modules(alice).locator('[data-key="module-confirm"]').click();
+    await modules(alice).locator('.pins-module[data-module="chips/pushed.json"]').waitFor({ state: "detached", timeout: 20000 });
+    const one = await inRepo();
+    await change("chips/other.json", '{"unrelated": true}');
+    await give("other.js", code.replace(/"EX100"/, '"Other"'));
+    await modules(alice).locator('[data-key="module-confirm"]').click();
+    await alice.page.getByText("Couldn't add Other").first().waitFor({ timeout: 20000 });
+    const other = (await get("chips")).body.files.find((f) => f.path === "chips/other.json").text;
+    await modules(alice).locator('[data-key="module-cancel"]').click();
+    await change("chips/other.json", null);
+    step({
+      name: "P16 adding a chip again replaces its module, whatever its file is called, and no other file",
+      ok: /It replaces chips\/pushed\.json/.test(again) && /It replaces chips\/ex100\.json/.test(again) && one.join() === "chips/ex100.json" && other === '{"unrelated": true}',
+      again, one, other,
+    });
+
+    // One that came broken with a push, and the good one removed
+    await change("chips/broken.json", kept[0].text.replace('"EX100"', '"EX200"').replace('"SPI#_SCK"', '"##"'));
+    await change("chips/notes.json", '{"unrelated": true}');
+    await ev(bob, () => window.sharedcopper.project.pinPlanner.open("U1"));
+    const said = await modules(bob).innerText();
+    const refused = await get("pin-map.json");
+    await change("chips/broken.json", null);
+    await ev(bob, () => window.sharedcopper.project.pinPlanner.open("U6"));
+    await modules(bob).locator('[data-key="module-remove-chips/ex100.json"]').click();
+    const removing = (await modules(bob).locator(".dlg-confirm").innerText()).replace(/\s+/g, " ");
+    await modules(bob).locator('[data-key="module-confirm"]').click();
+    await modules(bob).locator(".pins-module").waitFor({ state: "detached", timeout: 20000 });
+    const [after, left, gone] = [await get("pin-map.json"), await inRepo(), await known(alice)];
+    step({
+      name: "P16 a broken module in the repository says what is wrong, here and for the pin map; without a module the chip is unknown again, and its plan stays",
+      ok: /broken\.json\s+Can't be used: .*is not a pattern/.test(said) && !/notes/.test(said) && refused.status === 409 && /chips\/broken\.json can't be used/.test(refused.body.error) &&
+        /Remove EX100 from this project for everyone\? U6 will keep/.test(removing) && after.status === 200 && !mapped(after) && left.join() === "chips/notes.json" && gone === null && !!(await onServer("U6")).field,
+      said, refused, removing, after: after.status, left, gone,
     });
   }
 
