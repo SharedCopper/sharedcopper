@@ -35,6 +35,7 @@
 // sheet (sharedcopper.sheetdoc.v1.*). The rules are the same.
 
 import type { CoreClient } from "../client";
+import { followPlans, joined, plansOf } from "./swapped-plans";
 import type { EditResult, OpSource } from "../protocol";
 import type {
   ApplyOp,
@@ -1224,6 +1225,11 @@ export class CollabSession {
         return { ok: false, stale: true, error: "the board or the schematic changed meanwhile" };
       const routed = await this.applyCore(result.ops, true);
       if (!routed.ok) return { ok: false, error: routed.error ?? "the autoroute did not apply" };
+      // (Chips whose pins are planned: the plan follows its nets)
+      const plans = await plansOf(this.core, result.swapped).catch((e: unknown) => {
+        this.autorouteNotes.push(`Couldn't read the pin plans, so they don't follow the swap (${e}): check them in the Pin Planner`);
+        return new Map<never, never>();
+      });
       const r = await this.core
         .request("sharedcopper.project.v1.FollowSwaps", { swapped: result.swapped, ops: routed.ops })
         .catch((e: unknown) => ({ ok: false as const, error: String(e) }));
@@ -1234,10 +1240,13 @@ export class CollabSession {
         return { ok: false, error: `couldn't apply the pin swaps to the schematic, so neither the board nor the schematic changed: ${r.error}` };
       }
       this.autorouteNotes.push(...r.notes);
+      const followed = await followPlans(this.core, plans, result.swapped);
+      this.autorouteNotes.push(...followed.notes);
+      const schOps = joined(r.schOps, followed.ops);
       const ops = await this.refill(r.ops);
       const gid = this.commitLocal(ops, "edit", { doc: this.doc, seq: result.from, what: "Autoroute" });
-      schematic.commitLocal(r.schOps, "edit", { doc: this.doc, seq: result.from, what: "Autoroute pin swaps" });
-      this.pairUp("pin swaps", ops, schematic, r.schOps);
+      schematic.commitLocal(schOps, "edit", { doc: this.doc, seq: result.from, what: "Autoroute pin swaps" });
+      this.pairUp("pin swaps", ops, schematic, schOps);
       return { ok: true, ops: ops.length, gid };
     });
   }

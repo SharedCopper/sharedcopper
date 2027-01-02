@@ -317,6 +317,19 @@ export class ProjectGitSource implements GitProjectSource {
     return { now: steps.at(-1)!.state, names: names.sort((a, b) => b.at - a.at) };
   }
 
+  /** The project now, and as it was when each of its named versions got its name, the newest first: with a named board, the
+   *  schematic as it was then. That may be later than the board's version: what a chip's pins are planned for changes the
+   *  schematic alone. */
+  async whenNamed(id: string) {
+    const steps = await this.timeline(id);
+    const names = (await this.names(id)).flatMap(({ doc, seq, name, at }) => {
+      const all = steps.filter((s) => s.state[doc] === seq);
+      const then = all.filter((s) => s.at <= at).at(-1) ?? all[0];
+      return then ? [{ doc, name, state: then.state, at: then.at }] : [];
+    });
+    return { now: steps.at(-1)!.state, names: names.sort((a, b) => b.at - a.at) };
+  }
+
   /** The project's files at @a state, in this KiCad's own format, and which of them are its sheets (Make a Copy). */
   async files(id: string, state: GitState): Promise<{ files: Map<string, Uint8Array>; sheets: Set<string> }> {
     const files = new Map(await this.projects.filesAt(id, state.imports));

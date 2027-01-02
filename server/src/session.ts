@@ -54,6 +54,7 @@ import type {
   ResumeFrom,
   ServerMessage,
 } from "../../app/src/collab/protocol.ts";
+import type { ChipMap } from "../../chips/pinmap.ts";
 import type { ExportReport, KiCadCore } from "./core.ts";
 import { followsFrom } from "./derived.ts";
 import { ItemHistory } from "./item-history.ts";
@@ -1074,6 +1075,14 @@ export class DocSession {
       if (!board) return this.jobs.jobset({ job, schematic: this.schematicAt(seq), orgLibraries });
       const at = await this.boardAt(seq);
       return this.jobs.jobset({ job, board: { ...at, libraries, ...(await more.models?.(at)) }, schematic: more.schematic, orgLibraries });
+    });
+  }
+
+  /** The pin map (pin-map.ts) of the chips on @a schematic; of a board: with what was on their pads at @a seq. */
+  pinMap(schematic: SchematicFiles, seq?: number): Promise<ChipMap[]> {
+    return this.job(async () => {
+      const board = this.model instanceof BoardModel ? await this.boardAt(seq) : null;
+      return this.jobs.pinMap({ schematic, board: board && { pcb: board.pcb, pro: board.pro, stem: board.stem } });
     });
   }
 

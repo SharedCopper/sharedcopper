@@ -2297,6 +2297,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams, inP
       name: welcome.name,
       // Its own copy: the one above went to the Worker with the board
       pro: welcome.pro ? fromB64(welcome.pro).buffer : undefined,
+      project: () => page.projectId(),
       status: page.status,
       focusMarkers(markers) {
         overlay.focus = markers;

@@ -409,6 +409,42 @@ The plan is in an ordinary symbol field named `SharedCopper Pins`, so the files 
 it. Where KiCad's symbol lists a pin's functions, the function is set as KiCad's own pin function too. The planner
 can't change a chip on a sheet that is used more than once.
 
+### Pin map for the firmware
+
+The pin map is a file that tells the firmware which signal is on which pin of each microcontroller. It covers every chip
+the planner knows, on the whole schematic: signals in a plan come with their function, and other pins with the name of
+their net. It comes in two forms:
+
+- **C header** (`pin-map.h`): a few lines per signal, such as `#define U1_FLASH_SCK_PORT GPIOA`,
+  `#define U1_FLASH_SCK_PIN 5`, and `#define U1_FLASH_SCK_AF 5` on an STM32, or `#define U2_LED_OUT_GPIO 25` on an
+  RP2040 or ESP32. A name starts with the chip's reference. Then come the use and the signal, or the net's name for a pin
+  that is in no use.
+- **JSON** (`pin-map.json`): the same with pin numbers, pads, nets, and functions, for your own scripts.
+
+To publish the pin map of a board you are having made, [name that version](history.md#naming-versions) of the board in
+**History**, for example `Rev A`. Its pin map then stays as the design was when you named it, so the firmware for Rev A
+can go on using it while you work on Rev B.
+
+- **To see what the firmware has to change**, open the chip in the **Pin Planner** and look under **Firmware**. It lists
+  what has changed on that chip since the newest named version, such as
+  `flash.SCK PA5 · SPI1_SCK (AF5) → PB3 · SPI1_SCK (AF5)`.
+- **To get the pin map**, click **Pin Map** there. **Download Current C Header** and **Download Current JSON** give you
+  the design as it is now, and **Copy Link to Rev A (C Header)** copies a link to the newest named version's. For any
+  other named version, choose **Download pin map** in its `⋯` menu in **History**.
+
+A build script can fetch the link each time. For a private project, send an
+[API token](accounts.md#api-tokens-for-git-and-scripts):
+
+```bash
+curl -fsS -H "Authorization: Bearer $SHAREDCOPPER_TOKEN" -o pin-map.h "<the copied link>"
+```
+
+Change `version=` in the link to get another named version, or use `version=latest` for the newest one. Without it, you
+get the design as it is now. For JSON, change `pin-map.h` to `pin-map.json`.
+
+If a chip isn't on the board, its nets there aren't the same as on the schematic, or its plan doesn't fit, the JSON says
+so under `problems`, and the C header has a `#warning` that shows when you compile the firmware.
+
 ## Design Variants
 
 Click **Design Variants** in the schematic toolbar to manage KiCad 10 design variants:

@@ -47,6 +47,8 @@ export interface KiCadCore {
   /** Items of a class ("*": every item an op can name): [{kiid, class, ref?, ...}] JSON. */
   listItems(board: number, cls: string, limit: number): string;
   itemInfo(board: number, kiid: string): string;
+  /** A footprint with its pads and their nets (core-harness/src/footprints.h), or "null". */
+  footprintInfo(board: number, kiidOrRef: string): string;
   /** What changed from one state of an item to another: [{name, before, after}] JSON. */
   itemChanges(board: number, before: string, after: string): string;
   /** The editor's edits (core-harness/src/embind.cpp; the browsers' core.worker.ts), each a capturing commit:
@@ -86,6 +88,9 @@ export interface KiCadCore {
   schCollabStateOf(sch: number, kiid: string): string;
   /** The top-level items of a sheet file ("": all): [{kiid, class, parent, ref?, ...}] JSON. */
   schListItems(sch: number, file: string, limit: number): string;
+  /** A schematic's parts, and one's pins with their functions and nets (core-harness/src/sch_pins.h). */
+  schParts(sch: number): string;
+  schPartPins(sch: number, ref: string, field: string): string;
   schItemInfo(sch: number, kiid: string): string;
   schItemChanges(sch: number, before: string, after: string): string;
   /** Every sheet file as KiCad saves it now: JSON {"<path in the project>": text}. */

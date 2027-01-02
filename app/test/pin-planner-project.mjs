@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // A KiCad project for the pin planner's test: an STM32G431CBU6, an RP2040, an STM32G030J6M6, and an ESP32-S3R8V, the
-// official symbols, with labels right on some of their pins. Made from the pinned symbol libraries (scripts/symlib/fetch.sh), so none of
+// official symbols, with labels right on some of their pins, and a board with the first of them. Made from the pinned symbol libraries (scripts/symlib/fetch.sh), so none of
 // them is in this repo.
 
 import { readFile } from "node:fs/promises";
@@ -18,7 +18,9 @@ export const CHIPS = {
     base: "STM32G431C_6-8-B_Ux",
     value: "STM32G431CBU6",
     at: [101.6, 101.6],
-    nets: { 13: "FLASH_SCK", 14: "FLASH_MISO", 15: "FLASH_MOSI", 41: "LED" },
+    nets: { 13: "FLASH_SCK", 14: "FLASH_MISO", 15: "FLASH_MOSI", 41: "LED", 42: "BUTTON" },
+    // On the board too, with a connector on LED and BUTTON
+    board: 48,
   },
   U2: { lib: "MCU_RaspberryPi", symbol: "RP2040", base: "RP2040", value: "RP2040", at: [228.6, 101.6], nets: { 4: "SENSOR_SDA", 5: "SENSOR_SCL" } },
   U3: { lib: "MCU_ST_STM32G0", symbol: "STM32G030J6Mx", base: "STM32G030J6Mx", value: "STM32G030J6M6", at: [101.6, 203.2], nets: {} },
@@ -78,9 +80,20 @@ export async function pinsProject(symlib) {
     (lib_symbols ${symbols.join("\n")})
     ${items.join("\n")}
     (sheet_instances (path "/" (page "1"))))`;
+  const { nets, board } = CHIPS.U1;
+  const names = Object.values(nets).map((net) => `/${net}`);
+  const on = (net) => (net ? ` (net ${names.indexOf(`/${net}`) + 1} "/${net}")` : "");
+  const pad = (number, x, y, net) => `(pad "${number}" smd rect (at ${x} ${y}) (size 0.3 0.8) (layers "F.Cu")${on(net)} (uuid "${uuid()}"))`;
+  const footprint = (ref, x, pads) => `(footprint "test:${ref}" (layer "F.Cu") (uuid "${uuid()}") (at ${x} 100)
+      (property "Reference" "${ref}" (at 0 -3 0) (layer "F.SilkS") (uuid "${uuid()}") (effects (font (size 1 1) (thickness 0.15))))
+      (property "Value" "${ref}" (at 0 3 0) (layer "F.Fab") (uuid "${uuid()}") (effects (font (size 1 1) (thickness 0.15))))
+      ${pads.join("\n      ")})`;
   const pcb = `(kicad_pcb (version 20241229) (generator "pcbnew") (generator_version "9.0") (general (thickness 1.6)) (paper "A4")
-    (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))
-    (setup) (net 0 ""))`;
+    (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (5 "F.SilkS" user) (25 "Edge.Cuts" user) (35 "F.Fab" user))
+    (setup) (net 0 "") ${names.map((net, i) => `(net ${i + 1} "${net}")`).join(" ")}
+    ${footprint("U1", 100, Array.from({ length: board }, (_, i) => pad(i + 1, i * 0.5, 0, nets[i + 1])))}
+    ${footprint("J1", 140, [pad(1, 0, 0, "LED"), pad(2, 0.5, 0, "BUTTON")])}
+    (gr_rect (start 90 90) (end 150 110) (stroke (width 0.05) (type default)) (fill no) (layer "Edge.Cuts") (uuid "${uuid()}")))`;
   return {
     [`${PROJECT}.kicad_pro`]: JSON.stringify({ meta: { filename: `${PROJECT}.kicad_pro`, version: 3 }, schematic: {}, board: {}, sheets: [[ROOT, "Root"]] }, null, 2),
     [`${PROJECT}.kicad_sch`]: sch,

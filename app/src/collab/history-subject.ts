@@ -6,6 +6,7 @@
 
 import type { CoreClient } from "../client";
 import type { BoardView } from "../view";
+import { downloadPinMap } from "../schematic/pin-map";
 import { versionFabFiles } from "./fab-outputs";
 import { opDrcReport, type ChangeLists, type OpMarker, type OpReport } from "./history-report";
 import type { Box, HistoryPlan, VersionInfo } from "./protocol";
@@ -111,6 +112,8 @@ export function boardSubject(d: {
   /** The board's file stem, and its project file, to load a version as the live board was. */
   name: string;
   pro?: ArrayBuffer;
+  /** The project it is in, if it is in one. */
+  project(): string | undefined;
   status(text: string): void;
   focusMarkers(markers: OpMarker[]): void;
 }): HistorySubject {
@@ -161,12 +164,15 @@ export function boardSubject(d: {
     runCheck: (plan) => opDrc(d.session, plan),
     focusMarkers: d.focusMarkers,
     // (Kept with every version that has a name: what was sent to a fab can be fetched again)
-    actions: (v) =>
-      v.name
+    actions: (v) => {
+      const project = d.project();
+      return v.name
         ? [
             { id: "fab", label: "Download fabrication files", run: () => fabrication(v) },
             { id: "gerbers", label: "Open in Gerber viewer", run: () => gerbers(v.seq) },
+            ...(project ? [{ id: "pin-map", label: "Download pin map", run: () => downloadPinMap(project, "pin-map.h", d.status, v.name) }] : []),
           ]
-        : [],
+        : [];
+    },
   };
 }

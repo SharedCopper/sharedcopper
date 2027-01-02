@@ -8,6 +8,7 @@ A chip module says what each pin of a chip can do and which choices get in each 
 - `options.ts`: from what a design needs to a list of choices for each signal, and that list for the router.
 - `solve.ts`: picks one choice for each signal, or names the signals that can't all be placed.
 - `plan.ts`: a plan for one chip on a schematic while someone works on it, and what applying it changes. The app's Pin Planner shows it.
+- `pinmap.ts`: the pin map for the firmware, as JSON and as a C header, and what changed between two of them. The server gives it out (`server/src/pin-map.ts`).
 - `field.ts`: the symbol field `SharedCopper Pins`, where the plan is kept.
 
 ## Writing a module

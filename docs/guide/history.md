@@ -69,9 +69,12 @@ at any time, even after the board changes. Open the named version's `⋯` menu:
   settings and out-of-date zones refilled, and the Excellon drill files in mm. `assembly` has the component placement as CSV,
   in mm, for both sides and without DNP parts, and the BOM as CSV, grouped by value, footprint, and DNP.
 - **Open in Gerber viewer** opens the `gerbers` folder in the [Gerber viewer](gerber-viewer.md).
+- **Download pin map** (for a board in a project) downloads a C header for the firmware, with the pins of each
+  microcontroller the **Pin Planner** knows, as they were when you named the version (see [Pin map for the
+  firmware](schematic-editor.md#pin-map-for-the-firmware)).
 
-Removing the name deletes these files. To export the live board with your own options, use [Fabrication
-Outputs](board-editor.md#fabrication-outputs).
+Removing the name deletes these files, and links to the version's pin map stop working. To export the live board with your
+own options, use [Fabrication Outputs](board-editor.md#fabrication-outputs).
 
 ## Restoring a whole version
 

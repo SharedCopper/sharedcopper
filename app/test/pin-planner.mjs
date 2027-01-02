@@ -14,14 +14,19 @@
 //   P9  phone width: the planner fits; taps add a use and apply it
 //   P10 a pin that joins several pads: KiCad names the pad with the function, and the plan reads back the same
 //   P11 a chip with memory inside (the ESP32-S3R8V): its pins are not used, and the fuses it comes with are on and fixed
+//   P12 the pin map of a named version is what it was then, without anything wrong; the one of now says where the board is
+//       not as the schematic; the planner lists what the firmware has to change since that version, and downloads the map
+//   P13 a router swaps two pins: the plan follows in the same step, the list has both, and one undo takes all back
 // Then the project downloaded for KiCad 10.0 is written to <out>/kicad10/ for scripts/compare/sch-v10-check.sh.
 //
 //   node pin-planner.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --fplib <dir> --symlib <dir>
-//                        --app <dist> --out <dir>
+//                        --app <dist> --out <dir> [--router <program>]
+// (--router: swap-router.mjs as a program, for Windows, which runs no scripts)
 import { spawn } from "node:child_process";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
 import { TEST_ORG, signedIn, withTestAccount } from "../../server/test/test-org.ts";
 import { CHIPS, PROJECT, pinsProject } from "./pin-planner-project.mjs";
 
@@ -44,7 +49,7 @@ await mkdir(out, { recursive: true });
 const server = spawn(
   process.execPath,
   withTestAccount([serverPath, "--core", opt("core"), "--fonts", opt("fonts"), "--fplib", opt("fplib"), "--symlib", opt("symlib"), "--app", opt("app"), "--port", String(port), "--data", join(out, "data")]),
-  { stdio: ["ignore", "pipe", "pipe"] },
+  { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, SHAREDCOPPER_ROUTER: opt("router", fileURLToPath(new URL("swap-router.mjs", import.meta.url))) } },
 );
 const serverLog = [];
 server.stdout.on("data", (d) => serverLog.push(String(d)));
@@ -191,6 +196,13 @@ try {
         JSON.stringify(s.labels) === JSON.stringify(start.labels),
       found, focused, s, c, seq,
     });
+  }
+
+  // (For P12: the board as it is now is Rev A, with the plan)
+  {
+    const { seq } = await (await fetch(`${base}/api/boards/${meta.board}`)).json();
+    const res = await fetch(`${base}/api/boards/${meta.board}/history/names/${seq}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "Rev A", by: "Alice" }) });
+    if (!res.ok) throw new Error(`naming a version: ${await res.text()}`);
   }
 
   // P3 a clash, and nets that may move
@@ -370,6 +382,80 @@ try {
       name: "P11 the pins of the memory inside stay free, and the fuses the chip comes with are on and fixed",
       ok: c.converged && c.seq === seq + 1 && pins.length === 12 && !pins.some((p) => not.includes(p)) && sw.on === "true" && sw.fixed,
       s, sw, pins,
+    });
+  }
+
+  // P12 the pin map, and what changed for the firmware
+  const firmware = async () => (await panel(alice, ".pins-firmware").innerText()).replace(/\s+/g, " ");
+  {
+    const get = async (file, version) => {
+      const res = await fetch(`${base}/api/projects/${projectId}/${file}${version ? `?version=${encodeURIComponent(version)}` : ""}`);
+      return { status: res.status, body: file.endsWith(".json") || !res.ok ? await res.json() : await res.text() };
+    };
+    const named = await get("pin-map.json", "Rev A");
+    const latest = await get("pin-map.json", "latest");
+    const none = await get("pin-map.json", "Rev Z");
+    const now = await get("pin-map.json");
+    const c = await get("pin-map.h", "Rev A");
+    const cNow = await get("pin-map.h");
+    const u1Of = (m) => m.body.chips.find((x) => x.ref === "U1");
+    const sck = (m) => u1Of(m).pins.find((p) => p.use === "flash" && p.signal === "SCK");
+    await ev(alice, () => window.sharedcopper.project.pinPlanner.open("U1"));
+    await panel(alice, ".pins-change").first().waitFor({ timeout: 20000 });
+    const list = await firmware();
+    await panel(alice, '[data-key="pin-map"]').scrollIntoViewIfNeeded();
+    await shot(alice, "P12");
+    const download = alice.page.waitForEvent("download", { timeout: 20000 });
+    await choose(alice, panel(alice, '[data-key="pin-map"]'), "Download Current C Header");
+    const file = await download;
+    const saved = { name: file.suggestedFilename(), text: await readFile(await file.path(), "utf8") };
+    step({
+      name: "P12 a named version's pin map is as it was then; the one of now warns where the board differs; the planner lists the firmware's changes",
+      ok: named.status === 200 && named.body.revision.name === "Rev A" && latest.body.revision.name === "Rev A" && none.status === 404 &&
+        JSON.stringify(sck(named)) === JSON.stringify({ pin: "13", pad: "PA5", net: "/FLASH_SCK", use: "flash", kind: "SPI", signal: "SCK", function: "SPI1_SCK", set: "AF5" }) &&
+        u1Of(named).problems.length === 0 && named.body.chips.length === 4 && /^#define U1_FLASH_SCK_PIN 5$/m.test(c.body) && !/#warning "U1/.test(c.body) &&
+        u1Of(now).problems.some((p) => /FLASH_SCK/.test(p) && /on the board/.test(p)) && /#warning "U1: Pin/.test(cNow.body) && sck(now).pin !== "13" &&
+        /Pins changed since Rev A\. Update the firmware: .*flash\.SCK PA5 · SPI1_SCK \(AF5\) → P/.test(list) && saved.name === "pin-map.h" && saved.text.includes("#pragma once") && /U1_UART_TX_PIN/.test(saved.text),
+      named: u1Of(named), now: u1Of(now), none, list, saved, c: c.body.slice(0, 1500),
+    });
+  }
+
+  // P13 pins swapped by the router
+  {
+    const board = () => fetch(`${base}/api/boards/${meta.board}`).then((r) => r.json());
+    await ev(alice, (k) => window.sharedcopper.project.setField(k, { name: "Swap", text: "41 42" }), u1);
+    await converge(all);
+    const before = await onServer("U1");
+    const was = await firmware();
+    const [s0, b0] = [(await schServer()).seq, (await board()).seq];
+    await ev(alice, () => window.sharedcopper.project.setMode("split"));
+    await alice.page.click("#autoroute");
+    const which = alice.page.locator(".popup-menu [role=menuitemradio][data-value=sharedcopper]");
+    if (await which.count()) await which.click();
+    await alice.page.getByRole("menuitem", { name: "Route All Nets" }).click();
+    await alice.page.waitForFunction(() => {
+      const j = window.sharedcopper.collab.session.autorouteJob;
+      return j && (j.status === "error" || (j.status === "done" && j.applied !== undefined));
+    }, null, { timeout: 60000 });
+    const job = await ev(alice, () => window.sharedcopper.collab.session.autorouteJob);
+    const said = await ev(alice, () => document.getElementById("autoroute-summary")?.textContent ?? "");
+    const c = await converge(all);
+    const after = await onServer("U1");
+    await alice.page.waitForFunction(() => /gpio\.IN/.test(document.querySelector("#sch-pin-planner .pins-firmware")?.textContent ?? ""), null, { timeout: 20000 }).catch(() => {});
+    const list = await firmware();
+    const nets = await netsOf(bob, "U1");
+    await shot(alice, "P13");
+    const s1 = c.seq;
+    const b1 = (await board()).seq;
+    await ev(alice, () => window.sharedcopper.collab.session.undo());
+    const c2 = await converge(all);
+    const undone = await onServer("U1");
+    step({
+      name: "P13 the router swaps two pins: the plan follows in the same step, the firmware's list has them, and one undo takes all back",
+      ok: job.status === "done" && c.converged && s1 === s0 + 1 && b1 === b0 + 1 && /gpio: GPIO \| IN 41/.test(before.field) && after.field === before.field.replace("IN 41", "IN 42") &&
+        nets.LED === "42" && nets.BUTTON === "41" && /U1 (41↔42|42↔41)/.test(said) && /U1's pins moved, so its firmware has to change/.test(said) && !/gpio\.IN/.test(was) && /gpio\.IN PB3 → PB4/.test(list) && /BUTTON PB4 → PB3/.test(list) &&
+        c2.converged && JSON.stringify(undone) === JSON.stringify(before),
+      job: { ...job, result: undefined }, said, before, after, undone, was, list, nets, seqs: [s0, s1, b0, b1], c, c2,
     });
   }
 

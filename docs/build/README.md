@@ -618,7 +618,9 @@ in the chip modules (`chips/`), which the page plans with; the core reads a chip
 bash scripts/pin-planner-test.sh       # the chip modules against their datasheets and the planning (node --test), then
                                        # two browsers on a project with an STM32G431, an RP2040, an STM32G030, and an ESP32-S3: nets
                                        # found by name, clashes, nets that move, undo, reset pins, others' edits,
-                                       # phone width, pins of several pads, memory inside, and the KiCad 10.0.8 round trip
+                                       # phone width, pins of several pads, memory inside, the pin map of a named version,
+                                       # a plan that follows a routed swap (app/test/swap-router.mjs plays the router), and
+                                       # the KiCad 10.0.8 round trip
                                        # -> build/pin-planner-test/
 ```
 

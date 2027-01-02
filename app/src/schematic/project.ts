@@ -624,6 +624,8 @@ export async function openProject(opts: {
     {
       core: client,
       schematic: session,
+      board: board?.session ?? null,
+      project: project.id,
       selectedSymbol: () => (inspector?.actions?.symbols === 1 ? (tools.selection[0] ?? null) : null),
       onMessage: opts.status,
     },

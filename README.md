@@ -107,7 +107,8 @@ in the app), or press `?` in either editor for keyboard shortcuts.
     exporters and `kicad-cli`'s options.
 - **Pin Planner** ([plan](plans/pin-planner.md)): Assign a microcontroller's pins by use (SPI, motor PWM) or pin by pin,
   see which choices conflict and why, and apply the plan to the schematic as one edit. It knows most STM32 chips, plus
-  the RP2040, RP2350, ESP32, ESP32-S3, ESP32-C3, and ESP32-C6.
+  the RP2040, RP2350, ESP32, ESP32-S3, ESP32-C3, and ESP32-C6. Get a pin map (a
+  C header or JSON) for each named version of a board, and see what to change in the firmware when pins move.
 
 ### Schematic and board sync
 

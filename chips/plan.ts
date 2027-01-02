@@ -444,3 +444,36 @@ export function apply(subject: Subject, draft: Draft, live: Live, before: Draft)
   }
   return { moves, alts, field: writeField({ uses, chip: draft.chip } satisfies PinField), changes };
 }
+
+/**
+ * The plan after nets traded places without it (the router swapped pins): each signal is where its net is now, with the
+ * function the new pin has for it. @a was, @a draft: the chip and its plan before; @a pins: its pins now; @a moves: what
+ * was on a pin is on the other now.
+ */
+export function follow(
+  was: Subject,
+  draft: Draft,
+  pins: SymbolPin[],
+  moves: Map<string, string>,
+): Pick<Applied, 'alts' | 'field'> & { reasons: string[] } {
+  const now: Subject = { ...was, pins };
+  const signals = (change: (s: DraftSignal) => DraftSignal, { uses, chip }: Draft): Draft => ({
+    uses: uses.map(u => ({ ...u, signals: u.signals.map(change) })),
+    chip,
+  });
+  const moved = signals(({ function: fn, ...s }) => {
+    const at = s.at!.map(p => moves.get(p) ?? p);
+    return at.join() === s.at!.join() ? { ...s, ...(fn && { function: fn }) } : { ...s, at };
+  }, draft);
+  // (The board is routed: nothing may move now)
+  const live = work(now, signals(({ moves: _moves, ...s }) => s, moved));
+  if (!live.reasons.length) {
+    const { alts, field } = apply(now, moved, live, draft);
+    return { alts, field, reasons: [] };
+  }
+  // The new pins can't do it. The plan says where things are, so that the planner shows what is wrong, and no pin says it
+  // has the function that went elsewhere.
+  const traded = new Set([...moves].flat());
+  const alts = Object.fromEntries(pins.filter(p => p.alt && traded.has(p.number)).map(p => [p.number, '']));
+  return { alts, field: writeField(moved), reasons: live.reasons };
+}
