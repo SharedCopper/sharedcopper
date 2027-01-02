@@ -68,7 +68,7 @@ let symbols = 0;
 let pins = 0;
 let functions = 0;
 
-const libs = only.length ? only.map(l => `${l}.json`) : readdirSync(dir).filter(f => /^(MCU_(ST_STM32|RaspberryPi|Espressif)|RF_Module\.)/.test(f));
+const libs = only.length ? only.map(l => `${l}.json`) : readdirSync(dir).filter(f => /^(MCU_(ST_STM32|RaspberryPi|Espressif|Nordic)|RF_Module\.)/.test(f));
 for (const file of libs) {
   const lib: { symbols: Record<string, string> } = JSON.parse(readFileSync(join(dir, file), 'utf8'));
   for (const [symbol, text] of Object.entries(lib.symbols)) {
@@ -95,7 +95,7 @@ for (const file of libs) {
       pins++;
       if (!pad && !pads.some(p => is.pkg.taken?.[p])) differs(`${die} ${is.pkg.name} pin ${number}: ${pads}, and KiCad's name for it (${name}) says nothing`, symbol);
       // (KiCad names a pin after one of its pads)
-      const own = pads.map(p => p.replace(/-.*/, ''));
+      const own = pads.map(p => p.replace(/(?<=\d)-.*/, ''));
       if (pad && !own.includes(pad)) differs(`${die} ${is.pkg.name} pin ${number}: ${pads}, in KiCad ${name}`, symbol);
       const here = new Map(own.map((p, i) => [p, new Set(is.chip.pads[pads[i]].functions.map(f => f.name))]));
       for (const a of alternates) {

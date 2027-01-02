@@ -34,6 +34,10 @@ export const entries: Entry[] = [
   { name: 'the ESP32-H2', parts: ['ESP32-H2*'], load: async () => (await import('./esp32h2.ts')).default },
   { name: 'the ESP32-P4', parts: ['ESP32-P4*'], load: async () => (await import('./esp32p4.ts')).default },
   { name: 'the ESP32', parts: ['ESP32*'], load: async () => (await import('./esp32.ts')).default },
+  { name: 'the nRF52810', parts: ['nRF52810*'], load: async () => (await import('./nrf52810.ts')).default },
+  { name: 'the nRF52832', parts: ['nRF52832*'], load: async () => (await import('./nrf52832.ts')).default },
+  { name: 'the nRF52840', parts: ['nRF52840*'], load: async () => (await import('./nrf52840.ts')).default },
+  { name: 'the nRF54L', parts: ['nRF54L15*', 'nRF54L10*', 'nRF54L05*'], load: async () => (await import('./nrf54l15.ts')).default },
 ];
 
 const loaded = new Map<Entry, Promise<Chip>>();

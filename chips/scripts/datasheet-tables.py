@@ -3,10 +3,10 @@
 
   python chips/scripts/datasheet-tables.py <folder> chips/test/datasheets [chip...]
 
-The folder has the PDFs the modules name as sources: rp2040.pdf, rp2350.pdf, stm32g431.pdf, esp32.pdf, wroom32e.pdf, and
-for each of the later ESP32s its own (esp32-s3.pdf), its reference manual (esp32-s3-trm.pdf), and its modules'
-(esp32-s3-wroom-1.pdf). Needs PyMuPDF. The PDFs lose the place of some underscores and spaces, so names are written
-without either: TIM2CH1.
+The folder has the PDFs the modules name as sources: rp2040.pdf, rp2350.pdf, stm32g431.pdf, esp32.pdf, wroom32e.pdf, for
+each of the later ESP32s its own (esp32-s3.pdf), its reference manual (esp32-s3-trm.pdf), and its modules'
+(esp32-s3-wroom-1.pdf), and for each nRF its product specification (nrf52840.pdf). Needs PyMuPDF. The PDFs lose the
+place of some underscores and spaces, so names are written without either: TIM2CH1.
 """
 
 import re
@@ -197,6 +197,103 @@ def espressif(name, pages, matrix, modules):
     write(f"{name}.txt", what, lines)
 
 
+def nordic(name, packages, ids, selectors, near_radio=()):
+    """The nRF52's tables of pins are read by where their words are: PyMuPDF takes every second row of some for no row at
+    all. It reads the nRF54L's, which have the pin's number halfway down its row."""
+    doc = pymupdf.open(src / f"{name}.pdf")
+    signal = re.compile(r"(P\d\.\d\d|AIN\d|XL\d|NFC\d|TRACE(CLK|DATA\[?\d\]?)|n?RESET|SWO|D[+-])")
+    pads, pins, lines = {}, [], []
+
+    def page_lines(n):
+        """The words of a page (counted from 1) by line: [(x, word), ...]."""
+        at, line = None, []
+        for x, y, _, _, word, *_ in sorted(doc[n - 1].get_text("words"), key=lambda w: (round(w[1]), w[0])):
+            if y > 790:  # the foot of the page
+                break
+            if at is None or abs(y - at) > 2.5:
+                if line:
+                    yield sorted(line)
+                at, line = y, []
+            line.append((x, word))
+        yield sorted(line)
+
+    def add(package, pin, clock=False):
+        pins.append((package, {"pin": pin, "names": [], "low": False, "clock": clock, "notes": ""}))
+        return pins[-1][1]
+
+    for package, first, last in packages if name.startswith("nrf54") else []:
+        row = None
+        for n in range(first, last + 1):
+            for table in doc[n - 1].find_tables().tables:
+                cells = [[c or "" for c in r] for r in table.extract()]
+                for r in cells[1:] if cells[0][0] == "Pin" else []:
+                    if r[0]:
+                        row = add(package, r[0], r[1] == "Yes")
+                    row["names"] += [m[0] for m in signal.finditer(" ".join(r[2].split()))]
+                    row["notes"] += " " + " ".join(f"{r[4]} {r[5]}".split())
+    for package, first, last in packages if name.startswith("nrf52") else []:
+        columns, row = None, None
+        # Where the table of this package starts and ends: each has a section with a title, and may share a page.
+        inside = False
+        for n in range(first, last + 1):
+            for line in page_lines(n):
+                text = " ".join(w for _, w in line)
+                if m := re.match(r"\d+(?:\.\d+)+ (\S+) (?:pin|ball) assignments$", text):
+                    inside = m[1] == package
+                    row = None
+                elif re.match(r"\d+(\.\d+)+ [A-Z]", text):
+                    inside = False
+                elif inside and [w for _, w in line][:1] == ["Pin"] and "Name" in text:
+                    at = {w: x for x, w in line}
+                    columns = [at["Name"] - 3, at.get("Function", at.get("Type")) - 3, at.get("Recommended", at.get("Description")) - 3]
+                elif inside and columns:
+                    pin = [w for x, w in line if x < columns[0]]
+                    names = [s[0] for x, w in line if columns[0] <= x < columns[1] for s in signal.finditer(w)]
+                    notes = " ".join(w for x, w in line if x >= columns[2])
+                    if pin:
+                        row = None
+                        if len(pin) == 1 and re.fullmatch(r"[A-Z]{0,2}\d{1,2}", pin[0]):
+                            row = add(package, pin[0])
+                    if row:
+                        row["names"] += names
+                        row["low"] |= "low frequency" in notes
+                        row["notes"] += " " + " ".join(w for x, w in line if x >= columns[1])
+    for package, row in pins:
+        pad = next((s for s in row["names"] if re.match(r"P\d|D", s)), None)
+        if not pad:
+            continue
+        lines.append(f"PIN {package} {pad} {row['pin']}{' LOW' if row['low'] else ''}")
+        about = [s.replace("[", "").replace("]", "") for s in row["names"] if s != pad]
+        if "(SWO)" in row["notes"] and "SWO" not in about:
+            about.append("SWO")
+        if row["clock"]:
+            about.append("CLOCK")
+        # "SPIM SCK ... SPIM00/21": a signal that some instances have only there
+        for what in re.findall(r"\b(?:SPIM|SPIS|UARTE) (?:SCK|SDO|SDI|CSN|DCX|TXD|RXD|CTS|RTS)\b|\bQSPI (?:SCK|CSN|D\d)|\bGRTC (?:PWM|CLKOUT\w+)", row["notes"]):
+            one, sig = what.split(" ")
+            on = re.search(rf"{one}(\d\d/\d\d)", row["notes"])
+            about.append(f"{one}{on[1] if on else ''}.{sig}")
+        about.sort()
+        if pads.setdefault(pad, about) != about:
+            sys.exit(f"{name}: {pad} is {pads[pad]}, and in {package} {about}")
+    lines += [" ".join(["PAD", pad, *about]) for pad, about in sorted(pads.items())]
+    for n in near_radio:
+        for line in page_lines(n):
+            if m := re.match(r"(?:\d+ )?(P0\.\d\d)(?: \d+)*(?: Low drive, .*)?$", " ".join(w for _, w in line)):
+                lines.append(f"LOW {m[1]}")
+    words = r"(?:SPI[MS]|TWI[MS]|UARTE|PWM|PDM|I2S|QDEC|SAADC|USBD|NFCT|QSPI|COMP|LPCOMP)\d*"
+    seen = {}
+    for n in range(ids[0], ids[1] + 1):
+        text = " ".join(doc[n - 1].get_text().split())
+        for a, one in re.findall(rf"(0x[45]0[0-9A-F]{{6}}) \w+ ({words})\b", text):
+            seen[one] = a
+    lines += [f"ID {a} {one}" for one, a in sorted(seen.items(), key=lambda s: (s[1], s[0]))]
+    for one, (first, last) in selectors.items():
+        found = {s for n in range(first, last + 1) for s in re.findall(r"PSEL\.?([A-Z]+\d?(?:\[\d\])?)(?!\w)", doc[n - 1].get_text())}
+        lines.append(" ".join(["PSEL", one, *sorted(found)]))
+    write(f"{name}.txt", f"{name.replace('nrf', 'nRF').upper().replace('NRF', 'nRF')}: its product specification or datasheet", lines)
+
+
 chips = {
     "stm32g431": stm32g431,
     "esp32": esp32,
@@ -209,6 +306,32 @@ chips = {
     "esp32-h2": lambda: espressif("esp32-h2", (12, 21), (229, 236), ["mini-1", "wroom-02c"]),
     "esp32-c5": lambda: espressif("esp32-c5", (16, 32), (317, 322), ["wroom-1", "mini-1"]),
     "esp32-p4": lambda: espressif("esp32-p4", (13, 35), (991, 1002), []),
+    "nrf52840": lambda: nordic(
+        "nrf52840",
+        [("aQFN73", 577, 580), ("QFN48", 580, 582), ("WLCSP", 582, 586)],
+        (23, 25),
+        {"SPIM": (410, 424), "SPIS": (425, 441), "TWIM": (468, 484), "UARTE": (514, 531), "PWM": (254, 273), "PDM": (236, 246), "I2S": (166, 184), "QDEC": (274, 288), "QSPI": (289, 309)},
+    ),
+    "nrf52832": lambda: nordic(
+        "nrf52832",
+        [("QFN48", 13, 15)],
+        (21, 23),
+        {"SPIM": (277, 287), "SPIS": (288, 300), "TWIM": (301, 314), "UARTE": (329, 341), "PWM": (491, 508), "PDM": (432, 440), "I2S": (441, 456), "QDEC": (342, 351)},
+        near_radio=(109, 110),
+    ),
+    "nrf52810": lambda: nordic(
+        "nrf52810",
+        [("QFN48", 387, 389), ("QFN32", 389, 391), ("WLCSP", 391, 393)],
+        (19, 21),
+        {"SPIM": (261, 273), "SPIS": (274, 290), "TWIM": (317, 333), "UARTE": (363, 380), "PWM": (146, 165), "PDM": (130, 139), "QDEC": (166, 180)},
+        near_radio=(394,),
+    ),
+    "nrf54l15": lambda: nordic(
+        "nrf54l15",
+        [("QFN40", 861, 867), ("QFN48", 867, 873), ("QFN52", 874, 880), ("CSP47", 880, 885)],
+        (14, 19),
+        {"SPIM": (582, 609), "SPIS": (610, 633), "TWIM": (652, 682), "UARTE": (713, 748), "PWM": (414, 446), "PDM": (398, 413), "I2S": (322, 347), "QDEC": (447, 464)},
+    ),
 }
 for name in only or chips:
     chips[name]()

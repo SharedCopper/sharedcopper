@@ -4,6 +4,7 @@
 // IO MUX that wires a few straight to one. A die is a table of each, in the datasheet's own names for the signals.
 
 import type { Chip, Fn, Package, Pad, Startup } from '../format.ts';
+import { kindsOf } from './kinds.ts';
 
 export interface Die {
   name: string;
@@ -198,23 +199,15 @@ export function espressif(die: Die): Chip {
     };
   }
 
-  const names = new Set(Object.values(pads).flatMap(p => p.functions.map(f => f.name)));
-  const any = (pattern: string) =>
-    pattern.split(' ').filter(p => {
-      const is = new RegExp(`^${p.replace('+', '\\+').replaceAll('#', '\\d+')}$`);
-      return [...names].some(n => is.test(n));
-    }).join(' ');
-  const kinds = Object.entries(KINDS)
-    .map(([kind, signals]) => [kind, Object.fromEntries(Object.entries(signals).map(([s, p]) => [s, any(p)]).filter(([, p]) => p))] as const)
-    .filter(([, signals]) => Object.keys(signals).length);
+  const kinds = kindsOf(KINDS, pads);
   return {
     name: die.name,
     maker: 'Espressif',
     sources: die.sources,
     packages: die.packages,
     pads,
-    kinds: Object.fromEntries(kinds),
-    shared: { LEDC: '', 'ADC#': '', ...(names.has('DAC_1') && { DAC: '' }) },
+    kinds,
+    shared: { LEDC: '', 'ADC#': '', ...(kinds.DAC && { DAC: '' }) },
     ...(die.features && { features: die.features }),
     ...(die.config && { config: die.config }),
   };

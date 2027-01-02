@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import type { Chip, Package } from '../format.ts';
 import { chipOf } from '../modules/index.ts';
+import nrf54l15 from '../modules/nrf54l15.ts';
 
 const read = (name: string) =>
   readFileSync(new URL(`datasheets/${name}.txt`, import.meta.url), 'utf8')
@@ -304,3 +305,88 @@ for (const [name, modules] of [
     };
     same('read at reset', startup.filter(([, s]) => s.low || s.high).map(([pad]) => pad), of('STRAP').map(r => r[0]).filter(p => !idle[name]?.includes(p)));
   });
+
+for (const part of ['nRF52840-QIAA', 'nRF52832-QFAA', 'nRF52810-QFAA', 'nRF54L15-QFAA'])
+  test(`${part.slice(0, -5)}: what the pads have, the peripherals and their signals, and pins`, async () => {
+    const { chip: c } = (await chipOf(part))!;
+    const rows = read(c.name.toLowerCase());
+    const of = (what: string) => rows.filter(r => r[0] === what).map(r => r.slice(1));
+    const own = (pad: string) => c.pads[pad].functions.map(f => f.name);
+    const last = (name: string) => name.split('_').at(-1)!;
+    const L = c.name.startsWith('nRF54L');
+
+    same('pads', Object.keys(c.pads), of('PAD').map(r => r[0]));
+    for (const [pad, ...words] of of('PAD')) {
+      // (TRACE_CLK is TRACECLK, TRACE_D0 is TRACEDATA0, and nRESET is RESET in the nRF52832's)
+      const ours = own(pad)
+        .filter(n => /^(SAADC|LFXO|NFCT|TRACE|RESET|FLPR|GRTC)_/.test(n) || (pad.startsWith('P2') && !n.startsWith('GPIO')))
+        .map(n => n.replace(/^TRACE_(CLK|D(?=\d))/, (_, s) => `TRACE${s === 'D' ? 'DATA' : s}`))
+        .map(n => n.replace('FLPR_', '').replace(/^(QSPI|GRTC|[A-Z]+\d\d)_/, '$1.'))
+        .map(n => (n.includes('.') ? n : last(n)));
+      // "SPIM00/20.SCK" is for two of them
+      const theirs = words.flatMap(w => {
+        const two = /^(\w+?)(\d\d)\/(\d\d)(\..*)$/.exec(w);
+        return two ? [two[1] + two[2] + two[4], two[1] + two[3] + two[4]] : [w.replace(/^RESET$/, 'nRESET')];
+      });
+      same(pad, ours, theirs.filter(w => w !== 'CLOCK'));
+      if (L) {
+        const clocks = own(pad).filter(n => /^(SPI[MS]|TWI[MS]|PDM|I2S)\d+_(SCK|SCL|CLK|MCK)$/.test(n));
+        assert.equal(clocks.length > 0, words.includes('CLOCK'), `${pad} as a clock`);
+      }
+    }
+
+    // Which peripherals share an address, and so can't be used at once. SAADC, NFCT, and USBD have pins of their own, and
+    // the comparators are left out.
+    const at = new Map<string, string[]>();
+    for (const [address, name] of of('ID').filter(r => !/COMP|SAADC|NFCT|USBD/.test(r[1])))
+      at.set(address, [...(at.get(address) ?? []), name]);
+    const shares = new Map<string, Set<string>>();
+    for (const n of Object.keys(c.pads).flatMap(own).map(n => n.split('_')[0]).filter(n => /^(SPI|TWI|UARTE|PWM|PDM|I2S|QDEC|QSPI)/.test(n))) {
+      const hardware = c.same?.[n] ?? n;
+      shares.set(hardware, (shares.get(hardware) ?? new Set()).add(n));
+    }
+    same('hardware', [...shares.values()].map(s => [...s].sort().join(' ')), [...at.values()].map(s => s.sort().join(' ')));
+
+    // The PSEL registers. Not among them: a cross-reference to OUT[n], SCK in the chapter about TWIM (a misprint), and
+    // the nRF54L's MOSI and MISO, which its register tables call SDO and SDI.
+    for (const [type, ...signals] of of('PSEL'))
+      same(
+        `${type} signals`,
+        Object.values(c.pads)
+          .flatMap(p => p.functions)
+          .filter(f => new RegExp(`^${type}\\d*_`).test(f.name))
+          .map(f => f.set!.replace(/^PSEL\.?/, '')),
+        signals.filter(s => s !== 'OUT' && !(type === 'TWIM' && s === 'SCK') && !(L && /^(MOSI|MISO)$/.test(s))),
+      );
+
+    const packages = [...new Set(of('PIN').map(r => r[0]))];
+    same('packages', c.packages.map(p => p.name.replace('-', '')), packages);
+    for (const name of packages) {
+      const pkg = c.packages.find(p => p.name.replace('-', '') === name)!;
+      const here = Object.values(pkg.pins);
+      const pins = of('PIN').filter(r => r[0] === name);
+      same(name, pinsOf(pkg), pins.map(r => `${r[1]} ${r[2]}`));
+      // Near the radio: the nRF52840 says so for each package, the others in a table for all
+      const low = [...pins.filter(r => r[3] === 'LOW').map(r => r[1]), ...of('LOW').map(r => r[0]).filter(p => here.includes(p))];
+      const near = here.filter(p => c.pads[p].functions.some(f => f.name === 'UARTE0_TXD' && f.avoid?.includes('radio')));
+      same(`${name}, near the radio`, near, low);
+    }
+  });
+
+test('nRF54L15: a peripheral has one port', () => {
+  const ports: Record<string, string> = { '00': 'P2', 20: 'P1 P2', 21: 'P1 P2', 22: 'P1', 30: 'P0' };
+  const seen = new Map<string, Set<string>>();
+  for (const [pad, { functions }] of Object.entries(nrf54l15.pads))
+    for (const { name, takes } of functions) {
+      const instance = /^[A-Z0-9]*?[A-Z]\d\d(?=_)/.exec(name)?.[0];
+      if (!instance) continue;
+      const port = pad.slice(0, 2);
+      seen.set(instance, (seen.get(instance) ?? new Set()).add(port));
+      if (/^(SPI[MS]|UARTE)2[01]$/.test(instance)) assert.deepEqual(takes, { [`the port ${instance} is on`]: port }, name);
+    }
+  for (const [instance, on] of seen) {
+    // (TWI, PWM, PDM, I2S, and QDEC have nothing on P2)
+    const there = ports[instance.slice(-2)];
+    assert.equal([...on].sort().join(' '), /^(SPI|UARTE)/.test(instance) ? there : there.slice(0, 2), instance);
+  }
+});

@@ -84,7 +84,12 @@ test('part numbers and KiCad symbols find their package', async () => {
   assert.equal(await name('ESP32-C5HF4'), 'QFN-48 with flash');
   assert.equal(await name('ESP32-C5-WROOM-1-N8R8'), 'ESP32-C5-WROOM-1 with PSRAM');
   assert.equal(await name('ESP32-P4NRW32'), 'QFN-104');
+  assert.equal(await name('nRF52840'), 'aQFN-73');
+  assert.equal(await name('nRF52832-QFAA-R'), 'QFN-48');
+  assert.equal(await name('nRF52810-QCxx'), 'QFN-32');
+  assert.equal(await name('nRF54L10-QFAA'), 'QFN-48');
   // Another chip, and a board with one of these on it.
+  assert.equal(await name('nRF52833_QDxx'), undefined);
   assert.equal(await name('ESP32-C3-DevKitM-1'), undefined);
   assert.equal(await name('ATmega328P'), undefined);
 });
