@@ -68,7 +68,7 @@ let symbols = 0;
 let pins = 0;
 let functions = 0;
 
-const libs = only.length ? only.map(l => `${l}.json`) : readdirSync(dir).filter(f => /^(MCU_(ST_STM32|RaspberryPi|Espressif|Nordic)|RF_Module\.)/.test(f));
+const libs = only.length ? only.map(l => `${l}.json`) : readdirSync(dir).filter(f => /^(MCU_(ST_STM32|RaspberryPi|Espressif|Nordic|Microchip_SAM[DELC])|RF_Module\.)/.test(f));
 for (const file of libs) {
   const lib: { symbols: Record<string, string> } = JSON.parse(readFileSync(join(dir, file), 'utf8'));
   for (const [symbol, text] of Object.entries(lib.symbols)) {

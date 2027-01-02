@@ -188,8 +188,15 @@ const macro = (text: string) =>
   text.toUpperCase().replace(/\+$/, '_P').replace(/-$/, '_N').replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '');
 
 /** What the firmware needs of a pad: a port and pin where the chip has ports, and a GPIO number otherwise. */
-function padMacros(name: string, { pad, set }: MapPin): [string, string][] {
+function padMacros(name: string, { pad, set }: MapPin, chip: string): [string, string][] {
   const port = /^P([A-Z])(\d+)$/.exec(pad);
+  if (port && chip.startsWith('SAM')) {
+    // PORT->Group[0], and PMUX as a number: A is 0
+    const mux = /^PMUX ([A-Z])/.exec(set ?? '');
+    const number = (letter: string) => `${letter.charCodeAt(0) - 65}`;
+    const out: [string, string][] = [[`${name}_PORT`, number(port[1])], [`${name}_PIN`, `${Number(port[2])}`]];
+    return mux ? [...out, [`${name}_PMUX`, number(mux[1])]] : out;
+  }
   const af = /^AF(\d+)$/.exec(set ?? '');
   if (port) {
     const out: [string, string][] = [[`${name}_PORT`, `GPIO${port[1]}`], [`${name}_PIN`, port[2]]];
@@ -201,7 +208,7 @@ function padMacros(name: string, { pad, set }: MapPin): [string, string][] {
   return gpio ? [[`${name}_GPIO`, gpio[1]]] : [];
 }
 
-/** The map as a C header: U1_FLASH_SCK_PORT, _PIN, and _AF on an STM32; _PORT and _PIN on an nRF; U1_FLASH_SCK_GPIO on a chip that numbers its GPIOs. */
+/** The map as a C header: U1_FLASH_SCK_PORT, _PIN, and _AF on an STM32; _PORT and _PIN on an nRF; _PORT, _PIN, and _PMUX on a SAM; U1_FLASH_SCK_GPIO on a chip that numbers its GPIOs. */
 export function header(map: PinMap): string {
   const { name, at, schematic, board } = map.revision;
   const numbers = [schematic !== null && `schematic version ${schematic}`, board !== null && `board version ${board}`].filter(Boolean).join(', ');
@@ -229,7 +236,7 @@ export function header(map: PinMap): string {
       taken.add(id);
       const about = [`pin ${p.pin} (${p.pad})`, p.net && `net ${netName(p.net)}`, p.function !== 'GPIO' && p.function, p.set];
       lines.push(`// ${comment(`${text}: ${about.filter(Boolean).join(', ')}`)}`);
-      for (const [key, value] of padMacros(id, p)) lines.push(`#define ${key} ${value}`);
+      for (const [key, value] of padMacros(id, p, c.chip)) lines.push(`#define ${key} ${value}`);
     }
   }
   return `${lines.join('\n')}\n`;

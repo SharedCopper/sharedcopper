@@ -51,7 +51,7 @@ test('the modules are in order, are plain data, and need nothing but this folder
   for (const file of readdirSync(dir, { recursive: true, encoding: 'utf8' })) {
     if (!file.endsWith('.ts')) continue;
     for (const [, from] of readFileSync(new URL(file.replaceAll('\\', '/'), dir), 'utf8').matchAll(/(?:^import .*? from |import\()'([^']*)'/gm))
-      assert.match(from, /^(\.\/(stm32\/)?[\w-]+\.ts|\.\.\/(format|stm32)\.ts)$/, file);
+      assert.match(from, /^(\.\/((stm32|sam)\/)?[\w-]+\.ts|\.\.\/(format|stm32|sam)\.ts)$/, file);
   }
 });
 
@@ -88,6 +88,11 @@ test('part numbers and KiCad symbols find their package', async () => {
   assert.equal(await name('nRF52832-QFAA-R'), 'QFN-48');
   assert.equal(await name('nRF52810-QCxx'), 'QFN-32');
   assert.equal(await name('nRF54L10-QFAA'), 'QFN-48');
+  assert.equal(await name('ATSAMD21G18A-AU'), 'TQFP48');
+  assert.equal(await name('ATSAMD21G18A-MUT'), 'QFN48');
+  assert.equal(await name('ATSAMD21E15L-AF'), 'TQFP32');
+  assert.equal(await name('ATSAMD51J19A-AU-EFP'), 'TQFP64');
+  assert.equal(await name('ATSAMC21N18A-ANT'), 'TQFP100');
   // Another chip, and a board with one of these on it.
   assert.equal(await name('nRF52833_QDxx'), undefined);
   assert.equal(await name('ESP32-C3-DevKitM-1'), undefined);

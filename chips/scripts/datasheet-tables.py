@@ -5,7 +5,8 @@
 
 The folder has the PDFs the modules name as sources: rp2040.pdf, rp2350.pdf, stm32g431.pdf, esp32.pdf, wroom32e.pdf, for
 each of the later ESP32s its own (esp32-s3.pdf), its reference manual (esp32-s3-trm.pdf), and its modules'
-(esp32-s3-wroom-1.pdf), and for each nRF its product specification (nrf52840.pdf). Needs PyMuPDF. The PDFs lose the
+(esp32-s3-wroom-1.pdf), for each nRF its product specification (nrf52840.pdf), and for the SAMs samd21.pdf and so on.
+Needs PyMuPDF. The PDFs lose the
 place of some underscores and spaces, so names are written without either: TIM2CH1.
 """
 
@@ -294,6 +295,86 @@ def nordic(name, packages, ids, selectors, near_radio=()):
     write(f"{name}.txt", f"{name.replace('nrf', 'nRF').upper().replace('NRF', 'nRF')}: its product specification or datasheet", lines)
 
 
+def sam_cell(cell, head):
+    """The functions in a cell of a SAM's multiplexing table: "X[6]/Y[12]" under PTC is PTCX6 and PTCY12."""
+    c = re.sub(r"\((\d,?)+\)|[\[\]_]", "", cell).upper()
+    if head in ("REF", "ANAREF"):  # several references in one cell, run together
+        if c in ("VREFA", "VREFB"):  # the L10, L11, and L21
+            return [f"ADC{c}"] + ["DACVREFA"] * (c == "VREFA")
+        c = c.replace("ADC-DAC/VREFA", "ADC/VREFADAC/VREFA")
+        return [a + b for a, b in re.findall(r"(SDADC|ADC|DAC|ANAREF)/?(VREF[ABC])", c)]
+    c = re.sub(r"^(EIC(?=/(?:EXT|NMI))|PTC|PDEC(?=/PDEC)|CORTEX\w+)/", "", c).replace("GCRS/GRXDV", "GCRS/GMACGRXDV")
+    c = re.sub(r"^PDEC(?=\d)", "PDECQDI", c)
+    c = re.sub(r"^OA(\d)([A-Z]+)", r"OA\2\1", c).replace("AINP", "INP").replace("AINN", "INN")
+    if re.match(r"(ADC\d?|SDADC|AC\d?|DAC|SLCD|CCL)$", head) and c.startswith(f"{head}/"):
+        c = c[len(head) + 1 :]
+    if head.startswith("PTC"):
+        return [f"PTC{x}{n}" for xy, n in re.findall(r"([XY]+)(\d+)", c) for x in xy]
+    if re.match(r"(ADC\d?|SDADC|AC\d?|OPAMP|DAC|SLCD)$", head):
+        return [c.replace("/", "")] if re.match(r"AC\d/", c) else [head + x for x in c.split("/")]
+    lut = re.fullmatch(r"CCL(\d)/?(IN(\d+)|OUT)\d?", c)  # the L21 counts inputs for each table, and the C21 writes CCL2/IN8
+    if lut:
+        return [f"CCLOUT{lut[1]}" if lut[2] == "OUT" else f"CCLIN{lut[3] if '/' in c else 3 * int(lut[1]) + int(lut[3])}"]
+    if head == "CCL" or head.startswith("RTC") and re.match("IN|OUT", c):
+        return [head[:3] + c]
+    c = re.sub(r"^(TCC?)/(\d/)?WO", lambda m: f"{m[1]}{(m[2] or '0/')[0]}/WO", c)  # the L22: TC/0/WO[0], TCC/WO[0]
+    return [re.sub(r"^CMP", "ACCMP", x.replace("/", "")) for x in re.split(r"/(?=EXTWAKE|SUPC|GMACGRXDV)", c)]
+
+
+def sam(name, what, pages, columns):
+    """
+    SAM D, E, C, L: the multiplexing tables. `columns` is, for each table in the order they come, how many cells come
+    before the pins, the parts that each column of pins is for, and what to call the table.
+    """
+    lines, table, width, units = [], None, 0, {}
+    doc = pymupdf.open(src / f"{name}.pdf")
+    todo = list(columns)
+    for n in pages:
+        for found in doc[n - 1].find_tables().tables:
+            grid = [[squash(c) for c in row] for row in found.extract()]
+            at = next((i for i, r in enumerate(grid[:3]) if "A" in r and any(re.match(r"B(\(|$)", c) for c in r)), None)
+            if at is None:
+                if not any(grid[0][1:]):  # the title of one that goes on
+                    del grid[0]
+                if grid and len(grid[0]) > 1 and re.fullmatch(r"IOSET\dPINs", grid[0][1]):
+                    unit = re.sub("Signal$", "", grid[0][0]).replace("²", "2")
+                    if grid[1][0] in ("PAD0", "WO0", "WO[0]"):  # the next of them
+                        units[unit] = units.get(unit, -1) + 1
+                    unit += str(units.get(unit, ""))
+                    lines += [" ".join(["SET", unit, r[0].replace("PDEC", "QDI"), *(f"{i}={c}" for i, c in enumerate(r[1:], 1) if re.match(r'P[A-D]\d\d', c))]) for r in grid[1:] if r[0]]
+                continue
+            start = grid[at].index("A")
+            if todo and len(grid[0]) != width:  # (the D5x's has two widths, but is one)
+                table, width = todo.pop(0), len(grid[0])
+            letters, last = [], ""
+            for c in grid[at]:
+                last = c[0] if re.match(r"[A-N](\(|$)", c) else "" if c else last
+                letters.append(last)
+            heads = [re.sub(r"\(.*", "", c) for c in grid[at + 1]]
+            for r, raw in zip(grid[at + 2 :], found.extract()[at + 2 :]):
+                # (Where a page's columns are drawn close, "72", "PA22" comes as "72PA", "22".)
+                before = re.match(r"(.*?)\|?P\|?([A-D])\|?(\d\|?\d)", "|".join(r[:start]))
+                if not before:
+                    continue
+                pad = f"P{before[2]}{before[3]}".replace("|", "")
+                pins = before[1].split("|")[table[0] :]
+                if len(pins) == len(table[1]) - 1:  # the D5x's first page: "48 64/", "C6 100" is 48, 64/C6, and 100
+                    run = re.fullmatch(r"(?:(\d+) )?(?:0?(\d+/[A-H]\d) ?)?(\d+|-)?", "".join(c or "" for c in raw[:2]).replace("\n", ""))
+                    pins[:2] = [x or "" for x in run.groups()]
+                if len(pins) == len(table[1]):
+                    for cell, parts in zip(pins, table[1]):
+                        for pin, part in zip(cell.split("/"), parts.split("/")):
+                            if pin not in ("", "-") and part:
+                                lines.append(f"PIN {part} {pad} {pin}")
+                functions = []
+                for c, letter, head in zip(r[start:], letters[start:], heads[start:]):
+                    if letter and c not in ("", "-", "]"):
+                        functions += [f"{letter}={x}" for x in sam_cell(c, head)]
+                lines.append(" ".join(["MUX", table[2], pad, *functions]))
+    assert not todo, todo
+    write(f"{name}.txt", what, lines)
+
+
 chips = {
     "stm32g431": stm32g431,
     "esp32": esp32,
@@ -332,6 +413,41 @@ chips = {
         (14, 19),
         {"SPIM": (582, 609), "SPIS": (610, 633), "TWIM": (652, 682), "UARTE": (713, 748), "PWM": (414, 446), "PDM": (398, 413), "I2S": (322, 347), "QDEC": (447, 464)},
     ),
+    "samd09": lambda: sam("samd09", "SAM D09: Atmel-42414G, table 6-1", (10,), [(0, ["ATSAMD09C13A-SS", "ATSAMD09D14A-M"], "SAMD09")]),
+    "samd10": lambda: sam("samd10", "SAM D10: Atmel-42242H, table 6-1", (13, 14), [(0, ["ATSAMD10C14A-SS", "ATSAMD10D14A-SS/ATSAMD10D14A-UU", "ATSAMD10D14A-M"], "SAMD10")]),
+    "samd11": lambda: sam("samd11", "SAM D11: Atmel-42363H, table 6-1", (13, 14), [(0, ["ATSAMD11C14A-SS", "ATSAMD11D14A-SS/ATSAMD11D14A-UU", "ATSAMD11D14A-M"], "SAMD11")]),
+    "samd20": lambda: sam("samd20", "SAM D20: DS60001504K, table 6-1", (21, 22), [(0, ["ATSAMD20E16A-A/ATSAMD20E16B-U", "ATSAMD20G18A-A/ATSAMD20G18A-U", "ATSAMD20J18A-A/ATSAMD20J18A-C"], "SAMD20")]),
+    "samd21": lambda: sam(
+        "samd21",
+        "SAM D21 and DA1: DS40001882L, tables 7-1 and 7-2",
+        range(28, 32),
+        [(0, ["ATSAMD21E18A-A", "ATSAMD21G18A-A", "ATSAMD21J18A-A"], "SAMD21"), (0, ["ATSAMD21E17L-A", "ATSAMD21G17L-M"], "SAMD21L")],
+    ),
+    "samd51": lambda: sam(
+        "samd51",
+        "SAM D5x and E5x: DS60001507N, tables 6-1 and 6-10 to 6-33",
+        range(30, 43),
+        [(0, ["ATSAMD51G19A-M", "ATSAMD51J19A-A/ATSAMD51J19A-U", "ATSAMD51N19A-A", "ATSAMD51P19A-C", "ATSAMD51P19A-A"], "SAMD51")],
+    ),
+    "samc21": lambda: sam(
+        "samc21",
+        "SAM C20 and C21: DS60001479N, tables 6-1 to 6-4",
+        range(28, 34),
+        [
+            (0, ["ATSAMC21N18A-A"], "SAMC21N"),
+            (0, ["ATSAMC21E18A-A", "ATSAMC21G18A-A", "ATSAMC21J18A-A"], "SAMC21"),
+            (0, ["ATSAMC20N18A-A"], "SAMC20N"),
+            (0, ["ATSAMC20E18A-A", "ATSAMC20G18A-A", "ATSAMC20J18A-A"], "SAMC20"),
+        ],
+    ),
+    "saml11": lambda: sam(
+        "saml11",
+        "SAM L10 and L11: DS60001513J, table 4-1",
+        (19, 20),
+        [(0, ["ATSAML11D16A-Y", "ATSAML11D16A-M", "ATSAML11E16A-U", "ATSAML11E16A-A"], "SAML11")],
+    ),
+    "saml21": lambda: sam("saml21", "SAM L21: DS60001477E, table 7-1", range(28, 31), [(0, ["ATSAML21E18B-A", "ATSAML21G18B-A", "ATSAML21J18B-A"], "SAML21")]),
+    "saml22": lambda: sam("saml22", "SAM L22: DS60001465D, table 6-1", range(27, 30), [(1, ["ATSAML22G18A-A", "ATSAML22J18A-A", "ATSAML22N18A-A"], "SAML22")]),
 }
 for name in only or chips:
     chips[name]()

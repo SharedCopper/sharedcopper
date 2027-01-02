@@ -73,6 +73,18 @@ test('the header has a port, pin, and alternate function, or a GPIO number', () 
   assert.ok(!text.includes('#warning') && !text.includes('R1'));
 });
 
+test('a SAM pin has its group, number, and multiplexer setting', async () => {
+  const map = chipMap((await chipOf('ATSAMD21G18A-AU'))!, {
+    ref: 'U3',
+    value: 'ATSAMD21G18A-AU',
+    field: 'imu: I2C | SDA 31 (SERCOM3_SDA), SCL 32 (SERCOM3_SCL); led: GPIO | OUT 48 (GPIO)',
+    pins: ['31', '32', '48'].map(number => ({ number, alt: '', alternates: [], net: `N${number}` })),
+  });
+  const text = header(mapOf(map));
+  for (const line of ['#define U3_IMU_SDA_PORT 0', '#define U3_IMU_SDA_PIN 22', '#define U3_IMU_SDA_PMUX 2', '#define U3_LED_OUT_PORT 1', '#define U3_LED_OUT_PIN 3'])
+    assert.ok(text.split('\n').includes(line), `${line}\n${text}`);
+});
+
 test('names in the header are unique, and nothing in a name gets out of its comment', () => {
   const nets = { 41: '/a/LED', 42: '/b/LED', 43: '/USB_D+', 45: '/USB_D-', 46: '/X\\\n#define EVIL 1' };
   const text = header(mapOf(chipMap(g431, part({ field: '', pins: pinsOf(nets) }))));

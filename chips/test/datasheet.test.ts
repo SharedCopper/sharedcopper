@@ -4,17 +4,12 @@
 // ways: nothing the datasheet lacks, and nothing left out but what is named here.
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import type { Chip, Package } from '../format.ts';
 import { chipOf } from '../modules/index.ts';
 import nrf54l15 from '../modules/nrf54l15.ts';
+import { read, same } from './tables.ts';
 
-const read = (name: string) =>
-  readFileSync(new URL(`datasheets/${name}.txt`, import.meta.url), 'utf8')
-    .split(/\r?\n/)
-    .filter(l => l && !l.startsWith('#'))
-    .map(l => l.split(' '));
 /** Those with a table here: one STM32 for all of them, which are made the same way. */
 const parts = [
   ...['STM32G431CBU6', 'RP2040', 'RP2350A', 'RP2350B', 'ESP32-WROOM-32E'],
@@ -23,8 +18,6 @@ const parts = [
 const chips = await Promise.all(parts.map(async part => (await chipOf(part))!.chip));
 const chip = (name: string): Chip => chips.find(c => c.name === name)!;
 const squash = (s: string) => s.replaceAll('_', '');
-const same = (what: string, ours: Iterable<string>, theirs: Iterable<string>) =>
-  assert.deepEqual([...new Set(ours)].sort(), [...new Set(theirs)].sort(), what);
 const pinsOf = (pkg: Package) => Object.entries(pkg.pins).map(([pin, pad]) => `${squash(pad)} ${pin}`);
 
 test('what the pads do at reset', () => {

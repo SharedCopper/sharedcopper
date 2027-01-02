@@ -14,6 +14,7 @@ Status (2027-01-01): steps 1 to 5 are done, with more chips and custom functions
 
 ## Decisions
 
+- Another round of chips: SAM and AVR first, then CH32V, then the iCE40 and ECP5 FPGAs (Cameron, 2027-01-01: "Yes" to that list and order). A commit for each family.
 - More chips, and functions of one's own on every chip (Cameron, 2027-01-01: "Add more chips for now. But we should allow custom functions too"). Read as: signals with names of their own on any pin, for what the planner has no kind for. Chips in this round: nRF52 and nRF54L, and the ESP32-S2, C5, H2, and P4.
 - Step 4 now, the pin map on the mirrors' renders branch too, and step 6 left until someone wants it (Cameron, 2027-01-01: "yes" to the three recommendations).
 - The format is right: go on to the panel (Cameron, 2026-12-28).
@@ -52,7 +53,10 @@ Status (2027-01-01): steps 1 to 5 are done, with more chips and custom functions
   - [x] RP2350 (A, B, and the RP2354), ESP32-S3, C3, and C6, bare and as modules (Cameron, 2027-01-01: "do it"). Each compared with its datasheet, both ways, and with KiCad's symbols
   - Checked locally (the build host was booked): chip tests, app typecheck and unit tests, and the browser test (13 of 13 with an ESP32-S3R8V added). The core did not change, so the KiCad 10.0.8 round trip of the STM32 step still stands
   - [x] ESP32-S2, C5, H2, and P4, and nRF52840, nRF52832, nRF52810, and nRF54L05/L10/L15 (2027-01-01): each compared with its datasheet, both ways, and with KiCad's symbols
-  - [ ] Next, if wanted: SAMD21 and SAMD51, AVR, CH32V, iCE40 and ECP5
+  - [x] SAM D, E5x, C, and L (2027-01-01): 18 tables, 55 lines, from Microchip's device packs
+  - [ ] AVR, the new ones and the classic ones
+  - [ ] CH32V
+  - [ ] iCE40 and ECP5
 - [x] Functions of one's own: the kind `Custom` (`CUSTOM` in `chips/format.ts`)
   - [x] On every chip, in the field, the solver, the router's list, and the pin map, with tests
   - [x] In the panel, by use and pin by pin (P14 of `app/test/pin-planner.mjs`)
@@ -102,6 +106,7 @@ Changes from the first proposal, and why:
 
 ## Findings
 
+- **SAM D, E5x, C, and L** (2027-01-01): from Microchip's packs, compared with the ten datasheets both ways (functions, pins, and the D5x's sets of pins), and with KiCad's 114 symbols (4,199 pins, no difference). The packs are wrong in a few places (`HAS`, `HAS_NOT`, and `NAMES` in `modules/sam.ts`): a touch controller on the D09, external wake pins on the C20 and C21, and no `ADC_VREFA` on PA03. So are the datasheets (named in `test/sam.test.ts`): the C20's tables are copies of the C21's, with an ADC and DAC it lacks. Left out: the SAM E70, S70, and V7x, G, 4, and 3 series, and the PIC32C.
 - **ESP32-S2, C5, H2, and P4** (2027-01-01): agree with the datasheets, both ways, but for what the tests name. The P4's datasheet is a preliminary one (v0.7), so check its module again when the final one is out. An input-only pad (the S2's GPIO46) is offered only for signals that are inputs.
 - **Nordic** (2027-01-01): agree with the datasheets and KiCad's symbols. Left out: nRF52805, 52811, 52820, 52833, nRF5340, and the nRF91 (Nordic's site refuses scripted downloads of their datasheets), the nRF52832's WLCSP, radio modules such as the MDBT50Q and E73, analog comparators, and the nRF54L's tamper shield and antenna switching.
 

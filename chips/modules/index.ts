@@ -3,6 +3,7 @@
 // The chips there are modules for. A module loads when a part with its name turns up: all STM32s together are a megabyte.
 
 import { type Chip, literal, type Package, packageOf } from '../format.ts';
+import { lines as samLines } from './sam/index.ts';
 import { lines } from './stm32/index.ts';
 
 export interface Entry {
@@ -20,6 +21,16 @@ export const entries: Entry[] = [
       load: async () => {
         const [{ stm32 }, { die }] = await Promise.all([import('./stm32.ts'), load()]);
         return stm32(die, line);
+      },
+    }),
+  ),
+  ...samLines.map(
+    ([line, parts, load]): Entry => ({
+      name: 'the SAM D, E5x, C, and L chips',
+      parts: parts.split(' '),
+      load: async () => {
+        const [{ sam }, { family }] = await Promise.all([import('./sam.ts'), load()]);
+        return sam(family, line);
       },
     }),
   ),
