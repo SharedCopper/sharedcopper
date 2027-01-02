@@ -967,6 +967,19 @@ export async function openProject(opts: {
     if (byUser && !views.boardless) patch({ mode: views.mode, beside: views.beside });
   });
 
+  /** The keys that find and point out, which whoever can only view has too. True: it was one. */
+  const lookKey = (e: KeyboardEvent): boolean => {
+    if (keys.is(e, "sch.find")) findPanel.show();
+    else if (keys.is(e, "sch.findNext")) {
+      if (findPanel.find) void findPanel.next();
+      else findPanel.show();
+    } else if (keys.is(e, "sch.nextViolation") || keys.is(e, "sch.previousViolation")) void ercPanel.step(keys.is(e, "sch.nextViolation") ? 1 : -1);
+    else if (keys.is(e, "sch.highlightLast")) void pane.highlightLast();
+    else if (keys.is(e, "sch.gridLast")) swapGrid();
+    else return false;
+    return true;
+  };
+
   // Keys for the schematic when it is the active canvas, before the board's own handlers
   window.addEventListener(
     "keydown",
@@ -978,7 +991,7 @@ export async function openProject(opts: {
         // (Nothing edits; the board's keys stay out too)
         e.stopImmediatePropagation();
         if (history.active && e.key === "Escape") void history.backToLive();
-        else if (!pane.lookKey(e)) return;
+        else if (!(!history.active && lookKey(e)) && !pane.lookKey(e)) return;
         e.preventDefault();
         return;
       }
@@ -987,35 +1000,9 @@ export async function openProject(opts: {
         e.stopImmediatePropagation();
         return;
       }
-      if (keys.is(e, "sch.find")) {
+      if (lookKey(e)) {
         e.preventDefault();
         e.stopImmediatePropagation();
-        findPanel.show();
-        return;
-      }
-      if (keys.is(e, "sch.findNext")) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        if (findPanel.find) void findPanel.next();
-        else findPanel.show();
-        return;
-      }
-      if (keys.is(e, "sch.nextViolation") || keys.is(e, "sch.previousViolation")) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        void ercPanel.step(keys.is(e, "sch.nextViolation") ? 1 : -1);
-        return;
-      }
-      if (keys.is(e, "sch.highlightLast")) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        void pane.highlightLast();
-        return;
-      }
-      if (keys.is(e, "sch.gridLast")) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        swapGrid();
         return;
       }
       if (keys.is(e, "sch.importGraphics")) {

@@ -2509,6 +2509,25 @@ export async function startCollab(page: CollabPage, params: URLSearchParams, inP
     e.preventDefault();
     void tool.paste(tool.pointer, e.clipboardData?.getData("text/plain") ?? "");
   });
+  /** The keys that find and point out, which watchers have too. True: it was one. */
+  const lookKey = (e: KeyboardEvent): boolean => {
+    // pcbnew's Find (a lone selected footprint's reference or text's text to start from) and Find Next / Find Previous
+    if (keys.is(e, "board.find")) {
+      const one = tool.selectedItems.length === 1 ? tool.selectedItems[0] : null;
+      findPanel.show(one?.class === "FOOTPRINT" ? one.reference : one?.class === "PCB_TEXT" ? one.text : undefined);
+    } else if (keys.is(e, "board.findNext") || keys.is(e, "board.findPrevious")) {
+      if (!findPanel.shown || !findPanel.find) findPanel.show();
+      else void findPanel.next(keys.is(e, "board.findNext"));
+    } else if (keys.is(e, "board.nextViolation") || keys.is(e, "board.previousViolation")) void drcPanel.step(keys.is(e, "board.nextViolation") ? 1 : -1);
+    else if (keys.is(e, "board.highlightLast")) void view.highlightLast();
+    else if (toolName === "select" && keys.is(e, "board.highlightNet")) void tool.highlightNetAtPointer();
+    else if (keys.is(e, "board.localOrigin")) {
+      // (To the cursor: pcbnew's Reset Local Coordinates)
+      page.coords.setLocalOrigin(snapToGrid(page.coords.last ?? tool.pointer));
+      page.status(`Local origin set (${(page.coords.localOrigin.x / 1e6).toFixed(4)}, ${(page.coords.localOrigin.y / 1e6).toFixed(4)} mm)`);
+    } else return false;
+    return true;
+  };
   window.addEventListener("keydown", (e) => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement) return;
     if (document.querySelector("dialog[open]")) return;
@@ -2553,7 +2572,8 @@ export async function startCollab(page: CollabPage, params: URLSearchParams, inP
       } else if (keys.is(e, "board.trackSkew")) {
         e.preventDefault();
         void trackSkew.pick();
-      } else pressControl(e, "board");
+      } else if (lookKey(e)) e.preventDefault();
+      else pressControl(e, "board");
       return;
     }
     if (menus) return;
@@ -2578,27 +2598,7 @@ export async function startCollab(page: CollabPage, params: URLSearchParams, inP
       void toggleDeleting();
       return;
     }
-    // The local coordinates origin goes to the cursor (pcbnew's Reset Local Coordinates)
-    if (keys.is(e, "board.localOrigin")) {
-      e.preventDefault();
-      const p = page.coords.last ?? tool.pointer;
-      page.coords.setLocalOrigin(snapToGrid(p));
-      page.status(`Local origin set (${(page.coords.localOrigin.x / 1e6).toFixed(4)}, ${(page.coords.localOrigin.y / 1e6).toFixed(4)} mm)`);
-      return;
-    }
-    // pcbnew's Find (a lone selected footprint's reference or text's text to start from) and Find Next / Find Previous
-    if (keys.is(e, "board.find")) {
-      e.preventDefault();
-      const one = tool.selectedItems.length === 1 ? tool.selectedItems[0] : null;
-      findPanel.show(one?.class === "FOOTPRINT" ? one.reference : one?.class === "PCB_TEXT" ? one.text : undefined);
-      return;
-    }
-    if (keys.is(e, "board.findNext") || keys.is(e, "board.findPrevious")) {
-      e.preventDefault();
-      if (!findPanel.shown || !findPanel.find) findPanel.show();
-      else void findPanel.next(keys.is(e, "board.findNext"));
-      return;
-    }
+    if (lookKey(e)) return e.preventDefault();
     // pcbnew's drawing tools' keys: the pointer is the first point, as a hotkey's position is in pcbnew. (Browsers keep
     // some of them, such as Ctrl+Shift+T, so those have Alt+Shift too.)
     const drawKey = KEYED_TOOLS.find((t) => keys.is(e, `board.${t}`));
@@ -2794,15 +2794,6 @@ export async function startCollab(page: CollabPage, params: URLSearchParams, inP
     } else if (keys.is(e, "board.duplicate") && toolName === "select") {
       e.preventDefault();
       void tool.duplicateSelection();
-    } else if (keys.is(e, "board.highlightLast")) {
-      e.preventDefault();
-      void view.highlightLast();
-    } else if (keys.is(e, "board.nextViolation") || keys.is(e, "board.previousViolation")) {
-      e.preventDefault();
-      void drcPanel.step(keys.is(e, "board.nextViolation") ? 1 : -1);
-    } else if (keys.is(e, "board.highlightNet") && toolName === "select") {
-      e.preventDefault();
-      void tool.highlightNetAtPointer();
     } else if (keys.is(e, "board.deleteFull")) {
       e.preventDefault();
       void tool.deleteFullTrack();
