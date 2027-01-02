@@ -1,6 +1,6 @@
 # Find any tool or command by name (`Ctrl+K`)
 
-Status (2027-01-02): **in progress.**
+Status (2027-01-02): **the search over the commands is on `master`; the places come next, when they're there.**
 
 ## Goal
 
@@ -27,7 +27,7 @@ Status (2027-01-02): **in progress.**
 - [x] The guide: a section, and the row in `shortcuts.md`
 - [x] Browser test `command-search`: every command that is listed as ready is taken by a handler, in every editor
 - [x] A Gemini 4 Neon review of the texts and the UX (2027-01-02)
-- [ ] On `master` with a green image build
+- [x] On `master` with a green image build
 - [ ] The places as the second source
 
 ## Findings
