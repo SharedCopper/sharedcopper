@@ -97,6 +97,8 @@ export interface ProjectInfo {
 /** What the board side of the page offers the schematic for cross-probing (collab/ui.ts). */
 export interface BoardSide {
   view: BoardView;
+  /** The board is as it opened for someone new to it: zoomed to fit, and not moved since. */
+  stillFitted(): boolean;
   select(kiids: string[]): Promise<void>;
   info(kiid: string): Promise<ItemInfo | null>;
   footprintKiid(ref: string): Promise<string | null>;
@@ -1044,7 +1046,11 @@ export async function openProject(opts: {
     true,
   );
 
+  // (Asked while the canvas still has the size its camera is for)
+  const boardFitted = !!board?.stillFitted();
   views.set(opts.openMode ?? saved.mode ?? (board ? (matchMedia("(max-width: 900px)").matches ? "board" : "split") : "sch"), false, saved.beside);
+  // (It was zoomed to fit the whole page: beside the schematic it has half of it)
+  if (boardFitted && views.mode === "split") board!.view.fit();
   // A link to a sheet (?sheet=: its path, or its file for the first sheet that shows it) goes to it, else where this user was
   const linked = opts.openSheet && (pane.sheet(opts.openSheet) ?? pane.sheets.find((s) => s.file === opts.openSheet));
   if (linked) {
@@ -1053,6 +1059,7 @@ export async function openProject(opts: {
   } else if (saved.sheet && pane.sheet(saved.sheet)) await pane.showSheet(saved.sheet, { remember: false });
   const vp = pane.current ? viewports[pane.current.path] : undefined;
   if (vp) await pane.setViewport(vp);
+  else if (views.mode === "split" && views.shows("sch")) pane.fit(); // (the sheet too)
   restored = true;
 
   // Each sheet comes back at the viewport this user left it at

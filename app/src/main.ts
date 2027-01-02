@@ -1560,8 +1560,15 @@ async function startBoard(projectInfo: ProjectInfo | null) {
   }
   feedbackProject = info;
   loadPlugins();
+  const fitted = api.firstView && !focus ? api.view.viewport() : null;
   const board: BoardSide = {
     view: api.view,
+    stillFitted: () => {
+      const now = api.view.viewport();
+      if (!fitted || !now) return false;
+      const near = (a: number, b: number) => Math.abs(a - b) <= fitted.nmPerCssPixel;
+      return near(now.cx, fitted.cx) && near(now.cy, fitted.cy) && Math.abs(now.nmPerCssPixel / fitted.nmPerCssPixel - 1) < 1e-6;
+    },
     select: (kiids) => api.select(kiids),
     info: (kiid) => api.info(kiid),
     footprintKiid: async (ref) => (await api.footprintInfo(ref))?.kiid ?? null,

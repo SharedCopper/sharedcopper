@@ -8,6 +8,8 @@
 //   L4 no project: the page says how to get one, and the sample opens if the server has one
 //   L5 a copy made on the way comes back to the place
 //   L6 a place there isn't: 404, and a page that says so
+//   L7 a project opened for the first time, without a link: the board fits its half of the page, and where it is left is
+//      where it opens the next time
 //
 //   node places.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --symlib <dir> --fplib <dir> --app <dist>
 //                   --demo <KiCad's pic_programmer demo> --out <dir> [--places id,id] [--shots] [--at-once 6]
@@ -297,6 +299,36 @@ try {
     await page.goto(`${base}/go/${PAGES[0].id}`);
     await page.waitForURL((u) => u.pathname === PAGES[0].page, { timeout: 30000 });
     step("L6 no such place", { statuses: JSON.stringify(Object.values(statuses)) === "[200,200,200,404,404]", h1: h1 === "This link doesn't open anything" }, { statuses, h1 });
+    await ctx.close();
+  });
+  // L7
+  await part("L7", async () => {
+    const { ctx, page } = await pageOf(null);
+    const open = async () => {
+      await page.goto(`${base}${main.url}`);
+      await page.waitForFunction(() => window.sharedcopper?.project?.session?.connected, null, { timeout: 120000 });
+      await sleep(1000);
+      return page.evaluate(() => ({ mode: document.getElementById("stages").dataset.mode, at: window.sharedcopper.collab.view.viewport(), sch: window.sharedcopper.project.pane.viewport() }));
+    };
+    const same = (a, b) => Math.abs(a.nmPerCssPixel / b.nmPerCssPixel - 1) < 0.001 && Math.hypot(a.cx - b.cx, a.cy - b.cy) < 2 * b.nmPerCssPixel;
+    const first = await open();
+    await page.screenshot({ path: join(out, "l7-first.png") });
+    const fit = await page.evaluate(async () => {
+      const { view } = window.sharedcopper.collab, { pane } = window.sharedcopper.project;
+      view.fit();
+      pane.fit();
+      await new Promise((ok) => setTimeout(ok, 500));
+      return { board: view.viewport(), sch: pane.viewport() };
+    });
+    // (Where they leave it is where it opens the next time)
+    const left = await page.evaluate(async () => {
+      const { view } = window.sharedcopper.collab;
+      view.zoomAt(1.7, 60, 90);
+      await new Promise((ok) => setTimeout(ok, 1500));
+      return view.viewport();
+    });
+    const second = await open();
+    step("L7 a project opened for the first time", { split: first.mode === "split", fitted: same(first.at, fit.board), sheet: same(first.sch, fit.sch), moved: !same(left, fit.board), kept: same(second.at, left) }, { first, fit, left, second });
     await ctx.close();
   });
 } catch (e) {

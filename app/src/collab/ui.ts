@@ -3042,6 +3042,8 @@ export async function startCollab(page: CollabPage, params: URLSearchParams, inP
     select: (kiids: string[]) => tool.select(kiids),
     selectionPanel,
     viewState,
+    /** This user had no view of this board yet: it opened zoomed to fit. */
+    firstView: !saved.viewport,
     display,
     panels,
     history,
