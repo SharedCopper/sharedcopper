@@ -3,6 +3,7 @@
 // The chips there are modules for. A module loads when a part with its name turns up: all STM32s together are a megabyte.
 
 import { type Chip, literal, type Package, packageOf } from '../format.ts';
+import { lines as avrLines } from './avr/index.ts';
 import { lines as samLines } from './sam/index.ts';
 import { lines } from './stm32/index.ts';
 
@@ -31,6 +32,16 @@ export const entries: Entry[] = [
       load: async () => {
         const [{ sam }, { family }] = await Promise.all([import('./sam.ts'), load()]);
         return sam(family, line);
+      },
+    }),
+  ),
+  ...avrLines.map(
+    ([line, parts, load]): Entry => ({
+      name: 'the newer AVRs (megaAVR 0, tinyAVR 0 to 2, AVR D and E)',
+      parts: parts.split(' '),
+      load: async () => {
+        const [{ avr }, { family }] = await Promise.all([import('./avr.ts'), load()]);
+        return avr(family, line);
       },
     }),
   ),

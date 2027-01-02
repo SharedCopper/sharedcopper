@@ -6,23 +6,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Chip } from '../format.ts';
 import { chipOf, entries, load } from '../modules/index.ts';
-import { choices, type Use } from '../options.ts';
-import { solve } from '../solve.ts';
-import { read, same } from './tables.ts';
-
-const use = (name: string, kind: string, signals: string): Use => ({
-  name,
-  kind,
-  // "TX@42": it has to be on pin 42.
-  signals: signals.split(' ').map(s => ({ signal: s.split('@')[0], ...(s.includes('@') && { at: [s.split('@')[1]], locked: true }) })),
-});
-/** The plan as { "a.TX": "42 SERCOM0_TX, PMUX C, TXPO 0" }, or the signals that clash. */
-const plan = async (part: string, ...uses: Use[]) => {
-  const { chip, pkg } = (await chipOf(part))!;
-  const s = solve(choices(chip, pkg, { uses }));
-  if (!s.ok) return 'clash' in s ? s.clash : s;
-  return Object.fromEntries(s.picks.map(p => [p.id, [`${p.option.pins} ${p.option.function}`, p.option.set].filter(Boolean).join(', ')]));
-};
+import { plan, read, same, use } from './tables.ts';
 
 /** A chip's functions as the multiplexing tables have them ("PA08 C=SERCOM0PAD0"), and the sets of pins ("SERCOM0PAD0 1=PA08"). */
 function tableOf(chip: Chip) {

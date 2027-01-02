@@ -54,7 +54,8 @@ Status (2027-01-01): steps 1 to 5 are done, with more chips and custom functions
   - Checked locally (the build host was booked): chip tests, app typecheck and unit tests, and the browser test (13 of 13 with an ESP32-S3R8V added). The core did not change, so the KiCad 10.0.8 round trip of the STM32 step still stands
   - [x] ESP32-S2, C5, H2, and P4, and nRF52840, nRF52832, nRF52810, and nRF54L05/L10/L15 (2027-01-01): each compared with its datasheet, both ways, and with KiCad's symbols
   - [x] SAM D, E5x, C, and L (2027-01-01): 18 tables, 55 lines, from Microchip's device packs
-  - [ ] AVR, the new ones and the classic ones
+  - [x] The newer AVRs (2027-01-01): megaAVR 0, tinyAVR 0 to 2, and AVR DA, DB, DD, DU, EA, and EB; 12 tables, 43 lines, from Microchip's device packs
+  - [ ] The classic AVRs (ATmega328P, ATmega32U4, ATmega2560, ATtiny85, and so on)
   - [ ] CH32V
   - [ ] iCE40 and ECP5
 - [x] Functions of one's own: the kind `Custom` (`CUSTOM` in `chips/format.ts`)
@@ -106,6 +107,7 @@ Changes from the first proposal, and why:
 
 ## Findings
 
+- **The newer AVRs** (2027-01-01): from Microchip's packs, compared with 24 datasheets both ways (functions with and without PORTMUX, and the pins of every package), and with KiCad's 116 symbols (2,877 pins, no difference). The packs' mistakes are in `CORRECTIONS` in `chips/scripts/avr-table.ts` (the megaAVR 0's TWI0, the AVR EA's SPI0 ALT6, a 32 kHz crystal on the tinyAVR 0), and the datasheets' in `chips/test/avr.test.ts`. The eight-pin tinyAVRs route some signals differently from the rest of their series, so they have tables of their own. UPDI and reset are fuses, so a UPDI pin is offered only once the design says it is off. Left out: AVR LA and SD.
 - **SAM D, E5x, C, and L** (2027-01-01): from Microchip's packs, compared with the ten datasheets both ways (functions, pins, and the D5x's sets of pins), and with KiCad's 114 symbols (4,199 pins, no difference). The packs are wrong in a few places (`HAS`, `HAS_NOT`, and `NAMES` in `modules/sam.ts`): a touch controller on the D09, external wake pins on the C20 and C21, and no `ADC_VREFA` on PA03. So are the datasheets (named in `test/sam.test.ts`): the C20's tables are copies of the C21's, with an ADC and DAC it lacks. Left out: the SAM E70, S70, and V7x, G, 4, and 3 series, and the PIC32C.
 - **ESP32-S2, C5, H2, and P4** (2027-01-01): agree with the datasheets, both ways, but for what the tests name. The P4's datasheet is a preliminary one (v0.7), so check its module again when the final one is out. An input-only pad (the S2's GPIO46) is offered only for signals that are inputs.
 - **Nordic** (2027-01-01): agree with the datasheets and KiCad's symbols. Left out: nRF52805, 52811, 52820, 52833, nRF5340, and the nRF91 (Nordic's site refuses scripted downloads of their datasheets), the nRF52832's WLCSP, radio modules such as the MDBT50Q and E73, analog comparators, and the nRF54L's tamper shield and antenna switching.

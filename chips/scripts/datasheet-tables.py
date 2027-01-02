@@ -5,9 +5,9 @@
 
 The folder has the PDFs the modules name as sources: rp2040.pdf, rp2350.pdf, stm32g431.pdf, esp32.pdf, wroom32e.pdf, for
 each of the later ESP32s its own (esp32-s3.pdf), its reference manual (esp32-s3-trm.pdf), and its modules'
-(esp32-s3-wroom-1.pdf), for each nRF its product specification (nrf52840.pdf), and for the SAMs samd21.pdf and so on.
-Needs PyMuPDF. The PDFs lose the
-place of some underscores and spaces, so names are written without either: TIM2CH1.
+(esp32-s3-wroom-1.pdf), for each nRF its product specification (nrf52840.pdf), and for the SAMs and AVRs samd21.pdf, avr64dd32.pdf, and so on.
+Needs PyMuPDF. The PDFs lose the place of some underscores and spaces, so names are written without either: TIM2CH1.
+(The AVRs' have neither, and are written as the modules do: USART0_TXD.)
 """
 
 import re
@@ -35,8 +35,8 @@ def rows(pdf, first, last):
     return (row for table in tables(pdf, first, last) for row in table)
 
 
-def write(name, what, lines):
-    text = f"# {what}\n# Read by chips/scripts/datasheet-tables.py; names without _ and spaces.\n"
+def write(name, what, lines, names="names without _ and spaces"):
+    text = f"# {what}\n# Read by chips/scripts/datasheet-tables.py; {names}.\n"
     (out / name).write_text(text + "\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     print(name, len(lines))
 
@@ -375,6 +375,79 @@ def sam(name, what, pages, columns):
     write(f"{name}.txt", what, lines)
 
 
+AVR_SPECIAL = {"EXTCLK": "CLKCTRL_EXTCLK", "CLKI": "CLKCTRL_EXTCLK", "CLKOUT": "CLKCTRL_CLKOUT", "TOSC1": "CLKCTRL_XTAL32K1", "TOSC2": "CLKCTRL_XTAL32K2", "VREFA": "VREF_VREFA"}
+
+
+def avr_cell(cell, head, alt):
+    """The functions in a cell of an AVR's multiplexing table: "0, TxD(3)" under USARTn is USART0_TXD*, * for "alternate"."""
+    if re.match("EXTINT|Scan", head):
+        return
+    c = re.sub(r"\s*([,(/])\s*", r"\1", cell).replace("W0", "WO").replace("LUT", "").replace("OP", "", 1 if head == "OPAMP" else 0)
+    c = re.sub(r"(?:TCB|(?<!\w))(\d)[ -](?=WO|IN|OUT)", r"\1,", c)
+    for word in re.split(r"[ ,/]+" if head in ("Special", "Other") else " +", c.strip()):
+        if not word:
+            continue
+        marks = re.findall(r"\((\w+)\)", word)
+        star = "*" if alt in marks else ""
+        name = re.sub(r"\(\w+\)", "", word).upper().strip(",")
+        unit, _, rest = name.rpartition(",")
+        block = re.sub(r"[\dn]*(?:-LUTn|\+WEX0)?$", "", head)
+        block += unit or "".join(re.findall(r"\d", head)[:1])
+        if head in ("Special", "Other"):
+            if name.startswith("EVOUT"):
+                yield f"EVSYS_{name}{star}"
+            elif re.match(r"XTAL", name):
+                yield f"CLKCTRL_{name}"
+            elif name in AVR_SPECIAL or name == "RESET":
+                yield AVR_SPECIAL.get(name, name)
+        elif head.startswith("PTC"):
+            yield from (f"PTC_{x}{n}" for x, n in re.findall(r"([XY])(\d+)", name.replace("XO", "X0")))
+        elif head == "USB":
+            yield from (f"USB_{x}" for x in [name] if x != "VUSB")
+        elif head == "OPAMP":
+            yield f"OPAMP_OP{unit}{rest}"
+        elif head.startswith("CCL"):
+            yield f"CCL_LUT{unit}_{rest}{star}"
+        elif head.startswith("AC"):
+            yield from (re.sub(r"_([PN]\d)$", r"_AIN\1", f"{block}_{x}{star}") for x in rest.split("/"))
+        elif head.startswith("TWI"):
+            yield f"{block}_{rest}" + ("_DUAL" if {"S", "C"} & set(marks) else star)
+        else:
+            rest = re.sub("^(V|ZC)OUT$", "OUT", rest) if head[:3] != "TCB" else "WO"
+            yield from (f"{block}_{x}{star}" for x in rest.split("/"))
+
+
+def avr(name, what, alt="3"):
+    """The AVRs with a PORTMUX: the multiplexing tables, each pin's functions, and the pins of each package."""
+    lines, pins = [], {}
+    doc = pymupdf.open(src / f"{name}.pdf")
+    for n in range(10, 32):
+        if not re.search(r"Pin\s*[Nn]ame", doc[n].get_text()):
+            continue
+        for found in doc[n].find_tables().tables:
+            grid = [[re.sub(r"\s+", " ", c or "") for c in row] for row in found.extract()]
+            at = next((i for i, r in enumerate(grid[:2]) if any("in name" in c.lower() for c in r)), None)
+            if at is None or len(grid[at]) < 9:
+                continue
+            pin = next(i for i, c in enumerate(grid[at]) if "in name" in c.lower())
+            heads = [re.sub(r"^Other/\s*|\(.*", "", c).strip() for c in grid[at]]
+            packages = []
+            for c in grid[at][:pin]:  # "VQFN/TQFP 48-pin", "VQFN32 TQFP32"
+                count = re.search(r"\d+", c)[0]
+                packages.append(" ".join(f"{k}{count}" for k in re.findall(r"[A-Z]{4,}", re.sub(r"\bQFN", "VQFN", c))))
+            for r in grid[at + 1 :]:
+                pad = re.sub(r"\(.*| ", "", r[pin])
+                if not re.fullmatch(r"P[A-G]\d|DP|DM", pad):
+                    continue
+                for package, c in zip(packages, r):
+                    if re.fullmatch(r"\d+", c):
+                        pins.setdefault(package, []).append(f"{pad}:{c}")
+                found_here = [f for c, h in zip(r[pin + 1 :], heads[pin + 1 :]) for f in avr_cell(c, h, alt)]
+                lines.append(" ".join(["MUX", "/".join(packages).replace(" ", "/"), pad, *dict.fromkeys(found_here)]))
+    lines += [f"PIN {one} {' '.join(at)}" for names, at in pins.items() for one in names.split()]
+    write(f"{name}.txt", what, lines, "* where PORTMUX has to be set for it")
+
+
 chips = {
     "stm32g431": stm32g431,
     "esp32": esp32,
@@ -448,6 +521,30 @@ chips = {
     ),
     "saml21": lambda: sam("saml21", "SAM L21: DS60001477E, table 7-1", range(28, 31), [(0, ["ATSAML21E18B-A", "ATSAML21G18B-A", "ATSAML21J18B-A"], "SAML21")]),
     "saml22": lambda: sam("saml22", "SAM L22: DS60001465D, table 6-1", range(27, 30), [(1, ["ATSAML22G18A-A", "ATSAML22J18A-A", "ATSAML22N18A-A"], "SAML22")]),
+    "atmega4809": lambda: avr("atmega4809", "ATmega4808 and 4809: DS40002173C, PORT function multiplexing"),
+    "attiny406": lambda: avr("attiny406", "ATtiny202 to 406: DS40002318A, PORT function multiplexing"),
+    "attiny1604": lambda: avr("attiny1604", "ATtiny804 and 1604: DS40002028A, PORT function multiplexing"),
+    "attiny1606": lambda: avr("attiny1606", "ATtiny806 and 1606: DS40002029A, PORT function multiplexing"),
+    "attiny1607": lambda: avr("attiny1607", "ATtiny807 and 1607: DS40002030A, PORT function multiplexing"),
+    "attiny416": lambda: avr("attiny416", "ATtiny212 to 416: DS40002287A, PORT function multiplexing"),
+    "attiny817": lambda: avr("attiny817", "ATtiny417, 814, 816, and 817: DS40002288A, PORT function multiplexing"),
+    "attiny1617": lambda: avr("attiny1617", "ATtiny1614, 1616, and 1617: DS40002204A, PORT function multiplexing"),
+    "attiny3217": lambda: avr("attiny3217", "ATtiny3216 and 3217: DS40002205A, PORT function multiplexing"),
+    "attiny827": lambda: avr("attiny827", "ATtiny424 to 827: DS40002311A, PORT function multiplexing", "4"),
+    "attiny1627": lambda: avr("attiny1627", "ATtiny1624 to 1627: DS40002234A, PORT function multiplexing", "4"),
+    "attiny3227": lambda: avr("attiny3227", "ATtiny3224 to 3227: DS40002345A, PORT function multiplexing", "4"),
+    "avr128da": lambda: avr("avr128da", "AVR128DA: DS40002183B, PORT function multiplexing"),
+    "avr64da": lambda: avr("avr64da", "AVR64DA: DS40002233B, PORT function multiplexing"),
+    "avr32da": lambda: avr("avr32da", "AVR32DA: DS40002228B, PORT function multiplexing"),
+    "avr128db": lambda: avr("avr128db", "AVR128DB: DS40002247A, PORT function multiplexing"),
+    "avr64db": lambda: avr("avr64db", "AVR64DB: DS40002300A, PORT function multiplexing"),
+    "avr32db": lambda: avr("avr32db", "AVR32DB: DS40002301A, PORT function multiplexing"),
+    "avr32dd20": lambda: avr("avr32dd20", "AVR DD with 14 and 20 pins: DS40002413B, PORT function multiplexing"),
+    "avr64dd32": lambda: avr("avr64dd32", "AVR DD with 28 and 32 pins: DS40002315C, PORT function multiplexing"),
+    "avr64du": lambda: avr("avr64du", "AVR DU: DS40002576B, PORT function multiplexing"),
+    "avr64ea": lambda: avr("avr64ea", "AVR64EA: DS40002443A, PORT function multiplexing", "2"),
+    "avr32ea": lambda: avr("avr32ea", "AVR16EA and AVR32EA: DS40002497A, PORT function multiplexing", "2"),
+    "avr32eb": lambda: avr("avr32eb", "AVR EB: DS40002522A, PORT function multiplexing"),
 }
 for name in only or chips:
     chips[name]()

@@ -389,6 +389,8 @@ dock. It knows:
   the memory inside uses.
 - Nordic's nRF52840, nRF52832, nRF52810, nRF54L15, nRF54L10, and nRF54L05, as bare chips.
 - Microchip's SAM D09, D10, D11, D20, D21, DA1, D51, E51, E53, E54, C20, C21, L10, L11, L21, and L22.
+- Microchip's newer AVRs: the ATmega808 to ATmega4809, the tinyAVR 0, 1, and 2 series (ATtiny202 to ATtiny3227), and the
+  AVR DA, DB, DD, DU, EA, and EB.
 
 1. Under **By Use**, click **Add Use…** and choose what the pins are for, such as **SPI** or **Motor PWM**, then name
    it. If nets on the chip match by name (`FLASH_SCK` for the SCK of `flash`), the planner starts from those pins.

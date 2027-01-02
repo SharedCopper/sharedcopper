@@ -197,6 +197,7 @@ function padMacros(name: string, { pad, set }: MapPin, chip: string): [string, s
     const out: [string, string][] = [[`${name}_PORT`, number(port[1])], [`${name}_PIN`, `${Number(port[2])}`]];
     return mux ? [...out, [`${name}_PMUX`, number(mux[1])]] : out;
   }
+  if (port && /^(ATmega|ATtiny|AT90|AVR)/.test(chip)) return [[`${name}_PORT`, `PORT${port[1]}`], [`${name}_PIN`, port[2]]];
   const af = /^AF(\d+)$/.exec(set ?? '');
   if (port) {
     const out: [string, string][] = [[`${name}_PORT`, `GPIO${port[1]}`], [`${name}_PIN`, port[2]]];
@@ -208,7 +209,7 @@ function padMacros(name: string, { pad, set }: MapPin, chip: string): [string, s
   return gpio ? [[`${name}_GPIO`, gpio[1]]] : [];
 }
 
-/** The map as a C header: U1_FLASH_SCK_PORT, _PIN, and _AF on an STM32; _PORT and _PIN on an nRF; _PORT, _PIN, and _PMUX on a SAM; U1_FLASH_SCK_GPIO on a chip that numbers its GPIOs. */
+/** The map as a C header: U1_FLASH_SCK_PORT, _PIN, and _AF on an STM32; _PORT and _PIN on an nRF and an AVR; _PORT, _PIN, and _PMUX on a SAM; U1_FLASH_SCK_GPIO on a chip that numbers its GPIOs. */
 export function header(map: PinMap): string {
   const { name, at, schematic, board } = map.revision;
   const numbers = [schematic !== null && `schematic version ${schematic}`, board !== null && `board version ${board}`].filter(Boolean).join(', ');

@@ -43,7 +43,10 @@ const aliases: Record<string, string> = {
 function padOf(chip: Chip, pin: string): string | undefined {
   const st = /^(?:PA(?:9|10)\/)?(P[A-Z]\d+(_C)?)/.exec(pin)?.[1];
   if (st) return st;
-  for (const part of pin.replace(/~\{(.*?)\}/, '$1').split('/')) {
+  const parts = pin.replace(/~\{(.*?)\}/, '$1').split('/');
+  const own = parts.find(p => chip.pads[p]); // "RESET/PA0"
+  if (own) return own;
+  for (const part of parts) {
     const name = aliases[part] ?? part.replace(/^IO0?(?=\d+$)/, 'GPIO');
     if (/^GPIO\d+$/.test(name) || chip.pads[name]) return name;
     const is = Object.keys(chip.pads).find(p =>
@@ -68,7 +71,7 @@ let symbols = 0;
 let pins = 0;
 let functions = 0;
 
-const libs = only.length ? only.map(l => `${l}.json`) : readdirSync(dir).filter(f => /^(MCU_(ST_STM32|RaspberryPi|Espressif|Nordic|Microchip_SAM[DELC])|RF_Module\.)/.test(f));
+const libs = only.length ? only.map(l => `${l}.json`) : readdirSync(dir).filter(f => /^(MCU_(ST_STM32|RaspberryPi|Espressif|Nordic|Microchip_(SAM[DELC]|ATmega|ATtiny|AVR))|RF_Module\.)/.test(f));
 for (const file of libs) {
   const lib: { symbols: Record<string, string> } = JSON.parse(readFileSync(join(dir, file), 'utf8'));
   for (const [symbol, text] of Object.entries(lib.symbols)) {

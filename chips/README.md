@@ -81,7 +81,7 @@ A design says what the board does to a signal then (`holds`: a level, or nothing
 
 ## Checking a module
 
-Compare it with the maker's datasheet, both ways, and not with memory or with another tool's data: ST's own pin data has the STM32G431's `PVD_IN` on the wrong pin. `scripts/datasheet-tables.py` reads the tables out of the PDFs into `test/datasheets/`, and `test/datasheet.test.ts` and `test/sam.test.ts` compare them.
+Compare it with the maker's datasheet, both ways, and not with memory or with another tool's data: ST's own pin data has the STM32G431's `PVD_IN` on the wrong pin. `scripts/datasheet-tables.py` reads the tables out of the PDFs into `test/datasheets/`, and `test/datasheet.test.ts`, `test/sam.test.ts`, and `test/avr.test.ts` compare them.
 
 An ESP32 after the first one is a table in the datasheet's own names (`modules/esp32c3.ts`), and `modules/espressif.ts` makes the module of it. `modules/nordic.ts` does the same for Nordic's: on an nRF52 a peripheral's signal goes to any GPIO, and on an nRF54L each peripheral has one port, with its clock on some pins only.
 
@@ -95,17 +95,20 @@ cd chips && bun install && bun run typecheck && bun run test
 
 ```bash
 node chips/scripts/stm32-table.ts <STM32_open_pin_data>/mcu <its commit>   # writes modules/stm32/
-node chips/scripts/kicad-symbols.ts <symlib>/libs                          # every STM32, RP2040, RP2350, ESP32, and nRF, and SAM symbol of KiCad's against the modules
+node chips/scripts/kicad-symbols.ts <symlib>/libs                          # every STM32, RP2040, RP2350, ESP32, nRF, SAM, and AVR symbol of KiCad's against the modules
 ```
 
 A die has one table, and each product line (STM32F030) says what it lacks of that. What the data doesn't say is in `modules/stm32.ts`, from the datasheets listed there: how BOOT0 is read, the pulls after reset, weak pins, and which peripherals share hardware. So are its mistakes: compare a new die's alternate functions with its datasheet, both ways, and put what differs in `CORRECTIONS`. KiCad's symbols come from older versions of the same data, so a difference there is a question for the datasheet, and agreement proves only that the pins and packages were read right.
 
 ### Microchip
 
-The tables in `modules/sam/` come from [Microchip's device packs](https://packs.download.microchip.com/) (Apache-2.0, [license](licenses/Microchip_packs.txt)). Unpack each pack you want to read (a `.atpack` is a zip) into a folder named after it, such as `SAMD21_DFP`, then:
+The tables in `modules/sam/` and `modules/avr/` come from [Microchip's device packs](https://packs.download.microchip.com/) (Apache-2.0, [license](licenses/Microchip_packs.txt)). Unpack each pack you want to read (a `.atpack` is a zip) into a folder named after it, such as `SAMD21_DFP`, then:
 
 ```bash
 node chips/scripts/microchip-table.ts <folder with the packs>   # writes modules/sam/
+node chips/scripts/avr-table.ts <folder with the packs>         # writes modules/avr/
 ```
 
 What the packs don't say is in `modules/sam.ts`, from the datasheets listed there: which pins can do I2C, what each pad of a SERCOM can be, and the state after reset. So are the places where pack and datasheet differ (`HAS`, `HAS_NOT`, and `NAMES`).
+
+For the AVRs that is `modules/avr.ts`, and the packs' mistakes are in `CORRECTIONS` in `scripts/avr-table.ts`. A pack for a small chip often leaves out which PORTMUX setting a pin is for, so compare a new one with its datasheet before you trust it. What both scripts need to read a pack is in `scripts/atdf.ts`.

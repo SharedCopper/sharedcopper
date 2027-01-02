@@ -85,6 +85,18 @@ test('a SAM pin has its group, number, and multiplexer setting', async () => {
     assert.ok(text.split('\n').includes(line), `${line}\n${text}`);
 });
 
+test('an AVR pin has its port and number', async () => {
+  const map = chipMap((await chipOf('AVR128DB48-I/PT'))!, {
+    ref: 'U4',
+    value: 'AVR128DB48-I/PT',
+    field: 'led: GPIO | OUT 11 (GPIO)',
+    pins: [{ number: '11', alt: '', alternates: [], net: 'LED' }],
+  });
+  const text = header(mapOf(map));
+  const pad = map.pins[0].pad;
+  for (const line of [`#define U4_LED_OUT_PORT PORT${pad[1]}`, `#define U4_LED_OUT_PIN ${pad.slice(2)}`]) assert.ok(text.split('\n').includes(line), `${line}\n${text}`);
+});
+
 test('names in the header are unique, and nothing in a name gets out of its comment', () => {
   const nets = { 41: '/a/LED', 42: '/b/LED', 43: '/USB_D+', 45: '/USB_D-', 46: '/X\\\n#define EVIL 1' };
   const text = header(mapOf(chipMap(g431, part({ field: '', pins: pinsOf(nets) }))));

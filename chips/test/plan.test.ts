@@ -51,7 +51,7 @@ test('the modules are in order, are plain data, and need nothing but this folder
   for (const file of readdirSync(dir, { recursive: true, encoding: 'utf8' })) {
     if (!file.endsWith('.ts')) continue;
     for (const [, from] of readFileSync(new URL(file.replaceAll('\\', '/'), dir), 'utf8').matchAll(/(?:^import .*? from |import\()'([^']*)'/gm))
-      assert.match(from, /^(\.\/((stm32|sam)\/)?[\w-]+\.ts|\.\.\/(format|stm32|sam)\.ts)$/, file);
+      assert.match(from, /^(\.\/((stm32|sam|avr)\/)?[\w-]+\.ts|\.\.\/(format|stm32|sam|avr)\.ts)$/, file);
   }
 });
 
