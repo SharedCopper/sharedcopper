@@ -29,8 +29,12 @@ export const README = "README.md";
 /** Where B3d-2 kept the renders on master: SharedCopper's next commit removes them. */
 export const OLD_RENDER_DIR = ".sharedcopper/renders";
 /** Bump to redraw every project's renders on its next sync (new views or options). 4: the board's own 3D models
- *  outside the KiCad project's files (B3d: lib/3d/*.step) are read from the commit (RenderIndex.otherFiles). */
-export const RENDER_VERSION = 4;
+ *  outside the KiCad project's files (B3d: lib/3d/*.step) are read from the commit (RenderIndex.otherFiles). 5: the pin
+ *  map (PIN_MAP_FILES). */
+export const RENDER_VERSION = 5;
+/** The first version whose 3D views and 3D model files are made as now: a redraw keeps them where their inputs are the
+ *  same. Bump it with RENDER_VERSION when they change. */
+export const RENDER_3D_VERSION = 4;
 export const MARK_START = "<!-- sharedcopper:start -->";
 export const MARK_END = "<!-- sharedcopper:end -->";
 
@@ -51,6 +55,8 @@ export const MODEL_FILES = {
   /** For viewing (hosts draw it in 3D): with the copper, silkscreen and solder mask. */
   stl: "pcb.stl",
 } as const;
+/** The pin map for the firmware on RENDERS_BRANCH (chips/pinmap.ts), if the schematic has a chip it knows. */
+export const PIN_MAP_FILES = { header: "pin-map.h", json: "pin-map.json" } as const;
 /** The largest file the branch takes: GitHub refuses a push with a file over 100 MB. A larger one goes to
  *  SharedCopper's store (RenderIndex.large). */
 export const MAX_FILE_BYTES = 100 * 1000 * 1000;
@@ -209,6 +215,8 @@ const FILE_TEXT: Record<string, (index: RenderIndex) => string> = {
     return c?.detail === false ? `${mesh}, without the copper, silkscreen, or solder mask` : `${mesh}, with the copper, silkscreen, and solder mask`;
   },
   [RENDER_FILES.schematic]: ({ summary: { sheets } }) => (sheets > 1 ? `the root schematic sheet, 1 of ${sheets}` : "the schematic"),
+  [PIN_MAP_FILES.header]: () => "microcontroller pin map for the firmware, as a C header",
+  [PIN_MAP_FILES.json]: () => "the same pin map as JSON",
 };
 
 /** A file's line in README.md's list, after its link: what it is and its size (and why, when it was made smaller). */

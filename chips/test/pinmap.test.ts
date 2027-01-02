@@ -45,6 +45,13 @@ test("without a plan, KiCad's pin functions say what the pins do", () => {
   assert.equal(map.pins[0].set, 'AF5');
 });
 
+test('the header names the version, else the time, else the version numbers', () => {
+  const first = (revision: PinMap['revision']) => header({ ...mapOf(), revision }).split('\n')[0];
+  assert.equal(first({ at: '2027-01-01T20:00:00.000Z', schematic: 4, board: 7 }), '// Pin map for motor, the design as of 2027-01-01T20:00:00.000Z.');
+  assert.equal(first({ schematic: 4, board: 7 }), '// Pin map for motor, schematic version 4, board version 7.');
+  assert.equal(first({ schematic: 4, board: null }), '// Pin map for motor, schematic version 4.');
+});
+
 test('the header has a port, pin, and alternate function, or a GPIO number', () => {
   const pico = chipMap(rp2040, {
     ref: 'U2',

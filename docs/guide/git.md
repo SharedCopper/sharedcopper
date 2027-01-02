@@ -147,6 +147,8 @@ The `sharedcopper/renders` branch includes:
 - `schematic.svg` (root schematic sheet)
 - `pcb.step` (mechanical CAD model) and `pcb.stl` (mesh with copper, silkscreen, and solder mask; automatically
   simplified or served from the server if it exceeds GitHub's 100 MB file limit)
+- `pin-map.h` and `pin-map.json` (the [pin map for the firmware](schematic-editor.md#pin-map-for-the-firmware), if the
+  schematic has a chip the **Pin Planner** knows, so a firmware repository can fetch it from your Git host)
 - `index.json` and a `README.md` summarizing board dimensions, layer count, missing 3D models, and links to per-tag
   release renders
 

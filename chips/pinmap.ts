@@ -45,7 +45,8 @@ export interface PinMap {
   revision: {
     /** The version's name in the history; left out: the design as it was at `at`. */
     name?: string;
-    at: string;
+    /** Left out where the same design must give the same file (the renders branch of a mirror). */
+    at?: string;
     schematic: number | null;
     board: number | null;
   };
@@ -200,9 +201,10 @@ function padMacros(name: string, { pad, set }: MapPin): [string, string][] {
 
 /** The map as a C header: U1_FLASH_SCK_PORT, _PIN, and _AF on an STM32; U1_FLASH_SCK_GPIO on a chip that numbers its GPIOs. */
 export function header(map: PinMap): string {
-  const { name, at } = map.revision;
+  const { name, at, schematic, board } = map.revision;
+  const numbers = [schematic !== null && `schematic version ${schematic}`, board !== null && `board version ${board}`].filter(Boolean).join(', ');
   const lines = [
-    `// Pin map for ${comment(map.project)}, ${name ? `version "${comment(name)}"` : `the design as of ${at}`}.`,
+    `// Pin map for ${comment(map.project)}, ${name ? `version "${comment(name)}"` : at ? `the design as of ${at}` : numbers}.`,
     '// SharedCopper generates this file from the design. Change the pins in SharedCopper, not here.',
     '',
     '#pragma once',

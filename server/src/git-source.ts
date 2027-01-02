@@ -7,10 +7,11 @@
 
 import { createHash } from "node:crypto";
 import { posix } from "node:path";
+import { header, type PinMap } from "../../chips/pinmap.ts";
 import type { KiCadCore } from "./core.ts";
 import type { DocHost, DocLease } from "./doc-host.ts";
 import { GitError, type GitName, type GitProjectSource, type GitRenders, type PreviousRenders, type PushInput, type PushOutcome } from "./git.ts";
-import { copperLayersOf, MODEL_FILES, modelFileName, RENDER_FILES, RENDER_VERSION, stableSvg, statMm, type BoardSummary, type CoarserModel, type ModelsSummary } from "./git-readme.ts";
+import { copperLayersOf, MODEL_FILES, modelFileName, PIN_MAP_FILES, RENDER_3D_VERSION, RENDER_FILES, stableSvg, statMm, type BoardSummary, type CoarserModel, type ModelsSummary } from "./git-readme.ts";
 import { addsBoard, sameState, timeline, uploadCommit, type GitImport, type GitState, type GitStep, type GitVersion } from "./git-plan.ts";
 import { ImportError, type ImportResult } from "./import.ts";
 import type { JobRunner, PcbExportOptions } from "./jobs.ts";
@@ -131,6 +132,7 @@ export class ProjectGitSource implements GitProjectSource {
    * stats`), its 3D views (models.ts BoardRenderer: `pcb render` with the footprints' models), and the
    * schematic's root sheet (`sch export svg`), each a job on a snapshot. A render that fails is left out, with why.
    * The 3D views (seconds each) are kept from @a previous when drawn from the same inputs; the rest is quick.
+   * The pin map for the firmware (chips/pinmap.ts) goes with them.
    * With the 3D views, the board's 3D model files (MODEL_EXPORTS: KiCad's STEP and STL exporters), kept the same way;
    * the viewing STL is made to fit @a maxFileBytes (SMALLER).
    */
@@ -177,7 +179,7 @@ export class ProjectGitSource implements GitProjectSource {
         const prepared = found.views(ISO_VIEWS);
         // The base commit's views when they were drawn from the same inputs (a commit that changes only the schematic)
         const old = previous.index;
-        const oldModels = old && old.version === RENDER_VERSION && !old.retry && old.inputs?.[ISO_INPUTS] === prepared.inputs ? old.summary.models : undefined;
+        const oldModels = old && old.version >= RENDER_3D_VERSION && !old.retry && old.inputs?.[ISO_INPUTS] === prepared.inputs ? old.summary.models : undefined;
         const oldViews = oldModels ? await Promise.all(Object.keys(ISO_VIEWS).map(async (name) => [name, await previous.file(name)] as const)) : [];
         if (oldModels && oldViews.every(([, png]) => png)) {
           for (const [name, png] of oldViews) files.set(name, png!);
@@ -197,7 +199,7 @@ export class ProjectGitSource implements GitProjectSource {
         // The 3D model files, kept the same way (with why one is missing)
         const exports = modelExports(maxFileBytes);
         const preparedModel = found.model(exports);
-        const oldFiles = old && old.version === RENDER_VERSION && old.inputs?.[MODEL_INPUTS] === preparedModel.inputs ? Object.keys(exports).filter((name) => old.files[name] !== undefined) : null;
+        const oldFiles = old && old.version >= RENDER_3D_VERSION && old.inputs?.[MODEL_INPUTS] === preparedModel.inputs ? Object.keys(exports).filter((name) => old.files[name] !== undefined) : null;
         const oldModel = oldFiles ? await Promise.all(oldFiles.map(async (name) => [name, await previous.file(name)] as const)) : [];
         if (oldFiles && oldModel.every(([, data]) => data)) {
           for (const [name, data] of oldModel) files.set(name, data!);
@@ -223,6 +225,19 @@ export class ProjectGitSource implements GitProjectSource {
     const page = sch.ok ? sch.files?.[0] : undefined;
     if (page) files.set(RENDER_FILES.schematic, svg(page.data));
     else errors.push(`the schematic: ${reason(sch)}`);
+    try {
+      const chips = await this.jobs.pinMap({
+        schematic: { files: schFiles, root: meta.root, seq: state.schematic },
+        board: state.board !== null && pcb ? { pcb, pro: tree.get(`${meta.name}.kicad_pro`) ?? null, stem: meta.name } : null,
+      });
+      if (chips.length) {
+        const map: PinMap = { format: "sharedcopper-pin-map", version: 1, project: this.title(id), revision: { schematic: state.schematic, board: state.board }, chips };
+        files.set(PIN_MAP_FILES.header, utf8.encode(header(map)));
+        files.set(PIN_MAP_FILES.json, utf8.encode(`${JSON.stringify(map, null, 2)}\n`));
+      }
+    } catch (e) {
+      errors.push(`the pin map: ${(e as Error).message}`);
+    }
     return {
       files,
       summary: { board, ...(models ? { models } : {}), sheets: sheets.length },

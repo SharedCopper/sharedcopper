@@ -1110,7 +1110,8 @@ git push                                          # your commits, imported as ed
 - **Renders and README**: SharedCopper's drawings of the board's front (`pcb-front.svg`), back (`pcb-back.svg`,
   mirrored), 3D views (`pcb-iso-front.png`, `pcb-iso-back.png`), root sheet (`schematic.svg`), and 3D models (`pcb.step`
   for mechanical CAD, and `pcb.stl` with copper, silkscreen, and mask for viewing) live on branch `sharedcopper/renders`
-  of the project's mirror, along with `index.json` (which state they show) and a `README.md` (the board's size and
+  of the project's mirror, with the pin map for the firmware (`pin-map.h`, `pin-map.json`; only if the schematic has a
+  chip the Pin Planner knows), along with `index.json` (which state they show) and a `README.md` (the board's size and
   layers, missing 3D models, and errors). The branch is a single commit with no parent, replaced whenever the drawings
   change, so no clone carries their history; it is generated at each mirror sync (a fetch from SharedCopper draws
   nothing, and SharedCopper's own repository hides the branch). An STL over GitHub's 100 MB limit is exported again

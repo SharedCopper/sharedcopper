@@ -2,7 +2,7 @@
 
 Goal: pick what each pin of a chip does, for any chip, see conflicts and why, and let the router move what may move. What STM32CubeMX does for pins, for all chips.
 
-Status (2027-01-01): steps 1, 2, 3, and 5 are done. Steps 4 and 6 are not started, and need Cameron's word.
+Status (2027-01-01): steps 1 to 5 are done. Step 6 is left until someone wants a module of their own.
 
 ## What Cameron asked for (2026-12-28)
 
@@ -14,6 +14,7 @@ Status (2027-01-01): steps 1, 2, 3, and 5 are done. Steps 4 and 6 are not starte
 
 ## Decisions
 
+- Step 4 now, the pin map on the mirrors' renders branch too, and step 6 left until someone wants it (Cameron, 2027-01-01: "yes" to the three recommendations).
 - The format is right: go on to the panel (Cameron, 2026-12-28).
 - A chosen function goes in the pin's own `alternate` where KiCad's symbol lists it, and otherwise in a symbol field, `SharedCopper Pins`. That field also has the uses and which signals may move; what isn't marked there stays. `Swap` stays as it is, for parts without a module (Cameron, 2026-12-28). Not chosen: adding the functions to the schematic's copy of the symbol, because KiCad then says it differs from its library, and Update Symbols from Library takes them out again.
 
@@ -37,7 +38,13 @@ Status (2027-01-01): steps 1, 2, 3, and 5 are done. Steps 4 and 6 are not starte
   - [x] Guide and README
   - [x] Copy review by Gemini (it also found that an unconnected pin in `problems` showed KiCad's `unconnected-(…)` name)
   - [x] `scripts/pin-planner-test.sh` (new: P12 and P13, with a stand-in router) and `scripts/pin-swap-test.sh` on the build host, with KiCad 10.0.8's round trip. P13's check wanted `41↔42` where the app says `42↔41`; with that put right, it holds on the run's recorded results
-- [ ] 4. The router gets the uses (`pins` in its constraints) from the design
+- [x] 4. The router gets the uses (`pins` in its constraints) from the design
+  - [x] `forRouter()` (`chips/plan.ts`): signals marked May Move with every pin that can do the job, what stays taken up, and a `Swap` field on a planned chip limited to what the chip can do
+  - [x] The core keeps free pads in the offer and leaves their `unconnected-(…)` nets out of the DSN (`autoroute_swap`, `project_swap`)
+  - [x] The page sends them with the run (`app/src/collab/swapped-plans.ts`), the server writes `pins` (`server/src/router/sharedcopper.ts`), and the plan follows what moved
+  - [x] Guide, README, and copy review by Gemini
+  - [x] On the build host: `scripts/pin-planner-test.sh` (16 of 16, with a stand-in router and with `1442f0e`, and KiCad 10.0.8's round trip), `scripts/pin-swap-test.sh` with both, and `server/test/router-test.ts`
+- [x] The pin map on the `sharedcopper/renders` branch of a project's mirror (`server/src/git-source.ts`, `RENDER_VERSION` 5; the 3D views and models are kept where their inputs are the same)
 - [x] 5. More chips (Cameron, 2026-12-31: "keep going")
   - [x] Every STM32 from ST's data but those in `SKIP` and `UNCHECKED` (`chips/scripts/stm32-table.ts`): 80 dies, 238 product lines, the F1's remaps too
   - [x] Compared with the datasheets and with KiCad's symbols (see Findings), and `app/test/pin-planner.mjs` with an eight-pin STM32G030 beside the others: 12 of 12 on a local run with the core of `4c3b2f2e`'s image
@@ -50,7 +57,7 @@ Status (2027-01-01): steps 1, 2, 3, and 5 are done. Steps 4 and 6 are not starte
 `chips/README.md` explains the format and `chips/format.ts` every field. In short:
 
 - A module gives plain data and knows no design: packages with pins and pads, each pad's functions, the kinds of thing a design can ask for (SPI, UART, PWM, ...) in the same words for every chip, and what can be shared.
-- `options.ts` turns what a design needs into choices for each signal: pins, function, what it takes up. `solve.ts`, the panel, and the router see only that list. `routerPins()` writes it as the router's `pins` constraint.
+- `options.ts` turns what a design needs into choices for each signal: pins, function, what it takes up. `solve.ts`, the panel, and the router see only that list. `routerUses()` writes it as the router's `pins` constraint.
 - The solver keeps what is where it is, stays off pins to avoid, and otherwise names the smallest set of signals that clash.
 
 The panel, in short:
@@ -68,6 +75,7 @@ The pin map, in short:
 - A named version takes the schematic as it was when the version was named, not at the board's last edit: planning pins changes only the schematic.
 - Where the board's pads and the schematic's nets disagree, the JSON lists it under `problems` and the header has a `#warning`, because then the firmware would be for a board that doesn't exist.
 - Names in the header start with the chip's reference (`U1_FLASH_SCK_PIN`), so two chips in one project can't clash.
+- On a mirror's renders branch the map names the schematic's and board's version numbers and no time, because the same design must give the same files there.
 - "Since Rev A" in the panel compares that version's map with the plan being made, not only with what is applied.
 
 Changes from the first proposal, and why:
@@ -79,8 +87,11 @@ Changes from the first proposal, and why:
 
 ## Findings
 
+- **KiCad's DSN gives every unconnected pad a net of its own** (2027-01-01): `unconnected-(U1-PA4-Pad14)`. The router takes a pin with a net in no use as not free, so no signal could have moved to a free pin. The export leaves those nets out for the pins that are on offer.
+- A planned signal in a `Swap` group never went to a pin to avoid that the group names (PB4, JTAG's reset), so LED and BUTTON in the browser test could not trade. Who lists a pin there has chosen it, so now it is offered.
+- The router (`1442f0e`) needed no change for step 4: it already took `pins`.
 - **A routed swap left the plan behind** (2027-01-01): the core moved the nets on the schematic, but the symbol's field and KiCad's alternates still named the old pins. Now the plan follows with them.
-- A swap that the plan can't follow (the new pin lacks the function) stands, and the user is told. Step 4 is what keeps the router from making one.
+- A swap that the plan can't follow (the new pin lacks the function) stands, and the user is told. Since step 4 the router is not offered one on a planned chip.
 - **RP2350, ESP32-S3, C3, and C6** (2027-01-01): every pin, wired function, matrix signal, pull, and glitch agrees with the datasheets, both ways, but for what the modules name as left out. KiCad's 18 symbols for the RP2 and ESP32 chips we know (596 pins) show no difference.
 - **JTAG on an ESP32 could never be planned**: its signals were called `MTCK`, `MTMS`, and so on, so each was an instance of its own, and all signals of a use must be on one. They are `JTAG_MTCK` now. An STM32F373 offered a Motor PWM with low sides that no timer of its has. A test now places every kind on some package, and a sweep did so for all 238 STM32 lines.
 - **A row of pins took up only what its first pin takes.** On an RP2350B a PIO block reaches GPIO0 to 31 or 16 to 47, so a row has to agree with itself: `options.ts` now joins what all its pins take.
@@ -102,20 +113,17 @@ Changes from the first proposal, and why:
 - **KiCad drops a pin's `alternate` without a word if the symbol doesn't list that function** (`kicad-cli` 10.0.9, `sch upgrade --force`). With the function added to the symbol's copy in the schematic, it stays. KiCad's RP2040 and ESP32 symbols list none.
 - Sizes: the modules as JSON are 28, 17, and 202 KB (5, 1.5, and 5 KB gzipped). A design with 14 to 29 signals is planned in 6 to 26 ms, and its list for the router is 25 to 49 KB.
 - **A pin's own `Connection()` is empty now**: KiCad keeps nets in `SCHEMATIC::Connectivity()` (`eeschema/connectivity/`), so a pin's net is `sch.Connectivity().Connection( pin->m_Uuid, path.PathRef() )`. `sch_pins.cpp` read the old one and saw no nets; `sch_decoupling.cpp` did too (its links said no net), fixed in its own commit.
-- The router's side is tested only for its shape. No list from here has been through SharedCopper Router yet.
 
 ## Open questions
 
 1. **What runs other people's modules?** Recommended: QuickJS compiled to WebAssembly, on the server, once when a module is added, with limits on time and memory; it has no network or files to begin with. Not before step 6: the modules here are our own code.
-
-2. **Also put the pin map in a project's GitHub mirror?** Recommended: yes, on the branch that has the renders, so a firmware repository can take it from Git without a token of ours. Every mirror's renders would be made again once.
 
 ## With other threads
 
 - The `Swap` field, the router's constraints, and carrying swaps back belong to the thread "SharedCopper Router as a second autorouter" (`plans/autoroute.md`, "Pin swaps"). Build on `swap_tags`, `sch_swap`, `autoroute_swap`, and `project_swap`.
 - "SharedCopper: build out the rest of the roadmap" works in the same editors (`plans/roadmap-push.md`). Look before changing shared files. Step 1 touches none: it is all in `chips/`.
 - Conflicts with the roadmap thread's branch (2026-12-30): both sides only add lines. In `drawing-bar.ts` its list of tools has no keys any more, so the entry becomes `["pinPlanner", "Pin Planner"]`; in `help.ts` keep its new `decoupling` target; in `tsconfig.json` keep both `paths` and `allowImportingTsExtensions`.
-- Changes the router needs: none so far.
+- Changes the router needs: none.
 
 ## Things not to do
 

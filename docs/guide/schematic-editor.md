@@ -468,6 +468,9 @@ curl -fsS -H "Authorization: Bearer $SHAREDCOPPER_TOKEN" -o pin-map.h "<the copi
 Change `version=` in the link to get another named version, or use `version=latest` for the newest one. Without it, you
 get the design as it is now. For JSON, change `pin-map.h` to `pin-map.json`.
 
+If the project has a [mirror](git.md#generated-readme-section-and-renders-branch) on GitHub or another Git host, both
+files are also on its `sharedcopper/renders` branch, for the design as it was at the last sync.
+
 If a chip isn't on the board, its nets there aren't the same as on the schematic, or its plan doesn't fit, the JSON says
 so under `problems`, and the C header has a `#warning` that shows when you compile the firmware.
 

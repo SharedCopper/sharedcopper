@@ -10,7 +10,8 @@
 //   2. a new token mirror syncs at once: the host's master is SharedCopper's, commit for commit; B3d: the
 //      renders branch (KiCad's SVG plots, 3D views, STEP and STL, their index and README.md) pushed after it
 //   3. a commit made on the mirror (a fast-forward): imported through B3b's push path as a schematic
-//      version by its author; the renders branch redrawn for it, the 3D views and model kept
+//      version by its author; the renders branch redrawn for it, the 3D views and model kept, with the pin map of a chip
+//      the Pin Planner knows
 //   4. named versions are tags: on the mirror shortly after naming (the "named" sync) and in clones of
 //      /<org>/<repo>.git; a second version with the same name gets "-2"
 //   5. an import here, a commit there: of different files, merged (both parents) and pushed; of the same file,
@@ -339,6 +340,7 @@ try {
     stepBytes.equals(b2.file("pcb.step")) && /attachment/.test(servedStep.headers.get("content-disposition") ?? "") && servedSvg.headers.get("content-type") === "image/svg+xml" && missing.status === 404,
     { step: [servedStep.status, stepBytes.length], svg: servedSvg.headers.get("content-type"), missing: missing.status },
   );
+  check("renders: no pin map without a chip the Pin Planner knows", !("pin-map.h" in index2.files) && !b2.text("pin-map.h") && !details2.includes("pin-map"), Object.keys(index2.files));
   const db = Buffer.concat([join(data, "sharedcopper.db"), join(data, "sharedcopper.db-wal")].filter(existsSync).map((p) => readFileSync(p)));
   check("token mirror: the token isn't in the database in clear", db.length > 0 && !db.includes(TOKEN));
   check("token mirror: git authenticated as the token's user", hostLog().some((e) => e.git === "gl/acme/board" && e.user === "sc-bot") && !hostLog().some((e) => e.git === "gl/acme/board" && e.user === "refused" && e.auth === "basic"));
@@ -354,6 +356,10 @@ try {
   const valueAt = text.indexOf('(property "Value" "', inst);
   const valueEnd = text.indexOf('"', valueAt + 19);
   text = `${text.slice(0, valueAt + 19)}FROM-MIRROR-1${text.slice(valueEnd)}`;
+  // (a chip the Pin Planner knows, for the pin map; the board's own has no module)
+  const placed = text.indexOf('"Value" "ESP8684H4X"', inst);
+  if (placed < 0) throw new Error("the fixture has no ESP8684H4X");
+  text = text.slice(0, placed) + text.slice(placed).replace("ESP8684H4X", "ESP32-C3");
   writeFileSync(schPath, text);
   hostGit(m1, ["commit", "-qam", "A value changed on the mirror"], "Erin");
   hostGit(m1, ["push", "-q"]);
@@ -378,6 +384,16 @@ try {
     "ahead: the mirror's renders branch replaced: a new commit with no parent, the new sheet, the same 3D model",
     b3.parents === "" && JSON.parse(b3.text("index.json")).schematic === info3.schSeq && b3.text("schematic.svg") !== svgs[2].svg && b3.file("pcb.stl").equals(stl) && refsOf(glUrl, true).get("refs/heads/sharedcopper/renders") !== host.get("refs/heads/sharedcopper/renders"),
     JSON.parse(b3.text("index.json")).schematic,
+  );
+  const pinHeader = b3.text("pin-map.h");
+  const pinMap = JSON.parse(b3.text("pin-map.json") || "null") as { format: string; revision: Record<string, unknown>; chips: { ref: string; pins: unknown[] }[] } | null;
+  results.pinMap = { header: pinHeader.slice(0, 2000), revision: pinMap?.revision, chips: pinMap?.chips.map((c) => `${c.ref}: ${c.pins.length} pins`) };
+  check(
+    "ahead: the pin map for the firmware is there, as a C header and JSON, with the state's versions and no time",
+    pinHeader.startsWith("// Pin map for ") && pinHeader.includes(`, schematic version ${info3.schSeq}, board version 0.\n`) && pinHeader.includes("\n#define U1_") &&
+      pinMap?.format === "sharedcopper-pin-map" && JSON.stringify(pinMap.revision) === `{"schematic":${info3.schSeq},"board":0}` && pinMap.chips.length === 1 &&
+      b3.text("README.md").includes("- [pin-map.h](pin-map.h): microcontroller pin map"),
+    results.pinMap,
   );
   const schNow = (await api<{ files: Record<string, string> }>("GET", `/api/projects/${id}/schematic`)).body.files["esp-xb2-head.kicad_sch"];
   check("ahead: the live schematic has the change", schNow.includes("FROM-MIRROR-1"));
