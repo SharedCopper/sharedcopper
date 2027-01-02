@@ -9,9 +9,10 @@
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { AutorouteSwap } from "../../app/src/collab/protocol.ts";
 import { FreeroutingRouter } from "../src/router/freerouting.ts";
 import { autoroute, Routers, type AutorouteOptions, type AutorouteProgress, type BoardRules, type BoardSide, type BoardSwap, type DsnExport, type ExportOptions, type RouteInput, type Router, type RouterProcess, type RouterUsage } from "../src/router/router.ts";
-import { parseSharedCopperLine, SharedCopperRouter, sharedCopperRouterFromEnv } from "../src/router/sharedcopper.ts";
+import { constraintsOf, parseSharedCopperLine, SharedCopperRouter, sharedCopperRouterFromEnv } from "../src/router/sharedcopper.ts";
 
 let failed = 0;
 const check = (name: string, pass: boolean, detail?: unknown) => {
@@ -65,6 +66,19 @@ check(
   ),
 );
 
+const chip: AutorouteSwap = { name: "U2 pin plan", part: "U2", kind: "pins", units: [["1"], ["2"], ["3"]], uses: [{ at: ["1"], options: [{ pins: ["1"], function: "SPI1_SCK", takes: { SPI1: "flash" } }, { pins: ["4"], takes: {} }, { pins: ["2"], takes: {} }] }, { at: ["4"], options: [{ pins: ["4"], takes: {} }, { pins: ["3"], takes: {} }] }] };
+check(
+  "R10 what may be at a chip's pins is checked",
+  both.pick({ router: "sharedcopper", swaps: [chip] }) === ours &&
+    [
+      { ...chip, kind: "units" },
+      { ...chip, units: [["1", "2"], ["3", "4"]] },
+      { ...chip, uses: {} },
+      { ...chip, uses: [{ at: [], options: [] }] },
+      { ...chip, uses: [{ at: ["1"], options: [{ pins: ["1", "2"], takes: {} }] }] },
+      { ...chip, uses: [{ at: ["1"], options: [{ pins: ["1"], takes: { SPI1: 1 } }] }] },
+    ].every((s) => /^swaps: the uses of U2 /.test(errorOf(() => both.pick({ router: "sharedcopper", swaps: [s] } as never)))),
+);
 // ---- progress lines
 check("P1 a progress line, with a key it does not know", JSON.stringify(parseSharedCopperLine('{"stage":"route","round":3,"unrouted":12,"new":1}')) ===
   '{"stage":"route","pass":3,"unrouted":12,"message":"Routing: round 3, 12 unrouted"}');
@@ -99,6 +113,15 @@ const rules: BoardRules = {
   notSent: ["length rule x"],
   notKept: ["rule y"],
 };
+{
+  const sent = constraintsOf(rules, [swap, chip].map((s) => ({ ...s, nets: s.units.map(() => ["N"]) }))) as { swaps: unknown[]; pins: { part: string; uses: { at: string[]; options: { pins: string[] }[] }[] }[] };
+  check(
+    "R11 a chip's uses go to the router as pins, without those the board left out",
+    sent.swaps.length === 1 && sent.pins.length === 1 && sent.pins[0].part === "U2" && JSON.stringify(sent.pins[0].uses.map((u) => u.options.map((o) => o.pins[0]))) === '[["1","2"],["4"]]' &&
+      !("pins" in constraintsOf(rules, [])),
+    sent,
+  );
+}
 const swaps: BoardSwap[] = [{ name: "U1 1", part: "U1", kind: "pins", units: [["A3"], ["B4"]], nets: [["DQ0"], ["DQ1"]] }];
 const input: RouteInput = { stem: "a/b c", dsn: "(pcb x)", ignoreClasses: ["ignore_1", "ignore_2"], minTrackWidth: 0.15, rules, swaps, pro: null, pcb: null };
 const usages: RouterUsage[] = [];

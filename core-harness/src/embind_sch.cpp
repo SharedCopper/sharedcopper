@@ -96,8 +96,8 @@
  *   ops on the schematic, projectRelinkFootprints(h, sch, libRoot) -> ops on the board,
  *   projectFollowReferences(h, sch, optsJson, opsJson) -> ops on both
  *
- * Pin swaps by the autorouter (project_swap.h): projectSwaps(h, sch) -> what the schematic's Swap fields
- *   allow, projectFollowSwaps(h, sch, json) -> ops on the board and on the schematic
+ * Pin swaps by the autorouter (project_swap.h): projectSwaps(h, sch, swapsJson) -> what the schematic's Swap fields
+ *   allow (or of the swaps given, those the board and the schematic agree on), projectFollowSwaps(h, sch, json) -> ops on the board and on the schematic
  *
  * Assign Footprints (cvpcb.h; CvPcb's model): cvpcbSetFootprintInfo(json),
  *   cvpcbSymbols(sch, libRoot, allowDuplicateSheetNames), cvpcbFootprints(sch, requestJson),

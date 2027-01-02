@@ -393,7 +393,8 @@ dock. It knows:
 2. To put a signal on another pin, click its pin. The menu lists each pin that can do it, and **Taken by Others** lists
    the ones that clash with a signal that stays where it is.
 3. Signals that are already on the schematic stay on their pins. Turn on **May Move** for a signal to let the planner
-   move it when another signal needs its pin.
+   move it when another signal needs its pin, and to let **SharedCopper Router** move it (see
+   [Let the router choose pins](#let-the-router-choose-pins)).
 4. Click **Apply**. Nets move to their new pins without changing your wires and labels, pin functions are set, and the
    plan is saved with the symbol, all as one undoable edit. Nothing changes on the schematic before that. If nets moved
    and the project has a board, run [Update PCB from Schematic](sync.md#update-pcb-from-schematic) next.
@@ -411,7 +412,28 @@ dock. It knows:
 
 The plan is in an ordinary symbol field named `SharedCopper Pins`, so the files open in KiCad as before, and KiCad keeps
 it. Where KiCad's symbol lists a pin's functions, the function is set as KiCad's own pin function too. The planner
-can't change a chip on a sheet that is used more than once.
+can't change a chip on a sheet that is used more than once or shared with another project.
+
+### Let the router choose pins
+
+**SharedCopper Router** can move a chip's signals to the pins that make the board easiest to route, as long as each new
+pin can do the same job:
+
+1. In the **Pin Planner**, turn on **May Move** for each signal the router may move, then click **Apply**. All other
+   signals stay on their pins.
+2. If the board's nets differ from the schematic's, run
+   [**Update PCB from Schematic**](sync.md#update-pcb-from-schematic).
+3. Run [**Autoroute**](board-editor.md#autoroute) on the board with **SharedCopper Router** selected (**Freerouting**
+   can't move pins).
+
+The router can use free pins too, and it keeps the signals of a use on one peripheral: SCK, MISO, and MOSI are always on
+the same SPI, wherever they move. Pads that already have tracks keep their nets. When the run ends, the **Inspector**
+lists what moved, and the schematic, the board, and the plan all have the new pins. One undo takes it all back.
+
+If the chip also has a [`Swap` field](sync.md#swap-pins-while-routing), the pins it lists may trade nets too, but a
+signal in the plan only goes to a pin that can do its job. The router stays off pins the planner warns about, unless the
+`Swap` field lists them. If the plan on the schematic doesn't fit, the router leaves the chip's pins alone, and the
+**Inspector** says why.
 
 ### Pin map for the firmware
 

@@ -296,6 +296,22 @@ std::string SHAREDCOPPER::AutorouteExportDsn( int aBoard, const std::string& aOp
     db.SetPCB( DSN::SPECCTRA_DB::MakePCB() );
     db.SetReporter( &report );
 
+    /// Free pads of chips whose pins are planned, without a net until the design is written
+    struct FREED
+    {
+        std::vector<std::pair<PAD*, NETINFO_ITEM*>> pads;
+
+        void PutBack()
+        {
+            for( auto& [pad, net] : pads )
+                pad->SetNet( net );
+
+            pads.clear();
+        }
+
+        ~FREED() { PutBack(); }
+    } freed;
+
     // As DSN::ExportBoardToSpecctraFile() (kicad-cli pcb export specctra), with the options applied
     // between the net class sync and the conversion
     LOCALE_IO toggle;
@@ -395,13 +411,24 @@ std::string SHAREDCOPPER::AutorouteExportDsn( int aBoard, const std::string& aOp
                 routable.push_back( utf8( t->m_Uuid.AsString() ) );
         }
 
+        if( opts.contains( "swaps" ) )
+        {
+            for( PAD* pad : SHAREDCOPPER::FreePads( board, opts["swaps"] ) )
+            {
+                freed.pads.emplace_back( pad, pad->GetNet() );
+                pad->SetNetCode( NETINFO_LIST::UNCONNECTED );
+            }
+        }
+
         try
         {
             db.FromBOARD( board );
             dsn = db.FormatPCB( name );
+            freed.PutBack();
         }
         catch( ... )
         {
+            freed.PutBack();
             unfloor();
             board->SynchronizeNetsAndNetClasses( false );
             throw;

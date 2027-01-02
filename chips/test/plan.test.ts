@@ -7,7 +7,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { problems } from '../format.ts';
 import { chipOf, entries, load } from '../modules/index.ts';
-import { type Choice, choices, clashes, type Need, type Option, routerPins, type Use } from '../options.ts';
+import { type Choice, choices, clashes, type Need, type Option, routerUses, type Use } from '../options.ts';
 import { newUse } from '../plan.ts';
 import { solve } from '../solve.ts';
 
@@ -311,13 +311,12 @@ test('a locked signal stays, and what the pins have now can be checked', () => {
 
 test("the router's list: its shape, and no pin to avoid but the design's own", () => {
   const list = optionsOf('ESP32-WROOM-32E', { uses: [use('led', 'GPIO', 'OUT@24')] });
-  const { part, uses } = routerPins('U3', list);
-  assert.equal(part, 'U3');
+  const uses = routerUses(list);
   assert.deepEqual(uses[0].at, ['24']);
   const pins = uses[0].options.map(o => o.pins[0]);
   assert.ok(pins.includes('24') && !pins.includes('25') && !pins.includes('14'));
   assert.deepEqual(Object.keys(uses[0].options[0]).sort(), ['function', 'pins', 'takes']);
-  assert.throws(() => routerPins('U3', optionsOf('RP2040', { uses: [use('led', 'GPIO', 'OUT')] })), /has no pin yet/);
+  assert.throws(() => routerUses(optionsOf('RP2040', { uses: [use('led', 'GPIO', 'OUT')] })), /has no pin yet/);
 });
 
 test('the solver agrees with trying everything', () => {

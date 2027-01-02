@@ -11,6 +11,7 @@ import type { CoreClient } from "../client";
 import type { AutorouteOptions, AutorouterId, AutorouteSwapped } from "./protocol";
 import { PopupMenu, type MenuItem } from "./menu";
 import { exclusiveBoth, type CollabSession } from "./session";
+import { plannedSwaps } from "./swapped-plans";
 
 /** What the menu's runs ask the router for: existing tracks stay as they are. */
 const RUN_OPTIONS: AutorouteOptions = { keepExisting: true };
@@ -191,7 +192,8 @@ export class AutorouteControl {
     });
   }
 
-  /** Start a run; our router gets the pins the schematic's Swap fields let it swap (a wrong field stops the run). */
+  /** Start a run; our router gets the pins that the schematic's Swap fields and the chips' pin plans let it swap (a wrong
+   *  field stops the run). */
   private async start(options: AutorouteOptions) {
     const { client, session, status } = this.deps;
     const { schematic } = session;
@@ -201,12 +203,12 @@ export class AutorouteControl {
         status("Autoroute not started: your edits haven't synced yet. Try again in a moment.");
         return;
       }
-      const r = await exclusiveBoth(session, schematic, () => client.request("sharedcopper.project.v1.Swaps", {})).catch((e: unknown) => ({
-        ok: false,
-        error: String(e),
-        swaps: undefined,
-        notes: undefined,
-      }));
+      const r = await exclusiveBoth(session, schematic, async () => {
+        const fields = await client.request("sharedcopper.project.v1.Swaps", {});
+        if (!fields.ok) return fields;
+        const planned = await plannedSwaps(client, fields.swaps ?? []);
+        return { ok: true, error: undefined, swaps: planned.swaps, notes: [...new Set([...(fields.notes ?? []), ...planned.notes])] };
+      }).catch((e: unknown) => ({ ok: false, error: String(e), swaps: undefined, notes: undefined }));
       if (!r.ok) {
         session.autorouteRefused(r.error ?? "the schematic's Swap fields could not be read");
         return;

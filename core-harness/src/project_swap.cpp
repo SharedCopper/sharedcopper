@@ -62,14 +62,27 @@ bool sameNet( const std::map<PAD_ID, wxString>& aNets, const PAD_ID& aPad, const
 } // namespace
 
 
-std::string SHAREDCOPPER::ProjectSwaps( int aBoard, int aSch )
+std::string SHAREDCOPPER::ProjectSwaps( int aBoard, int aSch, const std::string& aSwapsJson )
 {
     BOARD* board = GetBoard( aBoard );
 
     if( !board )
         return errorReply( "bad board handle" ).dump();
 
-    const json tags = SchSwapTags( aSch );
+    json tags;
+
+    if( aSwapsJson.empty() )
+    {
+        tags = SchSwapTags( aSch );
+    }
+    else
+    {
+        tags = { { "swaps", json::parse( aSwapsJson, nullptr, false ) }, { "errors", json::array() }, { "notes", json::array() } };
+
+        if( !tags["swaps"].is_array() )
+            return errorReply( "swaps that are not a list" ).dump();
+    }
+
     json       errors = tags["errors"];
     json       notes = tags["notes"];
     json       swaps = json::array();

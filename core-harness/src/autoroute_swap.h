@@ -10,6 +10,9 @@
  *
  * A swap is {"name", "part": <reference>, "kind": "pins" | "units", "units": [[pad number, ...], ...]}, the pads of
  * its units in matching order. Where the swaps come from: the schematic's tags (project_swap.h).
+ *
+ * A chip with a pin plan has one swap of single pads with "uses" beside them: what each net may be at, which only the
+ * page and the router read (plans/pin-planner.md step 4). Its pads without a connection are free places.
  */
 
 #ifndef SHAREDCOPPER_AUTOROUTE_SWAP_H
@@ -33,6 +36,10 @@ std::vector<PAD*> PadsOfPart( const BOARD* aBoard, const std::string& aPart );
 
 /// The one pad of @a aPads numbered @a aNumber. Throws std::runtime_error if there is not exactly one.
 PAD* OnlyPad( const std::vector<PAD*>& aPads, const std::string& aPart, const std::string& aNumber );
+
+/// The pads in the swaps with "uses" of @a aSwaps that have only the net KiCad gives a pad that is connected to nothing.
+/// A router would take it for a net, and the pad for one that is not free. Throws as AutorouteSwaps().
+std::vector<PAD*> FreePads( const BOARD* aBoard, const nlohmann::json& aSwaps );
 
 /// @a aSwaps as this board allows them: without the units that have a net of @a aLeftOut (codes), and without swaps
 /// that then have fewer than two; each with "nets", its units' net names now. Throws std::runtime_error on a swap

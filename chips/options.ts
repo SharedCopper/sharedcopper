@@ -242,21 +242,24 @@ export function clashes(picks: { id: string; option: Option }[]): Clash[] {
   return out;
 }
 
+/** What is at some pins of a part, and everywhere the router may put it: an entry of its "pins" constraint. */
+export interface RouterUse {
+  at: string[];
+  options: { pins: string[]; function?: string; takes: Takes }[];
+}
+
 /**
- * The router's "pins" constraint for one part. A pin to avoid is offered only where the design already has it, so the
- * router never moves something onto one by itself.
+ * The choices as the router takes them. A pin to avoid is offered only where the design already has it, so the router
+ * never moves something onto one by itself.
  */
-export function routerPins(part: string, list: Choice[]) {
-  return {
-    part,
-    uses: list.map(({ id, at, options }) => {
-      if (!at.length) throw new Error(`${id} has no pin yet: the router needs one to start from`);
-      return {
-        at,
-        options: options
-          .filter(o => !o.avoid || o.pins.join() === at.join())
-          .map(o => ({ pins: o.pins, function: o.function, takes: o.takes })),
-      };
-    }),
-  };
+export function routerUses(list: Choice[]): RouterUse[] {
+  return list.map(({ id, at, options }) => {
+    if (!at.length) throw new Error(`${id} has no pin yet: the router needs one to start from`);
+    return {
+      at,
+      options: options
+        .filter(o => !o.avoid || o.pins.join() === at.join())
+        .map(o => ({ pins: o.pins, function: o.function, takes: o.takes })),
+    };
+  });
 }

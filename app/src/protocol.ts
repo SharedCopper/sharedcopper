@@ -4735,9 +4735,10 @@ export interface Requests extends GerberRequests {
   "sharedcopper.project.v1.UpdateSchematic": [{ options: Partial<UpdateSchematicOptions>; dryRun: boolean }, UpdateSchematicResult];
   /** pcbnew's Geographical Reannotate; with `follow`, the schematic's references too (its ops as `schOps`). */
   "sharedcopper.project.v1.Reannotate": [{ options: ReannotateOptions; dryRun: boolean; follow: boolean }, ReannotateResult];
-  /** Pin swaps by the autorouter (core-harness/src/project_swap.h): what the schematic's Swap fields allow, and the
+  /** Pin swaps by the autorouter (core-harness/src/project_swap.h): what the schematic's Swap fields allow (or of `swaps`,
+   *  for chips whose pins are planned, those whose nets the board and the schematic agree on), and the
    *  schematic following `swapped`, whose routes are on the board as `ops` (`ops` back: with its nets' new names). */
-  "sharedcopper.project.v1.Swaps": [Record<string, never>, { ok: boolean; error?: string; swaps?: AutorouteSwap[]; notes?: string[] }];
+  "sharedcopper.project.v1.Swaps": [{ swaps?: AutorouteSwap[] }, { ok: boolean; error?: string; swaps?: AutorouteSwap[]; notes?: string[] }];
   "sharedcopper.project.v1.FollowSwaps": [
     { swapped: AutorouteSwapped[]; ops: CapturedOp[] },
     { ok: true; ops: CapturedOp[]; schOps: CapturedOp[]; notes: string[] } | { ok: false; error: string },

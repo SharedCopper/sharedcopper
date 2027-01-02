@@ -3698,7 +3698,7 @@ std::string SHAREDCOPPER::RunProjectSyncScript( const int aBoards[3], const int 
                 return lines;
             };
 
-            const json tags = json::parse( ProjectSwaps( aBoards[me], aSchs[me] ) );
+            const json tags = json::parse( ProjectSwaps( aBoards[me], aSchs[me], {} ) );
             const int  shift = step.value( "shift", 0 );
             out["tags"] = tags;
             stepOk = tags.value( "errors", json::array() ) == step.value( "expectErrors", json::array() )

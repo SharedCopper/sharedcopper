@@ -319,7 +319,7 @@ interface KiCadCore extends CanvasCore {
   autorouteImportSes(board: number, ses: string, optsJson: string): string;
   projectFootprintLibs(sch: number, libRoot: string): string;
   projectUpdatePcb(board: number, sch: number, libRoot: string, optsJson: string, dryRun: boolean): string;
-  projectSwaps(board: number, sch: number): string;
+  projectSwaps(board: number, sch: number, swapsJson: string): string;
   projectFollowSwaps(board: number, sch: number, requestJson: string): string;
   projectUpdateSchematicDefaults(): string;
   projectUpdateSchematic(sch: number, board: number, optsJson: string, dryRun: boolean): string;
@@ -1761,8 +1761,8 @@ const handlers: { [T in Exclude<RequestType, keyof GerberRequests>]: (p: Request
     if (!s.ok) return { ...r, schOps: [], schError: s.error ?? "refused" };
     return { ...r, ops: s.ops, schOps: s.schOps, notes: s.notes };
   },
-  "sharedcopper.project.v1.Swaps"() {
-    return JSON.parse(need().projectSwaps(needBoard(), needSch()));
+  "sharedcopper.project.v1.Swaps"({ swaps }) {
+    return JSON.parse(need().projectSwaps(needBoard(), needSch(), swaps ? JSON.stringify(swaps) : ""));
   },
   "sharedcopper.project.v1.FollowSwaps"(request) {
     // (both documents change: each side's viewers and tools are told, as edit() and schEdit() do)

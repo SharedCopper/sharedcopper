@@ -166,6 +166,8 @@ Decisions (Cameron, 2026-12-28: "sure" to the field, "yes" to building this side
 - A tag is the advance yes: tagged swaps happen without asking, nothing else is ever swapped, and a wrong tag stops the
   run with an error.
 - Freerouting gets none. No new panel or page.
+- A chip with a pin plan (`plans/pin-planner.md`, step 4): its signals marked May Move go to the router as uses (`pins`
+  in its constraints), each with the pins that can do the job. A `Swap` field on such a chip is limited to the same.
 
 How it works:
 
@@ -175,6 +177,9 @@ How it works:
 - The page that starts a run asks its own core for the swaps and sends them as `AutorouteOptions.swaps`. The routes come
   back with `swapped`; the page puts them on the board, has the schematic follow (`project.v1.FollowSwaps`), and commits
   a group on each document. Any failure takes the board's half back.
+- A swap with `uses` (`AutorouteSwap.uses`, from `app/src/collab/swapped-plans.ts`) travels the same way. The server
+  sends it as `pins` instead of `swaps`, and `was_is` brings it back alike. KiCad's DSN has a net of its own on each
+  unconnected pad (`unconnected-(…)`), which the router would take as not free: the export leaves those out.
 - The two groups are a pair (`CollabSession.pairs`): undo and redo do both or refuse, and if the server refuses one half
   the other is taken back.
 - A pin takes the place on the symbol of the pin whose net it got; a unit takes the other's letter. Wires and labels stay.

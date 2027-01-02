@@ -14,6 +14,7 @@
 // autoroute() runs the two halves: export at one snapshot, route, import onto the newest snapshot
 // (a routing run takes minutes; collaborators keep editing meanwhile).
 
+import type { RouterUse } from "../../../chips/options.ts";
 import type { AutorouteOptions, AutorouteProgress, AutorouterId, AutorouterInfo, AutorouteSwap, AutorouteSwapped, CapturedOp } from "../../../app/src/collab/protocol.ts";
 
 export type { AutorouteOptions, AutorouteProgress };
@@ -246,6 +247,27 @@ export function isRouterId(id: unknown): id is AutorouterId {
 /** The most pins a run's swaps may name in all. */
 const MAX_SWAP_PINS = 20_000;
 
+const isPins = (v: unknown): v is string[] => Array.isArray(v) && v.length > 0 && v.every((p) => typeof p === "string" && p);
+
+/** Are these the uses of a chip's pins (AutorouteSwap.uses)? No more options than any chip has. */
+function goodUses(uses: unknown): boolean {
+  if (!Array.isArray(uses) || uses.length > 1000) return false;
+  let count = 0;
+  return (uses as Partial<RouterUse>[]).every((u) => {
+    if (!u || !isPins(u.at) || !Array.isArray(u.options)) return false;
+    const size = u.at.length;
+    count += u.options.length;
+    return (
+      count <= 100_000 &&
+      u.options.every(
+        (o) =>
+          !!o && isPins(o.pins) && o.pins.length === size && (o.function === undefined || typeof o.function === "string") &&
+          typeof o.takes === "object" && o.takes !== null && Object.values(o.takes).every((v) => typeof v === "string"),
+      )
+    );
+  });
+}
+
 /** What is wrong with a run's swaps, or null. (Whether the board has these pins, the export says.) */
 export function badSwaps(swaps: unknown): string | null {
   if (swaps === undefined) return null;
@@ -257,6 +279,7 @@ export function badSwaps(swaps: unknown): string | null {
     const size = Array.isArray(s.units[0]) ? s.units[0].length : 0;
     if (s.units.length < 2 || !size || !s.units.every((u) => Array.isArray(u) && u.length === size && u.every((p) => typeof p === "string" && p)))
       return `swaps: the units of ${s.part} are not lists of as many pins`;
+    if (s.uses !== undefined && (s.kind !== "pins" || size !== 1 || !goodUses(s.uses))) return `swaps: the uses of ${s.part} are not pins with the options of each`;
     pins += s.units.length * size;
   }
   return pins > MAX_SWAP_PINS ? `swaps: more than ${MAX_SWAP_PINS} pins` : null;

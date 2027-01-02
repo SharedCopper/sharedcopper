@@ -77,16 +77,20 @@ board easier to route, updating the schematic to match.
 3. Run [**Autoroute**](board-editor.md#autoroute) with **SharedCopper Router** selected, in a project with both a
    schematic and a board.
 
-The field is your permission: pins it lists are swapped without asking, and no others ever are. When the run ends, the
-**Inspector** lists what moved: `U1 A3→B4` means the net from pin A3 is now on pin B4, and `U1 A3↔B4` that the two
-traded. On the board, the pads take the swapped nets. On the schematic, the pins trade places on the symbol, or the
-units trade letters (`U1A` and `U1B`), and wires and labels stay as they are.
+A microcontroller with a plan in the [**Pin Planner**](schematic-editor.md#let-the-router-choose-pins) doesn't need the
+field. Turn on **May Move** for its signals there, and the router moves them only to pins that can do the same job.
 
-When the router swaps pins of a microcontroller, its firmware has to change too. If the chip has a plan in the [Pin
-Planner](schematic-editor.md#pin-planner), the plan follows the swap: each signal gets the function of its new pin. Open
-the chip in the **Pin Planner** and look under **Firmware** to see what moved since the newest named version (see [Pin
-map for the firmware](schematic-editor.md#pin-map-for-the-firmware)). If a new pin can't do what its signal needs, the
-**Inspector** says that the plan no longer fits: undo the run, or fix the plan in the **Pin Planner**.
+The field and **May Move** are your permission: what they mark is moved without asking, and nothing else ever is. When
+the run ends, the **Inspector** lists what moved: `U1 A3→B4` means the net from pin A3 is now on pin B4, and `U1 A3↔B4`
+that the two traded. On the board, the pads take the swapped nets. On the schematic, the pins trade places on the
+symbol, or the units trade letters (`U1A` and `U1B`), and wires and labels stay as they are.
+
+When the router swaps pins of a microcontroller, its firmware has to change too. If the chip has a plan in the **Pin
+Planner**, the plan follows the swap: each signal gets the function of its new pin. Open the chip in the **Pin Planner**
+and look under **Firmware** to see what moved since the newest named version (see [Pin map for the
+firmware](schematic-editor.md#pin-map-for-the-firmware)). If the plan doesn't fit before the run, the router leaves the
+chip's pins alone, and the **Inspector** says why. If it no longer fits after the run (someone changed it meanwhile, for
+example), the **Inspector** says so: undo the run, or fix the plan in the **Pin Planner**.
 
 The new routes, pad nets, and schematic swaps are one undoable edit: undo on either side, and both revert together. If
 you edited the other side since, undo those edits first.
@@ -98,7 +102,7 @@ you edited the other side since, undo those edits first.
 - Symbols on a sheet that is used more than once or shared with another project, and symbols whose nets differ between
   board and schematic, aren't swapped. The **Inspector** says why.
 - Pads with existing tracks keep their nets.
-- **Freerouting** can't swap pins. With it, the field has no effect.
+- **Freerouting** can't swap pins. With it, `Swap` and **May Move** have no effect on routing.
 
 `Swap` is an ordinary symbol field, so the files open in KiCad as before, and KiCad keeps it.
 

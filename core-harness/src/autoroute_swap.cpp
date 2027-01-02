@@ -28,6 +28,13 @@ std::string utf8( const wxString& aStr )
 }
 
 
+/// Is this net only KiCad's name for a pad that is connected to nothing?
+bool isOpen( const std::string& aNet )
+{
+    return aNet.empty() || aNet.starts_with( "unconnected-(" );
+}
+
+
 /// The words of a Specctra text: parentheses, and strings with or without quotes.
 class WORDS
 {
@@ -193,6 +200,34 @@ PAD* SHAREDCOPPER::OnlyPad( const std::vector<PAD*>& aPads, const std::string& a
 }
 
 
+std::vector<PAD*> SHAREDCOPPER::FreePads( const BOARD* aBoard, const json& aSwaps )
+{
+    std::vector<PAD*> out;
+
+    for( const json& swap : aSwaps )
+    {
+        if( !swap.contains( "uses" ) )
+            continue;
+
+        const std::string       part = swap.at( "part" ).get<std::string>();
+        const std::vector<PAD*> pads = PadsOfPart( aBoard, part );
+
+        for( const json& unit : swap.at( "units" ) )
+        {
+            for( const json& number : unit )
+            {
+                PAD* pad = OnlyPad( pads, part, number.get<std::string>() );
+
+                if( pad->GetNetCode() > 0 && isOpen( utf8( pad->GetNetname() ) ) )
+                    out.push_back( pad );
+            }
+        }
+    }
+
+    return out;
+}
+
+
 json SHAREDCOPPER::AutorouteSwaps( const BOARD* aBoard, const json& aSwaps, const std::set<int>& aLeftOut )
 {
     json out = json::array();
@@ -203,6 +238,7 @@ json SHAREDCOPPER::AutorouteSwaps( const BOARD* aBoard, const json& aSwaps, cons
         const std::vector<PAD*> pads = PadsOfPart( aBoard, part );
         json                    units = json::array();
         json                    nets = json::array();
+        const bool              planned = swap.contains( "uses" );
 
         for( const json& unit : swap.at( "units" ) )
         {
@@ -212,7 +248,7 @@ json SHAREDCOPPER::AutorouteSwaps( const BOARD* aBoard, const json& aSwaps, cons
             for( const json& number : unit )
             {
                 const PAD* pad = OnlyPad( pads, part, number.get<std::string>() );
-                stays = stays || aLeftOut.count( pad->GetNetCode() );
+                stays = stays || ( aLeftOut.count( pad->GetNetCode() ) && !( planned && isOpen( utf8( pad->GetNetname() ) ) ) );
                 names.push_back( utf8( pad->GetNetname() ) );
             }
 
@@ -282,12 +318,17 @@ json SHAREDCOPPER::AutorouteSwapped( const BOARD* aBoard, const std::string& aSe
         const size_t      count = units.size();
         std::vector<bool> used( count, false );
         json              moves = json::array();
+        const bool        planned = swap.contains( "uses" );
 
         auto same = [&]( size_t aFrom, size_t aTo )
         {
             for( size_t k = 0; k < units[aTo].size(); k++ )
             {
-                if( before[part + "-" + units[aFrom][k].get<std::string>()] != after[part + "-" + units[aTo][k].get<std::string>()] )
+                const std::string& was = before[part + "-" + units[aFrom][k].get<std::string>()];
+                const std::string& is = after[part + "-" + units[aTo][k].get<std::string>()];
+
+                // (The router knows no nets at free pads, so any of them is as good as another)
+                if( was != is && !( planned && isOpen( was ) && isOpen( is ) ) )
                     return false;
             }
 

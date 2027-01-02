@@ -16,12 +16,13 @@
 //   P11 a chip with memory inside (the ESP32-S3R8V): its pins are not used, and the fuses it comes with are on and fixed
 //   P12 the pin map of a named version is what it was then, without anything wrong; the one of now says where the board is
 //       not as the schematic; the planner lists what the firmware has to change since that version, and downloads the map
-//   P13 a router swaps two pins: the plan follows in the same step, the list has both, and one undo takes all back
+//   P13 a router moves the nets that may move, a planned signal only to a pin that can do its job: the plan follows in the
+//       same step, and one undo takes all back; a chip whose nets differ on the board stays, and the run says so
 // Then the project downloaded for KiCad 10.0 is written to <out>/kicad10/ for scripts/compare/sch-v10-check.sh.
 //
 //   node pin-planner.mjs --server <server/src/main.ts> --core <dir> --fonts <dir> --fplib <dir> --symlib <dir>
-//                        --app <dist> --out <dir> [--router <program>]
-// (--router: swap-router.mjs as a program, for Windows, which runs no scripts)
+//                        --app <dist> --out <dir> [--port <n>] [--router <program> | --router-bin <program>]
+// (--router: swap-router.mjs as a program, for Windows, which runs no scripts; --router-bin: SharedCopper Router's)
 import { spawn } from "node:child_process";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -39,6 +40,7 @@ const opt = (name, dflt) => {
 };
 const out = opt("out");
 const port = Number(opt("port", "8791"));
+const realRouter = opt("router-bin");
 const serverPath = opt("server");
 const { zipSync, unzipSync } = createRequire(serverPath)("fflate");
 const FIELD = "SharedCopper Pins";
@@ -49,7 +51,7 @@ await mkdir(out, { recursive: true });
 const server = spawn(
   process.execPath,
   withTestAccount([serverPath, "--core", opt("core"), "--fonts", opt("fonts"), "--fplib", opt("fplib"), "--symlib", opt("symlib"), "--app", opt("app"), "--port", String(port), "--data", join(out, "data")]),
-  { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, SHAREDCOPPER_ROUTER: opt("router", fileURLToPath(new URL("swap-router.mjs", import.meta.url))) } },
+  { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, SHAREDCOPPER_ROUTER: realRouter ?? opt("router", fileURLToPath(new URL("swap-router.mjs", import.meta.url))) } },
 );
 const serverLog = [];
 server.stdout.on("data", (d) => serverLog.push(String(d)));
@@ -431,39 +433,71 @@ try {
   // P13 pins swapped by the router
   {
     const board = () => fetch(`${base}/api/boards/${meta.board}`).then((r) => r.json());
+    const run = async () => {
+      await ev(alice, () => window.sharedcopper.project.setMode("split"));
+      await alice.page.click("#autoroute");
+      const which = alice.page.locator(".popup-menu [role=menuitemradio][data-value=sharedcopper]");
+      if (await which.count()) await which.click();
+      const last = await ev(alice, () => window.sharedcopper.collab.session.autorouteJob?.jid);
+      await alice.page.getByRole("menuitem", { name: "Route All Nets" }).click();
+      await alice.page.waitForFunction((last) => {
+        const j = window.sharedcopper.collab.session.autorouteJob;
+        return j && j.jid !== last && (j.status === "error" || (j.status === "done" && j.applied !== undefined));
+      }, last, { timeout: 120000 });
+      const job = await ev(alice, () => window.sharedcopper.collab.session.autorouteJob);
+      return { job, said: await ev(alice, () => document.getElementById("autoroute-summary")?.textContent ?? "") };
+    };
+    const u1Now = async () => (await (await fetch(`${base}/api/projects/${projectId}/pin-map.json`)).json()).chips.find((x) => x.ref === "U1");
+
     await ev(alice, (k) => window.sharedcopper.project.setField(k, { name: "Swap", text: "41 42" }), u1);
     await converge(all);
+    const first = await run();
+    if (first.job.applied) await ev(alice, () => window.sharedcopper.collab.session.undo());
+    await converge(all);
+    step({
+      name: "P13 a chip whose nets on the board are not the schematic's is left as it is, and the run says why",
+      ok: first.job.status === "done" && !first.job.result.swapped.length && /Skipped swaps on U1: the board and the schematic have different nets at pin \d+/.test(first.said),
+      first,
+    });
+
+    const updated = await ev(alice, () => window.sharedcopper.project.updatePcb.apply().then((x) => ({ ok: x.ok, error: x.error, ops: x.ops?.length, report: x.report })));
+    await converge(all);
+    const agreed = await u1Now();
     const before = await onServer("U1");
+    const netsBefore = await netsOf(bob, "U1");
     const was = await firmware();
     const [s0, b0] = [(await schServer()).seq, (await board()).seq];
-    await ev(alice, () => window.sharedcopper.project.setMode("split"));
-    await alice.page.click("#autoroute");
-    const which = alice.page.locator(".popup-menu [role=menuitemradio][data-value=sharedcopper]");
-    if (await which.count()) await which.click();
-    await alice.page.getByRole("menuitem", { name: "Route All Nets" }).click();
-    await alice.page.waitForFunction(() => {
-      const j = window.sharedcopper.collab.session.autorouteJob;
-      return j && (j.status === "error" || (j.status === "done" && j.applied !== undefined));
-    }, null, { timeout: 60000 });
-    const job = await ev(alice, () => window.sharedcopper.collab.session.autorouteJob);
-    const said = await ev(alice, () => document.getElementById("autoroute-summary")?.textContent ?? "");
+    const { job, said } = await run();
     const c = await converge(all);
     const after = await onServer("U1");
-    await alice.page.waitForFunction(() => /gpio\.IN/.test(document.querySelector("#sch-pin-planner .pins-firmware")?.textContent ?? ""), null, { timeout: 20000 }).catch(() => {});
-    const list = await firmware();
     const nets = await netsOf(bob, "U1");
+    const plan = await ev(bob, () => {
+      const v = window.sharedcopper.project.pinPlanner.view;
+      return { reasons: v.live.reasons, at: Object.fromEntries(v.draft.uses.flatMap((u) => u.signals.map((s) => [`${u.name}.${s.signal}`, s.at.join("+")]))) };
+    });
+    const map = await u1Now();
+    await alice.page.waitForFunction((was) => (document.querySelector("#sch-pin-planner .pins-firmware")?.innerText ?? "").replace(/\s+/g, " ") !== was, was, { timeout: 20000 }).catch(() => {});
+    const list = await firmware();
     await shot(alice, "P13");
     const s1 = c.seq;
     const b1 = (await board()).seq;
     await ev(alice, () => window.sharedcopper.collab.session.undo());
     const c2 = await converge(all);
     const undone = await onServer("U1");
+    const moves = new Map((job.result?.swapped ?? []).flatMap((s) => s.moves.flatMap((m) => m.from.map((from, i) => [from, m.to[i]]))));
+    const followed = Object.entries(netsBefore).every(([net, pin]) => nets[net] === (moves.get(pin) ?? pin));
+    // (the flash's connector is beside pins 13 to 15)
+    const far = (n) => ["FLASH_SCK", "FLASH_MISO", "FLASH_MOSI"].reduce((sum, net, i) => sum + Math.abs(Number(n[net]) - 1 - 12 - 2 * i), 0);
+    const flash = ["FLASH_SCK", "FLASH_MISO", "FLASH_MOSI"].some((net) => nets[net] !== netsBefore[net]);
+    const moved = realRouter
+      ? flash && far(nets) < far(netsBefore)
+      : flash && nets.LED === "42" && nets.BUTTON === "41" && /gpio\.IN PB3 → PB4/.test(list) && /BUTTON PB4 → PB3/.test(list) && !/gpio\.IN/.test(was);
     step({
-      name: "P13 the router swaps two pins: the plan follows in the same step, the firmware's list has them, and one undo takes all back",
-      ok: job.status === "done" && c.converged && s1 === s0 + 1 && b1 === b0 + 1 && /gpio: GPIO \| IN 41/.test(before.field) && after.field === before.field.replace("IN 41", "IN 42") &&
-        nets.LED === "42" && nets.BUTTON === "41" && /U1 (41↔42|42↔41)/.test(said) && /U1's pins moved, so its firmware has to change/.test(said) && !/gpio\.IN/.test(was) && /gpio\.IN PB3 → PB4/.test(list) && /BUTTON PB4 → PB3/.test(list) &&
+      name: "P13 the router moves what may move, only to pins that can do it: the plan follows in the same step and fits, the board agrees, the firmware's list has it, and one undo takes all back",
+      ok: agreed.problems.length === 0 && job.status === "done" && c.converged && s1 === s0 + 1 && b1 === b0 + 1 && moved && followed && plan.reasons.length === 0 && map.problems.length === 0 &&
+        plan.at["uart.TX"] === "10" && plan.at["uart.RX"] === "11" && plan.at["dac.OUT"] === "13" && /Pins swapped: U1 /.test(said) && /U1's pins moved, so its firmware has to change/.test(said) &&
         c2.converged && JSON.stringify(undone) === JSON.stringify(before),
-      job: { ...job, result: undefined }, said, before, after, undone, was, list, nets, seqs: [s0, s1, b0, b1], c, c2,
+      updated, agreed: agreed.problems, job: { ...job, result: undefined }, swapped: [...moves], moved, followed, plan, problems: map.problems, said, before, after, undone: JSON.stringify(undone) === JSON.stringify(before), was, list, netsBefore, nets, seqs: [s0, s1, b0, b1], c, c2,
     });
   }
 

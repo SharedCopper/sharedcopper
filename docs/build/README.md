@@ -619,7 +619,10 @@ bash scripts/pin-planner-test.sh       # the chip modules against their datashee
                                        # two browsers on a project with an STM32G431, an RP2040, an STM32G030, and an ESP32-S3: nets
                                        # found by name, clashes, nets that move, undo, reset pins, others' edits,
                                        # phone width, pins of several pads, memory inside, the pin map of a named version,
-                                       # a plan that follows a routed swap (app/test/swap-router.mjs plays the router), and
+                                       # the router moving signals marked May Move to pins that can do the same job, and the
+                                       # plan following (app/test/swap-router.mjs plays the router; with
+                                       # SHAREDCOPPER_ROUTER=<program> once more with the real one ->
+                                       # build/pin-planner-router-test/), and
                                        # the KiCad 10.0.8 round trip
                                        # -> build/pin-planner-test/
 ```

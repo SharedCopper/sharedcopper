@@ -6,7 +6,7 @@
 
 import { type PinField, type PlannedSignal, type PlannedUse, plainText, readField, writeField } from './field.ts';
 import { type Chip, instanceOf, matcher, type Package } from './format.ts';
-import { type Choice, choices, clashes, type Option } from './options.ts';
+import { type Choice, choices, clashes, type Option, type RouterUse, routerUses } from './options.ts';
 import { solve } from './solve.ts';
 
 /** A pin of the chip's symbol. */
@@ -445,6 +445,58 @@ export function apply(subject: Subject, draft: Draft, live: Live, before: Draft)
   return { moves, alts, field: writeField({ uses, chip: draft.chip } satisfies PinField), changes };
 }
 
+/** All of the plan stays where it is. */
+const still = ({ uses, chip }: Draft): Draft => ({
+  uses: uses.map(u => ({ ...u, signals: u.signals.map(({ moves: _moves, ...s }) => s) })),
+  chip,
+});
+
+/** What a router may do with a chip's pins. */
+export interface Movable {
+  uses: RouterUse[];
+  /** The pins whose nets may change, those that are free now too. */
+  pins: string[];
+}
+
+/**
+ * Where the router may put the nets on a chip: signals that may move to any pin that can do their job, and nets on the
+ * pins of a group in the symbol's Swap field (@a groups) to the others of it, but a planned signal only where the chip
+ * can do it. Everything else of the plan goes along as what it takes up. Null: nothing may move.
+ */
+export function forRouter(subject: Subject, draft: Draft, groups: string[][]): Movable | { reasons: string[] } | null {
+  const { chip, pkg, pins } = subject;
+  const net = new Map(pins.map(p => [p.number, p.net]));
+  const groupOf = (pin: string) => groups.find(g => g.includes(pin));
+  const mine = new Set(draft.uses.flatMap(u => u.signals.flatMap(s => s.at ?? [])));
+  // (the session has no words for a signal without a net)
+  const movable = draft.uses.flatMap(u =>
+    u.signals.map(s => s.at!.every(p => net.get(p)) && (!!s.moves || (s.at!.length === 1 && !!groupOf(s.at![0])))),
+  );
+  const others = groups.flatMap(g => g.filter(p => net.get(p) && !mine.has(p)).map(p => ({ at: p, group: g })));
+  if (!movable.includes(true) && !others.length) return null;
+  const now = work(subject, still(draft));
+  if (now.reasons.length) return { reasons: now.reasons };
+
+  let n = 0;
+  const uses = draft.uses.map(u => ({ ...u, signals: u.signals.map(s => toSignal({ ...s, moves: movable[n++] || undefined })) }));
+  const occupied = pins.filter(p => p.net && !mine.has(p.number) && !groupOf(p.number)).map(p => p.number);
+  const list = choices(chip, pkg, { uses, occupied, ...switches(chip, draft) });
+  const signals = draft.uses.flatMap(u => u.signals);
+  list.forEach((c, i) => {
+    const group = movable[i] && !signals[i].moves && groupOf(c.at[0])!;
+    // (who lists a pin there has chosen it, one to avoid too)
+    if (group) c.options = c.options.filter(o => group.includes(o.pins[0])).map(({ avoid: _avoid, ...o }) => o);
+  });
+  const stays = new Set(list.filter((_, i) => !movable[i]).flatMap(c => c.at));
+  const open = [
+    ...routerUses(list),
+    ...others.map(({ at, group }) => ({ at: [at], options: group.filter(p => !stays.has(p)).map(p => ({ pins: [p], takes: {} })) })),
+  ];
+  const reach = open.filter((_, i) => movable[i] ?? true).flatMap(u => [...u.at, ...u.options.flatMap(o => o.pins)]);
+  const free = [...new Set(reach)].filter(p => !stays.has(p));
+  return free.length > 1 ? { uses: open, pins: free } : null;
+}
+
 /**
  * The plan after nets traded places without it (the router swapped pins): each signal is where its net is now, with the
  * function the new pin has for it. @a was, @a draft: the chip and its plan before; @a pins: its pins now; @a moves: what
@@ -457,16 +509,25 @@ export function follow(
   moves: Map<string, string>,
 ): Pick<Applied, 'alts' | 'field'> & { reasons: string[] } {
   const now: Subject = { ...was, pins };
-  const signals = (change: (s: DraftSignal) => DraftSignal, { uses, chip }: Draft): Draft => ({
-    uses: uses.map(u => ({ ...u, signals: u.signals.map(change) })),
-    chip,
+  // Where a use went to another peripheral, its signals that kept their pins have other functions too
+  const after = (again: boolean): Draft => ({
+    uses: draft.uses.map(u => ({
+      ...u,
+      signals: u.signals.map(({ function: fn, ...s }) => {
+        const at = s.at!.map(p => moves.get(p) ?? p);
+        return at.join() === s.at!.join() ? { ...s, ...(fn && !(again && s.moves) && { function: fn }) } : { ...s, at };
+      }),
+    })),
+    chip: draft.chip,
   });
-  const moved = signals(({ function: fn, ...s }) => {
-    const at = s.at!.map(p => moves.get(p) ?? p);
-    return at.join() === s.at!.join() ? { ...s, ...(fn && { function: fn }) } : { ...s, at };
-  }, draft);
   // (The board is routed: nothing may move now)
-  const live = work(now, signals(({ moves: _moves, ...s }) => s, moved));
+  let moved = after(false);
+  let live = work(now, still(moved));
+  if (live.reasons.length) {
+    const other = after(true);
+    const fits = work(now, still(other));
+    if (!fits.reasons.length) [moved, live] = [other, fits];
+  }
   if (!live.reasons.length) {
     const { alts, field } = apply(now, moved, live, draft);
     return { alts, field, reasons: [] };

@@ -1,39 +1,67 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// The pin plans of chips whose pins the autorouter swapped (plans/pin-planner.md step 3): the core moves the nets on the
-// schematic, and what the plan says of them (the symbol's field and its pins' functions) follows here, because only the
-// page knows chips. In the same edit as the swap, so one undo takes both back.
+// The pin plans of chips and the autorouter (plans/pin-planner.md steps 3 and 4), here because only the page knows chips.
+// Before a run: where the router may put the nets on a chip, so that it makes only swaps the chip can do. After one: the
+// core moves the nets on the schematic, and what the plan says of them (the symbol's field and its pins' functions)
+// follows, in the same edit as the swap, so one undo takes both back.
 
 import { PINS_FIELD } from "../../../chips/field.ts";
-import { type Draft, follow, fromAlternates, readDraft, type Subject } from "../../../chips/plan.ts";
+import { type Draft, follow, forRouter, fromAlternates, readDraft, type Subject } from "../../../chips/plan.ts";
 import type { CoreClient } from "../client";
-import type { AutorouteSwapped, CapturedOp } from "./protocol";
+import type { AutorouteSwap, AutorouteSwapped, CapturedOp } from "./protocol";
 
 interface Planned {
   subject: Subject;
   draft: Draft;
   /** The symbol has a plan, not only KiCad's functions on its pins. */
   field: boolean;
+  /** Why the chip's symbol can't be changed, or "". */
+  problem: string;
 }
 
-/** Before a swap: the chips of @a swapped that say what their pins are for. */
-export async function plansOf(core: CoreClient, swapped: AutorouteSwapped[]): Promise<Map<string, Planned>> {
+/** The chips that say what their pins are for: of the parts @a refs, or all. */
+async function plansOn(core: CoreClient, refs?: Set<string>): Promise<Map<string, Planned>> {
   const out = new Map<string, Planned>();
-  const refs = new Set(swapped.map((s) => s.part));
-  if (!refs.size) return out;
+  if (refs && !refs.size) return out;
   const { parts } = await core.request("sharedcopper.sch.v1.Parts", {});
   const { chipOf } = await import("../../../chips/modules/index.ts");
   for (const p of parts) {
-    if (!refs.has(p.ref)) continue;
+    if (refs && !refs.has(p.ref)) continue;
     const is = (await chipOf(p.value)) ?? (await chipOf(p.symbol));
     if (!is) continue;
     const r = await core.request("sharedcopper.sch.v1.PartPins", { ref: p.ref, field: PINS_FIELD });
     if (!r.ok) continue;
     const subject: Subject = { ...is, pins: r.pins };
     const draft = r.field ? readDraft(subject, r.field).draft : fromAlternates(subject);
-    if (draft.uses.length) out.set(p.ref, { subject, draft, field: !!r.field });
+    if (draft.uses.length) out.set(p.ref, { subject, draft, field: !!r.field, problem: r.problem });
   }
   return out;
+}
+
+/** Before a swap: the chips of @a swapped that say what their pins are for. */
+export const plansOf = (core: CoreClient, swapped: AutorouteSwapped[]) => plansOn(core, new Set(swapped.map((s) => s.part)));
+
+/**
+ * What a router may swap, @a fields being what the schematic's Swap fields allow. On a chip with a plan that is only what
+ * the chip can do, and signals that may move go anywhere they can.
+ */
+export async function plannedSwaps(core: CoreClient, fields: AutorouteSwap[]): Promise<{ swaps: AutorouteSwap[]; notes: string[] }> {
+  const planned: AutorouteSwap[] = [];
+  const notes: string[] = [];
+  const chips = await plansOn(core);
+  const inPlan = (s: AutorouteSwap) => s.kind === "pins" && chips.has(s.part);
+  for (const [ref, { subject, draft, problem }] of chips) {
+    const may = forRouter(subject, draft, fields.filter((s) => s.part === ref && inPlan(s)).map((s) => s.units.flat()));
+    if (!may) continue;
+    if (problem) notes.push(`Skipped swaps on ${ref}: ${problem}`);
+    else if ("reasons" in may) notes.push(`Skipped swaps on ${ref}: its pin plan doesn't fit. ${may.reasons.join(" ").replace(/\.?$/, ".")} Fix it in the Pin Planner`);
+    else planned.push({ name: `${ref} pin plan`, part: ref, kind: "pins", units: may.pins.map((p) => [p]), uses: may.uses });
+  }
+  const others = fields.filter((s) => !inPlan(s));
+  if (!planned.length) return { swaps: others, notes };
+  const r = await core.request("sharedcopper.project.v1.Swaps", { swaps: planned });
+  if (!r.ok) throw new Error(r.error ?? "the pin plans could not be checked");
+  return { swaps: [...others, ...(r.swaps ?? [])], notes: [...notes, ...(r.notes ?? [])] };
 }
 
 /** One group of what two did, the second right after the first. */

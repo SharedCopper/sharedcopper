@@ -16,7 +16,7 @@ export const PINS_FIELD = 'SharedCopper Pins';
 
 export interface PlannedSignal extends Signal {
   /** It may go to another pin without asking. */
-  moves?: true;
+  moves?: true | undefined;
 }
 
 export interface PlannedUse extends Use {

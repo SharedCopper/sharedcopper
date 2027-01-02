@@ -4,6 +4,8 @@
 // one WebSocket per client. Shared by both sides (the server imports it as types only).
 // Design and rules: docs/design/collab-protocol.md.
 
+import type { RouterUse } from "../../../chips/options.ts";
+
 /**
  * An item state, base64: a board item's google.protobuf.Any (BOARD_ITEM::Serialize()); a schematic
  * item's protobuf Any, or KiCad's s-expression of it for symbols and sheets (sch_collab.h).
@@ -605,6 +607,9 @@ export interface AutorouteSwap {
   /** What changes on the schematic: single pins, or units of the symbol. */
   kind: "pins" | "units";
   units: string[][];
+  /** A chip with a pin plan (its `units` are single pins): what is at its pins, and where else the chip could have each
+   *  (chips/options.ts). A net goes only where its use can, and a unit without a net is a free pin. */
+  uses?: RouterUse[];
 }
 
 /** What a run traded within one of its swaps: the nets that were at `from` are at `to` now, all at once. */

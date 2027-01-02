@@ -47,15 +47,32 @@ export const DEFAULT_TIME_LIMIT_S = 5 * 60;
  *  no rule for it; without one the router keeps the via's copper off the pad. */
 const HOLE_TO_OWN_PAD_MM = 0.1;
 
+/** What may be at the pins of chips with a plan, as the board allows it: a use that is at a pin left out (its net is not to
+ *  be routed) stays, and no other goes there. */
+function pinsOf(swaps: BoardSwap[]) {
+  return swaps.flatMap(({ part, units, uses }) => {
+    if (!uses) return [];
+    const open = new Set(units.flat());
+    const may = ({ at, options }: (typeof uses)[number]) => {
+      const here = (o: { pins: string[] }) => o.pins.join() === at.join();
+      const moves = at.every((p) => open.has(p));
+      return { at, options: options.filter((o) => here(o) || (moves && o.pins.every((p) => open.has(p)))) };
+    };
+    return [{ part, uses: uses.map(may) }];
+  });
+}
+
 /** The rules and the pins it may swap as the router's --constraints file: mm, in the design's axes (y up). */
 export function constraintsOf(rules: BoardRules, swaps: BoardSwap[] = []): object {
   const up = ([x, y]: BoardPoint): BoardPoint => [x, 0 - y];
   const points = (ps: BoardPoint[]) => ps.map(up);
   const piece = ({ points: ps, width }: BoardPiece) => ({ points: points(ps), width });
+  const pins = pinsOf(swaps);
   return {
     diff_pairs: rules.diffPairs,
     lengths: rules.lengths.map(({ net, min, max }) => ({ nets: [net], min, max })),
-    swaps: swaps.map(({ name, part, units }) => ({ name, part, units })),
+    swaps: swaps.filter((s) => !s.uses).map(({ name, part, units }) => ({ name, part, units })),
+    ...(pins.length && { pins }),
     skew_groups: rules.skewGroups.map(({ name, nets, maxSkew }) => ({ name, nets, max_skew: maxSkew })),
     zones: rules.zones.map(({ net, layers, clearance, minWidth, priority, pads, thermalGap, thermalWidth, bounds: [x0, y0, x1, y1] }) => ({
       net,

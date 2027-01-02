@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { chipOf } from '../modules/index.ts';
 import { changes, type ChipMap, chipMap, header, type MapPart, type PinMap } from '../pinmap.ts';
-import { follow, readDraft, type SymbolPin } from '../plan.ts';
+import { follow, forRouter, type Movable, readDraft, type SymbolPin } from '../plan.ts';
 
 const g431 = (await chipOf('STM32G431CBU6'))!;
 const rp2040 = (await chipOf('RP2040'))!;
@@ -125,4 +125,60 @@ test('a swapped signal keeps its peripheral and gets the function of its new pin
   assert.deepEqual(r.reasons, []);
   assert.equal(r.field, 'flash: SPI | SCK 41; led: GPIO | OUT 13');
   assert.deepEqual(r.alts, { 13: '', 41: 'SPI1_SCK' });
+});
+
+// ---- What the router may do with the pins
+
+const movable = (field: string, nets: Record<string, string>, groups: string[][] = []) => {
+  const subject = { ...g431, pins: pinsOf(nets) };
+  return forRouter(subject, readDraft(subject, field).draft, groups);
+};
+const pinsIn = (m: Movable, at: string) => [...new Set(m.uses.find(u => u.at[0] === at)!.options.map(o => o.pins[0]))];
+
+test('the router gets what may move, where the chip can have it, and what the rest takes up', () => {
+  const nets = { ...FLASH, 41: '/LED' };
+  const may = movable('flash: SPI | SCK 13 (SPI1_SCK), MISO 14 (SPI1_MISO), MOSI 15 (SPI1_MOSI) may move', nets) as Movable;
+  assert.deepEqual(pinsIn(may, '13'), ['13']);
+  assert.ok(pinsIn(may, '15').length > 1);
+  // Not where LED is: nothing says that it may go
+  assert.ok(!may.pins.includes('41') && !may.pins.includes('13') && may.pins.includes('15'));
+  for (const u of may.uses) for (const o of u.options) if (u.at[0] === '15') assert.ok(g431.pkg.pins[o.pins[0]].split(' ').some(p => g431.chip.pads[p].functions.some(f => f.name === o.function)));
+  assert.equal(movable('flash: SPI | SCK 13 (SPI1_SCK), MISO 14 (SPI1_MISO), MOSI 15 (SPI1_MOSI)', nets), null);
+});
+
+test('a planned signal in a Swap group goes only to pins of the group that can do its job', () => {
+  const nets = { ...FLASH, 41: '/LED', 42: '/BUTTON' };
+  const fixed = 'flash: SPI | SCK 13 (SPI1_SCK), MISO 14 (SPI1_MISO), MOSI 15 (SPI1_MOSI)';
+  // PB3 (41) can be SPI1_SCK, PB4 (42) can't
+  const may = movable(fixed, nets, [['13', '41', '42']]) as Movable;
+  assert.deepEqual(pinsIn(may, '13').sort(), ['13', '41']);
+  assert.deepEqual(pinsIn(may, '41'), ['13', '41', '42']);
+  assert.deepEqual(pinsIn(may, '14'), ['14']);
+  assert.deepEqual([...may.pins].sort(), ['13', '41', '42']);
+});
+
+test('the router is offered a pin to avoid only where the Swap field lists it', () => {
+  // PB4 (42) is JTAG's NJTRST at reset
+  const nets = { 41: '/LED', 42: '/BUTTON' };
+  assert.ok(!pinsIn(movable('gpio: GPIO | IN 41 may move', { 41: '/LED' }) as Movable, '41').includes('42'));
+  const may = movable('gpio: GPIO | IN 41', nets, [['41', '42']]) as Movable;
+  assert.deepEqual(pinsIn(may, '41').sort(), ['41', '42']);
+  assert.deepEqual(pinsIn(may, '42'), ['41', '42']);
+});
+
+test('a signal without a net stays, and a plan that does not fit moves nothing', () => {
+  assert.equal(movable('flash: SPI | SCK 13 (SPI1_SCK) may move', {}), null);
+  const wrong = movable('flash: SPI | SCK 14 may move, MISO 13 may move', FLASH);
+  assert.ok(wrong && 'reasons' in wrong && wrong.reasons.length);
+});
+
+test('a use that went to another peripheral takes its signals that kept their pins along', () => {
+  // PB4 (42) is the MISO of SPI1 and of SPI3, PA5 (13) only SPI1's SCK, and PC10 (39) only SPI3's
+  const plan = 'flash: SPI | SCK 13 (SPI1_SCK) may move, MISO 42 (SPI1_MISO) may move';
+  const was = { ...g431, pins: pinsOf({ 13: '/SCK', 42: '/MISO' }, { 13: 'SPI1_SCK', 42: 'SPI1_MISO' }) };
+  const now = pinsOf({ 39: '/SCK', 42: '/MISO' }, { 13: 'SPI1_SCK', 42: 'SPI1_MISO' });
+  const r = follow(was, readDraft(was, plan).draft, now, new Map([['13', '39'], ['39', '13']]));
+  assert.deepEqual(r.reasons, []);
+  assert.deepEqual(r.alts, { 13: '', 39: 'SPI3_SCK', 42: 'SPI3_MISO' });
+  assert.equal(r.field, 'flash: SPI | SCK 39 may move, MISO 42 may move');
 });

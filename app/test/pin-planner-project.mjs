@@ -19,7 +19,7 @@ export const CHIPS = {
     value: "STM32G431CBU6",
     at: [101.6, 101.6],
     nets: { 13: "FLASH_SCK", 14: "FLASH_MISO", 15: "FLASH_MOSI", 41: "LED", 42: "BUTTON" },
-    // On the board too, with a connector on LED and BUTTON
+    // On the board too, with a connector on LED and BUTTON, and one for the flash beside pins 13 to 15
     board: 48,
   },
   U2: { lib: "MCU_RaspberryPi", symbol: "RP2040", base: "RP2040", value: "RP2040", at: [228.6, 101.6], nets: { 4: "SENSOR_SDA", 5: "SENSOR_SCL" } },
@@ -54,6 +54,7 @@ export async function pinsProject(symlib) {
   const uuid = () => `00000000-0000-4000-8000-${(n++).toString(16).padStart(12, "0")}`;
   const symbols = [];
   const items = [];
+  const symbolIds = {};
   for (const [ref, c] of Object.entries(CHIPS)) {
     const lib = JSON.parse(await readFile(join(symlib, "libs", `${c.lib}.json`), "utf8"));
     const body = symbolOf(lib.symbols[c.base], c.base)
@@ -61,11 +62,12 @@ export async function pinsProject(symlib) {
       .replace(`(symbol "${c.base}"`, `(symbol "${c.lib}:${c.symbol}"`);
     symbols.push(body);
     const [x, y] = c.at;
+    symbolIds[ref] = uuid();
     items.push(`(symbol (lib_id "${c.lib}:${c.symbol}") (at ${x} ${y} 0) (unit 1) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no)
-      (uuid "${uuid()}")
+      (uuid "${symbolIds[ref]}")
       ${property("Reference", ref, [x, y - 5])}
       ${property("Value", c.value, [x, y + 5])}
-      ${property("Footprint", "", [x, y], true)}
+      ${property("Footprint", c.board ? `test:${ref}` : "", [x, y], true)}
       (instances (project "${PROJECT}" (path "/${ROOT}" (reference "${ref}") (unit 1)))))`);
     for (const pin of body.split(/\(pin (?=[a-z_]+ [a-z_]+\s)/).slice(1)) {
       const number = /\(number "([^"]+)"/.exec(pin)[1];
@@ -84,15 +86,17 @@ export async function pinsProject(symlib) {
   const names = Object.values(nets).map((net) => `/${net}`);
   const on = (net) => (net ? ` (net ${names.indexOf(`/${net}`) + 1} "/${net}")` : "");
   const pad = (number, x, y, net) => `(pad "${number}" smd rect (at ${x} ${y}) (size 0.3 0.8) (layers "F.Cu")${on(net)} (uuid "${uuid()}"))`;
-  const footprint = (ref, x, pads) => `(footprint "test:${ref}" (layer "F.Cu") (uuid "${uuid()}") (at ${x} 100)
+  const footprint = (ref, x, pads, y = 100) => `(footprint "test:${ref}" (layer "F.Cu") (uuid "${uuid()}") (at ${x} ${y})
       (property "Reference" "${ref}" (at 0 -3 0) (layer "F.SilkS") (uuid "${uuid()}") (effects (font (size 1 1) (thickness 0.15))))
       (property "Value" "${ref}" (at 0 3 0) (layer "F.Fab") (uuid "${uuid()}") (effects (font (size 1 1) (thickness 0.15))))
+      ${symbolIds[ref] ? `(path "/${symbolIds[ref]}")` : ""}
       ${pads.join("\n      ")})`;
   const pcb = `(kicad_pcb (version 20241229) (generator "pcbnew") (generator_version "9.0") (general (thickness 1.6)) (paper "A4")
     (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (5 "F.SilkS" user) (25 "Edge.Cuts" user) (35 "F.Fab" user))
     (setup) (net 0 "") ${names.map((net, i) => `(net ${i + 1} "${net}")`).join(" ")}
     ${footprint("U1", 100, Array.from({ length: board }, (_, i) => pad(i + 1, i * 0.5, 0, nets[i + 1])))}
     ${footprint("J1", 140, [pad(1, 0, 0, "LED"), pad(2, 0.5, 0, "BUTTON")])}
+    ${footprint("J2", 106, ["FLASH_SCK", "FLASH_MISO", "FLASH_MOSI"].map((net, i) => pad(i + 1, i, 0, net)), 105)}
     (gr_rect (start 90 90) (end 150 110) (stroke (width 0.05) (type default)) (fill no) (layer "Edge.Cuts") (uuid "${uuid()}")))`;
   return {
     [`${PROJECT}.kicad_pro`]: JSON.stringify({ meta: { filename: `${PROJECT}.kicad_pro`, version: 3 }, schematic: {}, board: {}, sheets: [[ROOT, "Root"]] }, null, 2),
