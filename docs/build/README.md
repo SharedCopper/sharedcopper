@@ -637,6 +637,11 @@ bash scripts/site-shots-test.sh webgpu   # hero (live routing), Update PCB (Spli
 bash scripts/site-shots-test.sh clips    # looping clips of the hero, Update PCB (Split), and the compare, light and
                                          # dark: frames at 2x, encoded on the host's NVIDIA GPU (av1_nvenc,
                                          # h264_nvenc; none, no clips) -> build/site-clips/out/
+
+# One picture per feature (3D, simulator, Gerber viewer, editors, checks, agents, and so on), and two looping demos,
+# from the published image of a commit: no build -> build/site-features/out/
+REVISION=<commit> bash scripts/site-features-test.sh [scene...]
+REVISION=<commit> bash scripts/site-features-test.sh clips
 ```
 
 ### History, imports, git, and hosting (B1, B3a, B3b)
