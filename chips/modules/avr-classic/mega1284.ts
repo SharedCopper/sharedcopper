@@ -1,0 +1,76 @@
+// Made by chips/scripts/avr-classic-table.ts from Microchip's device packs (ATmega_DFP 3.6.299):
+// https://packs.download.microchip.com/
+// What each pin does is from Microchip's datasheets (chips/test/datasheets/).
+//
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Microchip Technology Inc. The license is in chips/licenses/Microchip_packs.txt.
+
+import type { Family } from '../avr-classic.ts';
+
+export const family: Family = {
+  name: 'ATmega164 to ATmega1284P',
+  pack: 'ATmega_DFP 3.6.299',
+  pads: `
+PA0 ADC_ADC0 PCINT0
+PA1 ADC_ADC1 PCINT1
+PA2 ADC_ADC2 PCINT2
+PA3 ADC_ADC3 PCINT3
+PA4 ADC_ADC4 PCINT4
+PA5 ADC_ADC5 PCINT5
+PA6 ADC_ADC6 PCINT6
+PA7 ADC_ADC7 PCINT7
+PB0 PCINT8 TC0_T0 USART0_XCK
+PB1 CLOCK_CLKO PCINT9 TC1_T1
+PB2 AC_AIN0 INT2 PCINT10
+PB3 AC_AIN1 PCINT11 TC0_OC0A
+PB4 PCINT12 SPI_SS TC0_OC0B
+PB5 PCINT13 SPI_MOSI TC3_ICP3
+PB6 PCINT14 SPI_MISO TC3_OC3A
+PB7 PCINT15 SPI_SCK TC3_OC3B
+PC0 PCINT16 TWI_SCL
+PC1 PCINT17 TWI_SDA
+PC2 JTAG_TCK PCINT18
+PC3 JTAG_TMS PCINT19
+PC4 JTAG_TDO PCINT20
+PC5 JTAG_TDI PCINT21
+PC6 PCINT22 TC2_TOSC1
+PC7 PCINT23 TC2_TOSC2
+PD0 PCINT24 TC3_T3 USART0_RXD
+PD1 PCINT25 USART0_TXD
+PD2 INT0 PCINT26 USART1_RXD
+PD3 INT1 PCINT27 USART1_TXD
+PD4 PCINT28 TC1_OC1B USART1_XCK
+PD5 PCINT29 TC1_OC1A
+PD6 PCINT30 TC1_ICP1 TC2_OC2B
+PD7 PCINT31 TC2_OC2A
+XTAL1 CLOCK_CLKI CLOCK_XTAL1
+XTAL2 CLOCK_XTAL2
+`,
+  lines: {
+    'ATmega164/324/644': {
+      lacks: 'TC3',
+      packages: [
+        { name: 'TQFP44', parts: 'ATmega164A-A* ATmega164P-??A* ATmega164P-A* ATmega164PA-A* ATmega164PV-??A* ATmega164PV-A* ATmega324A-A* ATmega324P-??A* ATmega324P-A* ATmega324PA-A* ATmega324PV-??A* ATmega324PV-A* ATmega644-??A* ATmega644-A* ATmega644A-A* ATmega644P-??A* ATmega644P-A* ATmega644PA-A* ATmega644PV-??A* ATmega644PV-A* ATmega644V-??A* ATmega644V-A*', pinout: 'mega1284 TQFP44' },
+        { name: 'PDIP40', parts: 'ATmega164A-P* ATmega164P-??P* ATmega164P-P* ATmega164PA-P* ATmega164PV-??P* ATmega164PV-P* ATmega324A-P* ATmega324P-??P* ATmega324P-P* ATmega324PA-P* ATmega324PV-??P* ATmega324PV-P* ATmega644-??P* ATmega644-P* ATmega644A-P* ATmega644P-??P* ATmega644P-P* ATmega644PA-P* ATmega644PV-??P* ATmega644PV-P* ATmega644V-??P* ATmega644V-P*', pinout: 'mega1284 PDIP40' },
+        { name: 'VQFN44', parts: 'ATmega164A-M* ATmega164P-??M* ATmega164P-M* ATmega164PA-M* ATmega164PV-??M* ATmega164PV-M* ATmega324A-M* ATmega324P-??M* ATmega324P-M* ATmega324PA-M* ATmega324PV-??M* ATmega324PV-M* ATmega644A-M* ATmega644P-??M* ATmega644P-M* ATmega644PA-M* ATmega644PV-??M* ATmega644PV-M*', pinout: 'mega1284 TQFP44' },
+        { name: 'DRQFN44', parts: 'ATmega164A-MC* ATmega164PA-MC* ATmega324A-MC* ATmega324PA-MC*', pinout: 'mega1284 DRQFN44' },
+        { name: 'VFBGA49', parts: 'ATmega164A-C* ATmega164PA-C* ATmega324A-C* ATmega324PA-C*', pinout: 'mega1284 VFBGA49' },
+        { name: 'QFN44', parts: 'ATmega644-??M* ATmega644-M* ATmega644V-??M* ATmega644V-M*', pinout: 'mega1284 TQFP44' },
+      ],
+    },
+    'ATmega1284': {
+      lacks: '',
+      packages: [
+        { name: 'TQFP44', parts: 'ATmega1284-A* ATmega1284P-A*', pinout: 'mega1284 TQFP44' },
+        { name: 'PDIP40', parts: 'ATmega1284-P* ATmega1284P-P*', pinout: 'mega1284 PDIP40' },
+        { name: 'QFN44', parts: 'ATmega1284-M* ATmega1284P-M*', pinout: 'mega1284 TQFP44' },
+      ],
+    },
+  },
+  pinouts: {
+    'mega1284 TQFP44': '1:PB5 2:PB6 3:PB7 7:XTAL2 8:XTAL1 9:PD0 10:PD1 11:PD2 12:PD3 13:PD4 14:PD5 15:PD6 16:PD7 19:PC0 20:PC1 21:PC2 22:PC3 23:PC4 24:PC5 25:PC6 26:PC7 30:PA7 31:PA6 32:PA5 33:PA4 34:PA3 35:PA2 36:PA1 37:PA0 40:PB0 41:PB1 42:PB2 43:PB3 44:PB4',
+    'mega1284 PDIP40': '1:PB0 2:PB1 3:PB2 4:PB3 5:PB4 6:PB5 7:PB6 8:PB7 12:XTAL2 13:XTAL1 14:PD0 15:PD1 16:PD2 17:PD3 18:PD4 19:PD5 20:PD6 21:PD7 22:PC0 23:PC1 24:PC2 25:PC3 26:PC4 27:PC5 28:PC6 29:PC7 33:PA7 34:PA6 35:PA5 36:PA4 37:PA3 38:PA2 39:PA1 40:PA0',
+    'mega1284 DRQFN44': 'A1:PB5 A2:PB7 A4:XTAL2 A5:PD0 A6:PD2 A7:PD3 A8:PD5 A9:PD7 A11:PC1 A12:PC3 A13:PC4 A14:PC6 A17:PA6 A18:PA4 A19:PA3 A20:PA1 A22:PB0 A23:PB2 A24:PB4 B1:PB6 B4:XTAL1 B5:PD1 B6:PD4 B7:PD6 B9:PC0 B10:PC2 B11:PC5 B12:PC7 B14:PA7 B15:PA5 B16:PA2 B17:PA0 B19:PB1 B20:PB3',
+    'mega1284 VFBGA49': 'A2:PB4 A3:PB2 A6:PA2 B1:PB6 B2:PB5 B3:PB3 B4:PB0 B5:PA0 B6:PA3 B7:PA5 C3:PB7 C4:PB1 C5:PA1 C6:PA6 D2:XTAL2 D3:PD0 D5:PA4 D6:PA7 E1:XTAL1 E2:PD1 E3:PD5 E4:PD7 E5:PC5 E6:PC7 F1:PD2 F2:PD3 F3:PD6 F4:PC0 F5:PC2 F6:PC4 F7:PC6 G2:PD4 G5:PC1 G6:PC3',
+  },
+};

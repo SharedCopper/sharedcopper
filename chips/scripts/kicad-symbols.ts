@@ -38,6 +38,7 @@ function pinsOf(text: string): Pin[] {
 const aliases: Record<string, string> = {
   RXD0: 'U0RXD', TXD0: 'U0TXD', SPICLK_N: 'GPIO48', SPICLK_P: 'GPIO47', QSPI_SS: 'QSPI_CSn', SENSOR_VP: 'GPIO36', SENSOR_VN: 'GPIO39',
   MTD0: 'MTDO', MDTI: 'MTDI', // (misprints, on the ESP32-S2)
+  'D+': 'DP', 'D-': 'DM', // (on the AVRs)
 };
 /** The pad a pin's name says: "PA9/PA11" (PA11, and PA9 by a setting), "IO4", "MTMS", "USB_D-/IO19". */
 function padOf(chip: Chip, pin: string): string | undefined {
@@ -123,4 +124,4 @@ for (const [key, symbol] of ourFns) {
 }
 for (const [what, where] of [...found].sort()) console.log(`${what} (${where.length}: ${where[0]})`);
 console.log(`${symbols} symbols, ${pins} pins, ${functions} alternates compared: ${found.size} differences`);
-console.log(`no module: ${unknown.length} symbols: ${[...new Set(unknown.map(s => s.slice(0, 9)))].join(' ')}`);
+console.log(`no module: ${unknown.length} symbols: ${[...new Set(unknown.map(s => s.replace(/-.*/, '')))].join(' ')}`);

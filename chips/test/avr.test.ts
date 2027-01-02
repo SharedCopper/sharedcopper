@@ -51,7 +51,7 @@ const named = (list: typeof ONLY_OURS, table: string, entry: string) => list.som
 const kind = (pkg: string) => pkg.replace('UQFN', 'VQFN').replace('TSSOP', 'SSOP');
 
 test('AVR: the functions and the pins are as the datasheets have them', async () => {
-  const chips = await Promise.all(entries.filter(e => e.name.includes('AVR')).map(load));
+  const chips = await Promise.all(entries.filter(e => e.name.includes('newer AVRs')).map(load));
   let pins = 0;
   for (const [parts, table] of SOURCES) {
     const rows = read(table);

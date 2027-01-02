@@ -64,8 +64,11 @@ export const alike = (a: Pads, b: Pads) =>
     return !others || (fns.size === others.size && [...fns].every(([fn, how]) => others.get(fn) === how));
   });
 
-const head = (script: string, pack: string) => `// Made by chips/scripts/${script} from Microchip's device packs (${pack}):
-// https://packs.download.microchip.com/
+/** The script that makes the tables, and where it has the functions from if not from the packs. */
+type Script = string | { name: string; functions: string };
+
+const head = (script: Script, pack: string) => `// Made by chips/scripts/${typeof script === 'string' ? script : script.name} from Microchip's device packs (${pack}):
+// https://packs.download.microchip.com/${typeof script === 'string' ? '' : `\n// What each pin does is from ${script.functions}.`}
 //
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Microchip Technology Inc. The license is in chips/licenses/Microchip_packs.txt.
@@ -84,7 +87,7 @@ export interface Table {
 }
 
 /** Writes a family's table. Returns its lines for the index. */
-export function writeTable(out: URL, script: string, module: string, { name, file, pack, pinouts, more, lines }: Table): string[] {
+export function writeTable(out: URL, script: Script, module: string, { name, file, pack, pinouts, more, lines }: Table): string[] {
   const union: Pads = new Map();
   for (const { devices } of lines)
     for (const device of devices)
@@ -155,7 +158,7 @@ ${[...pinouts].filter(([p]) => needed.has(p)).map(([name, pins]) => `    '${name
 }
 
 /** Writes the list of all lines. */
-export function writeIndex(out: URL, script: string, module: string, index: string[]) {
+export function writeIndex(out: URL, script: Script, module: string, index: string[]) {
   writeFileSync(
     new URL('index.ts', out),
     `${head(script, 'the one each table names')}

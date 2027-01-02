@@ -1,0 +1,8 @@
+# ATtiny13A: Atmel-8126, alternate functions of the ports
+# Read by chips/scripts/datasheet-tables.py; * in its second place.
+PB0 AC_AIN0 TC0_OC0A PCINT0
+PB1 AC_AIN1 TC0_OC0B INT0 PCINT1
+PB2 ADC_ADC1 TC0_T0 PCINT2
+PB3 CLOCK_CLKI ADC_ADC3 PCINT3
+PB4 ADC_ADC2 PCINT4
+PB5 ADC_ADC0 PCINT5

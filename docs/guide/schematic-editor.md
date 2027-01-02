@@ -391,6 +391,14 @@ dock. It knows:
 - Microchip's SAM D09, D10, D11, D20, D21, DA1, D51, E51, E53, E54, C20, C21, L10, L11, L21, and L22.
 - Microchip's newer AVRs: the ATmega808 to ATmega4809, the tinyAVR 0, 1, and 2 series (ATtiny202 to ATtiny3227), and the
   AVR DA, DB, DD, DU, EA, and EB.
+- Microchip's classic AVRs:
+  - ATmega8 to ATmega328PB, ATmega16 to ATmega1284P, ATmega64, ATmega128, ATmega640 to ATmega2561, ATmega169, 329, and
+    649, and ATmega16M1 to ATmega64M1
+  - With USB: ATmega16U4 and ATmega32U4, ATmega8U2 to ATmega32U2, and the AT90USB chips. With CAN: the AT90CAN chips
+  - ATtiny4 to ATtiny1634, such as the ATtiny13A, ATtiny84A, ATtiny85, and ATtiny2313A
+
+  Not yet supported: the XMEGAs, the ATmega162, 165, 325, 645, 8515, 8535, and 324PB, the 100-pin chips with an LCD
+  (ATmega3290 and ATmega6490), and the ATtiny26, 28, and 43U.
 
 1. Under **By Use**, click **Add Use…** and choose what the pins are for, such as **SPI** or **Motor PWM**, then name
    it. If nets on the chip match by name (`FLASH_SCK` for the SCK of `flash`), the planner starts from those pins.

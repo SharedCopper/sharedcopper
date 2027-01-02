@@ -102,13 +102,16 @@ A die has one table, and each product line (STM32F030) says what it lacks of tha
 
 ### Microchip
 
-The tables in `modules/sam/` and `modules/avr/` come from [Microchip's device packs](https://packs.download.microchip.com/) (Apache-2.0, [license](licenses/Microchip_packs.txt)). Unpack each pack you want to read (a `.atpack` is a zip) into a folder named after it, such as `SAMD21_DFP`, then:
+The tables in `modules/sam/`, `modules/avr/`, and `modules/avr-classic/` come from [Microchip's device packs](https://packs.download.microchip.com/) (Apache-2.0, [license](licenses/Microchip_packs.txt)). Unpack each pack you want to read (a `.atpack` is a zip) into a folder named after it, such as `SAMD21_DFP`, then:
 
 ```bash
 node chips/scripts/microchip-table.ts <folder with the packs>   # writes modules/sam/
 node chips/scripts/avr-table.ts <folder with the packs>         # writes modules/avr/
+node chips/scripts/avr-classic-table.ts <folder with the packs> # writes modules/avr-classic/
 ```
 
 What the packs don't say is in `modules/sam.ts`, from the datasheets listed there: which pins can do I2C, what each pad of a SERCOM can be, and the state after reset. So are the places where pack and datasheet differ (`HAS`, `HAS_NOT`, and `NAMES`).
 
-For the AVRs that is `modules/avr.ts`, and the packs' mistakes are in `CORRECTIONS` in `scripts/avr-table.ts`. A pack for a small chip often leaves out which PORTMUX setting a pin is for, so compare a new one with its datasheet before you trust it. What both scripts need to read a pack is in `scripts/atdf.ts`.
+For the newer AVRs that is `modules/avr.ts`, and the packs' mistakes are in `CORRECTIONS` in `scripts/avr-table.ts`. A pack for a small chip often leaves out which PORTMUX setting a pin is for, so compare a new one with its datasheet before you trust it. What the scripts need to read a pack is in `scripts/atdf.ts`.
+
+The packs for the classic AVRs have too little about the functions, so those are from the datasheets' tables (`test/datasheets/`, as `scripts/datasheet-tables.py` reads them), with the mistakes in `CORRECTIONS` in `scripts/avr-classic-table.ts`. The packages and most pinouts are from the packs. Reset, JTAG, the bootloader's pin, and the crystals are in `CHIPS` in `modules/avr-classic.ts`.

@@ -4,6 +4,7 @@
 
 import { type Chip, literal, type Package, packageOf } from '../format.ts';
 import { lines as avrLines } from './avr/index.ts';
+import { lines as classicLines } from './avr-classic/index.ts';
 import { lines as samLines } from './sam/index.ts';
 import { lines } from './stm32/index.ts';
 
@@ -42,6 +43,16 @@ export const entries: Entry[] = [
       load: async () => {
         const [{ avr }, { family }] = await Promise.all([import('./avr.ts'), load()]);
         return avr(family, line);
+      },
+    }),
+  ),
+  ...classicLines.map(
+    ([line, parts, load]): Entry => ({
+      name: 'the classic AVRs (most ATmegas and ATtinys)',
+      parts: parts.split(' '),
+      load: async () => {
+        const [{ avrClassic }, { family }] = await Promise.all([import('./avr-classic.ts'), load()]);
+        return avrClassic(family, line);
       },
     }),
   ),

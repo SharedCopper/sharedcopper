@@ -51,7 +51,7 @@ test('the modules are in order, are plain data, and need nothing but this folder
   for (const file of readdirSync(dir, { recursive: true, encoding: 'utf8' })) {
     if (!file.endsWith('.ts')) continue;
     for (const [, from] of readFileSync(new URL(file.replaceAll('\\', '/'), dir), 'utf8').matchAll(/(?:^import .*? from |import\()'([^']*)'/gm))
-      assert.match(from, /^(\.\/((stm32|sam|avr)\/)?[\w-]+\.ts|\.\.\/(format|stm32|sam|avr)\.ts)$/, file);
+      assert.match(from, /^(\.\/((stm32|sam|avr|avr-classic)\/)?[\w-]+\.ts|\.\.\/(format|stm32|sam|avr|avr-classic)\.ts)$/, file);
   }
 });
 
@@ -96,7 +96,9 @@ test('part numbers and KiCad symbols find their package', async () => {
   // Another chip, and a board with one of these on it.
   assert.equal(await name('nRF52833_QDxx'), undefined);
   assert.equal(await name('ESP32-C3-DevKitM-1'), undefined);
-  assert.equal(await name('ATmega328P'), undefined);
+  assert.equal(await name('ATmega328P-AU'), 'TQFP32');
+  assert.equal(await name('ATtiny85-20PU'), 'PDIP8');
+  assert.equal(await name('ATxmega128A1U-AU'), undefined);
 });
 
 test('all signals of each kind fit on one of the packages at once', async () => {

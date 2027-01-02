@@ -7,7 +7,8 @@ The folder has the PDFs the modules name as sources: rp2040.pdf, rp2350.pdf, stm
 each of the later ESP32s its own (esp32-s3.pdf), its reference manual (esp32-s3-trm.pdf), and its modules'
 (esp32-s3-wroom-1.pdf), for each nRF its product specification (nrf52840.pdf), and for the SAMs and AVRs samd21.pdf, avr64dd32.pdf, and so on.
 Needs PyMuPDF. The PDFs lose the place of some underscores and spaces, so names are written without either: TIM2CH1.
-(The AVRs' have neither, and are written as the modules do: USART0_TXD.)
+(The AVRs' have neither, and are written as the modules do: USART0_TXD.) The classic AVRs' are named the same way:
+atmega328p.pdf, attiny25.pdf.
 """
 
 import re
@@ -448,6 +449,108 @@ def avr(name, what, alt="3"):
     write(f"{name}.txt", what, lines, "* where PORTMUX has to be set for it")
 
 
+# What the datasheets of the classic AVRs call a function, and the module's name for it: the peripheral first.
+CLASSIC = [
+    (r"(MISO|MOSI|SCK|SS)(\d?)", r"SPI\2_\1"),
+    (r"(TXD|RXD|XCK)(\d?)", r"USART\2_\1"),
+    (r"(RTS|CTS)", r"USART1_\1"),
+    (r"(SDA|SCL)(\d?)", r"TWI\2_\1"),
+    (r"(DI|DO|USCK)", r"USI_\1"),
+    (r"(OC|ICP|T)(\d)([A-D]?[UVWX]?)", r"TC\2_\1\2\3"),
+    (r"(TOSC[12])", r"TC2_\1"),
+    (r"(ADC\d+|AREF)", r"ADC_\1"),
+    (r"(AIN\d+|ACO\d?|ACMPN?\d)", r"AC_\1"),
+    (r"(AMP\d[+-])", r"AMP_\1"),
+    (r"(D2A)", r"DAC_\1"),
+    (r"(P?C?INT\d+)", r"\1"),
+    (r"(CLKI|CLKO|XTAL[12])", r"CLOCK_\1"),
+    (r"(TCK|TMS|TDO|TDI)", r"JTAG_\1"),
+    (r"(TXCAN|RXCAN)", r"CAN_\1"),
+    (r"(TXLIN|RXLIN)", r"LINUART_\1"),
+    (r"(PSCIN\d|PSCOUT\d[AB])", r"PSC_\1"),
+    (r"(SEG\d+|COM\d)", r"LCD_\1"),
+    (r"(AD\d|A\d+|ALE|RD|WR)", r"XMEM_\1"),
+    (r"(UID|UVCON)", r"USB_\1"),
+    (r"(TOCC\d)", r"TOCC_\1"),
+]
+# Programming and debugging, and what is not for a design to choose.
+# (what the next table, of a pin's signals inside the chip, has)
+SIGNALS = "PUO|DDO|PVO|PTO|DIEO|DI$|AIO|Function|Signal"
+CLASSIC_NOT = "–|RESET|DW|PDI|PDO|HWB|OCD|TPICLK|TPIDATA|SNS|ISRC|XREF|PCINTK|CLK"
+
+
+def classic_names(cell):
+    """The functions in "INT1/SDA (External Interrupt1 Input or …)", "OC0B: Timer/Counter0 …", and "TXD (USART Output Pin)"."""
+    cell = re.sub(r"\s+", " ", cell)
+    # Each name, with the text that says what it is: an inverted output's bar is lost, but its text says so.
+    words = re.findall(r"(?:^|(?<=[\s.]))([A-Z][\w./#+-]*?)\s?:+ ?(.*?)(?=\s[A-Z][\w./#+-]*?\s?:|$)", cell)
+    if not words:
+        flat = re.sub(r"\(\d\)", "", cell)
+        words = [(n, d) for n, d in re.findall(r"([^()]+)(\((?:[^()]|\([^()]*\))*\)?)?", flat)]
+    for names, text in words:
+        lcd = re.search(r"(Front|Back) Plane ?(?:\d+/)?(\d+)", text, re.I)  # (the second number is for 64 pins)
+        if lcd:
+            names = re.sub("(SEG|COM)", rf"\g<1>{lcd[2]}", names)
+        for name in re.split(r"[/\s,]+", names.replace("SS A", "SSA").replace("SCK A", "SCKA").replace("MOSI A", "MOSIA").replace("MISO A", "MISOA")):
+            n = name.replace(".", "").upper().strip("#_")
+            n = {"ICPI": "ICP1", "CKOUT": "CLKO", "IC3": "ICP3", "CLK0": "CLKO", "SCLK": "SCK", "TO": "T0"}.get(n, n)
+            other = re.fullmatch(r"(SS|SCK|MOSI|MISO)A", n)
+            if other:
+                yield f"SPI_{other[1]}*"
+                continue
+            for pattern, to in CLASSIC:
+                if re.fullmatch(pattern, n):
+                    bar = "_N" if n.startswith("OC") and re.search("omplement|nverted", text) and "/" not in names else ""
+                    star = "*" if re.search("lternat(e|ive) (Clock|Data|location)", text) else ""
+                    yield re.sub(pattern, to, n) + bar + star
+                    break
+            else:
+                if n and not re.fullmatch(CLASSIC_NOT, n):
+                    yield f"?{n}"
+
+
+def classic(name, what, drop="", slave=False):
+    """
+    The AVRs before those, by their tables "Port B Pins Alternate Functions". `drop`: the SPI pins of a chip without an
+    SPI, which are for programming it. `slave`: it has a two-wire slave besides the USI.
+    """
+    found = {}
+    doc = pymupdf.open(src / f"{name}.pdf")
+    texts = [p.get_text() for p in doc]
+    caption = r"Port\s+[A-L]\s+[Pp]ins?\s+[Aa]lternate\s+[Ff]unctions?|[Aa]lternat(e|ive)\s+[Ff]unctions?\s+[Oo]f\s+[Pp]ort"
+    starts = [n for n, t in enumerate(texts) if re.search(caption, t) and ". . ." not in t and "....." not in t]
+    pages = sorted({m for s in starts for m in (s, s + 1)})
+    for n in pages:
+        for table in doc[n].find_tables().tables:
+            for row in table.extract():
+                cells = [re.sub(r"\s+", " ", c or "").strip() for c in row]
+                at = re.fullmatch(r"(?:Port )?(P[A-L])\[?(\d)\]?\s*(?:\(\d\))?", cells[0])
+                if at and len(cells) == 2 and cells[1] and not re.match("Not present", cells[1]):
+                    found.setdefault(at[1] + at[2], list(classic_names(cells[1])))
+    if not found:  # the ATtiny441 and 828: a line for a pin, one for a function, and one for what it is
+        pad = None
+        lines = [line.strip() for n in pages for line in texts[n].split("\n") + ["PUOE"]]
+        for line, text in zip(lines, [*lines[1:], ""]):
+            if re.fullmatch(r"P[A-D]\d", line):
+                pad = line
+            elif re.match("PUOE|Signal", line):
+                pad = None
+            elif pad and re.fullmatch(r"[A-Z]+\d*[A-Z]?", line):
+                found.setdefault(pad, []).extend(classic_names(f"{line} ({text})"))
+    every = [f for fns in found.values() for f in fns]
+    usi, lin = "USI_DO" in every, "LINUART_TXLIN" in every
+    lines = []
+    for pad, fns in sorted(found.items()):
+        for f in fns:
+            if f.startswith("?"):
+                print(name, pad, "unknown:", f[1:])
+        if usi:
+            fns = [g for f in fns for g in ([f.replace("TWI", "USI")] + ([f] if slave else []) if f.startswith("TWI") else [f])]
+        fns = [f for f in fns if f[0] != "?" and not (drop and re.match(drop, f)) and not (lin and f.startswith("USART"))]
+        lines.append(" ".join([pad, *dict.fromkeys(fns)]))
+    write(f"{name}.txt", what, lines, "* in its second place")
+
+
 chips = {
     "stm32g431": stm32g431,
     "esp32": esp32,
@@ -545,6 +648,34 @@ chips = {
     "avr64ea": lambda: avr("avr64ea", "AVR64EA: DS40002443A, PORT function multiplexing", "2"),
     "avr32ea": lambda: avr("avr32ea", "AVR16EA and AVR32EA: DS40002497A, PORT function multiplexing", "2"),
     "avr32eb": lambda: avr("avr32eb", "AVR EB: DS40002522A, PORT function multiplexing"),
+    "atmega328p": lambda: classic("atmega328p", "ATmega48A to 328P: DS40002061B, alternate functions of the ports"),
+    "atmega328pb": lambda: classic("atmega328pb", "ATmega328PB: DS40001906C, alternate functions of the ports"),
+    "atmega168pb": lambda: classic("atmega168pb", "ATmega48PB to 168PB: DS40001909A, alternate functions of the ports"),
+    "atmega8": lambda: classic("atmega8", "ATmega8: Atmel-2486, alternate functions of the ports"),
+    "atmega32": lambda: classic("atmega32", "ATmega32: Atmel-2503, alternate functions of the ports"),
+    "atmega1284": lambda: classic("atmega1284", "ATmega164A to 1284P: Atmel-8272, alternate functions of the ports"),
+    "atmega128": lambda: classic("atmega128", "ATmega128: Atmel-2467, alternate functions of the ports"),
+    "atmega2560": lambda: classic("atmega2560", "ATmega640 to 2561: Atmel-2549, alternate functions of the ports"),
+    "atmega16u4": lambda: classic("atmega16u4", "ATmega16U4 and 32U4: Atmel-7766, alternate functions of the ports"),
+    "atmega16u2": lambda: classic("atmega16u2", "ATmega8U2 to 32U2: Atmel-7799, alternate functions of the ports"),
+    "at90usb1286": lambda: classic("at90usb1286", "AT90USB64x and 128x: Atmel-7593, alternate functions of the ports"),
+    "atmega169a": lambda: classic("atmega169a", "ATmega169A to 6490P: Atmel-8284, alternate functions of the ports"),
+    "atmega16m1": lambda: classic("atmega16m1", "ATmega16M1 to 64M1: Atmel-8209, alternate functions of the ports"),
+    "at90can128": lambda: classic("at90can128", "AT90CAN32 to 128: Atmel-7679, alternate functions of the ports"),
+    "attiny10": lambda: classic("attiny10", "ATtiny4 to 10: Atmel-8127, alternate functions of the ports"),
+    "attiny102": lambda: classic("attiny102", "ATtiny102 and 104: Atmel-42505, alternate functions of the ports"),
+    "attiny13a": lambda: classic("attiny13a", "ATtiny13A: Atmel-8126, alternate functions of the ports", "SPI"),
+    "attiny20": lambda: classic("attiny20", "ATtiny20: Atmel-8235, alternate functions of the ports"),
+    "attiny24a": lambda: classic("attiny24a", "ATtiny24A to 84A: Atmel-8183, alternate functions of the ports", "SPI"),
+    "attiny2313a": lambda: classic("attiny2313a", "ATtiny2313A and 4313: Atmel-8246, alternate functions of the ports", "SPI"),
+    "attiny25": lambda: classic("attiny25", "ATtiny25 to 85: Atmel-2586, alternate functions of the ports", "SPI"),
+    "attiny261a": lambda: classic("attiny261a", "ATtiny261A to 861A: Atmel-8197, alternate functions of the ports"),
+    "attiny40": lambda: classic("attiny40", "ATtiny40: Atmel-8263, alternate functions of the ports"),
+    "attiny441": lambda: classic("attiny441", "ATtiny441 and 841: Atmel-8495, alternate functions of the ports"),
+    "attiny48": lambda: classic("attiny48", "ATtiny48 and 88: Atmel-8008, alternate functions of the ports"),
+    "attiny167": lambda: classic("attiny167", "ATtiny87 and 167: Atmel-8265, alternate functions of the ports"),
+    "attiny828": lambda: classic("attiny828", "ATtiny828: Atmel-8371, alternate functions of the ports"),
+    "attiny1634": lambda: classic("attiny1634", "ATtiny1634: Atmel-8303, alternate functions of the ports", slave=True),
 }
 for name in only or chips:
     chips[name]()
