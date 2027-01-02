@@ -8,12 +8,16 @@
 //
 //   node site-features.mjs --scene <name> --server <server/src/main.ts> --core <dir> --fonts <dir> --fplib <dir>
 //                          --symlib <dir> --app <dist> --demos <kicad demos dir> --out <dir> [--port n] [--frames a-b]
+//                          [--places id,id]
+// The scene "places" opens each of --places (app/src/places/places.ts) by its link and takes what it shows, so a link
+// that no longer opens fails the picture.
 // (scripts/site-features-test.sh runs them, and encodes the demos.)
 import { spawn } from "node:child_process";
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { createRequire } from "node:module";
 import { WEBGPU_FLAGS } from "./webgpu-flags.mjs";
+import { frameSetup, SETUP_PAGES } from "./site-places.mjs";
 import { testAccount } from "../../server/test/test-org.ts";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
@@ -611,6 +615,27 @@ const scenes = {
     await boardView(a, (Math.min(...x) + Math.max(...x)) / 2 + 2e6, (Math.min(...y) + Math.max(...y)) / 2, (Math.max(...x) - Math.min(...x) + 14e6) / 730);
     await sleep(800);
     await shot(a, { clip: { x: 0, y: 80, width: 1012, height: 620 } });
+  },
+  async places() {
+    const project = await upload(FEATHER);
+    const failed = [];
+    for (const id of opt("places", "").split(",").filter(Boolean)) {
+      const p = await pageOf(alex);
+      try {
+        await p.page.goto(`${base}${project.url}?renderer=webgpu&go=${encodeURIComponent(id)}`);
+        await p.page.waitForFunction(() => document.documentElement.dataset.place, null, { timeout: 60000 });
+        const came = await ev(p, () => document.documentElement.dataset.place);
+        if (came !== `${id} opened`) throw new Error(came);
+        await hideLayers(p, ["F.Fab", "B.Fab"]);
+        // (Past the moment when the control is lit up)
+        await sleep(3000);
+        await shot(p, { name: `place-${id.replace(/[^\w-]+/g, "_")}`, clip: SETUP_PAGES[id] && (await frameSetup(p.page, id)) });
+      } catch (e) {
+        failed.push(`${id}: ${String(e.message ?? e).split("\n")[0]}`);
+      }
+      await p.ctx.close();
+    }
+    if (failed.length) throw new Error(failed.join("\n"));
   },
 };
 
