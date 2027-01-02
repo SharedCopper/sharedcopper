@@ -161,3 +161,11 @@ before starting on it; remove it or mark it fixed with the commit hash when done
   limits for the simulator don't mention it.
 - **Repro:** give a part an IBIS driver whose `.ibs` file has waveform tables, and run a transient analysis.
 - **Why it matters:** most manufacturers' IBIS files have these tables, and the guide says that IBIS models work.
+
+## The two-browser layout test timed out once at Z1
+
+- **What:** `timed out in Bob waiting for (n) => window.sharedcopper.collab.list("ZONE").then((l) => l.length > n)`
+  (`app/test/layout.mjs`, step Z1, 2027-01-02). Alice had drawn the zone's four corners; after her click on the first one
+  Bob never got the zone. Three more runs of the same code passed.
+- **Repro:** none yet: `scripts/layout-test.sh`, in a loop.
+- **Why it matters:** either the test is unsteady, or a zone's last click is sometimes lost.
