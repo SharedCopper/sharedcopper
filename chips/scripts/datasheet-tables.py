@@ -8,7 +8,7 @@ each of the later ESP32s its own (esp32-s3.pdf), its reference manual (esp32-s3-
 (esp32-s3-wroom-1.pdf), for each nRF its product specification (nrf52840.pdf), and for the SAMs and AVRs samd21.pdf, avr64dd32.pdf, and so on.
 Needs PyMuPDF. The PDFs lose the place of some underscores and spaces, so names are written without either: TIM2CH1.
 (The AVRs' have neither, and are written as the modules do: USART0_TXD.) The classic AVRs' are named the same way:
-atmega328p.pdf, attiny25.pdf.
+atmega328p.pdf, attiny25.pdf. So are the CH32s', by their datasheets: ch32v203.pdf.
 """
 
 import re
@@ -551,6 +551,165 @@ def classic(name, what, drop="", slave=False):
     write(f"{name}.txt", what, lines, "* in its second place")
 
 
+def filled_rows(page, heads):
+    """A page's tables where WCH draws the lines as thin filled shapes: (number of columns, rows), a cell a list of words.
+    A headless table goes on from the one before it, whose column edges are in heads."""
+    lines = []
+    for shape in page.get_drawings():
+        r = shape["rect"]
+        if shape["type"] == "f" and r.height < 2 and r.width > 3:
+            lines.append(((r.x0, r.y0), (r.x1, r.y0)))
+        elif shape["type"] == "f" and r.width < 2 and r.height > 3:
+            lines.append(((r.x0, r.y0), (r.x0, r.y1)))
+    words = page.get_text("words")
+
+    def text(x0, y0, x1, y1):
+        inside = [w for w in words if x0 <= (w[0] + w[2]) / 2 < x1 and y0 <= (w[1] + w[3]) / 2 < y1]
+        return [w[4] for w in sorted(inside, key=lambda w: w[5:8])]
+
+    for table in page.find_tables(add_lines=lines, strategy="lines").tables:
+        edges = [None] * table.col_count
+        for row in table.rows:
+            for i, c in enumerate(row.cells):
+                if c and all(row.cells[i + 1 : i + 2]) and (not edges[i] or c[2] - c[0] < edges[i][1] - edges[i][0]):
+                    edges[i] = (c[0], c[2])
+        plain = [[text(e[0], row.bbox[1], e[1], row.bbox[3]) if e else [] for e in edges] for row in table.rows]
+        is_head = [bool(re.search(r"Pin|Main|function|QF[NP]|SOP|^\(", " ".join(w for c in cells for w in c))) for cells in plain]
+        if any(is_head):
+            heads[:] = edges
+        elif not heads:
+            continue
+        elif len(edges) != len(heads):
+            # (Its outer lines are missing.)
+            edges = heads
+            plain = [[text(e[0], row.bbox[1], e[1], row.bbox[3]) for e in edges] for row in table.rows]
+        out = []
+        for row, cells, head in zip(table.rows, plain, is_head):
+            if head:
+                continue
+            if len(row.cells) == len(edges):
+                for i, c in enumerate(row.cells):
+                    if c:
+                        cells[i] = text(*c)
+                    elif out:  # one cell for several rows
+                        cells[i] = out[-1][i]
+            out.append(cells)
+        yield len(edges), out
+
+
+# What the datasheets call a function, and what the modules do.
+CH32_NAMES = [
+    (re.compile(p + "$"), to)
+    for p, to in [
+        (r"ADC_(.*)", r"ADC1_\1"),
+        (r"(SPI|I2C)_(.*)", r"\g<1>1_\2"),
+        (r"CAN_(.*)", r"CAN1_\1"),
+        (r"(I2C\d_SMBA)I", r"\1"),
+        (r"USBHD([MP])", r"USBFS_D\1"),
+        (r"(?:USB|U)D([MP])", r"USB_D\1"),
+        (r"OTG_FS_(.*)", r"USBFS_\1"),
+        (r"OSC8M_(.*)", r"OSC_\1"),
+        (r"XI|OSCI", "OSC_IN"),
+        (r"X[O0]|OSCO", "OSC_OUT"),
+        (r"N?RST", "SYS_NRST"),
+        (r"MCO", "RCC_MCO"),
+        (r"WKUP", "PWR_WKUP"),
+        (r"SWDIO|SWIO|DIO", "SDI_SWDIO"),
+        (r"SWCLK|DCK", "SDI_SWCLK"),
+        (r"CC(\d)", r"USBPD_CC\1"),
+        (r"LPT_OUT", "LPTIM_OUT"),
+        (r"LED(\d)", r"ETH_LED\1"),
+        (r"(MDI[TR][PN])", r"ETH_\1"),
+        # The CH32V003's and the CH32X035's are short.
+        (r"T(\d)CH1ETR", r"TIM\1_CH1_ETR"),
+        (r"T(\d)CH?(\d)(N?)", r"TIM\1_CH\2\3"),
+        (r"T(\d)ETR?", r"TIM\1_ETR"),
+        (r"TIETR", "TIM1_ETR"),  # (a 1 that became an I)
+        (r"T(\d)BK(?:IN)?", r"TIM\1_BKIN"),
+        (r"U([TR]X|CK|CTS|RTS)", r"USART1_\1"),
+        (r"([TR]X|CK|CTS|RTS)(\d)", r"USART\2_\1"),
+        (r"A(\d+)", r"ADC1_IN\1"),
+        (r"AETR2", "ADC1_IETR"),
+        (r"AETR", "ADC1_RETR"),
+        (r"(SDA|SCL)", r"I2C1_\1"),
+        (r"(SCK|MISO|MOSI|NSS)", r"SPI1_\1"),
+        (r"CS", "SPI1_NSS"),
+        (r"OP([PN]\d)", r"OPA1_\1"),
+        (r"OPO", "OPA1_OUT"),
+        (r"O(\d)([PN]\d)", r"OPA\1_\2"),
+        (r"O(\d)O(\d)", r"OPA\1_OUT\2"),
+        (r"C(\d)([PN]\d)", r"CMP\1_\2"),
+        (r"C(\d)O", r"CMP\1_OUT"),
+    ]
+]
+# The start of a name. Anything else after a space is the rest of the one before: "USART6_T X".
+CH32_START = re.compile(
+    r"(LP)?TIM\d*_|LPT_|US?ART\d+_|(SPI|I2S|I[23]C|CAN|H?S?ADC|DAC|OPA|CMP)\d?_|USB|OTG_|ETH_|FSMC_|LTDC_|DVP_|SDIO_|QSPI_|PIOC_|ARGB_|OSC"
+    r"|T[\dI][CEB]|U([TR]X|CK|CTS|RTS)|([TR]X|CK|CTS|RTS)\d|A\d|AETR|(SDA|SCL|SCK|MISO|MOSI|NSS|CS)(_|$)|OP[PNO]|O\d[PNO]|C\d[PNO]"
+    r"|X[IO0]$|N?RST|MC|WKUP|TAMPER|RTC|SW|DIO|DCK|UD[MP]|CC\d|LED\d|MDI[TR]|BOOT|P[A-F]\d|Unused|ANT"
+)
+
+
+def no_notes(words):
+    return re.sub(r"[（(]\s*\d+\s*[)）]", "", " ".join(words))
+
+
+def ch32_names(words):
+    """The functions in a cell: TIM1_CH1_2 in its position 2, USART2_TX:AF2 by alternate function."""
+    tokens = []
+    for token in re.split(r"[\s/]+", no_notes(words)):
+        if CH32_START.match(token) or (token and not tokens):
+            tokens.append(token)
+        elif token != "-" and tokens:
+            tokens[-1] += token
+    # (Some have nothing between two: "SDIO_D1LTDC_B1".)
+    for token in re.split(r" |(?<=\d)(?=USART|LTDC|LED|RTS\d|A\d)", " ".join(tokens)):
+        if not token:
+            continue
+        name, position, af = re.fullmatch(r"(.*?)(_\d)?(?:\((AF\d+)\))?", token).groups()
+        if re.match(r"(P[A-F]\d+|BOOT\d|Unused|TAMPER.*|RTC|-)$", name):
+            continue
+        for pattern, to in CH32_NAMES:
+            if pattern.match(name):
+                name = pattern.sub(to, name)
+                break
+        yield name + (position or "") + (f":{af}" if af else "")
+
+
+def ch32(name, what, *groups):
+    """Groups: the first and last page, the number of columns after the packages', and the parts those are for. The others
+    are the pin's name, its type, its level perhaps, what it is after reset, the default functions, and the others."""
+    doc = pymupdf.open(src / f"{name}.pdf")
+    lines = []
+    for first, last, rest, *parts in groups:
+        heads, found = [], []
+        for n in range(first, last + 1):
+            for count, body in filled_rows(doc[n - 1], heads):
+                if count != len(parts) + rest:
+                    continue
+                for cells in body:
+                    pins, others = cells[: len(parts)], cells[len(parts) :]
+                    if any(pins) or not found:
+                        # (An empty one is the pin above it too, and "-" is none.)
+                        found.append(([pin or found[-1][0][i] for i, pin in enumerate(pins)], others))
+                    else:  # the end of a row of the page before
+                        found[-1] = (found[-1][0], [have + more for have, more in zip(found[-1][1], others)])
+        pads = {}
+        for pins, (pad, _, *_, main, default, remap) in found:
+            for pad in re.findall(r"P[A-F]\d+|OSC_IN|OSC_OUT|BOOT0|MDI[TR][PN]|LED\d", "".join(pad).replace("OSC8M", "OSC")):
+                at, functions = pads.setdefault(pad, ([[] for _ in parts], []))
+                for have, pin in zip(at, pins):
+                    have += [p for p in re.findall(r"\d+", no_notes(pin)) if p not in have]
+                for cell in (main, default, remap) if pad != "BOOT0" else ():
+                    functions += [f for f in ch32_names(cell) if f not in functions]
+        for i, part in enumerate(parts):
+            for p in part.split():
+                lines.append(" ".join(["PIN", p, *(f"{pad}:{n}" for pad, (at, _) in pads.items() for n in at[i])]))
+        every = ",".join(p for part in parts for p in part.split())
+        lines += [" ".join(["MUX", every, pad, *functions]) for pad, (_, functions) in pads.items() if functions]
+    write(f"{name}.txt", what, lines, "names as in the modules, TIM1_CH1_2 for position 2")
+
+
 chips = {
     "stm32g431": stm32g431,
     "esp32": esp32,
@@ -676,6 +835,60 @@ chips = {
     "attiny167": lambda: classic("attiny167", "ATtiny87 and 167: Atmel-8265, alternate functions of the ports"),
     "attiny828": lambda: classic("attiny828", "ATtiny828: Atmel-8371, alternate functions of the ports"),
     "attiny1634": lambda: classic("attiny1634", "ATtiny1634: Atmel-8303, alternate functions of the ports", slave=True),
+    "ch32v003": lambda: ch32("ch32v003", "CH32V003: CH32V003DS0 V1.8, table 2-1", (13, 14, 5, "CH32V003A4M6", "CH32V003F4P6", "CH32V003F4U6", "CH32V003J4M6")),
+    "ch32v002": lambda: ch32("ch32v002", "CH32V002: CH32V002DS0 V1.7, table 2-1", (16, 19, 5, "CH32V002J4M6", "CH32V002D4U6", "CH32V002A4M6", "CH32V002F4U6", "CH32V002F4P6")),
+    "ch32v004": lambda: ch32("ch32v004", "CH32V004: CH32V004DS0 V1.9, table 2-1", (15, 16, 5, "CH32V004F6U1", "CH32V004F6P1")),
+    "ch32v006": lambda: ch32(
+        "ch32v006",
+        "CH32V005 and V006: CH32V006DS0 V2.0, pin definitions",
+        (19, 24, 5, "CH32V006D8U7", "CH32V006F8P7", "CH32V006F8U7", "CH32V006E8R7", "CH32V006K8U7"),
+        (24, 27, 5, "CH32V006F4U6"),
+        (27, 31, 5, "CH32V005D6U6", "CH32V005F6P6", "CH32V005F6U6", "CH32V005E6R6"),
+    ),
+    "ch32v007": lambda: ch32("ch32v007", "CH32V007: CH32V007DS0 V1.8, pin definitions", (22, 27, 5, "CH32V007E8R6", "CH32V007K8U6")),
+    "ch32v103": lambda: ch32(
+        "ch32v103",
+        "CH32V103: CH32V103DS0 V1.2, tables 2-1 and 2-2",
+        (14, 16, 5, "CH32V103C8T6", "CH32V103C8U6", "CH32V103R8T6"),
+        (16, 18, 5, "CH32V103C6T6", ""),
+    ),
+    "ch32v203": lambda: ch32(
+        "ch32v203",
+        "CH32V203: CH32V203DS0 V3.0, tables 3-1-1 to 3-1-4",
+        (23, 26, 6, "CH32V203F8U6", "CH32V203K8T6", "CH32V203K8U7", "CH32V203C6T6 CH32V203C6U6 CH32V203C8T6 CH32V203C8U6"),
+        (26, 28, 6, "CH32V203F8P6", "CH32V203G8R6"),
+        (29, 31, 6, "CH32V203F6P6", "CH32V203G6U6"),
+        (31, 34, 6, "CH32V203RBT6"),
+    ),
+    "ch32v205": lambda: ch32(
+        "ch32v205",
+        "CH32V205 and V203CC: CH32V205DS0 V1.3, pin definitions",
+        (21, 29, 6, "CH32V205CCT6", "CH32V205RCT6", "CH32V205VCT6"),
+        (30, 35, 6, "CH32V203CCT6"),
+    ),
+    "ch32v208": lambda: ch32("ch32v208", "CH32V208: CH32V208DS0 V2.7, table 3-1", (19, 22, 6, "CH32V208GBU6", "CH32V208CBU6", "CH32V208RBT6", "CH32V208WBU6")),
+    "ch32v307": lambda: ch32(
+        "ch32v307",
+        "CH32V303 to V317: CH32V20x_30xDS0 V3.9, pin definitions",
+        (
+            *(29, 40, 6, "CH32V305FBP6", "CH32V305GBU6", "CH32V305CCT6", "CH32V303CBT6"),
+            *("CH32V303RBT6 CH32V303RCT6 CH32V305RBT6 CH32V307RCT6", "CH32V307WCU6", "CH32V303VCT6 CH32V307VCT6"),
+        ),
+        (42, 49, 6, "CH32V317WCU6", "CH32V317VCT6"),
+    ),
+    "ch32v407": lambda: ch32(
+        "ch32v407",
+        "CH32V407 and V467: CH32V407DS0 V1.4, pin definitions",
+        (25, 34, 6, "CH32V407KEU6", "CH32V407RET6", "CH32V407WEU6", "CH32V407VET6"),
+        (36, 45, 6, "CH32V467RET6", "CH32V467WEU6", "CH32V467VET6"),
+    ),
+    "ch32l103": lambda: ch32("ch32l103", "CH32L103: CH32L103DS0 V2.1, pin definitions", (21, 26, 6, "CH32L103F8P6", "CH32L103F8U6", "CH32L103G8R6", "CH32L103K8U6", "CH32L103C8T6")),
+    "ch32x035": lambda: ch32(
+        "ch32x035",
+        "CH32X033 and X035: CH32X035DS0 V2.3, tables 2-1 and 2-2",
+        (17, 19, 5, "CH32X035R8T6", "CH32X035C8T6", "CH32X035G8U6", "CH32X035G8R6", "CH32X035F8U6", "CH32X035F7P6", "CH32X035D8U6"),
+        (19, 20, 5, "", "CH32X033F8P6"),
+    ),
 }
 for name in only or chips:
     chips[name]()

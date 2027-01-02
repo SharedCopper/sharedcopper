@@ -8,7 +8,8 @@
 
 import { mkdirSync, readFileSync } from 'node:fs';
 import { read } from '../test/tables.ts';
-import { type Device, elements, openPack, type Pads, readPinouts, samePinout, writeIndex, writeTable } from './atdf.ts';
+import { elements, microchip, openPack, readPinouts, samePinout } from './atdf.ts';
+import { type Device, type Pads, writeIndex, writeTable } from './table.ts';
 
 const [packs] = process.argv.slice(2);
 if (!packs) throw new Error('usage: avr-classic-table.ts <folder with the packs>');
@@ -287,7 +288,7 @@ for (const family of FAMILIES) {
       return { name: device, pads, packages };
     }),
   }));
-  index.push(...writeTable(out, SCRIPT, 'avr-classic.ts', { ...family, pack, pinouts, lines }));
+  index.push(...writeTable(out, microchip(SCRIPT), 'avr-classic.ts', { ...family, pack, pinouts, lines }));
 }
-writeIndex(out, SCRIPT, 'avr-classic.ts', index);
+writeIndex(out, microchip(SCRIPT), 'avr-classic.ts', index);
 console.log(`${FAMILIES.length} families, ${index.length} lines`);

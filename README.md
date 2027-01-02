@@ -108,10 +108,10 @@ in the app), or press `?` in either editor for keyboard shortcuts.
 - **Pin Planner** ([plan](plans/pin-planner.md)): Assign a microcontroller's pins by use (SPI, motor PWM, or your own
   named signals) or pin by pin, see which choices conflict and why, and apply the plan to the schematic as one edit. It
   knows most STM32 chips, the ESP32 family, the RP2040 and RP2350, Nordic's nRF52840, nRF52832, nRF52810, and nRF54L
-  series, and Microchip's SAM D, E5x, C, and L, and most of its AVRs. Mark signals that may move, and SharedCopper Router
-  moves them to other pins that can do the same job where that makes the board easier to route. Get a pin map (a C header
-  or JSON) for each named version of a board, or from the project's Git mirror, and see what to change in the firmware
-  when pins move.
+  series, Microchip's SAM D, E5x, C, and L, and most of its AVRs, and WCH's CH32V, CH32X0, and CH32L. Mark signals that
+  may move, and SharedCopper Router moves them to other pins that can do the same job where that makes the board easier to
+  route. Get a pin map (a C header or JSON) for each named version of a board, or from the project's Git mirror, and see
+  what to change in the firmware when pins move.
 
 ### Schematic and board sync
 
@@ -229,8 +229,9 @@ exception: the container image serves an unmodified release (`fplib.lock`) with 
 `/fplib/LICENSE.md`), and the footprint chooser credits and links both. The autorouter is the stock Freerouting release
 (GPL-3.0-or-later, `freerouting.lock`), run unmodified as a separate program on Eclipse Temurin (GPL-2.0 with the
 Classpath Exception); both ship in the container image as published. The pin tables of STM32 chips
-(`chips/modules/`) are made from ST's STM32_open_pin_data (BSD-3-Clause), and those of Microchip's chips from its device
-packs (Apache-2.0); both licenses are in `chips/licenses/`.
+(`chips/modules/`) are made from ST's STM32_open_pin_data (BSD-3-Clause), those of Microchip's chips from its device packs
+(Apache-2.0), and those of WCH's chips from the CH32 RISC-V User Group's ch32-device-data (MIT); the licenses are in
+`chips/licenses/`.
 
 Every page links to `/source`, which redirects to the exact commit the server was built from (`SHAREDCOPPER_SOURCE` and
 `SHAREDCOPPER_REVISION`, from the image's `SOURCE_URL` and `GIT_SHA` build args, which CI sets). That commit contains

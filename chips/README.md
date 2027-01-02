@@ -54,6 +54,7 @@ Rules between pins, from the usual to the odd:
 | Several pins must be in a row | `rows`, with the pads in order |
 | Wi-Fi has ADC2 to itself | `takes: { ADC2: 'ADC' }` on its functions, and `features: { 'Wi-Fi': { ADC2: 'Wi-Fi' } }` |
 | The whole peripheral moves at once (STM32F1 remap, AVR PORTMUX) | `takes: { 'USART1 remap': '1' }` on each function of that position. Where several positions give the pad the same function, `ways` lists them |
+| One peripheral moves another (Ethernet on a CH32V307 moves the SD card's pins) | `takes: { 'Ethernet MAC': 'on' }` on both, and `with: 'Ethernet MAC'` on the one that moves: without the other in the design, its new pins are to avoid |
 | A bank of pins has one voltage | `takes: { 'bank 3': '1.8 V' }` |
 | Part of a package is different (a pad at 1.8 V, memory inside that uses pads, fuses already burned) | `avoid`, `taken`, and `config` on the package |
 | It works, but costs something (the debug port, a weak output) | `avoid`, with the reason. It is used only if nothing else fits, and the router never moves anything there |
@@ -81,7 +82,7 @@ A design says what the board does to a signal then (`holds`: a level, or nothing
 
 ## Checking a module
 
-Compare it with the maker's datasheet, both ways, and not with memory or with another tool's data: ST's own pin data has the STM32G431's `PVD_IN` on the wrong pin. `scripts/datasheet-tables.py` reads the tables out of the PDFs into `test/datasheets/`, and `test/datasheet.test.ts`, `test/sam.test.ts`, and `test/avr.test.ts` compare them.
+Compare it with the maker's datasheet, both ways, and not with memory or with another tool's data: ST's own pin data has the STM32G431's `PVD_IN` on the wrong pin. `scripts/datasheet-tables.py` reads the tables out of the PDFs into `test/datasheets/`, and `test/datasheet.test.ts`, `test/sam.test.ts`, `test/avr.test.ts`, `test/avr-classic.test.ts`, and `test/ch32.test.ts` compare them.
 
 An ESP32 after the first one is a table in the datasheet's own names (`modules/esp32c3.ts`), and `modules/espressif.ts` makes the module of it. `modules/nordic.ts` does the same for Nordic's: on an nRF52 a peripheral's signal goes to any GPIO, and on an nRF54L each peripheral has one port, with its clock on some pins only.
 
@@ -95,7 +96,7 @@ cd chips && bun install && bun run typecheck && bun run test
 
 ```bash
 node chips/scripts/stm32-table.ts <STM32_open_pin_data>/mcu <its commit>   # writes modules/stm32/
-node chips/scripts/kicad-symbols.ts <symlib>/libs                          # every STM32, RP2040, RP2350, ESP32, nRF, SAM, and AVR symbol of KiCad's against the modules
+node chips/scripts/kicad-symbols.ts <symlib>/libs                          # every STM32, RP2040, RP2350, ESP32, nRF, SAM, AVR, and CH32 symbol of KiCad's against the modules
 ```
 
 A die has one table, and each product line (STM32F030) says what it lacks of that. What the data doesn't say is in `modules/stm32.ts`, from the datasheets listed there: how BOOT0 is read, the pulls after reset, weak pins, and which peripherals share hardware. So are its mistakes: compare a new die's alternate functions with its datasheet, both ways, and put what differs in `CORRECTIONS`. KiCad's symbols come from older versions of the same data, so a difference there is a question for the datasheet, and agreement proves only that the pins and packages were read right.
@@ -112,6 +113,16 @@ node chips/scripts/avr-classic-table.ts <folder with the packs> # writes modules
 
 What the packs don't say is in `modules/sam.ts`, from the datasheets listed there: which pins can do I2C, what each pad of a SERCOM can be, and the state after reset. So are the places where pack and datasheet differ (`HAS`, `HAS_NOT`, and `NAMES`).
 
-For the newer AVRs that is `modules/avr.ts`, and the packs' mistakes are in `CORRECTIONS` in `scripts/avr-table.ts`. A pack for a small chip often leaves out which PORTMUX setting a pin is for, so compare a new one with its datasheet before you trust it. What the scripts need to read a pack is in `scripts/atdf.ts`.
+For the newer AVRs that is `modules/avr.ts`, and the packs' mistakes are in `CORRECTIONS` in `scripts/avr-table.ts`. A pack for a small chip often leaves out which PORTMUX setting a pin is for, so compare a new one with its datasheet before you trust it. What the scripts need to read a pack is in `scripts/atdf.ts`, and what writes the tables, for WCH's chips too, in `scripts/table.ts`.
 
 The packs for the classic AVRs have too little about the functions, so those are from the datasheets' tables (`test/datasheets/`, as `scripts/datasheet-tables.py` reads them), with the mistakes in `CORRECTIONS` in `scripts/avr-classic-table.ts`. The packages and most pinouts are from the packs. Reset, JTAG, the bootloader's pin, and the crystals are in `CHIPS` in `modules/avr-classic.ts`.
+
+### WCH
+
+`modules/ch32/` comes from the [CH32 RISC-V User Group's device data](https://github.com/ch32-riscv-ug/ch32-device-data) (MIT, [license](licenses/ch32-device-data.txt)), which is WCH's datasheets and manuals as tables:
+
+```bash
+node chips/scripts/ch32-table.ts <folder with ch32-device-data>   # writes modules/ch32/
+```
+
+The data gives a part every peripheral of its pin table, and a small one has fewer: the script takes away what the datasheet's comparison of the parts doesn't give it, and corrects what the data has wrong or leaves out. How a chip starts, the reset pin's option byte, and the crystal's pins are in `modules/ch32.ts`.

@@ -20,7 +20,12 @@ export interface Fn {
   /** Why not to use this pad for it unless someone says so; "" if the pad's own reason doesn't count here. */
   avoid?: string;
   /** The ways to have it here, where there are several: an STM32F1's TIM2_CH1 is on PA0 in two positions of TIM2. */
-  ways?: { set: string; takes: Takes }[];
+  ways?: { set: string; takes: Takes; with?: string }[];
+  /**
+   * One of the things it takes that another use should bring, or it is a pin to avoid: an SDIO that moves when the
+   * Ethernet MAC is on goes there in a design with Ethernet.
+   */
+  with?: string;
 }
 
 export type Level = 'low' | 'high';
@@ -147,6 +152,7 @@ export function problems(chip: Chip): string[] {
     for (const c of [startup?.unless, config])
       if (c !== undefined && !chip.config?.[c]) out.push(`${pad}: no config "${c}"`);
     for (const f of functions) {
+      for (const way of f.ways ?? [f]) if (way.with && !{ ...f.takes, ...way.takes }[way.with]) out.push(`${pad}: ${f.name} doesn't take "${way.with}"`);
       if (!/^[A-Za-z0-9]+(_[A-Za-z0-9_+-]+)?$/.test(f.name)) out.push(`${pad}: "${f.name}" is not a function name`);
       if (here.has(f.name)) out.push(`${pad}: ${f.name} is there twice`);
       here.add(f.name);

@@ -51,7 +51,7 @@ test('the modules are in order, are plain data, and need nothing but this folder
   for (const file of readdirSync(dir, { recursive: true, encoding: 'utf8' })) {
     if (!file.endsWith('.ts')) continue;
     for (const [, from] of readFileSync(new URL(file.replaceAll('\\', '/'), dir), 'utf8').matchAll(/(?:^import .*? from |import\()'([^']*)'/gm))
-      assert.match(from, /^(\.\/((stm32|sam|avr|avr-classic)\/)?[\w-]+\.ts|\.\.\/(format|stm32|sam|avr|avr-classic)\.ts)$/, file);
+      assert.match(from, /^(\.\/((stm32|sam|avr|avr-classic|ch32)\/)?[\w-]+\.ts|\.\.\/(format|stm32|sam|avr|avr-classic|ch32)\.ts)$/, file);
   }
 });
 
@@ -99,6 +99,12 @@ test('part numbers and KiCad symbols find their package', async () => {
   assert.equal(await name('ATmega328P-AU'), 'TQFP32');
   assert.equal(await name('ATtiny85-20PU'), 'PDIP8');
   assert.equal(await name('ATxmega128A1U-AU'), undefined);
+  assert.equal(await name('CH32V003F4U6'), 'QFN20');
+  assert.equal(await name('CH32V003FxPx'), 'TSSOP20');
+  assert.equal(await name('CH32V203C8T6'), 'LQFP48');
+  assert.equal(await name('CH32V30xVxTx'), 'LQFP100');
+  assert.equal(await name('CH32X035G8U6'), 'QFN28');
+  assert.equal(await name('CH32H417QEU6'), undefined);
 });
 
 test('all signals of each kind fit on one of the packages at once', async () => {

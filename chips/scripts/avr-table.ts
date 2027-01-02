@@ -9,7 +9,8 @@
 
 import { mkdirSync, readFileSync } from 'node:fs';
 import { fieldOf } from '../modules/avr.ts';
-import { alike, type Device, elements, openPack, readPinouts, samePinout, writeIndex, writeTable } from './atdf.ts';
+import { elements, microchip, openPack, readPinouts, samePinout } from './atdf.ts';
+import { alike, type Device, writeIndex, writeTable } from './table.ts';
 
 const [packs] = process.argv.slice(2);
 if (!packs) throw new Error('usage: avr-table.ts <folder with the packs>');
@@ -198,7 +199,7 @@ for (const [name, file, packName, devices] of FAMILIES) {
     for (const device of line)
       for (const p of line.flatMap(d => d.packages.map(p => ({ ...p, parts: p.parts.map(x => x.replace(d.name, device.name)) }))))
         if (!device.packages.some(q => q.name === p.name) && !/S$/.test(device.name) && p.name !== 'PDIP40') device.packages.push(p);
-  index.push(...writeTable(out, 'avr-table.ts', 'avr.ts', { name, file, pack, pinouts, lines: lines.map(l => ({ name: lineName(l.map(d => d.name)), devices: l })) }));
+  index.push(...writeTable(out, microchip('avr-table.ts'), 'avr.ts', { name, file, pack, pinouts, lines: lines.map(l => ({ name: lineName(l.map(d => d.name)), devices: l })) }));
 }
-writeIndex(out, 'avr-table.ts', 'avr.ts', index);
+writeIndex(out, microchip('avr-table.ts'), 'avr.ts', index);
 console.log(`${FAMILIES.length} families, ${index.length} lines`);

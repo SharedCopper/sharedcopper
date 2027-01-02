@@ -7,7 +7,8 @@
 // Chips of a size that have the same functions are one line (SAMD21G).
 
 import { mkdirSync, readFileSync } from 'node:fs';
-import { alike, type Device, elements, openPack, order, readPinouts, samePinout, writeIndex, writeTable } from './atdf.ts';
+import { elements, microchip, openPack, readPinouts, samePinout } from './atdf.ts';
+import { alike, type Device, order, writeIndex, writeTable } from './table.ts';
 
 const [packs] = process.argv.slice(2);
 if (!packs) throw new Error('usage: microchip-table.ts <folder with the packs>');
@@ -85,7 +86,7 @@ for (const family of SAM) {
   });
   const more = `  tcc: { ${[...tcc].sort(([a], [b]) => order(a, b)).map(([name, text]) => `${name}: '${text}'`).join(', ')} },`;
   const file = `${family.toLowerCase()}.ts`;
-  index.push(...writeTable(out, 'microchip-table.ts', 'sam.ts', { name: `SAM${family}`, file, pack, pinouts, more, lines: named }));
+  index.push(...writeTable(out, microchip('microchip-table.ts'), 'sam.ts', { name: `SAM${family}`, file, pack, pinouts, more, lines: named }));
 }
-writeIndex(out, 'microchip-table.ts', 'sam.ts', index);
+writeIndex(out, microchip('microchip-table.ts'), 'sam.ts', index);
 console.log(`${SAM.length} families, ${index.length} lines`);

@@ -209,7 +209,7 @@ function padMacros(name: string, { pad, set }: MapPin, chip: string): [string, s
   return gpio ? [[`${name}_GPIO`, gpio[1]]] : [];
 }
 
-/** The map as a C header: U1_FLASH_SCK_PORT, _PIN, and _AF on an STM32; _PORT and _PIN on an nRF and an AVR; _PORT, _PIN, and _PMUX on a SAM; U1_FLASH_SCK_GPIO on a chip that numbers its GPIOs. */
+/** The map as a C header: U1_FLASH_SCK_PORT, _PIN, and _AF on an STM32 and a CH32; _PORT and _PIN on an nRF and an AVR; _PORT, _PIN, and _PMUX on a SAM; U1_FLASH_SCK_GPIO on a chip that numbers its GPIOs. */
 export function header(map: PinMap): string {
   const { name, at, schematic, board } = map.revision;
   const numbers = [schematic !== null && `schematic version ${schematic}`, board !== null && `board version ${board}`].filter(Boolean).join(', ');

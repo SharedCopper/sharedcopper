@@ -125,6 +125,7 @@ export function choices(chip: Chip, pkg: Package, need: Need): Choice[] {
   const twice = repeated(need.uses.map(u => u.name));
   if (twice !== undefined) throw new Error(`Two uses are called "${twice}"`);
 
+  const needsOther = new Map<Option, string>();
   const takesOf = (use: Use, id: string, fn: Fn): Takes => {
     const own = instanceOf(fn.name);
     const takes: Takes = { ...fn.takes };
@@ -204,14 +205,29 @@ export function choices(chip: Chip, pkg: Package, need: Need): Choice[] {
           const here = whole.map(p => pkg.avoid?.[p]);
           const avoid = [...new Set([...reasons, ...here, ...startup.map(s => s.avoid)].filter(Boolean))].join(' ');
           for (const way of fn.ways ?? [fn]) {
-            const option = { pins, function: fn.name, takes: { ...takes, ...way.takes } };
-            options.push({ ...option, ...(way.set && { set: way.set }), ...(avoid && { avoid }) });
+            const option = {
+              pins,
+              function: fn.name,
+              takes: { ...takes, ...way.takes },
+              ...(way.set && { set: way.set }),
+              ...(avoid && { avoid }),
+            };
+            if (way.with) needsOther.set(option, way.with);
+            options.push(option);
           }
         }
       return { id, at, options, notes: [...notes] };
     });
   };
-  return need.uses.flatMap(choicesOf);
+  const list = need.uses.flatMap(choicesOf);
+  // What another use should bring, and none does.
+  const state = (o: Option, thing: string) => `${thing} ${o.takes[thing]}`;
+  const brought = new Set(list.flatMap(c => c.options.filter(o => !needsOther.has(o)).flatMap(o => Object.keys(o.takes).map(t => state(o, t)))));
+  for (const [o, thing] of needsOther) {
+    if (brought.has(state(o, thing))) continue;
+    o.avoid = [o.avoid, `Only with ${state(o, thing)}, which no other use needs.`].filter(Boolean).join(' ');
+  }
+  return list;
 }
 
 /** Two choices that can't both be made, and why. */

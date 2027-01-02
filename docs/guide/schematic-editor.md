@@ -399,6 +399,8 @@ dock. It knows:
 
   Not yet supported: the XMEGAs, the ATmega162, 165, 325, 645, 8515, 8535, and 324PB, the 100-pin chips with an LCD
   (ATmega3290 and ATmega6490), and the ATtiny26, 28, and 43U.
+- WCH's RISC-V chips: the CH32V002 to CH32V007, CH32V103, CH32V203, CH32V205, CH32V208, CH32V303 to CH32V317, CH32V407,
+  CH32V467, CH32L103, CH32X033, and CH32X035. Not yet supported: the CH32H, CH32M, CH32F, and CH5xx chips.
 
 1. Under **By Use**, click **Add Use…** and choose what the pins are for, such as **SPI** or **Motor PWM**, then name
    it. If nets on the chip match by name (`FLASH_SCK` for the SCK of `flash`), the planner starts from those pins.

@@ -39,6 +39,7 @@ const aliases: Record<string, string> = {
   RXD0: 'U0RXD', TXD0: 'U0TXD', SPICLK_N: 'GPIO48', SPICLK_P: 'GPIO47', QSPI_SS: 'QSPI_CSn', SENSOR_VP: 'GPIO36', SENSOR_VN: 'GPIO39',
   MTD0: 'MTDO', MDTI: 'MTDI', // (misprints, on the ESP32-S2)
   'D+': 'DP', 'D-': 'DM', // (on the AVRs)
+  SWDIO: 'SDI_SWDIO', SWCLK: 'SDI_SWCLK', // (on the CH32s)
 };
 /** The pad a pin's name says: "PA9/PA11" (PA11, and PA9 by a setting), "IO4", "MTMS", "USB_D-/IO19". */
 function padOf(chip: Chip, pin: string): string | undefined {
@@ -59,6 +60,15 @@ function padOf(chip: Chip, pin: string): string | undefined {
   }
   return undefined;
 }
+/** WCH's are as its datasheets have them, short on the CH32V003, with the position they are in: "T1CH2N_1", "USART1_TX_2". */
+const wch: [RegExp, string][] = [
+  [/_\d?$/, ''],
+  [/^ADC_(.*)/, 'ADC1_$1'], [/^(SPI|I2C)_(.*)/, '$11_$2'], [/^OTG_FS_(.*)/, 'USBFS_$1'], [/^USBD([MP])$/, 'USB_D$1'],
+  [/^(XI|OSCI)$/, 'OSC_IN'], [/^(XO|OSCO)$/, 'OSC_OUT'], [/^N?RST$/, 'SYS_NRST'], [/^MCO$/, 'RCC_MCO'], [/^WKUP$/, 'PWR_WKUP'], [/^TAMPER-RTC$/, 'RTC_TAMPER'],
+  [/^(SWDIO|SWIO)$/, 'SDI_SWDIO'], [/^T[I1](?=CH|ETR|BKIN)/, 'TIM1_'], [/^T2(?=CH|ETR|BKIN)/, 'TIM2_'], [/^(TIM\d_CH1)ETR$/, '$1_ETR'],
+  [/^U(TX|RX|CK|CTS|RTS)$/, 'USART1_$1'], [/^A(\d)$/, 'ADC1_IN$1'], [/^AETR2$/, 'ADC1_IETR'], [/^AETR$/, 'ADC1_RETR'], [/^(SDA|SCL)$/, 'I2C1_$1'],
+  [/^(SCK|MISO|MOSI|NSS)$/, 'SPI1_$1'], [/^OP([PN]\d)$/, 'OPA1_$1'], [/^OPO$/, 'OPA1_OUT'],
+];
 /** Functions KiCad has from the same data that choose no pin's function: an ADC's or DAC's EXTI trigger. */
 const trigger = /^(SD)?(ADC|DAC)\d?_EXTI/;
 
@@ -72,7 +82,7 @@ let symbols = 0;
 let pins = 0;
 let functions = 0;
 
-const libs = only.length ? only.map(l => `${l}.json`) : readdirSync(dir).filter(f => /^(MCU_(ST_STM32|RaspberryPi|Espressif|Nordic|Microchip_(SAM[DELC]|ATmega|ATtiny|AVR))|RF_Module\.)/.test(f));
+const libs = only.length ? only.map(l => `${l}.json`) : readdirSync(dir).filter(f => /^(MCU_(ST_STM32|RaspberryPi|Espressif|Nordic|Microchip_(SAM[DELC]|ATmega|ATtiny|AVR)|WCH_RiscV)|RF_Module\.)/.test(f));
 for (const file of libs) {
   const lib: { symbols: Record<string, string> } = JSON.parse(readFileSync(join(dir, file), 'utf8'));
   for (const [symbol, text] of Object.entries(lib.symbols)) {
@@ -88,6 +98,7 @@ for (const file of libs) {
     const theirs = pinsOf(base ? lib.symbols[base] : text);
     const die = is.chip.sources.find(s => s.title === 'STM32_open_pin_data')?.revision ?? is.chip.name;
     const numbers = new Set(theirs.map(p => p.number));
+    const instances = new Set(Object.values(is.chip.pads).flatMap(p => p.functions.map(f => f.name.split('_')[0])));
     for (const [pin, pads] of Object.entries(is.pkg.pins)) if (!numbers.has(pin)) differs(`${die} ${is.pkg.name}: KiCad has no pin ${pin} (${pads})`, symbol);
     for (const { number, name, alternates } of theirs) {
       const pads = is.pkg.pins[number]?.split(' ');
@@ -105,7 +116,10 @@ for (const file of libs) {
       for (const a of alternates) {
         functions++;
         // "I2C2_SCL (PA9)" where the pin has several pads, and "PA9" for that pad as a GPIO
-        const [, fn, of = pad ?? own[0]] = /^(\S+)(?: \((P[A-Z]\d+)\))?$/.exec(a) ?? [];
+        const [, called, of = pad ?? own[0]] = /^(\S+)(?: \((P[A-Z]\d+)\))?$/.exec(a) ?? [];
+        const fn = is.chip.maker === 'WCH' ? wch.reduce((name, [from, to]) => name?.replace(from, to), called) : called;
+        // (A symbol of WCH's is for several chips, and has what any of them has.)
+        if (is.chip.maker === 'WCH' && fn && !instances.has(fn.split('_')[0])) continue;
         if (!fn || fn === 'NC' || trigger.test(fn) || fn.replace(/^IO(?=\d+$)/, 'GPIO') === of || here.has(fn)) continue;
         theirFns.add(`${is.chip.name} ${die} ${of} ${fn}`);
         if (here.get(of)?.has(fn)) continue;
