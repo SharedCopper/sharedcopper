@@ -5,6 +5,7 @@ A chip module says what each pin of a chip can do and which choices get in each 
 - `format.ts`: what a module gives, with every field explained.
 - `modules/`: one file for each chip or family. Three show the range: `rp2040.ts` (a rule), `stm32.ts` (tables), `esp32.ts` (nearly any pin). `index.ts` lists them, and one loads only when a part with its name turns up.
 - `modules/stm32/`: a table for each STM32 die, made by `scripts/stm32-table.ts`. Don't edit them: what ST's data has wrong is corrected in `modules/stm32.ts`.
+- `modules/kinds.ts`: the kinds of a family, without what a chip of it doesn't have.
 - `options.ts`: from what a design needs to a list of choices for each signal, and that list for the router.
 - `solve.ts`: picks one choice for each signal, or names the signals that can't all be placed.
 - `plan.ts`: a plan for one chip on a schematic while someone works on it, and what applying it changes. The app's Pin Planner shows it.
@@ -38,6 +39,8 @@ const chip: Chip = {
   shared: { 'TIM#': 'frequency' },
 };
 ```
+
+Every chip also has the kind `Custom`, which no module lists: signals the design names itself, each on any GPIO, or on a pin with the function it needs. So a function that no kind is for is still worth listing on its pads.
 
 Rules between pins, from the usual to the odd:
 
@@ -80,7 +83,7 @@ A design says what the board does to a signal then (`holds`: a level, or nothing
 
 Compare it with the maker's datasheet, both ways, and not with memory or with another tool's data: ST's own pin data has the STM32G431's `PVD_IN` on the wrong pin. `scripts/datasheet-tables.py` reads the tables out of the PDFs into `test/datasheets/`, and `test/datasheet.test.ts` compares them.
 
-An ESP32 after the first one is a table in the datasheet's own names (`modules/esp32c3.ts`), and `modules/espressif.ts` makes the module of it.
+An ESP32 after the first one is a table in the datasheet's own names (`modules/esp32c3.ts`), and `modules/espressif.ts` makes the module of it. `modules/nordic.ts` does the same for Nordic's: on an nRF52 a peripheral's signal goes to any GPIO, and on an nRF54L each peripheral has one port, with its clock on some pins only.
 
 ```bash
 cd chips && bun install && bun run typecheck && bun run test
@@ -92,7 +95,7 @@ cd chips && bun install && bun run typecheck && bun run test
 
 ```bash
 node chips/scripts/stm32-table.ts <STM32_open_pin_data>/mcu <its commit>   # writes modules/stm32/
-node chips/scripts/kicad-symbols.ts <symlib>/libs                          # every STM32, RP2040, RP2350, and ESP32 symbol of KiCad's against the modules
+node chips/scripts/kicad-symbols.ts <symlib>/libs                          # every STM32, RP2040, RP2350, ESP32, and nRF symbol of KiCad's against the modules
 ```
 
 A die has one table, and each product line (STM32F030) says what it lacks of that. What the data doesn't say is in `modules/stm32.ts`, from the datasheets listed there: how BOOT0 is read, the pulls after reset, weak pins, and which peripherals share hardware. So are its mistakes: compare a new die's alternate functions with its datasheet, both ways, and put what differs in `CORRECTIONS`. KiCad's symbols come from older versions of the same data, so a difference there is a question for the datasheet, and agreement proves only that the pins and packages were read right.

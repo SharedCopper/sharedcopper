@@ -105,12 +105,12 @@ in the app), or press `?` in either editor for keyboard shortcuts.
     each apply as one undo step). The Net Navigator lists every net with its pins, labels, and sheet pins by sheet. The
     server exports schematic plots (PDF, SVG, DXF, Postscript, and PNG) and netlists in all KiCad formats using KiCad's
     exporters and `kicad-cli`'s options.
-- **Pin Planner** ([plan](plans/pin-planner.md)): Assign a microcontroller's pins by use (SPI, motor PWM) or pin by pin,
-  see which choices conflict and why, and apply the plan to the schematic as one edit. It knows most STM32 chips, plus
-  the RP2040, RP2350, ESP32, ESP32-S3, ESP32-C3, and ESP32-C6. Mark signals that may move, and SharedCopper Router moves
-  them to other pins that can do the same job where that makes the board easier to route. Get a pin map (a C header or
-  JSON) for each named version of a board, or from the project's Git mirror, and see what to change in the firmware when
-  pins move.
+- **Pin Planner** ([plan](plans/pin-planner.md)): Assign a microcontroller's pins by use (SPI, motor PWM, or your own
+  named signals) or pin by pin, see which choices conflict and why, and apply the plan to the schematic as one edit. It
+  knows most STM32 chips, the ESP32 family, the RP2040 and RP2350, and Nordic's nRF52840, nRF52832, nRF52810, and nRF54L
+  series. Mark signals that may move, and SharedCopper Router moves them to other pins that can do the same job where that
+  makes the board easier to route. Get a pin map (a C header or JSON) for each named version of a board, or from the project's
+  Git mirror, and see what to change in the firmware when pins move.
 
 ### Schematic and board sync
 

@@ -22,7 +22,7 @@ export const CHIPS = {
     // On the board too, with a connector on LED and BUTTON, and one for the flash beside pins 13 to 15
     board: 48,
   },
-  U2: { lib: "MCU_RaspberryPi", symbol: "RP2040", base: "RP2040", value: "RP2040", at: [228.6, 101.6], nets: { 4: "SENSOR_SDA", 5: "SENSOR_SCL" } },
+  U2: { lib: "MCU_RaspberryPi", symbol: "RP2040", base: "RP2040", value: "RP2040", at: [228.6, 101.6], nets: { 4: "SENSOR_SDA", 5: "SENSOR_SCL", 34: "KEYPAD_ROW1", 35: "KEYPAD_ROW2" } },
   U3: { lib: "MCU_ST_STM32G0", symbol: "STM32G030J6Mx", base: "STM32G030J6Mx", value: "STM32G030J6M6", at: [101.6, 203.2], nets: {} },
   U4: { lib: "MCU_Espressif", symbol: "ESP32-S3", base: "ESP32-S3", value: "ESP32-S3R8V", at: [228.6, 203.2], nets: {} },
 };

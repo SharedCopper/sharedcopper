@@ -73,6 +73,14 @@ export interface Package {
  */
 export type Pattern = string;
 
+/**
+ * A kind every chip has, so no module lists it: signals the design names itself (a keypad's rows, a bit-banged bus, a
+ * peripheral no kind is for). Each is on a pin for itself, a GPIO unless it says which function it needs.
+ */
+export const CUSTOM = 'Custom';
+
+export const hasKind = (chip: Chip, kind: string): boolean => kind === CUSTOM || kind in chip.kinds;
+
 export interface Chip {
   name: string;
   maker: string;
@@ -154,6 +162,7 @@ export function problems(chip: Chip): string[] {
   }
   const all = [...names];
   const instances = [...new Set(all.map(instanceOf))];
+  if (CUSTOM in chip.kinds) out.push(`kinds: every chip has "${CUSTOM}" already`);
   for (const [kind, signals] of Object.entries(chip.kinds))
     for (const [signal, pattern] of Object.entries(signals))
       for (const p of pattern.split(/\s+/)) if (!all.some(matcher(p))) out.push(`${kind} ${signal}: nothing is a "${p}"`);

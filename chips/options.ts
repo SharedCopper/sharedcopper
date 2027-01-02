@@ -3,7 +3,7 @@
 // From what a design needs of a chip to the choices it has: for each signal, every pin and function that would do, and
 // what each takes up. The solver, the panel, and the router all work on this list and know nothing else about chips.
 
-import { type Chip, type Fn, instanceOf, type Level, matcher, type Package, type Pattern, type Takes } from './format.ts';
+import { type Chip, CUSTOM, type Fn, hasKind, instanceOf, type Level, matcher, type Package, type Pattern, type Takes } from './format.ts';
 
 /** Something on the board that needs pins of the chip: a flash chip on SPI, an LED on PWM, a button. */
 export interface Use {
@@ -136,13 +136,13 @@ export function choices(chip: Chip, pkg: Package, need: Need): Choice[] {
       takes[fn.name] = id;
       if (share.setting) takes[instance] = use.setting ?? use.kind ?? '';
     }
-    if (use.signals.length > 1) takes[`${use.name} is on`] = own;
+    if (use.signals.length > 1 && use.kind !== CUSTOM) takes[`${use.name} is on`] = own;
     return takes;
   };
 
   const choicesOf = (use: Use): Choice[] => {
     const kind = use.kind === undefined ? undefined : chip.kinds[use.kind];
-    if (use.kind !== undefined && !kind) throw new Error(`${use.name}: ${chip.name} has no ${use.kind}`);
+    if (use.kind !== undefined && !hasKind(chip, use.kind)) throw new Error(`${use.name}: ${chip.name} has no ${use.kind}`);
     const instanceOk = use.on ? matcher(use.on) : () => true;
     const ids = use.signals.map(s => `${use.name}.${s.name ?? s.signal}`);
     const same = repeated(ids);
@@ -150,7 +150,7 @@ export function choices(chip: Chip, pkg: Package, need: Need): Choice[] {
 
     return use.signals.map((signal, i): Choice => {
       const id = ids[i];
-      const isIt = matcher(kind?.[signal.signal] ?? signal.signal);
+      const isIt = matcher(use.kind === CUSTOM ? (signal.function ?? 'GPIO') : (kind?.[signal.signal] ?? signal.signal));
       const at = signal.at ?? [];
       if (signal.locked && !at.length) throw new Error(`${id} is locked but has no pin`);
       const width = signal.width ?? Math.max(at.length, 1);

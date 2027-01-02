@@ -11,6 +11,9 @@ import {
   assign,
   type Draft,
   findOnSheet,
+  follow,
+  forRouter,
+  freeSignal,
   fromAlternates,
   type Live,
   newUse,
@@ -181,6 +184,67 @@ test('pin by pin: functions join the use that has the peripheral', async () => {
     fromAlternates(set).uses.map(u => `${u.kind} ${u.signals.map(x => x.signal).sort()}`).sort(),
     ['SPI MISO,SCK', 'USB DM,DP'],
   );
+});
+
+test('a custom use: signals with names of their own, on any pin', async () => {
+  const s = await subject('STM32G431CBU6', { 41: '/LED' });
+  let use = newUse(s.chip, none, 'Custom');
+  assert.deepEqual(use, { name: 'custom', kind: 'Custom', signals: [{ signal: 'IO1' }] });
+  use = { ...use, name: 'keypad', signals: [{ signal: 'ROW1' }, { signal: 'ROW2' }] };
+  assert.deepEqual([freeSignal(use.signals), freeSignal(use.signals, 'ROW1'), freeSignal(use.signals, 'my row.3')], ['IO1', 'ROW3', 'my_row_3']);
+  const draft: Draft = { uses: [use], chip: [] };
+  const live = work(s, draft);
+  assert.deepEqual(Object.values(placed(live)).map(p => p.split(' ')[1]), ['GPIO', 'GPIO']);
+  const all = offers(s, draft, live, 'keypad.ROW1');
+  assert.ok(all.length > 30 && all.every(o => o.function === 'GPIO'));
+  // On the symbol and back
+  const { field } = apply(s, draft, live, none);
+  assert.match(field, /^keypad: Custom \| ROW1 \d+, ROW2 \d+$/);
+  const back = readDraft(s, field);
+  assert.deepEqual(back.errors, []);
+  assert.equal(apply(s, back.draft, work(s, back.draft), back.draft).field, field);
+});
+
+test('a custom signal may need a function that no kind is for', async () => {
+  const s = await subject('STM32G431CBU6', { 13: '/A', 14: '/B' });
+  let d = assign(s, none, '13', 'TIM2_CH1', 'Custom');
+  d = assign(s, d, '14', 'GPIO', 'Custom', 'custom');
+  d = assign(s, d, '15', 'SPI1_MOSI', 'Custom', 'custom');
+  // (several peripherals in one use: its signals have nothing to do with each other)
+  assert.deepEqual(placed(work(s, d)), { 'custom.IO1': '13 TIM2_CH1', 'custom.IO2': '14 GPIO', 'custom.IO3': '15 SPI1_MOSI' });
+  // The same pin again: the signal stays, with the other function
+  const again = assign(s, d, '15', 'TIM3_CH2', 'Custom', 'custom');
+  assert.deepEqual(again.uses[0].signals[2], { signal: 'IO3', at: ['15'], function: 'TIM3_CH2' });
+  // What it takes is not free for others
+  const spi = work(s, { ...d, uses: [...d.uses, { name: 'flash', kind: 'SPI', signals: [{ signal: 'SCK', to: { pins: ['41'], function: 'SPI1_SCK' } }] }] });
+  assert.match(spi.reasons.join(' '), /SPI1/);
+  // Where else: only pins with that function
+  const moves = { ...d, uses: [{ ...d.uses[0], signals: d.uses[0].signals.map(x => ({ ...x, moves: true as const })) }] };
+  assert.ok(offers(s, moves, work(s, moves), 'custom.IO1').every(o => o.function === 'TIM2_CH1'));
+  const router = forRouter(s, { ...moves, uses: [{ ...moves.uses[0], signals: moves.uses[0].signals.slice(0, 2) }] }, []);
+  assert.ok(router && 'uses' in router);
+  assert.ok(router.uses[0].options.every(o => o.function === 'TIM2_CH1') && router.uses[1].options.every(o => o.function === 'GPIO'));
+  // After the router, a signal still has the function it needs
+  const other = router.uses[0].options.find(o => o.pins[0] !== '13')!.pins[0];
+  const two: Draft = { ...moves, uses: [{ ...moves.uses[0], signals: moves.uses[0].signals.slice(0, 2) }] };
+  const swapped = s.pins.map(p => ({ ...p, net: p.number === other ? '/A' : p.number === '13' ? '' : p.net }));
+  const after = follow(s, two, swapped, new Map([['13', other], [other, '13']]));
+  assert.deepEqual(after.reasons, []);
+  assert.equal(after.alts[other], 'TIM2_CH1');
+});
+
+test('a custom use gets the nets that have its name', async () => {
+  const s = await subject('RP2040', { 2: '/KEYPAD_ROW1', 3: '/KEYPAD_ROW2', 4: '/io/KEYPAD_COL1', 5: '/KEY', 6: '/IO1' });
+  const use = findOnSheet(s, none, { name: 'keypad', kind: 'Custom', signals: [{ signal: 'IO1' }] });
+  assert.deepEqual(use.signals, [
+    { signal: 'ROW1', at: ['2'], function: 'GPIO', found: true },
+    { signal: 'ROW2', at: ['3'], function: 'GPIO', found: true },
+    { signal: 'COL1', at: ['4'], function: 'GPIO', found: true },
+  ]);
+  // A net called IO1 is no reason to take it, and signals of one's own keep their names
+  assert.deepEqual(findOnSheet(s, none, newUse(s.chip, none, 'Custom')).signals, [{ signal: 'IO1' }]);
+  const own = findOnSheet(s, none, { name: 'keypad', kind: 'Custom', signals: [{ signal: 'row2' }, { signal: 'LED' }] });
+  assert.deepEqual(own.signals, [{ signal: 'row2', at: ['3'], function: 'GPIO', found: true }, { signal: 'LED' }]);
 });
 
 test('where a signal could go', async () => {

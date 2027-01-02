@@ -5,7 +5,7 @@
 // here knows either.
 
 import { type PinField, type PlannedSignal, type PlannedUse, plainText, readField, writeField } from './field.ts';
-import { type Chip, instanceOf, matcher, type Package } from './format.ts';
+import { type Chip, CUSTOM, hasKind, instanceOf, matcher, type Package } from './format.ts';
 import { type Choice, choices, clashes, type Option, type RouterUse, routerUses } from './options.ts';
 import { solve } from './solve.ts';
 
@@ -64,10 +64,25 @@ const USUAL: Record<string, string[]> = {
 const ONE_OF = new Set(['GPIO', 'Clock', 'Pulses', 'DAC', 'ADC', 'PWM', 'Counter', 'Touch', 'PIO']);
 
 export function newUse(chip: Chip, draft: Draft, kind: string, signal?: string): DraftUse {
+  if (kind === CUSTOM) return { name: freeName(draft, 'custom'), kind, signals: [{ signal: signal ?? FIRST }] };
   const all = Object.keys(chip.kinds[kind]);
   const usual = (USUAL[kind] ?? all).filter(s => all.includes(s));
   const signals = signal ? [signal] : ONE_OF.has(kind) ? all.slice(0, 1) : usual;
   return { name: freeName(draft, kind.toLowerCase()), kind, signals: signals.map(s => ({ signal: s })) };
+}
+
+/** What a custom use's signal is called until it has a name. */
+const FIRST = 'IO1';
+
+/** A name for a signal of a custom use that no other of its signals has, like @a wanted. (A name has no spaces.) */
+export function freeSignal(signals: DraftSignal[], wanted = FIRST): string {
+  const base = plainText(wanted).replace(/[ .]/g, '_') || FIRST;
+  const taken = new Set(signals.map(s => s.signal));
+  if (!taken.has(base)) return base;
+  const [, stem, number] = /^(.*?)(\d*)$/.exec(base)!;
+  let n = Number(number || 1) + 1;
+  while (taken.has(`${stem}${n}`)) n++;
+  return `${stem}${n}`;
 }
 
 /** A name no other use has, like @a wanted. */
@@ -85,7 +100,7 @@ export function functionsOf({ chip, pkg }: Subject, pin: string) {
 }
 
 const isSignal = (chip: Chip, kind: string, signal: string): ((fn: string) => boolean) =>
-  matcher(chip.kinds[kind]?.[signal] ?? signal);
+  kind === CUSTOM ? () => true : matcher(chip.kinds[kind]?.[signal] ?? signal);
 
 /**
  * A function as KiCad's symbols may spell it: with the pad it is from, where a pin joins several ("I2C2_SCL (PA9)"), and
@@ -114,20 +129,20 @@ export function readDraft(subject: Subject, text: string): { draft: Draft; error
   const pinOf = new Map(subject.pins.map(p => [p.number, p]));
   const uses: DraftUse[] = [];
   for (const u of field.uses) {
-    if (!chip.kinds[u.kind]) {
+    if (!hasKind(chip, u.kind)) {
       errors.push(`${chip.name} has no ${u.kind} (${u.name})`);
       continue;
     }
     const signals = u.signals.filter(s => {
       const missing = s.at!.find(p => !pkg.pins[p] || !pinOf.has(p));
-      if (!chip.kinds[u.kind][s.signal]) errors.push(`${u.kind} has no ${s.signal} (${u.name})`);
+      if (u.kind !== CUSTOM && !chip.kinds[u.kind][s.signal]) errors.push(`${u.kind} has no ${s.signal} (${u.name})`);
       else if (missing) errors.push(`there is no pin ${missing} for ${u.name}.${s.signal}`);
       else return true;
       return false;
     });
     for (const s of signals) {
-      const said = saidBy(subject, pinOf.get(s.at![0])!).find(isSignal(chip, u.kind, s.signal));
-      if (said) s.function = said;
+      const said = saidBy(subject, pinOf.get(s.at![0])!).filter(isSignal(chip, u.kind, s.signal));
+      if (said.length) s.function = said.find(fn => fn === s.function) ?? said[0];
       else if (!s.function && isSignal(chip, u.kind, s.signal)('GPIO')) s.function = 'GPIO';
     }
     if (signals.length) uses.push({ ...u, signals });
@@ -142,11 +157,26 @@ export function readDraft(subject: Subject, text: string): { draft: Draft; error
 
 /**
  * Give a pin a function: to a use that has the instance and lacks the signal, or to a new one. What the pin was used for
- * is dropped. Where a function serves several kinds (a timer channel), the simplest is taken.
+ * is dropped. Where a function serves several kinds (a timer channel), the simplest is taken. A custom use takes any: a
+ * new one, or the one named @a into.
  */
-export function assign(subject: Subject, draft: Draft, pin: string, fn: string, kind?: string): Draft {
+export function assign(subject: Subject, draft: Draft, pin: string, fn: string, kind?: string, into?: string): Draft {
   const { chip } = subject;
   const out = release(draft, pin);
+  if (kind === CUSTOM) {
+    const spot = { at: [pin], function: fn };
+    const use = draft.uses.find(u => u.name === into && u.kind === CUSTOM);
+    if (!use) {
+      const fresh = newUse(chip, out, CUSTOM);
+      return { ...out, uses: [...out.uses, { ...fresh, signals: [{ ...fresh.signals[0], ...spot }] }] };
+    }
+    // (A signal of it that is on the pin stays, with the new function)
+    const has = use.signals.find(s => (s.to?.pins ?? s.at ?? []).includes(pin));
+    const signals = has
+      ? use.signals.map(s => (s === has ? withFunction(s, pin, fn) : s))
+      : [...use.signals, { signal: freeSignal(use.signals), ...spot }];
+    return { ...out, uses: (has ? draft : out).uses.map(u => (u.name === use.name ? { ...u, signals } : u)) };
+  }
   const fits = Object.entries(chip.kinds)
     .filter(([k]) => !kind || k === kind)
     .flatMap(([k, signals]) =>
@@ -173,6 +203,13 @@ export function assign(subject: Subject, draft: Draft, pin: string, fn: string, 
   const use = newUse(chip, out, fits[0].kind, fits[0].signal);
   const name = freeName(out, ONE_OF.has(use.kind) ? use.name : instance.toLowerCase());
   return { ...out, uses: [...out.uses, { ...use, name, signals: [{ ...spot, signal: fits[0].signal }] }] };
+}
+
+/** A custom use's signal with another function of the pin it is on, where it then stays. */
+export function withFunction(s: DraftSignal, pin: string, fn: string): DraftSignal {
+  const { to: _to, found: _found, ...rest } = s;
+  const next = { ...rest, function: fn };
+  return s.at?.join() === pin ? next : { ...next, to: { pins: [pin], function: fn } };
 }
 
 /** The pin is used for nothing. */
@@ -222,6 +259,7 @@ export function findOnSheet(subject: Subject, draft: Draft, use: DraftUse): Draf
   const used = new Set(draft.uses.flatMap(u => u.signals.flatMap(s => s.to?.pins ?? s.at ?? [])));
   const free = subject.pins.filter(p => p.net && !used.has(p.number));
   const name = wordsOf(use.name);
+  if (use.kind === CUSTOM) return findCustom(subject, free, name, use);
   const open = use.signals.filter(s => !s.at && !s.to);
   if (!open.length) return use;
   const candidates = open.map(s => {
@@ -253,6 +291,30 @@ export function findOnSheet(subject: Subject, draft: Draft, use: DraftUse): Draf
       ? { ...s, at: found.picks[i].option.pins, function: found.picks[i].option.function, found: true as const }
       : s,
   );
+  return { ...use, signals };
+}
+
+/**
+ * A custom use's signals by the names of the nets: KEYPAD_ROW1 is ROW1 of "keypad". One that has no signals of its own
+ * yet gets all there are.
+ */
+function findCustom(subject: Subject, free: SymbolPin[], name: string[], use: DraftUse): DraftUse {
+  const nets = new Map<string, DraftSignal>();
+  for (const p of free) {
+    const words = wordsOf(p.net.replace(/[+-]$/, ''));
+    if (!name.length || words.length <= name.length || !name.every((w, i) => words[i] === w)) continue;
+    const signal = words.slice(name.length).join('_') + (/[+-]$/.exec(p.net)?.[0] ?? '');
+    const fns = functionsOf(subject, p.number).map(f => f.name);
+    const fn = saidBy(subject, p)[0] ?? fns.find(f => f === 'GPIO') ?? fns[0];
+    if (fn && !nets.has(signal)) nets.set(signal, { signal, at: [p.number], function: fn, found: true });
+  }
+  const blank = use.signals.length === 1 && use.signals[0].signal === FIRST && !use.signals[0].at && !use.signals[0].to;
+  if (blank && nets.size) return { ...use, signals: [...nets.values()] };
+  const has = new Set(use.signals.flatMap(s => s.to?.pins ?? s.at ?? []));
+  const signals = use.signals.map(s => {
+    const net = nets.get(s.signal.toUpperCase());
+    return net && !s.at && !s.to && !has.has(net.at![0]) ? { ...s, ...net, signal: s.signal } : s;
+  });
   return { ...use, signals };
 }
 
@@ -336,8 +398,8 @@ export function offers(subject: Subject, draft: Draft, live: Live, id: string): 
     signals: u.signals.map((s): PlannedSignal => {
       if (idOf(u, s) !== id) return toSignal(s);
       target = s;
-      const { to: _to, function: _function, ...rest } = s;
-      return { ...rest, width: s.width ?? s.at?.length ?? 1 };
+      const { to: _to, function: fn, ...rest } = s;
+      return { ...rest, ...(u.kind === CUSTOM && fn && { function: fn }), width: s.width ?? s.at?.length ?? 1 };
     }),
   }));
   const mine = new Set(draft.uses.flatMap(u => u.signals.flatMap(s => s.at ?? [])));
@@ -380,8 +442,8 @@ export function rebase(draft: Draft, before: Draft, was: SymbolPin[], pins: Symb
       const there = now.get(idOf(u, s));
       if (there) return { ...s, at: there.at, function: there.function };
       const at = s.at?.map(follow);
-      // (On another pin its function is another too)
-      return at && at.join() !== s.at!.join() ? { ...s, at, function: undefined } : s;
+      // (On another pin its function is another too, unless it is the one the signal needs)
+      return at && at.join() !== s.at!.join() ? { ...s, at, function: u.kind === CUSTOM ? s.function : undefined } : s;
     }),
   }));
   return { ...draft, uses };
@@ -515,6 +577,7 @@ export function follow(
       ...u,
       signals: u.signals.map(({ function: fn, ...s }) => {
         const at = s.at!.map(p => moves.get(p) ?? p);
+        if (u.kind === CUSTOM) return { ...s, at, ...(fn && { function: fn }) };
         return at.join() === s.at!.join() ? { ...s, ...(fn && !(again && s.moves) && { function: fn }) } : { ...s, at };
       }),
     })),

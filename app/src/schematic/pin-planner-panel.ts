@@ -7,7 +7,7 @@
 // Apply: then nets, pin functions, and the symbol's field "SharedCopper Pins" change as one edit everyone gets.
 
 import { PINS_FIELD, plainText } from "../../../chips/field.ts";
-import { instanceOf, type Level, matcher } from "../../../chips/format.ts";
+import { CUSTOM, instanceOf, type Level, matcher } from "../../../chips/format.ts";
 import type { Option } from "../../../chips/options.ts";
 import { changes, chipMap, type PinMap } from "../../../chips/pinmap.ts";
 import {
@@ -19,6 +19,7 @@ import {
   type DraftUse,
   findOnSheet,
   freeName,
+  freeSignal,
   fromAlternates,
   functionsOf,
   idOf,
@@ -30,6 +31,7 @@ import {
   rebase,
   release,
   type Subject,
+  withFunction,
   work,
 } from "../../../chips/plan.ts";
 import type { CoreClient } from "../client";
@@ -90,6 +92,17 @@ const NEEDS: [Level | "", string][] = [
 ];
 
 const byNumber = (a: string, b: string) => a.localeCompare(b, "en", { numeric: true });
+/** What a pin can be, a GPIO first. */
+const functionNames = (subject: Subject, pin: string) =>
+  [...new Set(functionsOf(subject, pin).map((f) => f.name))].sort((a, b) => Number(b === "GPIO") - Number(a === "GPIO") || byNumber(a, b));
+/** Functions as a menu, by peripheral if there are many. */
+function grouped(names: string[], item: (fn: string) => MenuItem & object): MenuItem[] {
+  if (names.length <= FLAT) return names.map(item);
+  return [...new Set(names.map(instanceOf))].map((n) => {
+    const fns = names.filter((f) => instanceOf(f) === n);
+    return fns.length === 1 ? item(fns[0]) : { id: n, label: n, submenu: fns.map(item) };
+  });
+}
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 function make<K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = ""): HTMLElementTagNameMap[K] {
@@ -336,6 +349,19 @@ export class PinPlannerPanel {
     this.change(this.withUse(i, { signals }));
   }
 
+  /** A signal of a custom use, whose signals have any names. */
+  renameSignal(i: number, name: string, wanted: string) {
+    const { subject, draft, good } = this.view!;
+    const use = draft.uses[i];
+    const signal = freeSignal(use.signals.filter((s) => s.signal !== name), wanted);
+    const signals = use.signals.map((s) => (s.signal === name ? { ...s, signal } : s));
+    const picks = new Map(good.picks);
+    const pick = picks.get(idOf(use, { signal: name }));
+    if (pick) picks.set(idOf(use, { signal }), pick);
+    const others = { ...draft, uses: draft.uses.filter((u) => u !== use) };
+    this.change(this.withUse(i, findOnSheet(subject, others, { ...use, signals })), { ...good, picks });
+  }
+
   /** Put a signal on a pin by hand. */
   place(i: number, name: string, { pins, function: fn, net }: Pick<Offer, "pins" | "function" | "net">) {
     const s = this.view!.draft.uses[i].signals.find((x) => x.signal === name)!;
@@ -424,7 +450,10 @@ export class PinPlannerPanel {
       const none = `The planner doesn't know any chip on this schematic. It knows ${this.known}.`;
       this.body.replaceChildren(make("div", "dlg-note", none));
     }
-    if (key) this.body.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`)?.focus();
+    const el = key ? this.body.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`) : null;
+    el?.focus();
+    // (A new name is there to be typed over)
+    if (this.focus && el instanceof HTMLInputElement) el.select();
     this.focus = "";
   }
 
@@ -482,7 +511,7 @@ export class PinPlannerPanel {
     if (!draft.uses.length) box.append(make("div", "dlg-note", "Add what the chip's pins are for. Nets that are on it already are found by their names."));
     const actions = make("div", "props-actions");
     const add = button("Add Use…", "add", () =>
-      this.openMenu(add, "Add a use", Object.keys(subject.chip.kinds).map((k) => ({ id: k, label: k })), (k) => this.addUse(k)),
+      this.openMenu(add, "Add a use", [...Object.keys(subject.chip.kinds).map((k) => ({ id: k, label: k })), "separator", { id: CUSTOM, label: CUSTOM }], (k) => this.addUse(k)),
     );
     add.setAttribute("aria-haspopup", "menu");
     actions.append(add);
@@ -504,8 +533,15 @@ export class PinPlannerPanel {
     name.input.setAttribute("aria-label", `Name of ${use.name}`);
     name.input.dataset.key = `name-${i}`;
     head.append(name.box, make("span", "pins-kind", use.kind));
-    const more = Object.keys(chip.kinds[use.kind]).filter((s) => !use.signals.some((x) => x.signal === s));
-    if (more.length) {
+    const own = use.kind === CUSTOM;
+    const more = own ? [] : Object.keys(chip.kinds[use.kind]).filter((s) => !use.signals.some((x) => x.signal === s));
+    if (own)
+      head.append(iconButton("plus", `Add a signal to ${use.name}`, `more-${i}`, () => {
+        const signal = freeSignal(use.signals);
+        this.focus = `signal-${i}-${use.signals.length}`;
+        this.change(this.withUse(i, { signals: [...use.signals, { signal }] }));
+      }));
+    else if (more.length) {
       const add = iconButton("plus", `Add a signal to ${use.name}`, `more-${i}`, () =>
         this.openMenu(add, "Add a signal", more.map((s) => ({ id: s, label: s })), (signal) =>
           this.change(this.withUse(i, findOnSheet(v.subject, { ...v.draft, uses: v.draft.uses.filter((u) => u !== use) }, { ...use, signals: [...use.signals, { signal }] }))),
@@ -550,7 +586,13 @@ export class PinPlannerPanel {
     const moves = button("May Move", `moves-${id}`, () => this.setSignal(i, s.signal, s.moves ? { moves: undefined } : { moves: true, to: undefined }), "pins-moves");
     moves.setAttribute("aria-pressed", String(!!s.moves));
     moves.setAttribute("aria-label", `${id} may move to another pin`);
-    row.append(make("span", "pins-signal", s.signal), choose);
+    if (use.kind === CUSTOM) {
+      row.classList.add("pins-own");
+      const { box, input } = entry(s.signal, async (text) => this.renameSignal(i, s.signal, text));
+      input.setAttribute("aria-label", `Signal name in ${use.name}`);
+      input.dataset.key = `signal-${i}-${use.signals.indexOf(s)}`;
+      row.append(box, choose);
+    } else row.append(make("span", "pins-signal", s.signal), choose);
     // (A signal that is nowhere yet goes where there is room)
     if (s.at) row.append(moves);
     const net = s.at && v.subject.pins.find((p) => p.number === s.at![0])?.net;
@@ -586,6 +628,12 @@ export class PinPlannerPanel {
     items.push("separator");
     if (s.to) items.push({ id: "auto", label: s.at ? `Reset to Pin ${s.at.join("+")}` : "Choose Automatically" });
     const check = (on: boolean) => (on ? { icon: "check" as const } : {});
+    // A custom signal is a GPIO, or whatever else its pin can be
+    const pin = at?.pins[0];
+    if (use.kind === CUSTOM && pin) {
+      const names = functionNames(v.subject, pin);
+      if (names.length > 1) items.push({ id: "function", label: "Function", submenu: grouped(names, (f) => ({ id: `fn ${f}`, label: f, ...check(f === at.function) })) });
+    }
     items.push({
       id: "startup",
       label: "While the Chip Starts",
@@ -599,6 +647,7 @@ export class PinPlannerPanel {
     this.openMenu(from, id, items, (chosen) => {
       const [what, value] = chosen.split(" ");
       if (what === "at") this.place(i, s.signal, all[Number(value)]);
+      else if (what === "fn") this.change(this.withUse(i, { signals: use.signals.map((x) => (x === s ? withFunction(s, pin!, value) : x)) }));
       else if (what === "auto") this.setSignal(i, s.signal, { to: undefined });
       else if (what === "holds") this.setSignal(i, s.signal, { holds: (value || undefined) as DraftSignal["holds"] });
       else if (what === "needs") this.setSignal(i, s.signal, { needs: (value || undefined) as DraftSignal["needs"] });
@@ -648,7 +697,7 @@ export class PinPlannerPanel {
   }
 
   private pinMenu(v: View, from: HTMLButtonElement, pin: string, has?: { id: string; fn?: string }) {
-    const names = [...new Set(functionsOf(v.subject, pin).map((f) => f.name))];
+    const names = functionNames(v.subject, pin);
     const kinds = Object.entries(v.subject.chip.kinds).flatMap(([kind, signals]) => {
       const fits = names.filter((n) => Object.values(signals).some((p) => matcher(p)(n)));
       return fits.length ? [{ kind, fits }] : [];
@@ -658,10 +707,17 @@ export class PinPlannerPanel {
       const submenu = fits.map((f) => ({ id: `${kind}|${f}`, label: f, ...(f === has?.fn && { icon: "check" as const }) }));
       return { id: kind, label: kind, submenu };
     });
+    // Signals with names of their own, in a new use or one that is there
+    const own = (label: string, into = ""): MenuItem => {
+      const item = (f: string) => ({ id: `${CUSTOM}|${f}|${into}`, label: f, ...(into && has?.id.startsWith(`${into}.`) && f === has.fn && { icon: "check" as const }) });
+      return names.length === 1 ? { ...item(names[0]), label } : { id: `${CUSTOM}|${into}`, label, submenu: grouped(names, item) };
+    };
+    const customs = v.draft.uses.filter((u) => u.kind === CUSTOM);
+    items.push("separator", ...customs.map((u) => own(`${CUSTOM}: ${u.name}`, u.name)), own(customs.length ? `New ${CUSTOM} Use` : CUSTOM));
     if (has) items.push("separator", { id: "", label: `Remove ${has.id}`, danger: true });
     this.openMenu(from, `Pin ${pin}`, items, (id) => {
-      const [kind, fn] = id.split("|");
-      this.change(fn ? assign(v.subject, v.draft, pin, fn, kind) : release(v.draft, pin));
+      const [kind, fn, into] = id.split("|");
+      this.change(fn ? assign(v.subject, v.draft, pin, fn, kind, into) : release(v.draft, pin));
     }, `Pin ${pin}, ${v.subject.pkg.pins[pin].replaceAll(" ", ", ")}`);
   }
 

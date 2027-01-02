@@ -2,7 +2,7 @@
 
 Goal: pick what each pin of a chip does, for any chip, see conflicts and why, and let the router move what may move. What STM32CubeMX does for pins, for all chips.
 
-Status (2027-01-01): steps 1 to 5 are done. Step 6 is left until someone wants a module of their own.
+Status (2027-01-01): steps 1 to 5 are done, with more chips and custom functions added since. Step 6 is left until someone wants a module of their own.
 
 ## What Cameron asked for (2026-12-28)
 
@@ -14,6 +14,7 @@ Status (2027-01-01): steps 1 to 5 are done. Step 6 is left until someone wants a
 
 ## Decisions
 
+- More chips, and functions of one's own on every chip (Cameron, 2027-01-01: "Add more chips for now. But we should allow custom functions too"). Read as: signals with names of their own on any pin, for what the planner has no kind for. Chips in this round: nRF52 and nRF54L, and the ESP32-S2, C5, H2, and P4.
 - Step 4 now, the pin map on the mirrors' renders branch too, and step 6 left until someone wants it (Cameron, 2027-01-01: "yes" to the three recommendations).
 - The format is right: go on to the panel (Cameron, 2026-12-28).
 - A chosen function goes in the pin's own `alternate` where KiCad's symbol lists it, and otherwise in a symbol field, `SharedCopper Pins`. That field also has the uses and which signals may move; what isn't marked there stays. `Swap` stays as it is, for parts without a module (Cameron, 2026-12-28). Not chosen: adding the functions to the schematic's copy of the symbol, because KiCad then says it differs from its library, and Update Symbols from Library takes them out again.
@@ -50,6 +51,13 @@ Status (2027-01-01): steps 1 to 5 are done. Step 6 is left until someone wants a
   - [x] Compared with the datasheets and with KiCad's symbols (see Findings), and `app/test/pin-planner.mjs` with an eight-pin STM32G030 beside the others: 12 of 12 on a local run with the core of `4c3b2f2e`'s image
   - [x] RP2350 (A, B, and the RP2354), ESP32-S3, C3, and C6, bare and as modules (Cameron, 2027-01-01: "do it"). Each compared with its datasheet, both ways, and with KiCad's symbols
   - Checked locally (the build host was booked): chip tests, app typecheck and unit tests, and the browser test (13 of 13 with an ESP32-S3R8V added). The core did not change, so the KiCad 10.0.8 round trip of the STM32 step still stands
+  - [x] ESP32-S2, C5, H2, and P4, and nRF52840, nRF52832, nRF52810, and nRF54L05/L10/L15 (2027-01-01): each compared with its datasheet, both ways, and with KiCad's symbols
+  - [ ] Next, if wanted: SAMD21 and SAMD51, AVR, CH32V, iCE40 and ECP5
+- [x] Functions of one's own: the kind `Custom` (`CUSTOM` in `chips/format.ts`)
+  - [x] On every chip, in the field, the solver, the router's list, and the pin map, with tests
+  - [x] In the panel, by use and pin by pin (P14 of `app/test/pin-planner.mjs`)
+  - [x] Copy review by Gemini
+  - Checked locally (the build host was booked): chip tests, app typecheck and unit tests, and the browser test (all 17 checks, with the core of `b4bef5d1`'s image). The core did not change, so the KiCad 10.0.8 round trip of step 4 still stands
 - [ ] 6. Modules from other people, sandboxed
 
 ## The design
@@ -67,6 +75,13 @@ The panel, in short:
 - Apply is one edit: nets change pins by the pins trading places on the symbol (as the router's swaps do, `SchFollowSwaps`), so no wire or label changes; then KiCad's alternates and the field.
 - Someone else's edit while a plan is being made keeps the plan and takes the sheet's new places. If the plan on the sheet changed, the panel says so.
 - A chip on a sheet that is used more than once is refused, as for the router's swaps. A net can't move between units of a symbol (none of the three chips has several).
+
+A custom use, in short:
+
+- Its signals have any names (no spaces, because the field separates by them), and nothing ties them to one peripheral. Each is a GPIO, or needs one function, which then is kept wherever the signal goes: a move only offers pins that have it.
+- A function other than GPIO takes up its peripheral as in any other use, so a clash with an SPI or a timer shows.
+- Nets that start with the use's name become its signals as long as it has none of its own.
+- There is no list of allowed pins on a signal: `Swap` already limits which pins may trade.
 
 The pin map, in short:
 
@@ -86,6 +101,9 @@ Changes from the first proposal, and why:
 - **Startup states** (`startup`, `config`): what a pad does by itself from reset until the firmware runs, what each level read at reset does, the level it needs, and the option byte or fuse that turns that off. A design says what the board holds a signal at, and what the board needs. A pin that would stop the chip from starting is not offered, and the reason is shown. A lasting setting is never assumed: the design has to turn it on, since it has to be written into every chip, and a fuse can't be undone.
 
 ## Findings
+
+- **ESP32-S2, C5, H2, and P4** (2027-01-01): agree with the datasheets, both ways, but for what the tests name. The P4's datasheet is a preliminary one (v0.7), so check its module again when the final one is out. An input-only pad (the S2's GPIO46) is offered only for signals that are inputs.
+- **Nordic** (2027-01-01): agree with the datasheets and KiCad's symbols. Left out: nRF52805, 52811, 52820, 52833, nRF5340, and the nRF91 (Nordic's site refuses scripted downloads of their datasheets), the nRF52832's WLCSP, radio modules such as the MDBT50Q and E73, analog comparators, and the nRF54L's tamper shield and antenna switching.
 
 - **KiCad's DSN gives every unconnected pad a net of its own** (2027-01-01): `unconnected-(U1-PA4-Pad14)`. The router takes a pin with a net in no use as not free, so no signal could have moved to a free pin. The export leaves those nets out for the pins that are on offer.
 - A planned signal in a `Swap` group never went to a pin to avoid that the group names (PB4, JTAG's reset), so LED and BUTTON in the browser test could not trade. Who lists a pin there has chosen it, so now it is offered.

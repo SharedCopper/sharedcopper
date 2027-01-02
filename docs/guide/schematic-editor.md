@@ -383,9 +383,11 @@ dock. It knows:
 
 - Most STM32 chips. Not yet supported: the MP1, MP2, N6, WB0, WBA, and WL3 series, and some U3 chips.
 - The RP2040 and RP2350 (A and B, and the RP2354 with flash inside).
-- The ESP32, ESP32-S3, ESP32-C3, and ESP32-C6, as bare chips and as Espressif's WROOM and MINI modules (for the ESP32,
-  only the ESP32-WROOM-32E and ESP32-WROOM-32UE). Make the symbol's value the full part number, such as
-  `ESP32-S3-WROOM-1-N16R8`, so the planner knows which pins the memory inside uses.
+- The ESP32, ESP32-S2, ESP32-S3, ESP32-C3, ESP32-C5, ESP32-C6, ESP32-H2, and ESP32-P4, as bare chips and as Espressif's
+  WROOM, MINI, and similar modules (of the original ESP32's modules, only the ESP32-WROOM-32E and ESP32-WROOM-32UE).
+  Set the symbol's **Value** to the full part number, such as `ESP32-S3-WROOM-1-N16R8`, so the planner knows which pins
+  the memory inside uses.
+- Nordic's nRF52840, nRF52832, nRF52810, nRF54L15, nRF54L10, and nRF54L05, as bare chips.
 
 1. Under **By Use**, click **Add Use…** and choose what the pins are for, such as **SPI** or **Motor PWM**, then name
    it. If nets on the chip match by name (`FLASH_SCK` for the SCK of `flash`), the planner starts from those pins.
@@ -400,6 +402,11 @@ dock. It knows:
    and the project has a board, run [Update PCB from Schematic](sync.md#update-pcb-from-schematic) next.
 
 - **By Pin** lists the chip's pins, for choosing a function pin by pin.
+- **Your own signals**: for anything the list doesn't have, such as a keypad matrix or a bus your firmware drives itself,
+  choose **Custom** under **Add Use…**. Name the use, rename its first signal, and click **+** to add more. If nets on the
+  chip start with the use's name (`KEYPAD_ROW1` for `keypad`), they become its signals (`ROW1`) instead. Each signal uses
+  its pin as a GPIO. If it needs another function, such as an interrupt line or a timer output, choose it under
+  **Function** in the signal's menu. Conflicts, **May Move**, and the pin map work as for any other use.
 - **Conflicts**: when a plan doesn't fit, the planner lists the reasons, and **Apply** is off until it does.
 - **Shared timers**: PWM signals can share a timer only at the same frequency. Give each use its **Frequency** (`20 kHz`),
   written the same way for uses that may share one.
@@ -443,7 +450,7 @@ their net. It comes in two forms:
 
 - **C header** (`pin-map.h`): a few lines per signal, such as `#define U1_FLASH_SCK_PORT GPIOA`,
   `#define U1_FLASH_SCK_PIN 5`, and `#define U1_FLASH_SCK_AF 5` on an STM32, or `#define U2_LED_OUT_GPIO 25` on an
-  RP2040 or ESP32. A name starts with the chip's reference. Then come the use and the signal, or the net's name for a pin
+  RP2040 or ESP32. An nRF has `_PORT` and `_PIN`, as numbers. A name starts with the chip's reference. Then come the use and the signal, or the net's name for a pin
   that is in no use.
 - **JSON** (`pin-map.json`): the same with pin numbers, pads, nets, and functions, for your own scripts.
 

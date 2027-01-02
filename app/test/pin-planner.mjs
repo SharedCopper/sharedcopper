@@ -16,6 +16,8 @@
 //   P11 a chip with memory inside (the ESP32-S3R8V): its pins are not used, and the fuses it comes with are on and fixed
 //   P12 the pin map of a named version is what it was then, without anything wrong; the one of now says where the board is
 //       not as the schematic; the planner lists what the firmware has to change since that version, and downloads the map
+//   P14 a custom use: nets with its name are its signals, a signal is added and named, and one gets another of its pin's
+//       functions; Apply writes it and the plan reads back; pin by pin, a pin joins it
 //   P13 a router moves the nets that may move, a planned signal only to a pin that can do its job: the plan follows in the
 //       same step, and one undo takes all back; a chip whose nets differ on the board stays, and the run says so
 // Then the project downloaded for KiCad 10.0 is written to <out>/kicad10/ for scripts/compare/sch-v10-check.sh.
@@ -293,6 +295,41 @@ try {
     const c = await converge(all);
     const s = await onServer("U2");
     step({ name: "P7 the RP2040's functions are in the field", ok: c.converged && c.seq === seq + 1 && s.field === "i2c: I2C | SDA 4 (I2C1_SDA), SCL 5 (I2C1_SCL)" && !Object.keys(s.alts).length, s });
+  }
+
+  // P14 a custom use, on the RP2040; then it is taken back
+  {
+    const { seq } = await schServer();
+    const before = await onServer("U2");
+    await choose(alice, panel(alice, '[data-key="add"]'), "Custom");
+    await alice.page.keyboard.type("keypad"); // (the new name is selected)
+    await alice.page.keyboard.press("Enter");
+    const found = await panel(alice, '[data-use="keypad"]').innerText();
+    await panel(alice, '[data-key="more-1"]').click();
+    await alice.page.keyboard.type("my row");
+    await alice.page.keyboard.press("Enter");
+    const names = await panel(alice, '[data-use="keypad"] .pins-own input').evaluateAll((l) => l.map((x) => x.value));
+    await ev(alice, () => {
+      const { pinPlanner } = window.sharedcopper.project;
+      pinPlanner.place(1, "my_row", { pins: ["38"], function: "GPIO" });
+    });
+    await choose(alice, pinButton(alice, "keypad.my_row"), "Function", "ADC_IN0");
+    await shot(alice, "P14");
+    await panel(alice, '[data-value="pin"]').click();
+    await choose(alice, panel(alice, '[data-key="of-27"]'), "Custom: keypad", "GPIO");
+    await shot(alice, "P14-pin");
+    await panel(alice, '[data-value="use"]').click();
+    await applied(alice, seq);
+    const c = await converge(all);
+    const s = await onServer("U2");
+    const shown = await panel(alice, '[data-use="keypad"]').innerText();
+    await ev(alice, () => window.sharedcopper.project.undo());
+    const c2 = await converge(all);
+    step({
+      name: "P14 a custom use: signals with names of their own, from the nets, by use, and pin by pin",
+      ok: names.join() === "ROW1,ROW2,my_row" && /KEYPAD_ROW2/.test(found) && c.converged && c.seq === seq + 1 && /; keypad: Custom \| ROW1 34, ROW2 35, my_row 38 \(ADC_IN0\), IO1 27$/.test(s.field ?? "") && c2.converged && (await onServer("U2")).field === before.field,
+      names, found, s, shown, c,
+    });
   }
 
   // P8 Bob edits while Alice plans

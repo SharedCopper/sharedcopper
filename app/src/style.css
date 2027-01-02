@@ -8529,6 +8529,15 @@ a.help-btn:focus-visible {
   grid-template-columns: 6em minmax(0, 1fr);
 }
 
+/* A signal with a name of its own: room to type it */
+.pins-row.pins-own {
+  grid-template-columns: 6.2em minmax(0, 1fr) auto;
+}
+
+.pins-clash .entry-box input {
+  border-color: var(--danger);
+}
+
 .pins-pad {
   margin-left: 4px;
   font-weight: 400;
