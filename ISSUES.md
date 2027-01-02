@@ -151,3 +151,13 @@ before starting on it; remove it or mark it fixed with the commit hash when done
   built with `-sWASM_LEGACY_EXCEPTIONS=1` (`scripts/wasm/flags.sh`, `calc.sh`, `spice.sh`).
 - **Repro:** open any board in Firefox and look at the console.
 - **Why it matters:** once a browser drops the old instructions, nothing opens in it.
+
+## IBIS drivers whose model has waveform tables can't be simulated
+
+- **What:** the core's `SIMULATOR::CreateInstance()` returns no simulator (`web/stubs/eeschema_headless_stubs.cpp`), and
+  KiCad's IBIS code needs one for a driver with `[Rising Waveform]` or `[Falling Waveform]` tables (`kibis.cpp`,
+  `getKuKdOneWaveform()` and `getKuKdTwoWaveforms()`), so it throws "Could not create simulator instance". Inputs, and
+  drivers without those tables, don't need it. Found by reading the code on 2027-01-01, not by running it. The guide's
+  limits for the simulator don't mention it.
+- **Repro:** give a part an IBIS driver whose `.ibs` file has waveform tables, and run a transient analysis.
+- **Why it matters:** most manufacturers' IBIS files have these tables, and the guide says that IBIS models work.
