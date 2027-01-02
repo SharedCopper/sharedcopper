@@ -54,7 +54,7 @@ export class CommandSearch {
     spellcheck: "false",
     enterkeyhint: "go",
   });
-  private readonly listEl = h("div", { id: "command-search-list", className: "cs-list", role: "listbox", "aria-label": "Commands" });
+  private readonly listEl = h("div", { id: "command-search-list", className: "cs-list", role: "listbox", "aria-label": "Tools, settings, and commands" });
   private readonly empty = h("p", { className: "empty-note cs-empty", hidden: true });
   /** What a screen reader says: how many there are, and why one can't be done. */
   private readonly says = h("div", { className: "visually-hidden", role: "status" });
@@ -115,7 +115,8 @@ export class CommandSearch {
   open() {
     // (As a press outside an open menu closes it)
     this.dialog.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, pointerType: fingers.on ? "touch" : "mouse" }));
-    this.entries = this.sources.flatMap((source) => source());
+    // (This editor's first, whichever source they're from)
+    this.entries = this.sources.flatMap((source) => source()).sort((a, b) => Number(b.here) - Number(a.here));
     this.input.value = "";
     this.dialog.showModal();
     this.list();
@@ -141,7 +142,7 @@ export class CommandSearch {
     }
     const none = !this.listed.length;
     this.empty.hidden = !none;
-    this.empty.textContent = none ? `No command matches “${query.trim()}”.` : "";
+    this.empty.textContent = none ? `Nothing matches “${query.trim()}”.` : "";
     if (none) this.say(this.empty.textContent);
     this.input.setAttribute("aria-expanded", String(!none));
     this.listEl.scrollTop = 0;

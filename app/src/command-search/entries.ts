@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // What the command search lists (plans/command-search.md). The box (box.ts) knows only entries: each has a name, where it
-// is, and what it does when it's chosen, or why it can't be now. They come from sources; here is the one for the commands
-// (keys/commands.ts), for which choosing one sends its key, so that the editors' key handlers stay the one place that says
+// is, and what it does when it's chosen, or why it can't be now. They come from sources: the places (places.ts), and here the
+// commands (keys/commands.ts), for which choosing one sends its key, so that the editors' key handlers stay the one place that says
 // what a command does.
 
 import { fingers } from "../fingers";
@@ -122,6 +122,9 @@ const NOT_NOW = "Not available right now";
 
 /** Can it be chosen from a list? Not what is for while something is under way, such as the next arc mode, nor held keys. */
 const listable = (c: Command) => !c.fixed && c.id !== "app.commandSearch" && (c.when.some((w) => w === "any" || w === "select" || w === "idle" || w === "tracks") || c.id in WITHIN);
+
+/** Is there a command @a id that the search lists? */
+export const listed = (id: string) => COMMANDS.some((c) => c.id === id && listable(c));
 
 function blocked(c: Command, state: EditorState, page: CommandPage): string | undefined {
   const { id } = c;

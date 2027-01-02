@@ -17,6 +17,8 @@ export interface PlacePage {
   board(): { readOnly: boolean; chooseDraw(id: string): void; chooseArrange(id: string): void; showSetup(page: string): void } | null;
   schematic(): { readOnly: boolean; openFromBar(id: string): void; setTool(id: string): Promise<unknown>; showSetup(page: string): void } | null;
   plugin(identifier: string, action: string): boolean;
+  /** Is the plugin there, and on? */
+  hasPlugin(identifier: string): boolean;
   /** Where a copy of the project is made (signed out: after signing in), to come back to @a place; null: it can't be. */
   copyUrl(place: string): string | null;
   /** Where to sign in, to come back to @a place; null: they are, or there are no accounts. */
@@ -75,7 +77,9 @@ export async function openPlace(place: Place, page: PlacePage): Promise<Opened> 
   if (place.edit && (place.view === "sch" ? schematic : (board ?? schematic))?.readOnly) return "view-only";
   // (This time only: what they chose to see last stays theirs)
   const mode = modeFor(place);
-  if (mode && views.mode !== mode) views.set(mode, false);
+  if (mode === "split") {
+    if (views.mode !== mode) views.set(mode, false);
+  } else if (mode) views.use(mode); // (Split stays, if it's there)
 
   const { open } = place;
   if ("press" in open || "show" in open) {
@@ -145,5 +149,6 @@ export function sayNotOpened(place: Place, why: Exclude<Opened, "opened">, page:
     signIn ? h("a", { className: "primary-btn", href: signIn, text: "Sign In" }) : null,
     h("button", { type: "button", className: "btn small", text: "Close", onclick: () => note.remove() }),
   );
+  document.querySelector(".place-note")?.remove();
   document.getElementById("stages")!.append(note);
 }

@@ -46,8 +46,8 @@ const WORDS: Texts = {
   "view.fit": "zoom all extents home whole page",
   "view.back": "go back zoom last view",
   "view.forward": "go forward zoom",
-  "edit.undo": "revert step back",
-  "edit.redo": "repeat step forward",
+  "edit.undo": "revert back",
+  "edit.redo": "repeat forward",
 
   "board.route": "trace wire copper connect interactive router single track",
   "board.routePair": "traces diff pair usb",
@@ -152,7 +152,7 @@ const WORDS: Texts = {
   "board.opacityUp": "transparency",
 
   "board.leftDrag": "mouse gesture box select",
-  "board.rotationAngle": "turn step degrees",
+  "board.rotationAngle": "turn increment degrees",
   "board.snap.pads": "magnetic",
   "board.snap.tracks": "magnetic",
   "board.snap.graphics": "magnetic",

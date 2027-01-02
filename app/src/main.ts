@@ -60,7 +60,8 @@ import type { Me } from "./account-types";
 import { resolveName } from "./collab/identity";
 import { HistoryDock } from "./collab/history-dock";
 import { CommandSearch } from "./command-search/box";
-import { commandSource, EARLIER, VIEW_ONLY } from "./command-search/entries";
+import { commandSource, EARLIER, VIEW_ONLY, type CommandPage } from "./command-search/entries";
+import { placeSource } from "./command-search/places";
 import { CompareFile } from "./collab/compare-file";
 import { MergeCopy } from "./collab/merge-copy";
 import { startCollab, type CollabPage } from "./collab/ui";
@@ -83,7 +84,7 @@ import { LoadingScreen, projectParts } from "./loading";
 import { Views, type View, type ViewMode } from "./views";
 import { rememberProject } from "./places/last";
 import { modeOf, openPlace, sayNotOpened, type PlacePage } from "./places/open";
-import { menuLabel, placeOf, type MenuEntryId, type MenuPlaceId } from "./places/places";
+import { menuLabel, placeOf, type MenuEntryId, type MenuPlaceId, type Place } from "./places/places";
 import type { ViewState } from "./viewstate";
 import type { Export3DDialog } from "./export3d/dialog";
 import type { Pane3D } from "./view3d/pane";
@@ -1035,39 +1036,38 @@ let before3d: ViewMode = "board";
 const VIEW_OF: Partial<Record<Editor, View>> = { "Board editor": "board", "Schematic editor": "sch", "3D view": "3d" };
 /** The live board, for the command search. */
 let liveBoard: Awaited<ReturnType<typeof startCollab>> | null = null;
-new CommandSearch($("command-search-btn"), [
-  commandSource({
-    editors() {
-      const has = (v: View) => (v === "board" ? !!view && !views.boardless : views.has(v));
-      const active = (Object.keys(VIEW_OF) as Editor[]).filter((e) => VIEW_OF[e] === views.active && has(views.active));
-      return [...new Set([...active, ...(Object.keys(VIEW_OF) as Editor[]).filter((e) => has(VIEW_OF[e]!))])];
-    },
-    state(editor) {
-      const session = editor === "Schematic editor" ? project?.session : boardSession;
-      const selected = editor === "Schematic editor" ? !!project?.tools.selection.length : !!liveBoard?.tool.selection.length;
-      return { session, selected, viewOnly: session?.readOnly ? VIEW_ONLY : undefined, stopped: session?.viewing ? EARLIER : undefined };
-    },
-    offers(c) {
-      // (To and from the 3D view: only the way from where they are)
-      if (c.id === "3d.back" || c.id.endsWith(".show3d")) return views.has("3d") && VIEW_OF[c.editor] === views.active;
-      // (The 3D view has its own Home, and no zoom to go back to)
-      if (c.id.startsWith("view.")) return views.active !== "3d" && (!!view || !!project);
-      if (c.id.startsWith("edit.")) return !!boardSession || !!project;
-      // (A board file that is only looked at here: what its side bar has)
-      return c.editor !== "Board editor" || collabMode || controlReady(c.id) !== undefined;
-    },
-    unfit: (id) => (id === "sch.arcEditMode" ? !project?.tools.points?.arcEditMode : !!liveBoard?.unfit(id)),
-    async ready(c) {
-      const to = VIEW_OF[c.editor];
-      if (!to) return;
-      if (to === "3d" && !views.shows("3d")) before3d = views.mode;
-      views.use(to);
-      if (to === "3d") await open3d();
-      if (to === "board") await liveBoard?.readyFor(c);
-    },
-    status,
-  }),
-]);
+const commandPage: CommandPage = {
+  editors() {
+    const has = (v: View) => (v === "board" ? !!view && !views.boardless : views.has(v));
+    const active = (Object.keys(VIEW_OF) as Editor[]).filter((e) => VIEW_OF[e] === views.active && has(views.active));
+    return [...new Set([...active, ...(Object.keys(VIEW_OF) as Editor[]).filter((e) => has(VIEW_OF[e]!))])];
+  },
+  state(editor) {
+    const session = editor === "Schematic editor" ? project?.session : boardSession;
+    const selected = editor === "Schematic editor" ? !!project?.tools.selection.length : !!liveBoard?.tool.selection.length;
+    return { session, selected, viewOnly: session?.readOnly ? VIEW_ONLY : undefined, stopped: session?.viewing ? EARLIER : undefined };
+  },
+  offers(c) {
+    // (To and from the 3D view: only the way from where they are)
+    if (c.id === "3d.back" || c.id.endsWith(".show3d")) return views.has("3d") && VIEW_OF[c.editor] === views.active;
+    // (The 3D view has its own Home, and no zoom to go back to)
+    if (c.id.startsWith("view.")) return views.active !== "3d" && (!!view || !!project);
+    if (c.id.startsWith("edit.")) return !!boardSession || !!project;
+    // (A board file that is only looked at here: what its side bar has)
+    return c.editor !== "Board editor" || collabMode || controlReady(c.id) !== undefined;
+  },
+  unfit: (id) => (id === "sch.arcEditMode" ? !project?.tools.points?.arcEditMode : !!liveBoard?.unfit(id)),
+  async ready(c) {
+    const to = VIEW_OF[c.editor];
+    if (!to) return;
+    if (to === "3d" && !views.shows("3d")) before3d = views.mode;
+    views.use(to);
+    if (to === "3d") await open3d();
+    if (to === "board") await liveBoard?.readyFor(c);
+  },
+  status,
+};
+new CommandSearch($("command-search-btn"), [commandSource(commandPage), placeSource(() => placePage, commandPage.state, () => !!signedInMe?.user, showPlace)]);
 
 /** What a key does to the selection or the page also in the 3D view. */
 const BESIDE_3D = ["board.properties", "board.delete", "edit.undo", "edit.redo"] as const satisfies CommandId[];
@@ -1869,10 +1869,11 @@ const placePage: PlacePage = {
       showSetup: (page) => void project!.setup.show(page as Exclude<SchSetupPage, "simulation">),
     },
   plugin(identifier, action) {
-    const on = plugins.list.on.some((p) => p.key === identifier);
+    const on = this.hasPlugin(identifier);
     if (on) plugins.choose(`plugin:${identifier}:${action}`);
     return on;
   },
+  hasPlugin: (identifier) => plugins.list.on.some((p) => p.key === identifier),
   copyUrl(place) {
     if (!repoInfo) return null;
     const copy = `/new?copy=${encodeURIComponent(repoInfo.path)}&go=${encodeURIComponent(place)}`;
@@ -1885,6 +1886,15 @@ const placePage: PlacePage = {
   },
 };
 
+/** Open @a place, or say why it doesn't. */
+async function showPlace(place: Place) {
+  // (A plugin's place needs the list of them)
+  if ("plugin" in place.open) await plugins.list.load();
+  const came = await openPlace(place, placePage);
+  if (came !== "opened") sayNotOpened(place, came, placePage);
+  document.documentElement.dataset.place = `${place.id} ${came}`;
+}
+
 /** What the address asks for is opened once: a reload shows what the person did since. */
 async function goToPlace() {
   const at = new URL(location.href);
@@ -1893,12 +1903,7 @@ async function goToPlace() {
   at.searchParams.delete("go");
   history.replaceState(history.state, "", at);
   const place = placeOf(id);
-  if (!place || "page" in place) return;
-  // (A plugin's place needs the list of them)
-  if ("plugin" in place.open) await plugins.list.load();
-  const came = await openPlace(place, placePage);
-  if (came !== "opened") sayNotOpened(place, came, placePage);
-  document.documentElement.dataset.place = `${id} ${came}`;
+  if (place && !("page" in place)) await showPlace(place);
 }
 
 if (repoPage || docParam) {

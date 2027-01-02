@@ -8,6 +8,8 @@
 //   B5  those used recently come first, and stay after a reload
 //   B6  with something selected, its commands are there, and act on it
 //   B7  tools start without a first point, and a tool in use makes way for a command about the selection
+//   O1  the places that are no command (app/src/places/): each opens, in its editor, and changes nothing in the design
+//   O2  they keep Split, show an editor alone, aren't there twice, and say why they can't be opened
 //   A1  every command that can be done on the board, in the schematic, and in 3D is taken when it is chosen
 //   V1  whoever can only view, or looks at an earlier version, has what changes nothing
 //   L1  every command of the footprint editor and the symbol editor
@@ -18,9 +20,13 @@
 //
 //   node command-search.mjs <library-editor.mjs's arguments>
 import { join } from "node:path";
+import { GROUPS } from "../src/keys/commands.ts";
+import { PLACES } from "../src/places/places.ts";
 import { base, context, crashed, createProject, ev, finish, out, pageErrors, ready, renderer, runs, site, sleep, step, until, watch } from "./library-harness.mjs";
 
 const SHEET = "company.kicad_wks";
+const COMMAND_IDS = new Set(GROUPS.flatMap((g) => Object.keys(g.commands)));
+const PLACE = new Map(PLACES.map((p) => [p.id, p]));
 const WKS = `(kicad_wks (version 20231118) (generator "pl_editor") (generator_version "9.0")
   (setup (textsize 1.5 1.5) (linewidth 0.15) (textlinewidth 0.15) (left_margin 10) (right_margin 10) (top_margin 10) (bottom_margin 10))
   (tbtext "\${TITLE}" (name "title") (pos 150 90) (font (size 8 8))))
@@ -91,7 +97,7 @@ async function runAll(p, editor, { before = async () => {}, skip = [] } = {}) {
   });
   await before();
   await find(p, "");
-  const all = (await ev(p, (of) => [...document.querySelectorAll("#command-search [role=group]")].flatMap((g) => (g.querySelector(".cs-heading").textContent.startsWith(of) ? [...g.querySelectorAll("[role=option]")].map((o) => ({ id: o.dataset.id, name: o.querySelector(".cs-name").textContent })) : [])), editor));
+  const all = (await ev(p, (of) => [...document.querySelectorAll("#command-search [role=group]")].flatMap((g) => (g.querySelector(".cs-heading").textContent.startsWith(of) ? [...g.querySelectorAll("[role=option]")].map((o) => ({ id: o.dataset.id, name: o.querySelector(".cs-name").textContent })) : [])), editor)).filter((o) => COMMAND_IDS.has(o.id)); // (O1 has the places)
   await press(p, "Escape");
   const bad = [];
   const off = {};
@@ -139,7 +145,7 @@ const footprint = (p, n = 0) => ev(p, async (i) => (await window.sharedcopper.co
 try {
   await createProject(SHEET, { [SHEET]: WKS }, "sharedcopper.sheetdoc.v1");
 
-  if (["B1", "B2", "B3", "B4", "B5", "B6", "B7", "A1", "V1", "T1"].some(runs)) {
+  if (["B1", "B2", "B3", "B4", "B5", "B6", "B7", "O1", "O2", "A1", "V1", "T1"].some(runs)) {
     const p = await board("Alice");
 
     if (runs("B1")) {
@@ -172,7 +178,7 @@ try {
       const bar = await ev(p, () => document.querySelector(".toolbar").offsetHeight);
       await shot(p, "laptop");
       await p.page.setViewportSize({ width: 1400, height: 900 });
-      step("B1 Ctrl+K and the button open it, and Enter does what is found", { byKey, roles, pour: pour[0]?.id === "board.zone", typo: typo === "board.route", order: order === "board.route", none: !none.length && says === "No command matches “zzzz”.", closed, routes, byButton, free, oneRow: bar < 60 }, { bar, pour: pour.slice(0, 4), typo, order, says });
+      step("B1 Ctrl+K and the button open it, and Enter does what is found", { byKey, roles, pour: pour[0]?.id === "board.zone", typo: typo === "board.route", order: order === "board.route", none: !none.length && says === "Nothing matches “zzzz”.", closed, routes, byButton, free, oneRow: bar < 60 }, { bar, pour: pour.slice(0, 4), typo, order, says });
     }
 
     if (runs("B2")) {
@@ -323,6 +329,130 @@ try {
       await run(p, "board.find", "find footprints");
       await calm(p);
       step("B7 a tool starts without a first point, and makes way", { draws, point: !point, dialog, wires }, { exact });
+    }
+
+    if (runs("O1")) {
+      const seqs = () => ev(p, () => [window.sharedcopper.collab.session, window.sharedcopper.project.session].map((s) => [s.serverSeq, s.pendingCount]));
+      await ev(p, () => {
+        window.lit = [];
+        new MutationObserver((all) => {
+          for (const { target: e } of all) if (e.classList.contains("place-lit") && e.checkVisibility()) window.lit.push(e.id || e.className);
+        }).observe(document, { subtree: true, attributes: true, attributeFilter: ["class"] });
+      });
+      p.page.on("filechooser", () => {});
+      /** What is open, pressed, and said on the page. */
+      const look = () =>
+        ev(p, () => {
+          const seen = (e) => e.checkVisibility() && e.getBoundingClientRect().width > 0;
+          const name = (e) => e.id || e.getAttribute("aria-label") || e.className;
+          return [
+            ...[...document.querySelectorAll("dialog[open], [role=dialog], .popup-menu, .sch-panel, .settings-popover, .plugin-panel, aside section, .dock-section, .panel-card, [aria-pressed=true], [aria-expanded=true]")].filter(seen).map(name),
+            ...[...document.querySelectorAll("#tool-hints, #sch-draw-hint, .canvas-hint, .step-hint")].filter(seen).map((e) => e.textContent),
+          ].join("|");
+        });
+      const quiet = async () => {
+        await calm(p);
+        await ev(p, () => {
+          for (const b of document.querySelectorAll(".sch-panel button[aria-label=Close], .plugin-panel button[aria-label=Close], .plugin-panel button[aria-label^=Close], .place-note button")) if (b.checkVisibility()) b.click();
+          const s = document.getElementById("settings-popover");
+          if (!s.hidden) document.getElementById("settings-btn").click();
+          delete document.documentElement.dataset.place;
+          window.lit = [];
+        });
+      };
+      await quiet();
+      await ev(p, () => window.sharedcopper.project.setMode("board"));
+      const before = await seqs();
+      const listed = (await find(p, "")).filter((o) => PLACE.has(o.id) && !COMMAND_IDS.has(o.id));
+      await press(p, "Escape");
+      const ids = [...new Set(listed.map((o) => o.id))];
+      const bad = [];
+      for (const id of ids) {
+        const place = PLACE.get(id);
+        // (From the board, or for what is on the board from the schematic: it has to come up)
+        await ev(p, (m) => window.sharedcopper.project.setMode(m), id === "board" || place.view === "board" ? "sch" : "board");
+        await sleep(60);
+        const plain = await look();
+        const name = listed.find((o) => o.id === id)?.name;
+        const o = (await find(p, name)).find((x) => x.id === id);
+        if (!o || o.off) {
+          bad.push(`${id}: ${o ? o.why : `“${name}” doesn't find it`}`);
+          await press(p, "Escape");
+          continue;
+        }
+        const pages = p.ctx.pages().length;
+        await p.page.click(`${BOX} [role=option][data-id="${id}"]`);
+        const came = await until(() => ev(p, () => document.documentElement.dataset.place), 20000);
+        const changed = await until(async () => (await ev(p, () => window.lit.length)) > 0 || (await look()) !== plain, 8000);
+        await sleep(150);
+        const at = await mode(p);
+        const want = id === "split" ? "split" : place.view === "any" ? at : place.view;
+        // (What a press outside it closes is still there)
+        const open = !/^(settings)$/.test(id) || (await ev(p, () => !document.getElementById("settings-popover").hidden));
+        if (came !== `${id} opened` || !changed || at !== want || !open) bad.push(`${id}: ${came}${changed ? "" : ", nothing changed"}${at === want ? "" : `, in ${at}`}${open ? "" : ", closed again"}`);
+        if (p.ctx.pages().length !== pages) bad.push(`${id}: opened a page`);
+        if (id === "board-setup/stackup") await shot(p, "place-stackup");
+        await quiet();
+      }
+      const after = await seqs();
+      const missing = PLACES.filter((x) => !COMMAND_IDS.has(x.id) && !ids.includes(x.id)).map((x) => x.id);
+      step("O1 every place opens", { all: !bad.length, many: ids.length > 110, same: JSON.stringify(before) === JSON.stringify(after) }, { bad, n: ids.length, missing, before, after });
+      console.error(JSON.stringify({ places: ids.length, missing }));
+      await ev(p, () => window.sharedcopper.project.setMode("board"));
+    }
+
+    if (runs("O2")) {
+      await calm(p);
+      const names = async (q) => (await find(p, q)).map((o) => o.id);
+      // (As commands only)
+      const twice = [];
+      for (const [q, id] of [["zone manager", "zone-manager"], ["track skew", "track-skew"], ["measure tool", "measure"], ["find", "find"], ["update pcb from schematic", "sch/update-pcb"], ["3d view", "3d"], ["route tracks", "board.route"]]) {
+        const got = await names(q);
+        if (id.includes(".") ? got.filter((x) => x === id).length !== 1 : got.includes(id)) twice.push(id);
+      }
+      await press(p, "Escape");
+      await run(p, "split", "side by side");
+      const split = await until(async () => (await mode(p)) === "split", 5000);
+      await run(p, "net-inspector", "net inspector");
+      const stays = (await until(() => ev(p, () => document.documentElement.dataset.place === "net-inspector opened"), 10000)) && (await mode(p)) === "split";
+      const noSplit = !(await names("split view")).includes("split");
+      await press(p, "Escape");
+      await run(p, "schematic", "schematic editor");
+      const alone = await until(async () => (await mode(p)) === "sch", 5000);
+      const lately = (await find(p, ""))[0];
+      await press(p, "Escape");
+      await run(p, "board", "board editor");
+      const boardAlone = await until(async () => (await mode(p)) === "board", 5000);
+      // Whoever can only view, and an earlier version
+      const why = async (q, id) => (await find(p, q)).find((o) => o.id === id)?.why;
+      const set = (how) => ev(p, (h) => {
+        for (const s of [window.sharedcopper.collab.session, window.sharedcopper.project.session]) {
+          s.readOnly = h === "view";
+          s.viewing = h === "earlier" ? () => "An earlier version is shown" : null;
+        }
+      }, how);
+      await set("view");
+      const view = { cleanup: await why("cleanup tracks", "cleanup"), stats: await why("board statistics", "board-stats") };
+      await press(p, "Escape");
+      await set("earlier");
+      const earlier = { cleanup: await why("cleanup tracks", "cleanup"), stats: await why("board statistics", "board-stats") };
+      await press(p, "Escape");
+      await set("");
+      await find(p, "setup net classes");
+      await shot(p, "places");
+      await press(p, "Escape");
+      // A page of its own
+      const gerbers = (await find(p, "gerber viewer"))[0];
+      await p.page.click(`${BOX} [role=option][data-id="gerbers"]`);
+      await p.page.waitForURL((u) => u.pathname === "/gerbers", { timeout: 20000 });
+      await p.page.goBack();
+      await loaded(p);
+      await ev(p, () => window.sharedcopper.project.setMode("board"));
+      step(
+        "O2 places keep Split, aren't there twice, and say why not",
+        { twice: !twice.length, split, stays, noSplit, alone, boardAlone, lately: lately.id === "schematic" || lately.id === "net-inspector", view: view.cleanup === "View only" && view.stats === "", earlier: earlier.cleanup === "Go back to live first" && earlier.stats === "", gerbers: gerbers?.id === "gerbers" },
+        { twice, lately, view, earlier, gerbers },
+      );
     }
 
     if (runs("A1")) {

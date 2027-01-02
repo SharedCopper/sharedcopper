@@ -60,15 +60,19 @@ Follow these steps to bring a KiCad design into SharedCopper, edit it with a tea
 ## Find any command
 
 In any editor or the Gerber viewer, press `Ctrl+K` (`Cmd+K` on macOS) or click the magnifying glass in the toolbar, and
-type what you're looking for. `Enter` starts the selected tool, opens the dialog, or changes the setting.
+type what you're looking for. `Enter` starts the selected tool, opens the dialog or panel, or changes the setting. A
+setting that needs a choice from you, such as **Renderer** or **Crosshair**, only lights up, so you can see where it is.
 
-- **Any words will do.** Type them in any order, or only their first letters; small typos are fine. What KiCad or another
-  tool calls something works too: **polygon pour** finds **Draw a filled zone**, and **trace** finds **Route tracks**.
-- **Each result says where it belongs** and which key it has, so next time you can press that.
-- **Commands for the other views are listed too.** In a project, choosing one switches to the schematic, the board, or the
-  3D view first.
+- **Any words will do.** Type them in any order, or just the start of each word; small typos are fine. What KiCad or
+  another tool calls something works too: **polygon pour** finds **Draw a filled zone**, and **trace** finds **Route
+  tracks**.
+- **Each result says where it belongs** and shows its key if it has one, so next time you can press that.
+- **In a project, it finds panels, dialogs, and settings too:** most of the **⋯** menu, every page of **Board Setup** and
+  **Schematic Setup**, and the side panels. Choosing something from another view switches to the board, the schematic, or
+  the 3D view first; a split view stays split.
+- **Results under Other pages,** such as **Gerber viewer**, leave the editor and open in the same tab.
 - **What you can't use right now is gray, with the reason,** such as **Select something first** or **View only**.
-- **Before you type,** the box lists every command, with the ones you used last at the top.
+- **Before you type,** the box lists everything you can find there, with the ones you used last at the top.
 
 ## Guide contents
 

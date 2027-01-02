@@ -2,8 +2,11 @@
 // The command search (app/src/command-search/): what it finds for what is typed, and what it says of each command.
 import { describe, expect, test } from "bun:test";
 import { search, typos, wordsOf, type Searchable } from "../../src/command-search/match";
+import { PLACE_WORDS } from "../../src/command-search/place-words";
+import { OWN_PLACES, placeTexts } from "../../src/command-search/places";
 import { textsOf } from "../../src/command-search/words";
 import { COMMANDS, keys } from "../../src/keys/keys";
+import { PAGES, PLACES } from "../../src/places/places";
 
 const entry = (name: string, words = "", where = "Board editor", key?: string): Searchable => ({ name, words, where, key });
 const names = (list: Searchable[], query: string) => search(list, query).map((e) => e.name);
@@ -112,5 +115,60 @@ describe("the commands", () => {
       ["pdf", "sch.datasheet"],
     ];
     for (const [query, id] of sch) expect([query, first("Schematic editor", query, 2).includes(id)]).toEqual([query, true]);
+  });
+});
+
+describe("the places", () => {
+  const places = OWN_PLACES.map((p) => ({ id: p.id, ...placeTexts(p) }));
+  const editors = ["Board editor", "Schematic editor", "3D view", "Everywhere"];
+  const all = [...editors.flatMap((e) => of(e).filter((c) => e === "Everywhere" || !/^(app|view|edit)\./.test(c.id))), ...places];
+
+  test("none that is there as a command too", () => {
+    const ids = new Set<string>(COMMANDS.map((c) => c.id));
+    expect(places.filter((p) => ids.has(p.id))).toEqual([]);
+    expect(places.length).toBeGreaterThan(100);
+    // (By its name, in the same editor)
+    const key = (e: { name: string; where: string }) => `${e.where.split(" \u00b7 ")[0].split(" ").slice(0, 2).join(" ")}: ${wordsOf(e.name).join(" ")}`;
+    const commands = new Set(all.filter((e) => ids.has(e.id)).map(key));
+    expect(places.filter((p) => commands.has(key(p))).map((p) => p.id)).toEqual([]);
+  });
+
+  test("no two read the same", () => {
+    const read = places.map((p) => `${p.name}, ${p.where}`);
+    expect(read.filter((r, i) => read.indexOf(r) !== i)).toEqual([]);
+  });
+
+  test("the other words are of places there are", () => {
+    const ids = new Set([...OWN_PLACES, ...PAGES].map((p) => p.id));
+    expect(Object.keys(PLACE_WORDS).filter((id) => !ids.has(id))).toEqual([]);
+    expect(PLACES.length).toBeGreaterThan(OWN_PLACES.length);
+  });
+
+  test("each is found by its name, among the first", () => {
+    for (const p of places) expect([p.id, search(all, p.name).slice(0, 4).some((f) => f.name === p.name)]).toEqual([p.id, true]);
+  });
+
+  test("KiCad's names and other tools' words", () => {
+    const asked: [string, string][] = [
+      ["stackup", "board-setup/stackup"],
+      ["board setup stackup", "board-setup/stackup"],
+      ["gerber", "fab-outputs"],
+      ["pick and place", "fab-outputs"],
+      ["step", "export-3d"],
+      ["bom", "sch/fields"],
+      ["drc", "drc"],
+      ["erc", "sch/erc"],
+      ["cvpcb", "sch/assign-footprints"],
+      ["spice", "simulator"],
+      ["dark mode", "color-themes"],
+      ["invite", "share"],
+      ["qr code", "draw/barcode"],
+      ["autorouter", "autoroute"],
+      ["net classes", "board-setup/net-classes"],
+      ["net classes", "sch-setup/net-classes"],
+    ];
+    const found = (query: string) => search(all, query).slice(0, 3).map((e) => e.id);
+    for (const [query, id] of asked) expect([query, found(query).includes(id) || found(query)]).toEqual([query, true]);
+    for (const [query, id] of [["drc", "drc"], ["erc", "sch/erc"], ["spice", "simulator"], ["subgrid", "draw/subGrid"], ["teardrops", "teardrops"], ["stackup", "board-setup/stackup"], ["settings", "settings"]]) expect([query, found(query)[0]]).toEqual([query, id]);
   });
 });

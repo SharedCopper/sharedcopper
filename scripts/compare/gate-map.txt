@@ -453,7 +453,7 @@ app/src/module-memory.ts -> touch browsers convert
 app/src/fingers.ts -> touch side-bar-keys
 app/src/shortcuts-overlay.ts -> side-bar-keys guide
 app/src/command-search/** -> command-search
-app/src/places/** -> places guide
+app/src/places/** -> places command-search guide
 app/src/pages/go.ts -> places
 app/src/pointers/** -> tool-pointers themes app
 app/test/tool-pointers.mjs -> tool-pointers
