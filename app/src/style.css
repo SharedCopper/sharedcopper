@@ -8581,6 +8581,11 @@ a.help-btn:focus-visible {
   justify-self: start;
 }
 
+.pins-change {
+  display: grid;
+  gap: 1px;
+}
+
 .pins-note {
   font-size: 11.5px;
   color: var(--muted);

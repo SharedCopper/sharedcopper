@@ -30,8 +30,10 @@ import {
   type PcbModelsResult,
   type PcbRenderJob,
   type PcbRenderResult,
+  type PinMapJob,
 } from "./jobs.ts";
 import { LIBRARY_MODELS_DIR, MODEL_SCENES_DIR } from "./models.ts";
+import { pinMapOn } from "./pin-map.ts";
 import { mcadApplyOn, mcadExportOn } from "./mcad/board-side.ts";
 import type { McadChange, McadExportOptions } from "./mcad/model.ts";
 import { exportDsnOn, importSesOn } from "./router/board-side.ts";
@@ -500,6 +502,7 @@ parentPort!.on("message", async (msg: JobMessage) => {
       return post({ id: msg.id, ok: true, result: jobsetJob(c, m, job) });
     }
     if (msg.kind === "jobsetEntry") return post({ id: msg.id, ok: true, result: jobsetEntry(c, msg as unknown as JobsetEntryJob) });
+    if (msg.kind === "pinMap") return post({ id: msg.id, ok: true, result: await pinMapOn(c, msg as unknown as PinMapJob) });
     if (msg.kind === "pcbExport") return post({ id: msg.id, ok: true, result: pcbExport(c, msg) });
     if (msg.kind === "pcbModel") {
       const result = pcbModel(c, msg as unknown as PcbModelJob);

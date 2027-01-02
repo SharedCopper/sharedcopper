@@ -218,6 +218,10 @@ COPY server/src server/src
 COPY server/drizzle server/drizzle
 COPY server/git-hooks server/git-hooks
 COPY server/scripts server/scripts
+# What a chip's pins can do, for the pin map (server/src/pin-map.ts)
+COPY chips/*.ts chips/
+COPY chips/modules chips/modules
+COPY chips/licenses chips/licenses
 # The server imports the wire protocol's and the account pages' types from the app; Node strips
 # type-only imports, those files are here for readers and tools. It runs the conversion code, what KiCad's code threw
 # as errors with their text, the repo URL rules, the feedback kinds and limits, the thumbnail kinds and view-state keys, how sizes read (quota

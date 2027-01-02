@@ -7,6 +7,7 @@
 import { Worker } from "node:worker_threads";
 import type { JobKind } from "../../app/src/account-types.ts";
 import type { AutorouterId, CapturedOp, DrcResult, ErcResult } from "../../app/src/collab/protocol.ts";
+import type { ChipMap } from "../../chips/pinmap.ts";
 import type { CoreOptions, ExportReport } from "./core.ts";
 import type { McadApplyResult } from "./mcad/board-side.ts";
 import type { McadChange, McadExportOptions, McadModel } from "./mcad/model.ts";
@@ -170,6 +171,12 @@ export interface BoardFiles {
   stem: string;
 }
 
+/** The pin map of a project's chips (pin-map.ts), with what its board has on their pads if it has one. */
+export interface PinMapJob {
+  schematic: SchematicFiles;
+  board: BoardFiles | null;
+}
+
 /** A footprint's 3D model as the board's 3D view finds it (core-harness/src/model_scenes.h PcbModels). */
 export interface PcbModel {
   /** The footprint's KIID. */
@@ -280,6 +287,7 @@ const KINDS: Record<string, JobKind> = {
   jobset: "export",
   jobset3d: "3d",
   jobsetEntry: "export",
+  pinMap: "export",
   mcadExport: "mcad",
   mcadApply: "mcad",
 };
@@ -287,7 +295,7 @@ const KINDS: Record<string, JobKind> = {
 /** The jobs a document (or a request) runs: JobRunner's, or a view of them counted for someone (JobRunner.metered). */
 export type Jobs = Pick<
   JobRunner,
-  "routers" | "boardSide" | "mcad" | "autoroute" | "drc" | "erc" | "schExport" | "pcbExport" | "pcbModels" | "pcbRender" | "pcbModel" | "jobset" | "jobsetEntry" | "fill" | "exportOlder"
+  "routers" | "boardSide" | "mcad" | "autoroute" | "drc" | "erc" | "schExport" | "pcbExport" | "pcbModels" | "pcbRender" | "pcbModel" | "jobset" | "jobsetEntry" | "pinMap" | "fill" | "exportOlder"
 >;
 
 /** The global the core runs on (the server's lib has no WebAssembly types). */
@@ -481,6 +489,11 @@ export class JobRunner {
     return this.run<JobsetEntry>("jobsetEntry", job);
   }
 
+  /** What the chips' pins are for (pin-map.ts). */
+  pinMap(job: PinMapJob): Promise<ChipMap[]> {
+    return this.run<ChipMap[]>("pinMap", job);
+  }
+
   /** Fill every zone (KiCad's Fill All Zones), or only `zones`, on a snapshot of the document at a seq. */
   fill(job: DrcJob & { zones?: string[] }): Promise<FillResult> {
     return this.run<FillResult>("fill", job);
@@ -528,6 +541,7 @@ export class JobRunner {
       pcbModel: (job) => run<PcbModelResult>("pcbModel", job),
       jobset: (job) => run<JobsetJobResult>(jobsetKind(job), job),
       jobsetEntry: (job) => run<JobsetEntry>("jobsetEntry", job),
+      pinMap: (job) => run<ChipMap[]>("pinMap", job),
       fill: (job) => run<FillResult>("fill", job),
       exportOlder: (job) => this.exportOlder(job),
     };

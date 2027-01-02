@@ -82,6 +82,12 @@ The field is your permission: pins it lists are swapped without asking, and no o
 traded. On the board, the pads take the swapped nets. On the schematic, the pins trade places on the symbol, or the
 units trade letters (`U1A` and `U1B`), and wires and labels stay as they are.
 
+When the router swaps pins of a microcontroller, its firmware has to change too. If the chip has a plan in the [Pin
+Planner](schematic-editor.md#pin-planner), the plan follows the swap: each signal gets the function of its new pin. Open
+the chip in the **Pin Planner** and look under **Firmware** to see what moved since the newest named version (see [Pin
+map for the firmware](schematic-editor.md#pin-map-for-the-firmware)). If a new pin can't do what its signal needs, the
+**Inspector** says that the plan no longer fits: undo the run, or fix the plan in the **Pin Planner**.
+
 The new routes, pad nets, and schematic swaps are one undoable edit: undo on either side, and both revert together. If
 you edited the other side since, undo those edits first.
 

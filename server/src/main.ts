@@ -151,6 +151,8 @@
 // author, force, dryRun, remove; see docs/deploy.md); GET /api/projects/<id>/imports (the import log);
 // GET /api/projects/<id>/imports/blobs/<sha256> (a file version an import recorded);
 // GET /api/projects/<id>/download?format=kicad10|native[&force=1] (zip; the board as the live document; &path=: one sheet, or the project file);
+// GET /api/projects/<id>/pin-map.json and pin-map.h (for the firmware: what each chip's pins are for, pin-map.ts; now, or
+// &version=<name>: at a named version, "latest": the newest named one);
 // DELETE /api/projects/<id> (with its board). A delete moves the files to <data>/trash (trash.ts) and
 // answers 200 {deleted: [{kind, id, name, title}], trash: "<folder>"}; open pages are told (`deleted`).
 // Repos (repo-http.ts): /<org>/<repo>[/<project path>] and /<org>/<repo>/-/board[/<project path>] (pages),
@@ -200,6 +202,8 @@ import { Thumbnails } from "./thumbnails.ts";
 import { ContinuousChecks } from "./checks.ts";
 import { FabricationFiles } from "./fabrication.ts";
 import { Ordering, type HouseId } from "./ordering.ts";
+import { header } from "../../chips/pinmap.ts";
+import { PinMaps } from "./pin-map.ts";
 import type { ProjectFiles } from "../../app/src/account-types.ts";
 import type { ColorTheme } from "../../app/src/color-theme.ts";
 import { THEMES_VIEW_KEY, USER_VIEW_KEYS, viewStateKB } from "../../app/src/viewstate-keys.ts";
@@ -520,6 +524,7 @@ if (db) {
 let gitBridge: FileGitBridge | null = null;
 /** Reads a project as it was at any version. */
 let pastProjects: ProjectGitSource | null = null;
+let pinMaps: PinMaps | null = null;
 // The projects' thumbnails in the lists (thumbnails.ts)
 let thumbnails: Thumbnails | null = null;
 // The browser's 3D view's models (model-glb.ts)
@@ -546,6 +551,7 @@ if (projects && db) {
   const publicUrl = cfg.publicUrl;
   const source = new ProjectGitSource({ projects, host, jobs, core, renderer });
   pastProjects = source;
+  pinMaps = new PinMaps(host, source);
   gitBridge = new FileGitBridge({
     source,
     commits: new DbGitCommitStore(db),
@@ -2246,6 +2252,19 @@ async function projectsApi(req: IncomingMessage, res: ServerResponse, parts: str
     const { now } = bases;
     const past = (s: GitState) => s.schematic <= now.schematic && (s.board === null || (now.board !== null && s.board <= now.board)) && s.imports <= now.imports;
     return json(res, 200, { ...bases, downloads: downloaded(req).flatMap(({ project, state, at }) => (project === id && past(state) ? [{ state, at }] : [])) });
+  }
+
+  if ((what === "pin-map.json" || what === "pin-map.h") && parts.length === 4) {
+    if (req.method !== "GET") return json(res, 405, { error: "method not allowed" });
+    if (!pinMaps) return json(res, 404, { error: "this server keeps no project history" });
+    const map = await pinMaps.of(meta, query.get("version"));
+    const c = what.endsWith(".h");
+    if (c && !map.chips.length) return json(res, 404, { error: "The Pin Planner doesn't know any chip on this schematic." });
+    const text = c ? header(map) : `${JSON.stringify(map, null, 2)}\n`;
+    return attachment(res, what, new TextEncoder().encode(text), {
+      "Content-Type": c ? "text/plain; charset=utf-8" : "application/json; charset=utf-8",
+      ...(await dataHeaders(repo)),
+    });
   }
 
   if (what === "files" && parts.length === 4 && req.method === "GET") return json(res, 200, await listFiles(meta));

@@ -2,13 +2,14 @@
 
 Goal: pick what each pin of a chip does, for any chip, see conflicts and why, and let the router move what may move. What STM32CubeMX does for pins, for all chips.
 
-Status (2027-01-01): steps 1, 2, and 5 are done. Steps 3, 4, and 6 are not started, and need Cameron's word.
+Status (2027-01-01): steps 1, 2, 3, and 5 are done. Steps 4 and 6 are not started, and need Cameron's word.
 
 ## What Cameron asked for (2026-12-28)
 
 - "I want to end up with something similar in functionality to STM32 CubeMX but that works for all chips. Some chips can map to any pin... some only every other... all the options. maybe each chip in the part library has it's own little code that helps codify this"
 - "I want to keep compatibility with native KiCAD too. so ideally extra feautures/fields we have are backwards compatible or clearly marked extensions to the format"
 - On permission to swap: "We might be able to set up the schematic ahead of time so that pre-tags the things that are swappable". A tag in the schematic is the yes: tagged pins move without asking, untagged ones never do, and at most are suggested in a list to accept.
+- On step 3 (2027-01-01): "Yes. Well, we should also just publish a pin map file for a target PCB."
 - "don't forget startup pins (that need to be in a certain state for startup but can change later, and maybe different levels. because for instance boot0 just can't be held low at startup, but some chips allow reconfiguring reset (permanently)"
 
 ## Decisions
@@ -29,7 +30,13 @@ Status (2027-01-01): steps 1, 2, and 5 are done. Steps 3, 4, and 6 are not start
   - [x] Looked at the screenshots with the real core, at the dock's real width (236 px) and on a phone, and fixed what they showed
   - [x] Rebased onto `master` at `b8307430`; the branch to merge is `pin-planner-land` (`origin/pin-planner` holds the first two commits as they were before the rebase)
   - [x] Landed on `master` at `5a86b073` by the roadmap thread (2026-12-31), as Cameron agreed on 2026-12-30
-- [ ] 3. Back from a routed board (the choice in the schematic came with the panel): a moved pin's new function, marked as a firmware change
+- [x] 3. Back from a routed board (the choice in the schematic came with the panel): a moved pin's new function, marked as a firmware change
+  - [x] A chip's plan follows the router's swaps, in the same undoable edit (`app/src/collab/swapped-plans.ts`)
+  - [x] A pin map for each version of a board, as JSON and as a C header (`chips/pinmap.ts`, `server/src/pin-map.ts`)
+  - [x] What changed for the firmware since the newest named version, in the panel
+  - [x] Guide and README
+  - [x] Copy review by Gemini (it also found that an unconnected pin in `problems` showed KiCad's `unconnected-(…)` name)
+  - [x] `scripts/pin-planner-test.sh` (new: P12 and P13, with a stand-in router) and `scripts/pin-swap-test.sh` on the build host, with KiCad 10.0.8's round trip. P13's check wanted `41↔42` where the app says `42↔41`; with that put right, it holds on the run's recorded results
 - [ ] 4. The router gets the uses (`pins` in its constraints) from the design
 - [x] 5. More chips (Cameron, 2026-12-31: "keep going")
   - [x] Every STM32 from ST's data but those in `SKIP` and `UNCHECKED` (`chips/scripts/stm32-table.ts`): 80 dies, 238 product lines, the F1's remaps too
@@ -54,6 +61,15 @@ The panel, in short:
 - Someone else's edit while a plan is being made keeps the plan and takes the sheet's new places. If the plan on the sheet changed, the panel says so.
 - A chip on a sheet that is used more than once is refused, as for the router's swaps. A net can't move between units of a symbol (none of the three chips has several).
 
+The pin map, in short:
+
+- `GET /api/projects/<id>/pin-map.h` and `/pin-map.json` give the design as it is now, `?version=<name>` a named version of the board, and `?version=latest` the newest named one. Access is the project's own: nothing for a public project, an API token otherwise.
+- It is worked out from that version's schematic and board each time, so there is no file that can go stale, and nothing of ours is written into the KiCad project. A named version's map does change when a chip module is corrected, as it should.
+- A named version takes the schematic as it was when the version was named, not at the board's last edit: planning pins changes only the schematic.
+- Where the board's pads and the schematic's nets disagree, the JSON lists it under `problems` and the header has a `#warning`, because then the firmware would be for a board that doesn't exist.
+- Names in the header start with the chip's reference (`U1_FLASH_SCK_PIN`), so two chips in one project can't clash.
+- "Since Rev A" in the panel compares that version's map with the plan being made, not only with what is applied.
+
 Changes from the first proposal, and why:
 
 - **A module runs once per chip, not once per design.** The first idea was code that gets the functions a design uses and lists options. All the rules of these three chips fit in data that doesn't depend on the design, so the result can be kept and only a new or changed module ever needs the sandbox.
@@ -63,6 +79,8 @@ Changes from the first proposal, and why:
 
 ## Findings
 
+- **A routed swap left the plan behind** (2027-01-01): the core moved the nets on the schematic, but the symbol's field and KiCad's alternates still named the old pins. Now the plan follows with them.
+- A swap that the plan can't follow (the new pin lacks the function) stands, and the user is told. Step 4 is what keeps the router from making one.
 - **RP2350, ESP32-S3, C3, and C6** (2027-01-01): every pin, wired function, matrix signal, pull, and glitch agrees with the datasheets, both ways, but for what the modules name as left out. KiCad's 18 symbols for the RP2 and ESP32 chips we know (596 pins) show no difference.
 - **JTAG on an ESP32 could never be planned**: its signals were called `MTCK`, `MTMS`, and so on, so each was an instance of its own, and all signals of a use must be on one. They are `JTAG_MTCK` now. An STM32F373 offered a Motor PWM with low sides that no timer of its has. A test now places every kind on some package, and a sweep did so for all 238 STM32 lines.
 - **A row of pins took up only what its first pin takes.** On an RP2350B a PIO block reaches GPIO0 to 31 or 16 to 47, so a row has to agree with itself: `options.ts` now joins what all its pins take.
@@ -89,6 +107,8 @@ Changes from the first proposal, and why:
 ## Open questions
 
 1. **What runs other people's modules?** Recommended: QuickJS compiled to WebAssembly, on the server, once when a module is added, with limits on time and memory; it has no network or files to begin with. Not before step 6: the modules here are our own code.
+
+2. **Also put the pin map in a project's GitHub mirror?** Recommended: yes, on the branch that has the renders, so a firmware repository can take it from Git without a token of ours. Every mirror's renders would be made again once.
 
 ## With other threads
 

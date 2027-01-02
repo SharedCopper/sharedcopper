@@ -9,6 +9,7 @@
 import { PINS_FIELD, plainText } from "../../../chips/field.ts";
 import { instanceOf, type Level, matcher } from "../../../chips/format.ts";
 import type { Option } from "../../../chips/options.ts";
+import { changes, chipMap, type PinMap } from "../../../chips/pinmap.ts";
 import {
   type Applied,
   apply,
@@ -39,11 +40,16 @@ import { helpLink } from "../help";
 import { iconSvg } from "../icons";
 import type { SchPart } from "../protocol";
 import { reveal } from "../phone-panes";
+import { downloadPinMap, pinMapUrl, publishedPinMap } from "./pin-map";
 import { entry, labelled } from "./property-rows";
 
 export interface PinPlannerHost {
   core: CoreClient;
   schematic: CollabSession;
+  /** The project's board, if it has one. */
+  board: CollabSession | null;
+  /** The project's id. */
+  project: string;
   /** The one symbol selected, if one is. */
   selectedSymbol(): string | null;
   onMessage(text: string): void;
@@ -128,6 +134,8 @@ export class PinPlannerPanel {
   private pressed = false;
   private stale = false;
   private focus = "";
+  /** The pin map of the newest named version (null: there is none), and the names it was asked for with. */
+  private published: { names: string; map: PinMap | null; error?: string } | null = null;
 
   constructor(
     private readonly host: PinPlannerHost,
@@ -158,6 +166,7 @@ export class PinPlannerPanel {
       this.parts = null;
       if (this.visible && !this.applying) void this.refresh();
     });
+    for (const doc of [host.schematic, host.board]) doc?.onChange(() => this.visible && void this.loadPublished());
   }
 
   get visible() {
@@ -187,6 +196,7 @@ export class PinPlannerPanel {
     this.showing = chip?.ref;
     if (this.view?.ref !== chip?.ref) this.view = null;
     this.el.hidden = false;
+    void this.loadPublished();
     if (chip) await this.load(chip);
     else this.render();
     reveal(this.el);
@@ -244,6 +254,21 @@ export class PinPlannerPanel {
       good: live.clash.length && old ? old.good : live,
       overtaken: !!kept && (old.overtaken || old.text !== r.field),
     };
+    this.render();
+  }
+
+  /** The pin map that the firmware was last given: the newest named version's. */
+  private async loadPublished() {
+    const names = JSON.stringify([this.host.schematic.names, this.host.board?.names ?? []]);
+    if (this.published?.names === names) return;
+    const asked = { names, map: this.published?.map ?? null, error: "Loading the newest named version…" };
+    this.published = asked;
+    const next = await publishedPinMap(this.host.project).then(
+      (map) => ({ names, map }),
+      (e: unknown) => ({ names, map: null, error: `Couldn't load the newest named version: ${e instanceof Error ? e.message : e}` }),
+    );
+    if (this.published !== asked) return;
+    this.published = next;
     this.render();
   }
 
@@ -419,7 +444,7 @@ export class PinPlannerPanel {
       this.by = by;
       this.render();
     });
-    out.push(tabs.el, this.by === "use" ? this.usesView(v) : this.pinsView(v), ...this.settings(v), this.footer(v));
+    out.push(tabs.el, this.by === "use" ? this.usesView(v) : this.pinsView(v), ...this.settings(v), this.firmware(v), this.footer(v));
     return out;
   }
 
@@ -662,6 +687,53 @@ export class PinPlannerPanel {
       if (c) box.append(make("div", "pins-note", c.how + more));
     }
     return [box];
+  }
+
+  /** What the firmware has to change since the newest named version, and the pin map for it. */
+  private firmware(v: View) {
+    const box = make("div", "pins-settings pins-firmware");
+    box.append(make("div", "props-group", "Firmware"));
+    const { map = null, error } = this.published ?? {};
+    const name = map?.revision.name ?? "";
+    const then = map?.chips.find((c) => c.ref === v.ref);
+    if (error) box.append(make("div", "pins-note", error));
+    else if (!map) box.append(make("div", "pins-note", "Name a version in History to publish its pin map. Pin changes since then show here."));
+    else if (!then) box.append(make("div", "pins-note", `${v.ref} is new since ${name}.`));
+    else {
+      const value = this.chips.find((c) => c.ref === v.ref)?.value ?? then.part;
+      const moved = changes(then, chipMap(v.subject, { ref: v.ref, value, field: v.text, pins: v.subject.pins }));
+      box.append(make("div", "pins-note", moved.length ? `Pins changed since ${name}. Update the firmware:` : `No pin changes since ${name}.`));
+      for (const c of moved) {
+        const row = make("div", "pins-change");
+        row.append(make("span", "pins-signal", c.id), make("div", "pins-note", !c.from ? `new: ${c.to}` : !c.to ? `no longer used (was ${c.from})` : `${c.from} → ${c.to}`));
+        box.append(row);
+      }
+    }
+    const actions = make("div", "props-actions");
+    const { project, onMessage } = this.host;
+    const get = button("Pin Map", "pin-map", () =>
+      this.openMenu(
+        get,
+        "Pin map",
+        [
+          { id: "pin-map.h", label: "Download Current C Header" },
+          { id: "pin-map.json", label: "Download Current JSON" },
+          ...(map ? (["separator", { id: "link", label: `Copy Link to ${name} (C Header)` }] as const) : []),
+        ],
+        (id) => {
+          if (id !== "link") void downloadPinMap(project, id as "pin-map.h" | "pin-map.json", onMessage);
+          else
+            navigator.clipboard.writeText(pinMapUrl(project, "pin-map.h", name)).then(
+              () => onMessage(`Copied the link to ${name}'s pin map.`),
+              () => onMessage("Your browser didn't allow copying the link."),
+            );
+        },
+      ),
+    );
+    get.setAttribute("aria-haspopup", "menu");
+    actions.append(get);
+    box.append(actions);
+    return box;
   }
 
   private footer(v: View) {

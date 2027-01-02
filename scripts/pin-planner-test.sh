@@ -20,6 +20,7 @@ log "building the app and the server's dependencies"
 FONTS=$(bash "$ROOT/scripts/fonts.sh" | tail -1)
 SYMLIB=$(bash "$ROOT/scripts/symlib/fetch.sh" | tail -1)
 FPLIB=$(bash "$ROOT/scripts/fplib/fetch.sh" | tail -1)
+chmod +x "$ROOT/app/test/swap-router.mjs"
 status=0
 log "pin planner test"
 in_image playwright node "$ROOT/app/test/pin-planner.mjs" --server "$ROOT/server/src/main.ts" \
