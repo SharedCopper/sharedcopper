@@ -223,7 +223,7 @@ test('ESP32: input-only pins, pins to avoid, and Wi-Fi', () => {
   plan(adc(7, []));
   const s = solve(adc(7, ['Wi-Fi']));
   assert.ok(!s.ok && 'clash' in s);
-  assert.deepEqual(s.notes, ['ADC2 is not free: Wi-Fi uses it.']);
+  assert.deepEqual(s.notes, ["Can't use ADC2: Wi-Fi uses it."]);
 });
 
 test('RP2350B: a PIO block reaches 32 pins, the lower or the upper ones', () => {
@@ -245,7 +245,7 @@ test('RP2350B: a PIO block reaches 32 pins, the lower or the upper ones', () => 
 test('ESP32-S3: what the memory inside takes, its supply, and the second ADC', () => {
   const out = (part: string, pin: string, more: Partial<Use['signals'][0]> = {}) =>
     optionsOf(part, { uses: [{ name: 'x', kind: 'GPIO', signals: [{ signal: 'OUT', at: [pin], locked: true, holds: 'nothing', ...more }] }] })[0];
-  assert.equal(out('ESP32-S3-WROOM-1-N8R8', '28').notes[0], "GPIO35 is not free: the module's PSRAM uses it.");
+  assert.equal(out('ESP32-S3-WROOM-1-N8R8', '28').notes[0], "Can't use GPIO35: the module's PSRAM uses it.");
   assert.match(out('ESP32-S3R8V', '36').options[0].avoid!, /1\.8 V/); // GPIO48
   assert.equal(out('ESP32-S3', '36').options[0].avoid, undefined);
 
@@ -296,7 +296,7 @@ test('pins that are read at reset, or do something of their own then', () => {
   const can = { uses: [use('can', 'CAN', 'TX RX'), use('usb', 'USB', 'DP DM')] };
   const rx = pad('STM32G431CBU6', 'can.RX', can);
   assert.equal(rx.at('PB8'), undefined);
-  assert.match(rx.notes, /PB8 is read at reset, and is high then: the loader starts .* The setting "BOOT0 pin off" changes that/);
+  assert.match(rx.notes, /PB8 is read at reset\. If it is high then, the loader starts .* The setting "BOOT0 pin off" changes that/);
   assert.deepEqual(clash(rx.list).map(id => id.split('.')[0]), ['can', 'usb']);
   // With the option byte the pin is like any other.
   const freed = pad('STM32G431CBU6', 'can.RX', { ...can, config: ['BOOT0 pin off'] });

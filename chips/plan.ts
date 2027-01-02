@@ -17,6 +17,8 @@ export interface SymbolPin {
   alternates: string[];
   /** The net on it, or "" if nothing is connected. */
   net: string;
+  /** The symbol's unit it is on, where it has several. */
+  unit?: number;
 }
 
 export interface DraftSignal extends PlannedSignal {
@@ -41,6 +43,16 @@ export interface Subject {
   chip: Chip;
   pkg: Package;
   pins: SymbolPin[];
+  /** How many of the package's pins are not on the schematic: those of units nobody placed. */
+  missing?: number;
+}
+
+/** A chip with the pins of its symbol. The package has only those, so nothing is planned on a pin that isn't there. */
+export function subjectOf({ chip, pkg }: { chip: Chip; pkg: Package }, pins: SymbolPin[]): Subject {
+  const on = new Set(pins.map(p => p.number));
+  const there = Object.entries(pkg.pins).filter(([pin]) => on.has(pin));
+  const missing = Object.keys(pkg.pins).length - there.length;
+  return missing ? { chip, pkg: { ...pkg, pins: Object.fromEntries(there) }, pins, missing } : { chip, pkg, pins };
 }
 
 export const idOf = (use: DraftUse, signal: DraftSignal): string => `${use.name}.${signal.signal}`;
@@ -329,6 +341,24 @@ const switches = (chip: Chip, draft: Draft) => ({
   config: draft.chip.filter(n => n in (chip.config ?? {})),
 });
 
+/**
+ * A net that is on the schematic can only go to another pin of its unit of the symbol, because that is where its wires are.
+ * Takes the other pins from the choices, and returns the signals that had some.
+ */
+function keepUnits({ pins }: Subject, draft: Draft, list: Choice[]): Set<string> {
+  const pinOf = new Map(pins.map(p => [p.number, p]));
+  const signals = draft.uses.flatMap(u => u.signals);
+  const kept = new Set<string>();
+  list.forEach((c, i) => {
+    const from = signals[i].at?.map(p => pinOf.get(p));
+    const options = c.options.filter(o => o.pins.every((p, n) => !from?.[n]?.net || from[n].unit === pinOf.get(p)?.unit));
+    if (options.length === c.options.length) return;
+    c.options = options;
+    kept.add(c.id);
+  });
+  return kept;
+}
+
 export interface Live {
   /** For each signal, where it goes; nothing where the plan doesn't fit. */
   picks: Map<string, Option>;
@@ -356,6 +386,7 @@ export function work(subject: Subject, draft: Draft, last?: Live): Live {
     occupied: pins.filter(p => p.net && !mine.has(p.number)).map(p => p.number),
     ...switches(chip, draft),
   });
+  const kept = keepUnits(subject, draft, list);
   const byId = new Map(list.map(c => [c.id, c]));
   const s = solve(list);
   if (s.ok) return { picks: new Map(s.picks.map(p => [p.id, p.option])), choices: byId, clash: [], reasons: [] };
@@ -378,6 +409,9 @@ export function work(subject: Subject, draft: Draft, last?: Live): Live {
     if (!why.includes(' is on ')) reasons.push(`${between.join(' and ')}: ${why}.`);
   if (!reasons.length) reasons.push(`There is no way to place all of these: ${s.clash.join(', ')}.`);
   reasons.push(...s.notes.filter(n => !said.has(n)));
+  const held = s.clash.filter(id => kept.has(id));
+  if (held.length) reasons.push(`A net can't move to another unit of the symbol: ${held.join(', ')}.`);
+  if (subject.missing) reasons.push("Some units of the symbol aren't on the schematic. Place them to use their pins.");
   return { picks: new Map(), choices: byId, clash: s.clash, reasons };
 }
 
@@ -406,6 +440,7 @@ export function offers(subject: Subject, draft: Draft, live: Live, id: string): 
   const other = new Map(pins.filter(p => p.net && !mine.has(p.number)).map(p => [p.number, p.net]));
   // A signal with a net can't go where another net is; one without is that net
   const list = choices(chip, pkg, { uses, occupied: target?.at ? [...other.keys()] : [], ...switches(chip, draft) });
+  keepUnits(subject, draft, list);
   // (an option is the same place as another that only sets it another way)
   const place = (o: Option) => `${o.pins.join('+')} ${o.function}`;
   const stay = list.filter(c => c.id !== id && new Set(c.options.map(place)).size === 1);
@@ -481,7 +516,7 @@ export function apply(subject: Subject, draft: Draft, live: Live, before: Draft)
       const id = idOf(u, signal);
       const { pins, function: fn, set } = live.picks.get(id)!;
       pins.forEach(p => functions.set(p, fn));
-      at?.forEach((from, i) => from !== pins[i] && moves.push({ from, to: pins[i] }));
+      at?.forEach((from, i) => from !== pins[i] && pinOf.get(from)?.net && moves.push({ from, to: pins[i] }));
       const moved = at && at.join() !== pins.join();
       if (moved || !there.has(`${pins} ${fn}`))
         changes.push({ id, ...(moved && { from: at }), to: pins, function: fn, ...(set && { set }) });
@@ -494,7 +529,9 @@ export function apply(subject: Subject, draft: Draft, live: Live, before: Draft)
   const gives = new Set(moves.map(m => m.from));
   const gets = new Set(moves.map(m => m.to));
   const left = [...gives].filter(p => !gets.has(p));
-  [...gets].filter(p => !gives.has(p)).forEach((from, i) => moves.push({ from, to: left[i] }));
+  const unit = (pin: string) => pinOf.get(pin)!.unit;
+  for (const from of gets)
+    if (!gives.has(from)) moves.push({ from, to: left.splice(left.findIndex(p => unit(p) === unit(from)), 1)[0] });
 
   const alts: Record<string, string> = {};
   const dropped = before.uses.flatMap(u => u.signals.flatMap(s => s.at ?? []));
@@ -543,6 +580,7 @@ export function forRouter(subject: Subject, draft: Draft, groups: string[][]): M
   const uses = draft.uses.map(u => ({ ...u, signals: u.signals.map(s => toSignal({ ...s, moves: movable[n++] || undefined })) }));
   const occupied = pins.filter(p => p.net && !mine.has(p.number) && !groupOf(p.number)).map(p => p.number);
   const list = choices(chip, pkg, { uses, occupied, ...switches(chip, draft) });
+  keepUnits(subject, draft, list);
   const signals = draft.uses.flatMap(u => u.signals);
   list.forEach((c, i) => {
     const group = movable[i] && !signals[i].moves && groupOf(c.at[0])!;
@@ -570,7 +608,7 @@ export function follow(
   pins: SymbolPin[],
   moves: Map<string, string>,
 ): Pick<Applied, 'alts' | 'field'> & { reasons: string[] } {
-  const now: Subject = { ...was, pins };
+  const now = subjectOf(was, pins);
   // Where a use went to another peripheral, its signals that kept their pins have other functions too
   const after = (again: boolean): Draft => ({
     uses: draft.uses.map(u => ({

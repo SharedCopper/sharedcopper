@@ -109,7 +109,7 @@ function atStartup(
     const unless = s.unless ? ` The setting "${s.unless}" changes that.` : '';
     const level = holds === 'nothing' ? idle : (holds ?? needs);
     if (level && s[level]) {
-      const why = `${pad} is read at reset, and is ${level} then: ${s[level]}${unless}`;
+      const why = `${pad} is read at reset. If it is ${level} then, ${s[level]}${unless}`;
       return s.needs ? { wrong: why } : { avoid: why };
     }
     if (!level) {
@@ -118,7 +118,7 @@ function atStartup(
     }
   }
   if (needs && (!holds || holds === 'nothing') && idle && idle !== needs)
-    return { avoid: `${pad} is ${s.idle} until the firmware runs, and must be ${needs}: it needs an external pull-${needs === 'high' ? 'up' : 'down'}.` };
+    return { avoid: `${pad} is ${s.idle} until the firmware runs, and must be ${needs}: it needs a strong external pull-${needs === 'high' ? 'up' : 'down'}.` };
   const glitch = needs === 'high' ? 'low' : 'high';
   if (needs && (s.glitch === glitch || s.glitch === 'both'))
     return { avoid: `${pad} goes ${glitch} for a moment at power-up, but this signal must stay ${needs}.` };
@@ -189,7 +189,7 @@ export function choices(chip: Chip, pkg: Package, need: Need): Choice[] {
           if (fns.length < width || fns.includes(undefined)) continue;
           const inside = pads.find(p => pkg.taken?.[p]);
           if (inside) {
-            notes.add(`${inside} is not free: ${pkg.taken![inside]}.`);
+            notes.add(`Can't use ${inside}: ${pkg.taken![inside]}.`);
             continue;
           }
           if (!pads.every(p => pinOf.has(p))) continue; // not brought out in this package
@@ -204,7 +204,7 @@ export function choices(chip: Chip, pkg: Package, need: Need): Choice[] {
           for (const { bank } of pads.map(p => chip.pads[p])) if (bank && voltage) takes[pkg.banks?.[bank] ?? bank] = voltage;
           const gone = Object.keys(always).find(k => k in takes && takes[k] !== always[k]);
           if (gone) {
-            notes.add(`${gone} is not free: ${always[gone]} uses it.`);
+            notes.add(`Can't use ${gone}: ${always[gone]} uses it.`);
             continue;
           }
           // Pads that the package joins share what they are and do at reset.
@@ -244,7 +244,7 @@ export function choices(chip: Chip, pkg: Package, need: Need): Choice[] {
   const brought = new Set(list.flatMap(c => c.options.filter(o => !needsOther.has(o)).flatMap(o => Object.keys(o.takes).map(t => state(o, t)))));
   for (const [o, thing] of needsOther) {
     if (brought.has(state(o, thing))) continue;
-    o.avoid = [o.avoid, `Only with ${state(o, thing)}, which no other use needs.`].filter(Boolean).join(' ');
+    o.avoid = [o.avoid, `Only available when ${thing} is ${o.takes[thing]}, and no other use turns it on.`].filter(Boolean).join(' ');
   }
   return list;
 }

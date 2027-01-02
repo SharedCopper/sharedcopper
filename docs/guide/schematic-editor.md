@@ -392,14 +392,16 @@ group of the right dock. It knows:
 - Microchip's newer AVRs: the ATmega808 to ATmega4809, the tinyAVR 0, 1, and 2 series (ATtiny202 to ATtiny3227), and the
   AVR DA, DB, DD, DU, EA, and EB.
 - Microchip's classic AVRs:
-  - ATmega8 to ATmega328PB, ATmega16 to ATmega1284P, ATmega64, ATmega128, ATmega640 to ATmega2561, ATmega169, 329, and
-    649, and ATmega16M1 to ATmega64M1
-  - With USB: ATmega16U4 and ATmega32U4, ATmega8U2 to ATmega32U2, and the AT90USB chips. With CAN: the AT90CAN chips
-  - ATtiny4 to ATtiny1634, such as the ATtiny13A, ATtiny84A, ATtiny85, and ATtiny2313A
+  - ATmega8, 48, 88, 168, and 328; ATmega16, 32, 164, 324, 644, and 1284; ATmega64 and 128; ATmega640, 1280, 1281, 2560,
+    and 2561; ATmega169, 329, and 649; and ATmega16M1, 32M1, and 64M1.
+  - With USB: ATmega16U4 and 32U4, ATmega8U2, 16U2, and 32U2, and the AT90USB chips. With CAN: the AT90CAN chips.
+  - ATtiny4, 5, 9, and 10; ATtiny13; ATtiny20 and 40; ATtiny24, 44, and 84; ATtiny25, 45, and 85; ATtiny48 and 88;
+    ATtiny87 and 167; ATtiny102 and 104; ATtiny261, 461, and 861; ATtiny441 and 841; ATtiny828; ATtiny1634; and
+    ATtiny2313 and 4313.
 
   Not yet supported: the XMEGAs, the ATmega162, 165, 325, 645, 8515, 8535, and 324PB, the 100-pin chips with an LCD
   (ATmega3290 and ATmega6490), and the ATtiny26, 28, and 43U.
-- WCH's RISC-V chips: the CH32V002 to CH32V007, CH32V103, CH32V203, CH32V205, CH32V208, CH32V303 to CH32V317, CH32V407,
+- WCH's chips: the CH32V002 to CH32V007, CH32V103, CH32V203, CH32V205, CH32V208, CH32V303 to CH32V317, CH32V407,
   CH32V467, CH32L103, CH32X033, and CH32X035. Not yet supported: the CH32H, CH32M, CH32F, and CH5xx chips.
 - Lattice's FPGAs: the iCE40 LP, HX, Ultra, UltraLite, and UltraPlus (not the iCE40LM), and the ECP5 and ECP5-5G.
 
@@ -422,11 +424,13 @@ group of the right dock. It knows:
   its pin as a GPIO. If it needs another function, such as an interrupt line or a timer output, choose it under
   **Function** in the signal's menu. Conflicts, **May Move**, and the pin map work as for any other use.
 - **Conflicts**: when a plan doesn't fit, the planner lists the reasons, and **Apply** is off until it does.
-- **Shared timers**: PWM signals can share a timer only at the same frequency. Give each use its **Frequency** (`20 kHz`),
-  written the same way for uses that may share one.
-- **FPGA banks**: every pin of a bank has the same voltage. Give each use its **Voltage** (`3.3 V`), and the planner keeps
-  different voltages in different banks. It doesn't check a use without one. LVDS and DDR3 already have theirs (2.5 V and
-  1.5 V).
+- **Shared timers**: PWM signals can share a timer only at the same frequency. Give each use its **Frequency** (`20 kHz`).
+  Uses can share a timer only if you type it exactly the same way for each.
+- **FPGA banks**: every pin of a bank has the same I/O voltage. Give each use its **Voltage** (`3.3 V`), and the planner
+  keeps different voltages in different banks. It doesn't check uses without a voltage, except that DDR3 data needs 1.5 V,
+  and LVDS needs 2.5 V (on the ECP5, only LVDS outputs do).
+- **Symbols with several units**, such as an FPGA's: place all units, because the planner only uses pins that are on the
+  schematic. A net that is already on a pin can't move to a pin of another unit.
 - **While the Chip Starts**: some pins are read at reset or pulled up or down until your firmware runs. The planner
   won't use a pin that would stop the chip from starting, and shows a warning on other pins to avoid. If your board
   holds a signal high or low, or needs it to stay at one level, set that in the signal's menu under **While the Chip

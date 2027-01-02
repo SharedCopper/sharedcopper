@@ -6,7 +6,7 @@
 // follows, in the same edit as the swap, so one undo takes both back.
 
 import { PINS_FIELD } from "../../../chips/field.ts";
-import { type Draft, follow, forRouter, fromAlternates, readDraft, type Subject } from "../../../chips/plan.ts";
+import { type Draft, follow, forRouter, fromAlternates, readDraft, type Subject, subjectOf } from "../../../chips/plan.ts";
 import type { CoreClient } from "../client";
 import type { AutorouteSwap, AutorouteSwapped, CapturedOp } from "./protocol";
 
@@ -31,7 +31,7 @@ async function plansOn(core: CoreClient, refs?: Set<string>): Promise<Map<string
     if (!is) continue;
     const r = await core.request("sharedcopper.sch.v1.PartPins", { ref: p.ref, field: PINS_FIELD });
     if (!r.ok) continue;
-    const subject: Subject = { ...is, pins: r.pins };
+    const subject = subjectOf(is, r.pins);
     const draft = r.field ? readDraft(subject, r.field).draft : fromAlternates(subject);
     if (draft.uses.length) out.set(p.ref, { subject, draft, field: !!r.field, problem: r.problem });
   }

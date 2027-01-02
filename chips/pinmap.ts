@@ -6,7 +6,7 @@
 
 import { PINS_FIELD } from './field.ts';
 import type { Chip, Package } from './format.ts';
-import { type Draft, fromAlternates, functionsOf, idOf, readDraft, type Subject, type SymbolPin, work } from './plan.ts';
+import { type Draft, fromAlternates, functionsOf, idOf, readDraft, subjectOf, type SymbolPin, work } from './plan.ts';
 
 /** A pin with a net or a use. Names are as in the design and in the chip's datasheet. */
 export interface MapPin {
@@ -69,7 +69,7 @@ const byNumber = (a: string, b: string) => a.localeCompare(b, 'en', { numeric: t
 const netName = (net: string) => net.replace(/^\//, '');
 
 export function chipMap({ chip, pkg }: { chip: Chip; pkg: Package }, part: MapPart): ChipMap {
-  const subject: Subject = { chip, pkg, pins: part.pins };
+  const subject = subjectOf({ chip, pkg }, part.pins);
   const planned = readDraft(subject, part.field);
   const draft: Draft = part.field ? planned.draft : fromAlternates(subject);
   // Where everything is, not where it could go

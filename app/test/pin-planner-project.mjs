@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// A KiCad project for the pin planner's test: an STM32G431CBU6, an RP2040, an STM32G030J6M6, and an ESP32-S3R8V, the
+// A KiCad project for the pin planner's test: an STM32G431CBU6, an RP2040, an STM32G030J6M6, an ESP32-S3R8V, and an iCE40UP5K, the
 // official symbols, with labels right on some of their pins, and a board with the first of them. Made from the pinned symbol libraries (scripts/symlib/fetch.sh), so none of
 // them is in this repo.
 
@@ -10,7 +10,7 @@ import { join } from "node:path";
 export const PROJECT = "pins";
 const ROOT = "00000000-0000-4000-8000-000000000001";
 
-/** Each chip: its symbol, the library's symbol that has the pins, its place (mm), and the nets on its pins. */
+/** Each chip: its symbol, the library's symbol that has the pins, its place (mm), the nets on its pins, and how many of its units are on the sheet. */
 export const CHIPS = {
   U1: {
     lib: "MCU_ST_STM32G4",
@@ -25,6 +25,7 @@ export const CHIPS = {
   U2: { lib: "MCU_RaspberryPi", symbol: "RP2040", base: "RP2040", value: "RP2040", at: [228.6, 101.6], nets: { 4: "SENSOR_SDA", 5: "SENSOR_SCL", 34: "KEYPAD_ROW1", 35: "KEYPAD_ROW2" } },
   U3: { lib: "MCU_ST_STM32G0", symbol: "STM32G030J6Mx", base: "STM32G030J6Mx", value: "STM32G030J6M6", at: [101.6, 203.2], nets: {} },
   U4: { lib: "MCU_Espressif", symbol: "ESP32-S3", base: "ESP32-S3", value: "ESP32-S3R8V", at: [228.6, 203.2], nets: {} },
+  U5: { lib: "FPGA_Lattice", symbol: "ICE40UP5K-SG48ITR", base: "ICE40UP5K-SG48ITR", value: "ICE40UP5K-SG48ITR", at: [342.9, 50.8], nets: { 2: "RESET" }, units: 3 },
 };
 
 /** The text of one `(symbol "NAME" ...)` of a library file. */
@@ -61,21 +62,26 @@ export async function pinsProject(symlib) {
       .replaceAll(`(symbol "${c.base}_`, `(symbol "${c.symbol}_`)
       .replace(`(symbol "${c.base}"`, `(symbol "${c.lib}:${c.symbol}"`);
     symbols.push(body);
-    const [x, y] = c.at;
-    symbolIds[ref] = uuid();
-    items.push(`(symbol (lib_id "${c.lib}:${c.symbol}") (at ${x} ${y} 0) (unit 1) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no)
-      (uuid "${symbolIds[ref]}")
+    const [x] = c.at;
+    for (let unit = 1; unit <= (c.units ?? 1); unit++) {
+      const y = c.at[1] + (unit - 1) * 76.2;
+      const id = uuid();
+      symbolIds[ref] ??= id;
+      items.push(`(symbol (lib_id "${c.lib}:${c.symbol}") (at ${x} ${y} 0) (unit ${unit}) (exclude_from_sim no) (in_bom yes) (on_board yes) (dnp no)
+      (uuid "${id}")
       ${property("Reference", ref, [x, y - 5])}
       ${property("Value", c.value, [x, y + 5])}
       ${property("Footprint", c.board ? `test:${ref}` : "", [x, y], true)}
-      (instances (project "${PROJECT}" (path "/${ROOT}" (reference "${ref}") (unit 1)))))`);
-    for (const pin of body.split(/\(pin (?=[a-z_]+ [a-z_]+\s)/).slice(1)) {
-      const number = /\(number "([^"]+)"/.exec(pin)[1];
-      const net = c.nets[number];
-      if (!net) continue;
-      const [, px, py] = /\(at (\S+) (\S+)/.exec(pin);
-      const at = [x + Number(px), y - Number(py)].map((v) => +v.toFixed(4));
-      items.push(`(label "${net}" (at ${at.join(" ")} 0) (effects (font (size 1.27 1.27)) (justify left bottom)) (uuid "${uuid()}"))`);
+      (instances (project "${PROJECT}" (path "/${ROOT}" (reference "${ref}") (unit ${unit})))))`);
+      const of = c.units ? body.split(/(?=\(symbol ")/).filter((s) => s.startsWith(`(symbol "${c.symbol}_${unit}_`)).join("") : body;
+      for (const pin of of.split(/\(pin (?=[a-z_]+ [a-z_]+\s)/).slice(1)) {
+        const number = /\(number "([^"]+)"/.exec(pin)[1];
+        const net = c.nets[number];
+        if (!net) continue;
+        const [, px, py] = /\(at (\S+) (\S+)/.exec(pin);
+        const at = [x + Number(px), y - Number(py)].map((v) => +v.toFixed(4));
+        items.push(`(label "${net}" (at ${at.join(" ")} 0) (effects (font (size 1.27 1.27)) (justify left bottom)) (uuid "${uuid()}"))`);
+      }
     }
   }
   const sch = `(kicad_sch (version 20250114) (generator "eeschema") (generator_version "9.0") (uuid "${ROOT}") (paper "A3")

@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import { type Chip, packageOf } from '../format.ts';
 import { entries, load } from '../modules/index.ts';
 import { choices, settingOf, type Use, volts } from '../options.ts';
+import { apply, type Draft, forRouter, offers, subjectOf, work } from '../plan.ts';
 import { solve } from '../solve.ts';
 import { plan, read, same, use } from './tables.ts';
 
@@ -166,4 +167,38 @@ test('FPGAs: the flash they load from', async () => {
   const { chip, pkg } = of('ICE40UP5K-UWG30');
   assert.equal(pkg.pins.D3, 'IOB_12A CDONE');
   assert.equal(chip.pads.CDONE.startup!.idle, 'driven');
+});
+
+test('a symbol with several units: nets stay on theirs, and a unit that is not placed has no pins', () => {
+  const is = of('ICE40UP5K-SG48I');
+  // KiCad's symbol has a unit for each bank.
+  const symbol = (nets: Record<string, string>, units = [0, 1, 2]) =>
+    Object.entries(is.pkg.pins)
+      .map(([number, pad]) => ({ number, alt: '', alternates: [], net: nets[number] ?? '', unit: Number(is.chip.pads[pad].bank!.slice(5)) }))
+      .filter(p => units.includes(p.unit));
+  const one = (signal: object): Draft => ({ uses: [{ name: 'a', kind: 'GPIO', signals: [{ signal: 'OUT', at: ['2'], function: 'GPIO', moves: true, ...signal }] }], chip: [] });
+  const bank = (pin: string) => is.chip.pads[is.pkg.pins[pin]].bank;
+
+  const s = subjectOf(is, symbol({ 2: 'LED' }));
+  assert.equal(s.pkg, is.pkg);
+  const draft = one({});
+  const all = offers(s, draft, work(s, draft), 'a.OUT');
+  assert.ok(all.length > 5 && all.every(o => bank(o.pins[0]) === 'bank 2'), JSON.stringify(all.map(o => o.pins)));
+  const may = forRouter(s, draft, []);
+  assert.ok(may && 'pins' in may && may.pins.every(p => bank(p) === 'bank 2'));
+  // Nothing is on the pin: the signal can go anywhere, and no net moves.
+  const bare = subjectOf(is, symbol({}));
+  const moved = one({ to: { pins: ['36'], function: 'GPIO' } });
+  const live = work(bare, moved);
+  assert.deepEqual(live.reasons, []);
+  assert.deepEqual(apply(bare, moved, live, draft).moves, []);
+  // A voltage only another unit has
+  const two: Draft = { uses: [{ ...draft.uses[0], setting: '1.8 V' }, { name: 'b', kind: 'GPIO', setting: '3.3 V', signals: [{ signal: 'OUT', at: ['4'], function: 'GPIO' }] }], chip: [] };
+  assert.match(work(subjectOf(is, symbol({ 2: 'LED', 4: 'EN' })), two).reasons.join(' '), /can't move to another unit of the symbol: .*a\.OUT/);
+
+  const part = subjectOf(is, symbol({}, [2]));
+  assert.ok(part.missing! > 20);
+  const nine: Draft = { uses: [{ name: 'bus', kind: 'Parallel LCD', signals: Object.keys(is.chip.kinds['Parallel LCD']).map(signal => ({ signal })) }], chip: [] };
+  const no = work(part, nine);
+  assert.match(no.reasons.join(' '), /units of the symbol aren't on the schematic/);
 });

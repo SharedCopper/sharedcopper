@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The pin planner end to end (plans/pin-planner.md): the panel (app/src/schematic/pin-planner-panel.ts), the chip modules
 // (chips/), and the core's half (core-harness/src/sch_pins.h) with the document server and headless Chromium pages (Alice,
-// Bob) on one project with an STM32G431, an RP2040, an STM32G030, and an ESP32-S3 (pin-planner-project.mjs).
+// Bob) on one project with an STM32G431, an RP2040, an STM32G030, an ESP32-S3, and an iCE40 (pin-planner-project.mjs).
 //   P1  the Properties panel offers Plan Pins on a chip; it opens the planner on it; nothing sent
 //   P2  a use finds its nets by their names; Apply sets the pins' functions and the field as one edit everyone gets
 //   P3  two signals on one pin: the reason is there, and Apply is off; once the flash may move, it does, and Apply moves
@@ -14,6 +14,7 @@
 //   P9  phone width: the planner fits; taps add a use and apply it
 //   P10 a pin that joins several pads: KiCad names the pad with the function, and the plan reads back the same
 //   P11 a chip with memory inside (the ESP32-S3R8V): its pins are not used, and the fuses it comes with are on and fixed
+//   P15 an FPGA: each use has a voltage, and different ones are in different banks
 //   P12 the pin map of a named version is what it was then, without anything wrong; the one of now says where the board is
 //       not as the schematic; the planner lists what the firmware has to change since that version, and downloads the map
 //   P14 a custom use: nets with its name are its signals, a signal is added and named, and one gets another of its pin's
@@ -31,6 +32,7 @@ import { join } from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { TEST_ORG, signedIn, withTestAccount } from "../../server/test/test-org.ts";
+import { chipOf } from "../../chips/modules/index.ts";
 import { CHIPS, PROJECT, pinsProject } from "./pin-planner-project.mjs";
 
 const { chromium } = createRequire(process.env.PLAYWRIGHT_DIR || "/opt/pw/")("playwright");
@@ -432,6 +434,30 @@ try {
     });
   }
 
+  // P15 an FPGA's banks, each a unit of its symbol; the unit with its supply pins is not on the sheet
+  {
+    const { seq } = await schServer();
+    await ev(alice, () => window.sharedcopper.project.pinPlanner.open("U5"));
+    for (const kind of ["UART", "SPI"]) await choose(alice, panel(alice, '[data-key="add"]'), kind);
+    const text = await panel(alice, ".pins-use").first().innerText();
+    for (const [i, voltage] of ["3.3 V", "1V8"].entries()) {
+      await panel(alice, `[data-key="setting-${i}"]`).fill(voltage);
+      await panel(alice, `[data-key="setting-${i}"]`).press("Enter");
+    }
+    await shot(alice, "P15");
+    await applied(alice, seq);
+    const c = await converge(all);
+    const s = await onServer("U5");
+    const units = await ev(alice, () => [...new Set(window.sharedcopper.project.pinPlanner.view.subject.pins.map((p) => p.unit))].sort());
+    const { chip, pkg } = await chipOf(CHIPS.U5.value);
+    const banks = Object.fromEntries((s.field ?? "").split("; ").map((line) => [line.split(":")[0], [...new Set([...line.matchAll(/ (\d+)(?= \(|,|$)/g)].map((m) => chip.pads[pkg.pins[m[1]]].bank))]]));
+    step({
+      name: "P15 uses at different voltages are in different banks of an FPGA",
+      ok: c.converged && c.seq === seq + 1 && /Voltage/i.test(text) && units.join() === "1,2,3" && banks.uart?.length > 0 && banks.spi?.length > 0 && !banks.uart.some((b) => banks.spi.includes(b)),
+      s, banks, units, text,
+    });
+  }
+
   // P12 the pin map, and what changed for the firmware
   const firmware = async () => (await panel(alice, ".pins-firmware").innerText()).replace(/\s+/g, " ");
   {
@@ -460,7 +486,7 @@ try {
       name: "P12 a named version's pin map is as it was then; the one of now warns where the board differs; the planner lists the firmware's changes",
       ok: named.status === 200 && named.body.revision.name === "Rev A" && latest.body.revision.name === "Rev A" && none.status === 404 &&
         JSON.stringify(sck(named)) === JSON.stringify({ pin: "13", pad: "PA5", net: "/FLASH_SCK", use: "flash", kind: "SPI", signal: "SCK", function: "SPI1_SCK", set: "AF5" }) &&
-        u1Of(named).problems.length === 0 && named.body.chips.length === 4 && /^#define U1_FLASH_SCK_PIN 5$/m.test(c.body) && !/#warning "U1/.test(c.body) &&
+        u1Of(named).problems.length === 0 && named.body.chips.length === Object.keys(CHIPS).length && /^#define U1_FLASH_SCK_PIN 5$/m.test(c.body) && !/#warning "U1/.test(c.body) &&
         u1Of(now).problems.some((p) => /FLASH_SCK/.test(p) && /on the board/.test(p)) && /#warning "U1: Pin/.test(cNow.body) && sck(now).pin !== "13" &&
         /Pins changed since Rev A\. Update the firmware: .*flash\.SCK PA5 · SPI1_SCK \(AF5\) → P/.test(list) && saved.name === "pin-map.h" && saved.text.includes("#pragma once") && /U1_UART_TX_PIN/.test(saved.text),
       named: u1Of(named), now: u1Of(now), none, list, saved, c: c.body.slice(0, 1500),
@@ -549,7 +575,7 @@ try {
       await writeFile(p, d);
     }
     const text = Object.entries(z).filter(([n]) => n.endsWith(".kicad_sch")).map(([, d]) => new TextDecoder().decode(d)).join("\n");
-    step({ name: "the project downloaded for KiCad 10.0 has the plans", ok: res.ok && text.split(`"${FIELD}"`).length === Object.keys(CHIPS).length + 1, files: Object.keys(z) });
+    step({ name: "the project downloaded for KiCad 10.0 has the plans", ok: res.ok && text.split(`"${FIELD}"`).length === Object.values(CHIPS).reduce((n, c) => n + (c.units ?? 1), 1), files: Object.keys(z) });
   }
   step({ name: "no page errors", ok: !logs.some((l) => /pageerror/.test(l)), logs });
 } catch (e) {

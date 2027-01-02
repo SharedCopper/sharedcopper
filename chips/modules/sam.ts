@@ -122,7 +122,7 @@ const NAMES: [RegExp, (pad: string) => string][] = [
 ];
 
 const DEBUG = 'Used to load and debug firmware.';
-const HELD = 'a debugger is taken to be there, and the firmware does not start (SWCLK).';
+const HELD = 'the chip assumes that a debugger is connected, and the firmware does not start (SWCLK).';
 
 /** The D5x and E5x: no TXPO or DOPO 1 and 3 as on the others, and pins that go together in sets. */
 const SETS = /^SAM(D51|E5)/;

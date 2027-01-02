@@ -2166,8 +2166,9 @@ export interface SchPartPins {
   field: string;
   /** Why a plan can't be put onto the part, or "". */
   problem: string;
-  /** `alt` is the function chosen of `alternates`, or ""; `net` is "" where nothing is connected. */
-  pins: { number: string; name: string; alt: string; alternates: string[]; net: string }[];
+  /** `unit`: the symbol's unit it is on. `alt` is the function chosen of `alternates`, or ""; `net` is "" where nothing is
+   *  connected. */
+  pins: { number: string; unit: number; name: string; alt: string; alternates: string[]; net: string }[];
 }
 
 /** A pin plan to put onto a part: nets that change pins (a permutation), pin functions ("" for a pin's own name), and

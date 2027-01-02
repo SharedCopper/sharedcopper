@@ -285,7 +285,7 @@ test('what is wrong is said in words', async () => {
   const draft = { uses: [can], chip: [] };
   const live = work(s, draft);
   assert.deepEqual(live.clash, ['can.RX']);
-  assert.match(live.reasons[0], /^Pin 46 \(PB8\) can't be used for can\.RX\. PB8 is read at reset, and is high then: the loader starts/);
+  assert.match(live.reasons[0], /^Pin 46 \(PB8\) can't be used for can\.RX\. PB8 is read at reset\. If it is high then, the loader starts/);
   assert.equal(live.reasons.length, 1);
   assert.equal(placed(work(s, { ...draft, chip: ['BOOT0 pin off'] }))['can.RX'], '46 FDCAN1_RX');
 

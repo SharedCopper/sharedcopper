@@ -200,7 +200,7 @@ export function avrClassic(family: Family, line: string): Chip {
   if (reset) {
     pads[reset].config = RESET_OFF;
     config[RESET_OFF] = {
-      how: `Fuse RSTDISBL: ${reset} is a GPIO, often a weaker one than the rest. After that, programming the chip again takes a high-voltage programmer.`,
+      how: `Program the fuse RSTDISBL: ${reset} is then a GPIO, often with a weaker output than the others. Programming the chip again needs a high-voltage programmer.`,
     };
   }
   for (const pad of jtag?.split(' ') ?? []) {
@@ -208,7 +208,7 @@ export function avrClassic(family: Family, line: string): Chip {
     for (const f of pads[pad].functions) if (f.name.startsWith('JTAG_')) f.avoid = '';
   }
   if (hwb) {
-    pads[hwb].startup = { needs: 'high', low: 'The bootloader starts instead of your firmware (HWB).', unless: HWB_OFF };
+    pads[hwb].startup = { needs: 'high', low: 'the bootloader starts instead of your firmware (HWB).', unless: HWB_OFF };
     config[HWB_OFF] = { how: `Fuse HWBE off: ${hwb} isn't read at reset. It is on in a new chip.` };
   }
 

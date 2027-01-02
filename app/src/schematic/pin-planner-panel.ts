@@ -8,7 +8,7 @@
 
 import { PINS_FIELD, plainText } from "../../../chips/field.ts";
 import { CUSTOM, instanceOf, type Level, matcher } from "../../../chips/format.ts";
-import { type Option, settingOf } from "../../../chips/options.ts";
+import { type Option, settingOf, volts } from "../../../chips/options.ts";
 import { changes, chipMap, type PinMap } from "../../../chips/pinmap.ts";
 import {
   type Applied,
@@ -31,6 +31,7 @@ import {
   rebase,
   release,
   type Subject,
+  subjectOf,
   withFunction,
   work,
 } from "../../../chips/plan.ts";
@@ -248,8 +249,8 @@ export class PinPlannerPanel {
       this.host.onMessage(r.error ?? `${part.ref} is not a chip the planner knows`);
       return;
     }
-    const subject: Subject = { ...is, pins: r.pins };
-    const old = this.view?.ref === part.ref && this.view.subject.pkg === is.pkg ? this.view : null;
+    const subject = subjectOf(is, r.pins);
+    const old = this.view?.ref === part.ref && this.view.subject.chip === is.chip && this.view.subject.pkg.name === is.pkg.name ? this.view : null;
     if (old && old.text === r.field && JSON.stringify(old.subject.pins) === JSON.stringify(r.pins)) return this.render();
     const { draft: before, errors } = readDraft(subject, r.field);
     const kept = old && this.dirty(old);
@@ -554,7 +555,7 @@ export class PinPlannerPanel {
     card.append(head);
     const setting = settingOf(v.subject.chip, v.subject.pkg, use.signals.flatMap((s) => v.live.choices.get(idOf(use, s))?.options ?? []));
     if (setting) {
-      const { box, input } = entry(use.setting ?? "", async (text) => this.change(this.withUse(i, { setting: plainText(text) || undefined })));
+      const { box, input } = entry(use.setting ?? "", async (text) => this.change(this.withUse(i, { setting: plainText(setting === "voltage" ? volts(text) : text) || undefined })));
       input.dataset.key = `setting-${i}`;
       input.placeholder = setting === "voltage" ? "e.g. 3.3 V" : "e.g. 20 kHz";
       card.append(labelled(setting[0].toUpperCase() + setting.slice(1), box, input.id));

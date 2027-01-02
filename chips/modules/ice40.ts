@@ -54,7 +54,7 @@ function padOf(row: string, line: string, plls: Set<string>): [string, Pad] {
   const pad: Pad = { functions, bank: `bank ${is('bank')}`, startup: { idle: 'pulled up' } };
 
   if (/^(RGB\d|IRLED|BARCODE)$/.test(name)) {
-    functions.push({ name: `LED_${name}` }, { name: 'GPIO', avoid: 'An open-drain output: it can only pull low.' });
+    functions.push({ name: `LED_${name}` }, { name: 'GPIO', avoid: 'An open-drain pin: it can only pull low, so a high level needs a pull-up.' });
     delete pad.startup;
     return [name, pad];
   }

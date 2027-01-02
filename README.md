@@ -107,8 +107,8 @@ in the app), or press `?` in either editor for keyboard shortcuts.
     exporters and `kicad-cli`'s options.
 - **Pin Planner** ([plan](plans/pin-planner.md)): Assign the pins of a microcontroller or an FPGA by use (SPI, motor
   PWM, or your own named signals) or pin by pin, see which choices conflict and why, and apply the plan to the schematic
-  as one edit. It knows most STM32 chips, the ESP32 family, the RP2040 and RP2350, Nordic's nRF52840, nRF52832,
-  nRF52810, and nRF54L series, Microchip's SAM D, E5x, C, and L, and most of its AVRs, WCH's CH32V, CH32X0, and CH32L,
+  as one edit. It knows most STM32 chips; the ESP32 family; the RP2040 and RP2350; Nordic's nRF52840, nRF52832,
+  nRF52810, and nRF54L series; Microchip's SAM D, E5x, C, and L, and most of its AVRs; WCH's CH32V, CH32X0, and CH32L;
   and Lattice's iCE40 and ECP5 FPGAs. Mark signals that may move, and SharedCopper Router moves them to other pins that
   can do the same job where that makes the board easier to route. Get a pin map (a C header or JSON) for each named
   version of a board, or from the project's Git mirror, and see what to change in the firmware when pins move.

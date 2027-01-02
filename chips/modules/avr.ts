@@ -156,13 +156,13 @@ export function avr(family: Family, line: string): Chip {
   if (pads.PF6) {
     pads.PF6.functions = pads.PF6.functions.map(f => (f.name === 'GPIO' && !line.startsWith('ATmega') ? { name: 'GPIO_IN' } : f));
     pads.PF6.functions.push({ name: 'RESET', set: 'Fuse SYSCFG0.RSTPINCFG = RESET', avoid: '' });
-    pads.PF6.avoid = 'The reset pin, where the fuse SYSCFG0.RSTPINCFG makes it one.';
+    pads.PF6.avoid = 'It is the reset pin if the fuse SYSCFG0.RSTPINCFG is RESET.';
   }
   // Port C of a DD has its own supply, and is analog only without that.
   if (family.name === 'AVR DD')
     for (const [pad, { functions }] of Object.entries(pads))
       if (pad.startsWith('PC'))
-        for (const f of functions) if (/^(ADC|AC)\d_AIN/.test(f.name)) f.avoid = 'Only with the fuse SYSCFG1.MVSYSCFG at SINGLE: port C on the same supply as the rest.';
+        for (const f of functions) if (/^(ADC|AC)\d_AIN/.test(f.name)) f.avoid = 'Only works with one supply for the whole chip: fuse SYSCFG1.MVSYSCFG = SINGLE, and VDDIO2 connected to VDD.';
 
   const instances = [...new Set(Object.values(pads).flatMap(p => p.functions.map(f => instanceOf(f.name))))];
   const parts = packages.flatMap(p => p.parts);

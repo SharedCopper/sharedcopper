@@ -109,6 +109,7 @@ std::string SHAREDCOPPER::SchPartPins( int aSch, const std::string& aRef, const 
             if( const auto there = pins.find( number ); there == pins.end() || there->second["net"] == "" )
             {
                 pins[number] = { { "number", number },
+                                 { "unit", unit.Unit() },
                                  { "name", utf8( pin->GetBaseName() ) },
                                  { "alt", utf8( pin->GetAlt() ) },
                                  { "alternates", alternates },
