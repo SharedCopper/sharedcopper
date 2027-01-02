@@ -121,7 +121,7 @@ export function ice40(family: Family, line: string): Chip {
     const at = (output: string): Takes => ({ [`the input of ${outputs[n + output]}`]: 'the PLL' });
     const name = plls.size > 1 ? `PLL ${n}` : 'PLL';
     features[name] = at('A');
-    features[`${name}, both outputs`] = { ...at('A'), ...at('B') };
+    features[`${name} with both outputs`] = { ...at('A'), ...at('B') };
   }
   return {
     name: line,

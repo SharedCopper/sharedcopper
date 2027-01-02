@@ -140,7 +140,7 @@ test("iCE40: a PLL's clock comes out where a pin's input was", async () => {
   assert.ok(solve(choices(chip, pkg, { uses: [use('a', 'PLL clock', 'IN')], features: ['PLL'] })).ok);
   // The QFN-84 has no supply pin for it.
   assert.equal(of('ICE40LP1K-QN84').chip.features, undefined);
-  assert.deepEqual(Object.keys(of('ICE40HX8K-CT256').chip.features!), ['PLL 0', 'PLL 0, both outputs', 'PLL 1', 'PLL 1, both outputs']);
+  assert.deepEqual(Object.keys(of('ICE40HX8K-CT256').chip.features!), ['PLL 0', 'PLL 0 with both outputs', 'PLL 1', 'PLL 1 with both outputs']);
 });
 
 test('ECP5: a byte of DDR3 is one DQS group, and its bank has the reference', async () => {
